@@ -34,6 +34,8 @@
   - `knowledge/*/*.md` と `knowledge/*/INDEX.md`：知識ファイルと、各一覧の行。
   - `bookshelf/`：文献の棚（抽出した頁の本文は `state/bookshelf_text/`）。
   - `scenes.tsv`：hook が読み込むファイル（英語の列 `scene`・`source`・`prompt words`・`command`・`path`・`project`）。
+
+これらの Markdown では、8,000 字を超える `##` 節を、`###` 見出しで区切った部分ごとに 1 件の記録にします。
   - 隠すファイル：`state/flagged.tsv` に記載されたファイルと、`hooks/zones.tsv` に記載された root 以下にある、README、依頼のメモ、プロジェクトの記録（`AGENTS.md`・`DECISIONS.md`・`LOG.md`・`log/`）以外のファイル。
 - 過去の session は `~/.claude/projects/*/*.jsonl` と `~/.codex/sessions/`（または `"sessions": {"claude": [...], "codex": [...]}` で指定したディレクトリ）から読み込みます。
 

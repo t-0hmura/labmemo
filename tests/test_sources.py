@@ -76,6 +76,18 @@ class HarnessLayout(unittest.TestCase):
         self.assertTrue(any(r["id"] == "global:rules:原則" for r in rs))
         self.assertEqual(len({r["id"] for r in rs}), len(rs))
 
+    def test_a_long_section_is_also_cut_at_its_subsections(self):
+        path = Path(self.root, "long.md")
+        filler = "word " * 1700                             # about 8,500 characters
+        path.write_text("# Long\n\n## The author\nOpening.\n\n### README\nOne screen.\n%s\n\n### 必ず守る\n- A rule.\n\n"
+                        "## Short\nKept whole.\n### Inside\nStays in Short.\n" % filler, encoding="utf-8")
+        rs = {r["id"]: r for r in sources.markdown_sections(str(path), "global", "knowledge", "k", skip_must=True)}
+        self.assertEqual(sorted(rs), ["k:README", "k:Short", "k:The-author"])
+        self.assertEqual((rs["k:README"]["title"], rs["k:README"]["source"]["line"]), ("README (The author)", 6))      # the heading line, as for a ## section
+        self.assertTrue(rs["k:README"]["text"].startswith("One screen."))
+        self.assertEqual(rs["k:The-author"]["text"], "Opening.")
+        self.assertIn("Stays in Short.", rs["k:Short"]["text"])
+
     def test_skill_description_keeps_section_records_and_uses_the_skill_path(self):
         skills = Path(self.root, "skills")
         directory = Path(self.root, "draft-helper")

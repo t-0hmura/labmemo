@@ -34,6 +34,8 @@ Decisions, constraints, and archived items take their IDs from their numbers (fo
   - `knowledge/*/*.md` and `knowledge/*/INDEX.md`: the knowledge files and the rows of each index.
   - `bookshelf/`: the shelf of papers, with extracted page text in `state/bookshelf_text/`.
   - `scenes.tsv`: read by the hooks (English columns `scene`, `source`, `prompt words`, `command`, `path`, and `project`).
+
+In these Markdown files, a `##` section longer than 8,000 characters yields one record per part between its `###` headings.
   - Hidden files: files listed in `state/flagged.tsv`, and files under the roots listed in `hooks/zones.tsv` other than READMEs, task notes, and the project records (`AGENTS.md`, `DECISIONS.md`, `LOG.md`, and `log/`).
 - Past sessions are read from `~/.claude/projects/*/*.jsonl` and `~/.codex/sessions/`, or from the directories set in `"sessions": {"claude": [...], "codex": [...]}`.
 

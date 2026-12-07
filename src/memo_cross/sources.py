@@ -286,8 +286,35 @@ def _is_must(head, v):
     return head.startswith(v.must_heading)
 
 
+SPLIT_MAX = 8000   # characters: a longer ## section is also cut at its ### headings, so that a search can rank its parts
+
+
+def _split_long(secs, skip_must=False, v=JA):
+    """Sections [(heading, start, end, body)] with each one longer than SPLIT_MAX characters cut at its ### headings:
+    the text before the first ### keeps the section, and each ### part becomes a section titled "<sub> (<section>)",
+    whose id part is the subsection's own (_slug stops at the parenthesis)."""
+    out = []
+    for head, start, end, body in secs:
+        cut = [i for i, l in enumerate(body) if H3.match(l)]
+        if not cut or len("\n".join(body)) <= SPLIT_MAX:
+            out.append((head, start, end, body))
+            continue
+        top = body[:cut[0]]
+        while top and not top[-1].strip():
+            top.pop()
+        out.append((head, start, start + len(top), top))
+        for a, b in zip(cut, cut[1:] + [len(body)]):
+            sub, part = H3.match(body[a]).group(1), body[a + 1:b]
+            while part and not part[-1].strip():
+                part.pop()
+            if not (skip_must and _is_must(sub, v)):
+                out.append(("%s (%s)" % (sub, head), start + 1 + a, start + 1 + a + len(part), part))
+    return out
+
+
 def markdown_sections(path, scope, kind, prefix, project="", skip_must=False, lead=False, v=JA, lines=None):
-    """One record per ## section of a Markdown file (the file's text before the first heading is skipped).
+    """One record per ## section of a Markdown file (the file's text before the first heading is skipped); a section
+    longer than SPLIT_MAX characters, one per part between its ### headings.
 
     With ``skip_must``, required rules sections and subsections are left out (``must_rules`` reads them line by line).
     With ``lead``, the text before the first ## also becomes a record (id ``<prefix>:lead``), titled by the # heading.
@@ -296,7 +323,7 @@ def markdown_sections(path, scope, kind, prefix, project="", skip_must=False, le
         lines = read_lines(path)
     if lines is None:
         return []
-    secs = sections(lines)
+    secs = _split_long(sections(lines), skip_must, v)
     if lead:
         first = secs[0][1] if secs else len(lines) + 1
         top = lines[:first - 1]
