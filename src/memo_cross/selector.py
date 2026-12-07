@@ -512,7 +512,8 @@ def on_event(hk, ev, h, st):
         room -= len(blocks[-1]) + 2
     blocks += tail
     plan_start = len(blocks)
-    plans = hk.new_plans(set(work) | set(here), min(H.PLAN_MAX, max(0, room)), st)
+    wrote = {p["track"] for p in hk.table if p["name"] in st.get("wrote", {})}   # a project only named or touched: no plan
+    plans = hk.new_plans((set(work) | set(here)) & wrote, min(H.PLAN_MAX, max(0, room)), st)
     blocks += plans
     room -= sum(len(b) + 2 for b in plans)
     note = hk.notice(src, here)

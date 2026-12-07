@@ -285,11 +285,22 @@ class LayersTest(unittest.TestCase):
             with self.subTest(mode=mode):
                 write(plan, text)
                 kw = {"cfg": dict(self.cfg, hook={"mode": mode}), "cwd": self.alpha, "session_id": mode}
+
+                def write_in_alpha():                       # the layered hook lists the plans of projects written in
+                    if mode == "layers":
+                        self.run_hook("PreToolUse", tool_name="Write",
+                                      tool_input={"file_path": os.path.join(self.alpha, "notes.md")}, **kw)
+                write_in_alpha()
                 self.assertIn("今は段 1「試験」", self.prompt("始めて", **kw))
                 for _ in range(3):
                     self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
                 for source in ("startup", "clear", "compact"):
-                    self.assertIn("今は段 1「試験」", self.run_hook("SessionStart", source=source, **kw))
+                    out = self.run_hook("SessionStart", source=source, **kw)
+                    if mode == "layers" and source != "compact":   # a fresh context has written nothing yet
+                        self.assertNotIn("段の一覧", out)
+                        write_in_alpha()
+                        out = self.prompt("続けて", **kw)
+                    self.assertIn("今は段 1「試験」", out)
                     self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
                 if mode == "layers":                        # a resume brings the context back: the list is in it
                     self.assertNotIn("段の一覧", self.run_hook("SessionStart", source="resume", **kw))
@@ -299,6 +310,20 @@ class LayersTest(unittest.TestCase):
                 self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
                 write(plan, text)
                 self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
+
+    def test_a_plan_comes_only_for_a_project_the_session_writes_in(self):
+        plan = os.path.join(self.beta, "PLAN.md")
+        write(plan, "| 段 | 内容 | 合格の条件 | 承認 | 状態 | 操作 |\n|---|---|---|---|---|---|\n"
+                    "| 1 | 試験 | 通る | 不要 | 未 | |\n")
+        write(os.path.join(self.beta, "AGENTS.md"), "\n## 今後の作業\n- `%s`\n" % plan)
+        self.assertNotIn("段の一覧", self.prompt("beta の結果を見て"))                 # named: the project is in work
+        self.tool("Bash", command="ls %s" % self.beta)                                 # touched
+        self.tool("Read", file_path=os.path.join(self.beta, "README.md"))
+        self.assertNotIn("段の一覧", self.prompt("続けて"))
+        self.assertNotIn("段の一覧", self.prompt("続けて", cwd=self.beta))             # its working directory
+        self.tool("Edit", file_path=os.path.join(self.beta, "notes.md"), old_string="a", new_string="b")
+        self.assertIn("今は段 1「試験」", self.prompt("続けて"))                       # written in
+        self.assertNotIn("段の一覧", self.prompt("続けて"))                            # once per context
 
     def test_work_that_goes_on_in_a_project_keeps_it_first_after_a_compaction(self):
         names = ["p%s" % c for c in "abcdefghi"]
