@@ -309,7 +309,6 @@ def short_state(hk, t, budget, said=""):
             whole.add(i)
             used += len(items[i][1]) + 1
             size += extra
-    hk.shown_ids.update(items[i][3] for i in whole if items[i][3])
     return block(whole)
 
 

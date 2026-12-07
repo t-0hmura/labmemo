@@ -55,6 +55,9 @@ class Replay(unittest.TestCase):
             claude_call("publish d")])                                 # 8: a new context
         self.sub = write(os.path.join(project, "s1", "subagents", "agent-a1.jsonl"), [
             dict(claude_call("publish e"), isSidechain=True)])         # 1: a subagent is its own context
+        now = time.time()                                              # newest first: the main transcript, then the
+        os.utime(self.main, (now, now))                                # subagent's (equal times would order by name)
+        os.utime(self.sub, (now - 60, now - 60))
         js = ('const r = await Promise.all([tools.exec_command({cmd: "check a", yield_time_ms: 1000}),\n'
               "  tools.exec_command({workdir: '/w', cmd: 'publish \\'b\\''})]);\ntext(r);")
         self.rollout = write(os.path.join(self.work, "codex", "sessions", "2026", "12", "07", "rollout-1.jsonl"), [

@@ -189,8 +189,6 @@ class LayersTest(unittest.TestCase):
                          "## 目的", "## 現状", "## 今後の作業"):
             self.assertNotIn(left_out, out)
         self.assertIn("compaction 前のユーザーの発言", out)                         # the statements stay
-        self.assertIn("alpha:S1", hk.shown_ids)
-        self.assertNotIn("alpha:S3", hk.shown_ids)
         self.assertIn("project alpha の状態", self.prompt("前に決めたこと覚えてる？"))   # elsewhere the state as before
         self.assertIn("Compare the barrier with the mutant", self.prompt("前に決めたこと覚えてる？"))
 
