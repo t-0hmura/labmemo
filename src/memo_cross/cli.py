@@ -242,9 +242,25 @@ def cmd_precheck(m, a):
     return 0
 
 
+def cmd_eval_scenes(m, a):
+    """Per scene row with an operation and a step: the operations in the replayed transcripts, how many came after the
+    step, and examples of those that did not (comply.py). A report: the exit code is 0."""
+    from . import comply
+    rows, read, problems = comply.evaluate(m, a.scenes or None, a.codex, a.days, a.examples)
+    for e in problems:
+        print(tx("memo-cross: %s") % e, file=sys.stderr)
+    if a.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+    else:
+        print("\n".join(comply.lines(rows, read, m.words)))
+    return 0
+
+
 def cmd_eval(m, a):
     """Cases: [{"query", "projects"?, "expect": [ids]}]. An empty expect list is a negative case (nothing should
     match among the first k). Prints hits@k for positive cases and false alarms for negative ones."""
+    if a.scenes is not None:
+        return cmd_eval_scenes(m, a)
     with open(a.cases, encoding="utf-8") as f:
         cases = json.load(f)
     pos = neg = hit = alarm = 0
@@ -362,11 +378,19 @@ def main(argv=None):
     s = sub.add_parser("precheck", help=tx("the failed, partial and worked attempts and the incidents recorded on files"))
     s.add_argument("paths", nargs="+")
     s.add_argument("--json", action="store_true")
-    s = sub.add_parser("eval", help=tx("hits@k and false alarms of a JSON list of search cases"))
-    s.add_argument("cases")
+    s = sub.add_parser("eval", help=tx("hits@k and false alarms of a JSON list of search cases; with --scenes, how often the step of each scene came before its operation"))
+    s.add_argument("cases", nargs="?")
     s.add_argument("-k", type=int, default=5)
     s.add_argument("--json", action="store_true")
+    s.add_argument("--scenes", nargs="*", metavar="FILE", help=tx("replay these transcripts (default: those of the last --days days) and count, per scene row, the operations that came after its step"))
+    s.add_argument("--days", type=int, default=7, help=tx("with --scenes: the days of transcripts to read (default 7)"))
+    s.add_argument("--codex", action="store_true", help=tx("with --scenes: read the Codex rollouts instead of the Claude Code transcripts"))
+    s.add_argument("--examples", type=int, default=3, help=tx("with --scenes: operations without the step to list per row (default 3)"))
     a = p.parse_args(argv)
+    if a.cmd == "eval" and (a.cases is None) == (a.scenes is None):
+        p.error(tx("eval needs a cases file or --scenes, not both"))
+    if a.cmd == "eval" and (a.days <= 0 or a.examples <= 0):
+        p.error(tx("eval --days and --examples must be positive"))
     if a.cmd == "statements" and a.older_than < 0:
         p.error(tx("--older-than must be non-negative"))
     if a.cmd == "reconcile" and a.limit is not None and a.limit < 0:
