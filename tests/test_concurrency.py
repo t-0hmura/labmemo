@@ -1,6 +1,5 @@
-"""Several processes writing at once: records, reviews and usage rows stay whole."""
+"""Several processes writing at once: records and reviews stay whole."""
 
-import json
 import multiprocessing
 import os
 import shutil
@@ -9,7 +8,7 @@ import unittest
 
 from helpers import harness_copy
 from memo_cross.core import Memory
-from memo_cross.store import REVIEW_LINE, Store, flush_usage, locked_append, spooled_usage
+from memo_cross.store import REVIEW_LINE, Store, locked_append
 
 N, EACH = 6, 25
 
@@ -23,7 +22,7 @@ def _record(cfg, k):
     m = Memory(cfg, "test")
     for i in range(5):
         m.record("alpha", "knowhow", "tip %d-%d" % (k, i), "body %d-%d" % (k, i), key="tip-%d-%d" % (k, i))
-        m.search("restraint")                             # writes a line to the usage log
+        m.search("restraint")
 
 
 def _review(root, rid, k):
@@ -68,13 +67,6 @@ class Concurrency(unittest.TestCase):
         tips = [r for r in m.records.values() if r.get("store")]
         self.assertEqual(len(tips), N * 5)
         self.assertEqual(m.problems, [])
-        queued = [json.loads(line) for line in spooled_usage(m.state_dir)]
-        self.assertEqual(len(queued), N * 5)
-        flush_usage(m.state_dir)
-        path = next(os.path.join(m.state_dir, f) for f in os.listdir(m.state_dir) if f.startswith("usage-"))
-        with open(path, encoding="utf-8") as f:
-            self.assertEqual([json.loads(line) for line in f], queued)
-        self.assertEqual(list(spooled_usage(m.state_dir)), [])
 
     def test_reviews_from_many_processes(self):
         m = Memory(self.cfg, "test")

@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 from helpers import harness_copy
 from memo_cross.core import OUT_MAX, Memory, MemoryError_
-from memo_cross.store import spooled_usage
 from memo_cross.text import complete_excerpt, term_counts, units
 from memo_cross.writer import Writer
 
@@ -284,7 +283,7 @@ class CoreOnFixture(unittest.TestCase):
         d3 = self.m.read(["alpha:D3"], history=True)["records"][0]
         self.assertEqual([x["id"] for x in d3["history"]["replaces"]], ["alpha:D1"])
 
-    # --- record, review, mark_used -------------------------------------------------------------------
+    # --- record, review ------------------------------------------------------------------------------
     def test_record_is_idempotent_by_key_and_shows_related_records(self):
         a = self.m.record("beta", "knowhow", "Restrained MD logs", "Write the restrained MD logs to the dated dir.",
                           key="k1")
@@ -342,20 +341,6 @@ class CoreOnFixture(unittest.TestCase):
         with open(r["path"], "a", encoding="utf-8") as f:
             f.write("Also on weekends.\n")
         self.assertEqual(self.m.read([r["id"]])["records"][0]["status"], "needs-review")
-
-    def test_mark_used_logs_one_line(self):
-        out = self.m.mark_used("alpha:S1", "applied", "used for the SN2 step")
-        self.assertTrue(out["logged"])
-        rows = [json.loads(line) for line in spooled_usage(self.m.state_dir)]
-        self.assertEqual([r["event"] for r in rows][-1], "used")
-        with self.assertRaises(MemoryError_):
-            self.m.mark_used("alpha:D99", "applied")
-
-    def test_mark_used_reports_when_the_spool_cannot_be_written(self):
-        with tempfile.NamedTemporaryFile(dir=self.work) as not_a_directory:
-            with mock.patch.dict(os.environ, MEMO_CROSS_USAGE_SPOOL=not_a_directory.name):
-                self.assertFalse(self.m.mark_used("alpha:S1", "applied")["logged"])
-        self.assertEqual(list(spooled_usage(self.m.state_dir)), [])
 
     def test_results_stay_under_the_size_cap(self):
         for i in range(30):

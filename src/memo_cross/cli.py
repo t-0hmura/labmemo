@@ -291,8 +291,8 @@ def cmd_eval(m, a):
 
 def _modules():
     """The modules that add subcommands of their own (each has COMMANDS, register(subparsers) and run(memory, args))."""
-    from . import fulltext, hook, nightly, refs, usage, visualize, writer
-    return [writer, hook, refs, fulltext, nightly, usage, visualize]
+    from . import fulltext, hook, nightly, refs, visualize, writer
+    return [writer, hook, refs, fulltext, nightly, visualize]
 
 
 def _language(argv):
@@ -341,11 +341,6 @@ def main(argv=None):
     s.add_argument("--source", action="append", dest="sources", help=tx("an id or a path this record rests on"))
     s.add_argument("--supersedes", default="", help=tx("the id of a store record this one corrects"))
     s.add_argument("--key", default="", help=tx("a retry with the same key returns what the first call wrote"))
-    s = sub.add_parser("used", help=tx("note that a record shaped what you did"))
-    s.add_argument("id")
-    s.add_argument("outcome", choices=["applied", "not_applicable", "verified"])
-    s.add_argument("--note", default="")
-    s.add_argument("--project")
     s = sub.add_parser("read", help=tx("read records by id"))
     s.add_argument("ids", nargs="+")
     s.add_argument("--history", action="store_true")
@@ -436,8 +431,6 @@ def main(argv=None):
         elif a.cmd == "note":
             body = sys.stdin.read() if a.body == "-" else a.body
             print(json.dumps(m.record_from(dict(vars(a), body=body)), ensure_ascii=False, indent=1))
-        elif a.cmd == "used":
-            print(json.dumps(m.mark_used(a.id, a.outcome, a.note, a.project), ensure_ascii=False, indent=1))
         elif a.cmd == "read":
             out = m.read(a.ids, a.history)
             if a.json:

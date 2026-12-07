@@ -5,7 +5,6 @@ parsed records from large files and search term counts keyed by the exact text t
 """
 
 from concurrent.futures import ThreadPoolExecutor
-import datetime
 import fnmatch
 import hashlib
 import json
@@ -18,7 +17,7 @@ import time
 import unicodedata
 
 from . import __version__, sources
-from .store import KINDS, Store, StoreError, append_usage, file_name, parse, read_text, sha
+from .store import KINDS, Store, StoreError, file_name, parse, read_text, sha
 from .text import Index, complete_excerpt, merge_term_counts, normalize, rank_skills, snippet, term_counts, units
 from .words import load_words
 from .i18n import set_language, tx
@@ -497,16 +496,6 @@ class Memory:
             out["why"] = why
         return out
 
-    def _log(self, event, ids, *, background=True, **extra):
-        """Return whether the row reached the local usage spool."""
-        if not ids:
-            return False
-        try:
-            row = dict(time=datetime.datetime.now().astimezone().isoformat(timespec="seconds"), event=event, ids=ids, **extra)
-            return append_usage(self.state_dir, row, background=background)
-        except (OSError, UnicodeError):
-            return False                              # measuring is optional; never fail a request for it
-
     # --- the five operations --------------------------------------------------------------------------
     def search(self, query, projects=None, kinds=None, statuses=None, limit=10, cursor=0):
         self.refresh(search=True)
@@ -532,7 +521,6 @@ class Memory:
         hits = [(9e9, rid, []) for rid in exact] + ranked
         page = hits[cursor:cursor + limit]
         results = [self.brief(self.records[rid], m, why=self._why(rid, m)) for _, rid, m in page]
-        self._log("shown", [r["id"] for r in results], query=query)
         out = {"results": results, "total": len(hits)}
         if cursor + limit < len(hits):
             out["next_cursor"] = cursor + limit
@@ -589,8 +577,6 @@ class Memory:
                 out["elsewhere"] = tx("%d records in other projects also match; call search without projects to see them") % n
         out = self._cap(out, count_notice=True)
         self._fit_recall_excerpts(out, work)
-        self._log("shown", [x["id"] for k in ("state", "constraints", "rules", "decisions", "skills") for x in out.get(k, [])],
-                  tool="recall", project=name)
         return out
 
     def _fit_recall_excerpts(self, out, work):
@@ -635,7 +621,6 @@ class Memory:
             if history:
                 item["history"] = self._history(rid)
             out.append(item)
-        self._log("fetched", [x["id"] for x in out])
         res = {"records": out}
         if missing:
             res["missing"] = missing
@@ -821,16 +806,6 @@ class Memory:
             os.remove(path)
         except OSError:
             pass
-
-    def mark_used(self, rid, outcome, note="", project=None):
-        self.refresh()
-        r = self.records.get(rid)
-        if r is None:
-            raise MemoryError_(tx("unknown id %s") % rid)
-        rev = sha(r["title"] + "\n" + r["text"])
-        context = {"project": self.resolve(project)} if project else {}
-        logged = self._log("used", [rid], outcome=outcome, revision=rev, note=note[:200], **context)
-        return {"id": rid, "revision": rev, "outcome": outcome, "logged": logged}
 
     def _cap(self, out, *, count_notice=False):
         """Keep a result under OUT_MAX characters by dropping list items from the end, and say so."""

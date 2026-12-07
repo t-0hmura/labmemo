@@ -22,7 +22,6 @@ Reviews (``reviews.md`` next to the records) are written only by the owner's com
 (``memo-cross review``), never through the hook or the other commands an agent runs, so an agent cannot approve its own proposals.
 """
 
-from contextlib import ExitStack, suppress
 import datetime
 import errno
 import hashlib
@@ -31,10 +30,8 @@ import os
 from pathlib import Path
 import re
 import secrets
-import socket
 import stat
 import tempfile
-import threading
 import time
 from .i18n import tx
 
@@ -49,7 +46,6 @@ REVIEW_STATES = ("active", "trial", "retired", "rejected")
 REVIEW_LINE = re.compile(r"^- (\S+) (\S+) (\S+) (\S+) (\d{4}-\d{2}-\d{2}) ·\s*(.*)$")
 CONTROL = re.compile("[\x00-\x1f\x7f\x85  ]")
 NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]*$")
-USAGE_BATCH_BYTES = 64 << 10
 
 
 class StoreError(Exception):
@@ -132,18 +128,11 @@ def wait_for_lock(operation, flags, file, wait):
             time.sleep(min(0.05, remaining))
 
 
-def _separate_partial_line(f):
-    if f.tell():
-        f.seek(-1, os.SEEK_END)
-        if f.read(1) != b"\n":
-            f.write(b"\n")
-
-
-def locked_append(path, text, header="", wait=None, repair_tail=False):
+def locked_append(path, text, header="", wait=None):
     """Append ``text`` to ``path`` while holding a POSIX lock on the hidden file .<name>.lock beside it (it also works
     across hosts on NFS), so lines that several processes append at once never interleave. ``header`` is written first
     into a new file. ``wait`` bounds the wait for the lock in seconds: past it nothing is written and TimeoutError is
-    raised. None waits as long as it takes. ``repair_tail`` separates an interrupted last line from the new text."""
+    raised. None waits as long as it takes."""
     folder, name = os.path.split(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "." + name + ".lock"), "a") as lock:
@@ -152,9 +141,7 @@ def locked_append(path, text, header="", wait=None, repair_tail=False):
         elif fcntl:
             wait_for_lock(fcntl.lockf, fcntl.LOCK_EX | fcntl.LOCK_NB, lock, wait)
         try:
-            with open(path, "a+b" if repair_tail else "ab") as f:
-                if repair_tail:
-                    _separate_partial_line(f)
+            with open(path, "ab") as f:
                 if header and f.tell() == 0:
                     f.write(header.encode("utf-8"))
                 f.write(text.encode("utf-8"))
@@ -187,97 +174,6 @@ def local_lock(path, wait=True):
         lock.close()
         raise
     return lock
-
-
-def _usage_spool(state_dir, create=False):
-    """MEMO_CROSS_USAGE_SPOOL can select another host-local base directory."""
-    root = private_local_dir(os.environ.get("MEMO_CROSS_USAGE_SPOOL") or tempfile.gettempdir(), "memo-cross-usage", create)
-    spool = root / sha(os.path.abspath(state_dir))
-    if create:
-        spool.mkdir(mode=0o700, exist_ok=True)
-    return spool
-
-
-def append_usage(state_dir, row, *, background=True):
-    """Queue one row on local disk. Export in a batch without holding the local append lock over NFS I/O."""
-    spool = _usage_spool(state_dir, create=True)
-    data = (json.dumps(dict(row, usage_id=secrets.token_hex(16)), ensure_ascii=False) + "\n").encode("utf-8")
-    with local_lock(spool / "spool.lock"), (spool / "active.jsonl").open("a+b", buffering=0) as f:
-        start = f.tell()
-        try:
-            _separate_partial_line(f)
-            if f.write(data) != len(data):
-                raise OSError(tx("short write to usage spool"))
-        except OSError:
-            with suppress(OSError):
-                f.truncate(start)
-            raise
-    # The row is already queued even if the optional export cannot start.
-    with suppress(OSError, RuntimeError):
-        if start + len(data) >= USAGE_BATCH_BYTES or (spool / "pending.jsonl").exists():
-            flush_usage(state_dir, force=False, background=background)
-    return True
-
-
-def flush_usage(state_dir, *, force=True, background=False):
-    """Export pending rows for this state directory and host, with at most one exporter at a time."""
-    try:
-        spool = _usage_spool(state_dir)
-        lease = local_lock(spool / "export.lock", wait=False)
-    except (FileNotFoundError, BlockingIOError):
-        return
-
-    def export():
-        with lease:
-            active, pending = spool / "active.jsonl", spool / "pending.jsonl"
-            shared = os.path.join(state_dir, "usage-%s.jsonl" % socket.gethostname().split(".")[0])
-            # Drain a previous failed batch first, then take at most one new batch.
-            for _ in range(2):
-                with local_lock(spool / "spool.lock"):
-                    if not pending.exists():
-                        try:
-                            size = active.stat().st_size
-                        except FileNotFoundError:
-                            return
-                        if not size or (not force and size < USAGE_BATCH_BYTES):
-                            return
-                        os.replace(active, pending)
-                text = pending.read_text(encoding="utf-8", errors="replace")
-                locked_append(shared, text.rstrip("\n") + "\n", wait=2, repair_tail=True)
-                with local_lock(spool / "spool.lock"):
-                    pending.unlink()
-
-    if not background:
-        export()
-        return
-
-    def run():
-        with suppress(OSError):
-            export()
-
-    try:
-        threading.Thread(target=run, daemon=True).start()
-    except Exception:
-        lease.close()
-        raise
-
-
-def spooled_usage(state_dir):
-    """Read the local batch and active spool before reading shared logs, so a concurrent export cannot hide rows."""
-    with ExitStack() as files:
-        logs = []
-        try:
-            spool = _usage_spool(state_dir)
-            with (spool / "spool.lock").open("rb") as lock:
-                if fcntl:
-                    fcntl.flock(lock, fcntl.LOCK_SH)
-                for name in ("pending.jsonl", "active.jsonl"):
-                    with suppress(FileNotFoundError):
-                        logs.append(files.enter_context((spool / name).open(encoding="utf-8", errors="replace")))
-        except FileNotFoundError:
-            return
-        for f in logs:
-            yield from f
 
 
 def _link_new(path, text):

@@ -55,7 +55,7 @@ class LockWait(unittest.TestCase):
             holder = subprocess.Popen([sys.executable, "-c", HOLD_FLOCK, path], stdout=subprocess.PIPE, text=True)
             try:
                 self.assertEqual(holder.stdout.readline().strip(), "held")
-                fake = SimpleNamespace(_pending_log=(path, ["row\n"], []), m=SimpleNamespace(_log=lambda *a, **k: None))
+                fake = SimpleNamespace(_pending_log=(path, ["row\n"]))
                 start = time.monotonic()
                 hook.Hook.flush_log(fake, detach=False)
                 self.assertLess(time.monotonic() - start, 5)
@@ -79,14 +79,13 @@ class LockWait(unittest.TestCase):
                     children.append(pid)
                 return pid
 
-            def launch():
-                fake = SimpleNamespace(_pending_log=(path, [], ["id"]),
-                                       m=SimpleNamespace(_log=lambda *a, **k: os.read(read_fd, 1)))
-                hook.Hook.flush_log(fake)
+            def launch():                                   # a child waits in the index refresh until released
+                hook.Hook.flush_log(SimpleNamespace(_pending_log=(path, ["row\n"]), layers=True, want_refresh=True))
 
             try:
                 with (mock.patch.object(hook, "private_local_dir", return_value=Path(d)),
-                      mock.patch.object(hook, "MAX_LOG_WRITERS", 2), mock.patch.object(hook.os, "fork", track_fork)):
+                      mock.patch.object(hook, "MAX_LOG_WRITERS", 2), mock.patch.object(hook.os, "fork", track_fork),
+                      mock.patch.object(hook.selector, "index", lambda hk: os.read(read_fd, 1))):
                     for _ in range(6):
                         launch()
                     self.assertEqual(len(children), 2)

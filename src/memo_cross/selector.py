@@ -357,9 +357,6 @@ def state_text(hk, t, budget, *, conflict=True):
     text, _ = H.cut("\n".join(out), path, room, lex, list_omitted=True)
     if not text.strip():
         return ""
-    if p:
-        hk.shown_ids.update(r["id"] for r in sources.track(p["name"], path, lex, lines=text.splitlines())
-                            if r["kind"] == "constraint")
     return "\n".join([head, text] + ([look] if look else []))
 
 
@@ -542,7 +539,6 @@ def pack_refs(hk, shown, items, head, lines_max, room):
     if not out:
         return ""
     shown.update((k, stamp) for k, _, _ in out)
-    hk.shown_ids.update(k for k, _, _ in out)
     hk.dirty = True
     lines = [head]
     for _, line, path in out:
@@ -662,7 +658,8 @@ def on_event(hk, ev, h, st):
         room -= len(blocks[-1]) + 2
     blocks += tail
     plan_start = len(blocks)
-    plans = hk.new_plans(set(work) | set(here), min(H.PLAN_MAX, max(0, room)), st)
+    wrote = {p["track"] for p in hk.table if p["name"] in st.get("wrote", {})}   # a project only named or touched: no plan
+    plans = hk.new_plans((set(work) | set(here)) & wrote, min(H.PLAN_MAX, max(0, room)), st)
     blocks += plans
     room -= sum(len(b) + 2 for b in plans)
     note = hk.notice(src, here)
@@ -981,6 +978,17 @@ def console_script_spans(cmd, start=0, substitution=False):
             words, spans = [], []
 
 
+def runs_console_script(words):
+    """Whether one simple command runs memo-cross: the console script by name or path, or an interpreter given it as
+    its script. (`python -m memo_cross` names no file: the scan of an interpreter's words stops at -m.)"""
+    head = shell_head(words)
+    if head is None:
+        return False
+    cmd = os.path.basename(words[head])
+    return cmd == CONSOLE_SCRIPT or bool(INTERPRETER.fullmatch(cmd)) and any(
+        os.path.basename(p) == CONSOLE_SCRIPT for p in shell_targets(words))
+
+
 def project_command(command):
     """The shell text used to match project names, with the console script's executions blanked out."""
     cmd = shlex.join(map(str, command)) if isinstance(command, list) else command if isinstance(command, str) else ""
@@ -1013,7 +1021,8 @@ def shell_file_paths(cmd, cwd):
                     patch = re.sub(r"^\t+", "", patch, flags=re.M)
                 yield from ((p, patch_dir) for p in PATCH_FILE.findall(patch))
         else:
-            yield from ((p, cwd) for p in shell_targets(words))
+            if not runs_console_script(words):          # memo-cross itself: its own failures are not this call's
+                yield from ((p, cwd) for p in shell_targets(words))
             if len(words) == 2 and words[0] == "cd" and word in (";", "\n", "&&"):
                 new = absolute_path(words[1], cwd)
                 if os.path.isdir(new):
@@ -1026,7 +1035,8 @@ def shell_file_paths(cmd, cwd):
 
 
 def call_paths(name, t, cmd, cwd):
-    """The absolute paths of the files a tool call writes or runs."""
+    """The absolute paths of the files a tool call writes or runs. The executable and arguments of a command that runs
+    memo-cross are left out; its redirects and the other commands of the shell line still count."""
     if name in WRITE_TOOLS:
         paths = ((t[k], cwd) for k in ("file_path", "notebook_path") if isinstance(t.get(k), str))
     elif name == "apply_patch":
@@ -1083,7 +1093,6 @@ def fail_block(hk, h, st, name, t, cmd, room):
         lines.append(line)
         used += len(line) + 1
         seen[p] = H.now()
-        hk.shown_ids.add(rid)
         hk.dirty = True
     return "\n".join(lines) if len(lines) > 1 else ""
 
@@ -1217,7 +1226,6 @@ def ask(hk, h, st, t):
         return ""
     seen[k] = H.now()
     st.setdefault("refs", {}).update((r["id"], seen[k]) for _, _, r in hits)
-    hk.shown_ids.update(r["id"] for _, _, r in hits)
     hk.dirty = True
     reason = hk.lex.layer_ask + "\n" + "\n".join(record_ref(hk, r) for _, _, r in hits)
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",

@@ -148,7 +148,6 @@ class ReconcileTest(unittest.TestCase):
 
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.enterContext(mock.patch.dict(os.environ, MEMO_CROSS_USAGE_SPOOL=str(self.home / "spool")))
         self.p, self.q = self.home / "projects" / "p", self.home / "projects" / "q"
         self.p.mkdir(parents=True)
         self.q.mkdir()
@@ -161,35 +160,30 @@ class ReconcileTest(unittest.TestCase):
         seconds = datetime.datetime.fromisoformat(stamp).timestamp()
         os.utime(path, (seconds, seconds))
 
-    def test_reasons_and_order_with_active_decisions_and_usage(self):
+    def test_reasons_and_order_with_active_decisions(self):
         self.touch_at(self.p / "new.py", "2026-12-04T15:00:00+00:00")  # Dec. 5 in Tokyo
         exact_age = self.today - datetime.timedelta(days=checks.RECONCILE_AGE_DAYS)
         decisions = self.p / "DECISIONS.md"
         missing = self.p / "absent"
         decisions.write_text(f"## Decisions\nD1 2026-01-06 · `{missing}` and [code](new.py)\n"
                              "D2 2026-12-05 · [gone](gone.py)\nD3 2026-12-04 · [new](new.py)\n"
-                             "D4 2025-01-01 · age only\nD5 2026-01-02 · verified\nD6 2026-01-03 · applied\n"
+                             "D4 2025-01-01 · age only\nD5 2026-01-02 · marked verified once\n"
                              f"D7 {exact_age} · on the boundary\nD8 2026-01-05 · [Pending] [new](new.py)\n"
                              "D9 2026-01-06 · [new](new.py)\nD10 2026-12-05 · replaces D9: done\n"
-                             "D11 2026-12-05 · [same day](new.py)\nD12 2026-01-07 · checked long ago\n"
-                             "D13 2026-01-08 · changed since the check\n", encoding="utf-8")
+                             "D11 2026-12-05 · [same day](new.py)\n", encoding="utf-8")
         self.state.mkdir()
-        # a mark keeps a record out of the age check for its revision and for RECONCILE_AGE_DAYS after its day
+        # the age is the record's own: a `used` mark an earlier version left in the state directory is not read
         (self.state / "usage-host.jsonl").write_text(
-            '{"time":"2026-11-01T00:00:00+00:00","event":"used","ids":["p:D5"],"outcome":"verified"}\n'
-            '{"time":"2026-03-05T00:00:00+00:00","event":"used","ids":["p:D12"],"outcome":"verified"}\n'
-            '{"time":"2026-11-01T00:00:00+00:00","event":"used","ids":["p:D13"],"outcome":"verified","revision":"0000"}\n',
-            encoding="utf-8")
+            '{"time":"2026-11-01T00:00:00+00:00","event":"used","ids":["p:D5"],"outcome":"verified"}\n', encoding="utf-8")
         m = Memory(self.config)
-        self.assertTrue(m.mark_used("p:D6", "applied")["logged"])
-        self.assertTrue(m.mark_used("p:D4", "not_applicable")["logged"])
         rows = checks.reconcile(m, "p", today=self.today)
-        self.assertEqual([r["id"] for r in rows], ["p:D1", "p:D2", "p:D3", "p:D4", "p:D12", "p:D13"])
+        self.assertEqual([r["id"] for r in rows], ["p:D1", "p:D2", "p:D3", "p:D4", "p:D5"])
         self.assertEqual(rows[0], {"id": "p:D1", "date": "2026-01-06", "source": f"{decisions}:2",
                                   "reasons": [m.words.reconcile_missing % missing,
                                               m.words.reconcile_newer % (self.p / "new.py"),
                                               m.words.reconcile_overdue % checks.RECONCILE_AGE_DAYS]})
-        self.assertEqual([len(r["reasons"]) for r in rows], [3, 1, 1, 1, 1, 1])
+        self.assertEqual([len(r["reasons"]) for r in rows], [3, 1, 1, 1, 1])
+        self.assertEqual(rows[4]["reasons"], [m.words.reconcile_overdue % checks.RECONCILE_AGE_DAYS])
 
     def test_track_items_archive_and_reference_scope(self):
         self.config["language"] = "ja"

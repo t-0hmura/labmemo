@@ -17,7 +17,7 @@ from memo_cross import checks, nightly, refs
 from memo_cross.core import Memory
 
 STEPS = ["log months", "obsolete", "replaced lines", "references", "record form", "incident review",
-         "same-subject decisions", "similar incidents", "shared across projects", "reconcile", "shelf catalog", "usage"]
+         "same-subject decisions", "similar incidents", "shared across projects", "reconcile", "shelf catalog"]
 
 
 class NightlyTest(unittest.TestCase):
@@ -143,7 +143,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
     def test_options_and_a_failing_step(self):
         with mock.patch.object(refs, "check", side_effect=OSError("disk")):
             sections = nightly.nightly(self.m, rotate=False, catalog=False)
-        self.assertEqual([s[0] for s in sections], STEPS[1:-2] + ["usage"])
+        self.assertEqual([s[0] for s in sections], STEPS[1:-1])
         self.assertEqual(dict((s[0], s[2]) for s in sections)["references"], "OSError: disk")
         self.assertTrue(dict((s[0], s[1]) for s in sections)["obsolete"])  # the other steps still ran
 
@@ -156,7 +156,6 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
         self.assertEqual(result["similar incidents"], ([], "OSError: disk"))
         self.assertTrue(result["same-subject decisions"][0])
         self.assertTrue(result["shared across projects"][0])
-        self.assertEqual(result["usage"][1], "")
 
     def test_cli_writes_the_report(self):
         p = argparse.ArgumentParser()
@@ -166,7 +165,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
             self.assertEqual(nightly.run(self.m, p.parse_args(["nightly", "--no-rotate", "--out", out])), 0)
         with open(out, encoding="utf-8") as f:
             self.assertEqual(f.read(), buf.getvalue())
-        self.assertIn("## 使用：0", buf.getvalue())
+        self.assertNotIn("## 使用", buf.getvalue())                # no usage step
 
     def test_cli_writes_the_report_to_a_bare_file_name(self):
         p = argparse.ArgumentParser()
