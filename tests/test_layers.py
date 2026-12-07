@@ -493,14 +493,104 @@ class LayersTest(unittest.TestCase):
         self.prompt("ジョブの結果は？")
         self.assertEqual(self.tool("Read", file_path=readme, cwd=self.beta), {})
 
-    def test_the_rules_given_before_a_compaction_come_again_with_the_next_tool_call(self):
+    def test_the_rules_given_before_a_compaction_come_again_with_the_next_tool_call_that_hits_them(self):
         readme = os.path.join(self.beta, "README.md")
         self.assertIn("Never delete a job", self.tool("Bash", command="qsub run.pbs", cwd=self.beta)["additionalContext"])
         self.run_hook("SessionStart", source="compact")
-        self.assertIn("Never delete a job you did not submit.", self.tool("Read", file_path=readme, cwd=self.beta)["additionalContext"])
-        self.assertEqual(self.tool("Bash", command="qsub run2.pbs", cwd=self.beta), {})
+        self.assertEqual(self.tool("Read", file_path=readme, cwd=self.beta), {})                  # not with any tool call
+        self.assertEqual(self.state()["due"], [])
+        self.assertIn("Never delete a job you did not submit.", self.tool("Bash", command="qsub run2.pbs", cwd=self.beta)["additionalContext"])
+        self.assertEqual(self.tool("Bash", command="qsub run3.pbs", cwd=self.beta), {})
         self.run_hook("SessionStart", source="startup")                                             # a new context: nothing is due
         self.assertEqual(self.tool("Read", file_path=readme, cwd=self.beta), {})
+
+    def test_a_resume_of_a_session_older_than_the_hook_state_queues_no_rules(self):
+        readme = os.path.join(self.beta, "README.md")
+        self.assertIn("Never delete a job", self.tool("Bash", command="qsub run.pbs", cwd=self.beta)["additionalContext"])
+        st = self.state()
+        st.pop("work")                                      # the recovery path treats this resume like a compaction
+        with open(self.hk().state_path({"session_id": "s1"}), "w", encoding="utf-8") as f:
+            json.dump(st, f)
+        self.run_hook("SessionStart", source="resume")
+        self.assertEqual(self.tool("Read", file_path=readme, cwd=self.beta), {})
+        self.assertIn("Never delete a job", self.tool("Bash", command="qsub run2.pbs", cwd=self.beta)["additionalContext"])
+
+    # --- the rules at the operation they govern ---------------------------------------------------------------
+    def deliver(self, *rows, **layers):
+        """A config with the scene 渡す (three rules: an incident, a rule with sentences before its arrow, a plain rule)
+        in the rows given [(operation, path globs)], and the layer settings given."""
+        rules = os.path.join(self.root, "skills", "deliver", "SKILL.md")
+        write(rules, "# deliver\n\n## 必ず守る\n"
+                     "- README を確かめずに渡した（2026-11-01 alpha：誤記が残った）→ 渡す前に `check.py scan` を流す（2026-11-01「必ず流して」）。\n"
+                     "- 図は 1 枚ずつ開く。開かずに渡すと崩れが残る → 開いてから渡す。\n"
+                     "- 公開は非公開のリンクで行う。\n")
+        scenes = [{"name": "渡す", "operation": op, "paths": paths, "projects": "*", "rules": rules} for op, paths in rows]
+        return dict(self.cfg, scenes=scenes, hook={"mode": "layers", "layers": layers})
+
+    def call(self, cfg, name, agent=None, session_id="s1", **tool_input):
+        """The additionalContext of a PreToolUse call ('' when the hook gives nothing)."""
+        out = self.run_hook("PreToolUse", cfg=cfg, tool_name=name, tool_input=tool_input, cwd=self.beta,
+                            session_id=session_id, **({"agent_id": agent} if agent else {}))
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    def test_an_operation_gets_the_whole_rules_first_then_their_instructions_each_time(self):
+        cfg = self.deliver((r"^Write .*\.html$|^mcp__claude-artifacts__publish_", "*.html"))
+        hk = self.hk(cfg=cfg)
+        short = "memo-cross：場面「渡す」の規則の指示（全文は %s の「必ず守る」）\n" % hk.scenes[-1]["file"] + \
+                "渡す:1 渡す前に `check.py scan` を流す。\n渡す:2 図は 1 枚ずつ開く。開かずに渡すと崩れが残る → 開いてから渡す。\n" \
+                "渡す:3 公開は非公開のリンクで行う。"
+        first = self.call(cfg, "Write", file_path="/w/a.html", content="x")
+        self.assertIn("場面「渡す」の規則（原文。", first)
+        self.assertIn("（2026-11-01「必ず流して」）", first)
+        self.assertEqual(self.call(cfg, "Write", file_path="/w/b.html", content="x"), short)
+        self.assertEqual(self.call(cfg, "mcp__claude-artifacts__publish_files", files=[{"as": "index.html", "path": "/w/b.html"}]),
+                         short)
+        self.assertEqual(self.call(cfg, "Read", file_path="/w/b.html"), "")              # a context hit: once per context
+        self.assertEqual(self.call(cfg, "Bash", command="ls /w"), "")
+        self.assertIn("規則（原文。", self.call(cfg, "Write", agent="a1", file_path="/w/c.html"))   # a subagent's own context
+        self.assertEqual(self.call(cfg, "Write", agent="a1", file_path="/w/c.html"), short)
+        hk.run({"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.beta, "tool_name": "Write",
+                "tool_input": {"file_path": "/w/d.html"}})
+        self.assertIn("\t渡す\t渡す:1,渡す:2,渡す:3\t%d\toperation\toperation\n" % len(short), hk._pending_log[1][0])
+        self.run_hook("SessionStart", source="compact", cfg=cfg)
+        self.assertEqual(self.call(cfg, "Bash", command="ls /w"), "")                    # nothing comes back at once
+        self.assertIn("規則（原文。", self.call(cfg, "Write", file_path="/w/e.html"))     # the next hit: whole again
+        self.assertEqual(self.call(cfg, "Write", file_path="/w/f.html"), short)
+
+    def test_a_codex_patch_is_an_operation(self):
+        cfg = self.deliver((r"^apply_patch .*\.html", ""))
+        patch = "*** Begin Patch\n*** Add File: /w/a.html\n+x\n*** End Patch\n"
+        self.assertIn("規則（原文。", self.call(cfg, "apply_patch", patch=patch))
+        out = self.run_hook("PreToolUse", tool="codex", cfg=cfg, tool_name="apply_patch", tool_input=patch, cwd=self.beta)
+        self.assertIn("渡す:3 公開は非公開のリンクで行う。", json.loads(out)["hookSpecificOutput"]["additionalContext"])
+
+    def test_operation_rows_choose_their_rules(self):
+        cfg = self.deliver((r"1, 9: ^Write ", ""), (r"3: ^Write .*\.html$", ""), (r"2: ^Bash .*publish", ""))
+        self.call(cfg, "Write", file_path="/w/a.md")
+        out = self.call(cfg, "Write", file_path="/w/a.html")    # two rows hit: their rules together; 9 is not there
+        self.assertEqual(out.splitlines()[1:], ["渡す:1 渡す前に `check.py scan` を流す。", "渡す:3 公開は非公開のリンクで行う。"])
+        self.assertEqual(self.call(cfg, "Write", file_path="/w/a.md").splitlines()[1:], ["渡す:1 渡す前に `check.py scan` を流す。"])
+        self.assertEqual(self.call(cfg, "Bash", command="./publish.sh").splitlines()[1:],
+                         ["渡す:2 図は 1 枚ずつ開く。開かずに渡すと崩れが残る → 開いてから渡す。"])
+        gone = self.deliver(("8: ^Write ", ""))                # no rule left to show: nothing after the whole block
+        self.assertIn("規則（原文。", self.call(gone, "Write", file_path="/w/x.md", session_id="gone"))
+        self.assertEqual(self.call(gone, "Write", file_path="/w/x.md", session_id="gone"), "")
+
+    def test_the_short_forms_of_one_call_share_op_max(self):
+        cfg = self.deliver((r"^Write ", ""), op_max=80)
+        twin = os.path.join(self.root, "skills", "twin", "SKILL.md")
+        write(twin, "# twin\n\n## 必ず守る\n- Keep the twin short.\n")
+        cfg["scenes"].append({"name": "双子", "operation": "^Write ", "projects": "*", "rules": twin})
+        self.call(cfg, "Write", file_path="/w/a.md")
+        out = self.call(cfg, "Write", file_path="/w/b.md")
+        self.assertIn("渡す:3 公開は非公開のリンクで行う。", out)               # the first is whole beyond op_max
+        self.assertNotIn("Keep the twin short.", out)
+        self.assertTrue(out.endswith("memo-cross：省いた場面の規則（必要時に参照）：双子:1（%s の「必ず守る」 を参照）" % twin), out)
+        roomy = dict(cfg, hook={"mode": "layers", "layers": {"op_max": 1000}})
+        self.assertIn("双子:1 Keep the twin short.", self.call(roomy, "Write", file_path="/w/c.md"))
+        legacy = dict(cfg, hook={})                             # the default, 400, without the layered hook as well
+        self.call(legacy, "Write", file_path="/w/a.md", session_id="legacy")
+        self.assertIn("双子:1 Keep the twin short.", self.call(legacy, "Write", file_path="/w/b.md", session_id="legacy"))
 
     def test_a_scene_named_in_one_line_for_lack_of_room_comes_whole_with_its_next_call(self):
         scenes = []

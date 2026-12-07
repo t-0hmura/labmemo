@@ -72,5 +72,34 @@ class Columns(unittest.TestCase):
             self.assertEqual(row["step"], "each: check\\.py")
             self.assertEqual(row["file"], os.path.join(d, "skills/p/SKILL.md"))
 
+class Instruction(unittest.TestCase):
+    def test_incident_line_gives_the_remedy_without_dates_and_quotes(self):
+        line = ("- 図の要素（パネル・帯）を点検せずに図を渡した（2026-11-26 md：図 1 の帯）→ 要素を 1 つずつ書き出す。"
+                "作業役には点検の表（要素・残す／外す）を付けさせる（2026-11-26「図も、だから何？って点検させて（Tsuzuri みたいに）」）。")
+        self.assertEqual(H.rule_instruction(line), "要素を 1 つずつ書き出す。作業役には点検の表（要素・残す／外す）を付けさせる。")
+        self.assertEqual(H.rule_instruction("- 出した（11/26）→ 消す（11/27、D5）"), "消す")
+        self.assertEqual(H.rule_instruction("- 出した → 消す（2026年の決定）。"), "消す。")
+
+    def test_line_without_arrow_stays_whole(self):
+        line = "- 人に渡す文（README・docs）を書いた直後に `check.py scan` を流す（2026-11-21「必ず」、D681）。"
+        self.assertEqual(H.rule_instruction(line), "人に渡す文（README・docs）を書いた直後に `check.py scan` を流す。")
+        self.assertEqual(H.rule_instruction("Never delete a job you did not submit."), "Never delete a job you did not submit.")
+
+    def test_arrow_after_sentences_is_part_of_the_rule(self):
+        line = "- 試験には `adopt` を使う（D3）。結果が出たら `adopt` → `wait` へ切り替える。"
+        self.assertEqual(H.rule_instruction(line), "試験には `adopt` を使う（D3）。結果が出たら `adopt` → `wait` へ切り替える。")
+
+    def test_english_line(self):
+        from memo_cross.words import EN
+        line = '- Ran the job on the login node (2026-01-02, beta) → Submit it with qsub (2026-01-02 "use qsub").'
+        self.assertEqual(H.rule_instruction(line, EN), "Submit it with qsub.")
+        self.assertEqual(H.rule_instruction("- Ran it. It broke → Fix it (see D3).", EN), "Ran it. It broke → Fix it (see D3).")
+        self.assertEqual(H.rule_instruction("- It broke (e.g. on 1/2 nodes) → Run ./check first.", EN), "Run ./check first.")
+
+    def test_groups(self):
+        self.assertEqual(H.paren_groups("a（b(c)）d (e"), [(1, 7)])
+        self.assertEqual(H.unparen("a（b(c)）d"), "ad")
+
+
 if __name__ == "__main__":
     unittest.main()

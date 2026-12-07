@@ -14,9 +14,11 @@ context.py, scenes.py, incident_check.py) and their budgets (characters):
   their map rows. Active stage plans (PLAN.md) named in a printed track's to-do section are listed.
 - SessionStart: startup/clear forget what was shown (and print the domain rules and the decision index of the working
   directory's project); compact/resume print again the tracks named or touched by a tool call since the previous
-  compaction (most recent first), the lessons of the always-on rules and the scenes given since the previous compaction.
-- PreToolUse: a command or a file path that hits a scene gives its rules as additionalContext, once per context (a
-  subagent has its own).
+  compaction (most recent first) and the lessons of the always-on rules. A compaction forgets the scenes given: their
+  rules come again with the next tool call that hits them.
+- PreToolUse: a command, a file path or an operation (the tool calls a scene's rules govern) that hits a scene gives
+  its rules as additionalContext, once per context (a subagent has its own); each later call that is the scene's
+  operation gets the instruction part of its rules again, within op_max characters.
 - PreCompact: the Compact Instructions of the always-on rules (and the active plans) for the summarizer.
 - Stop: a turn with a sign of a failure (a hook refused a tool call, a deploy was refused, the agent admitted an error)
   and no incident recorded is sent back once with {"decision": "block"}.
@@ -74,6 +76,7 @@ SKIP = JA.hook_skip
 REST = JA.hook_rest
 OLDER = JA.hook_older
 SHEAD = JA.hook_shead
+OHEAD = JA.hook_ohead
 SLINE = JA.hook_sline
 WHERE = JA.hook_where
 WHERE_SEC = JA.hook_where_sec
@@ -681,6 +684,39 @@ class Hook:
         lex = self.lex
         return _word(lex, "POINTER") % (self.span(s["name"], len(ids), ids), self.where(s))
 
+    def short_view(self, s, numbers=None):
+        """(text, ids) of a scene's short form: one line that says where the full text is, then `<ID> <instruction>` for
+        each rule numbered in numbers (all rules when None; a number no longer there is skipped)."""
+        lex = self.lex
+        entries = [(i, l) for i, l in self.rule_entries(s) if numbers is None or i in numbers]
+        if not entries:
+            return "", []
+        ids = ["%s:%d" % (s["name"], i) for i, _ in entries]
+        lines = ["%s %s" % (rid, rule_instruction(l, lex)) for rid, (_, l) in zip(ids, entries)]
+        return _word(lex, "OHEAD") % (s["name"], self.where(s)) + "\n" + "\n".join(lines), ids
+
+    def short_forms(self, scenes, ops, room):
+        """The short forms of the scenes [scene] whose operation a tool call is, in order and each whole: together
+        within op_max characters (the first one also beyond it), all within room. The others are named in one line."""
+        lex, cap = self.lex, selector.cfg(self, "op_max")
+        out, left, used, size = [], [], 0, 0
+        for s in scenes:
+            v, ids = self.short_view(s, ops[s["name"]])
+            if not v:
+                continue
+            if used + len(v) + 2 <= room and (not out and not left or size + len(v) <= cap):
+                out.append(v)
+                used, size = used + len(v) + 2, size + len(v)
+                self.entries.append((s["name"], ids, len(v), "operation", "operation"))
+            else:
+                left.append((s, ids))
+        if left:
+            line = _word(lex, "SLINE") % _word(lex, "LIST_SEP").join(self.pointer(s, ids) for s, ids in left)
+            if used + len(line) + 2 <= room:
+                out.append(line)
+            self.entries += [(s["name"], ids, 0, "line", "operation") for s, ids in left]
+        return out
+
     def pack(self, items, room, quiet=()):
         """(texts, given, missed) for items [(scene, why)] in order within room characters: each block whole or named,
         with how to read it, in one closing line (counted in room too). A scene in quiet was named before: it is not
@@ -931,10 +967,8 @@ class Hook:
         if self.scenes:
             names = self.in_play(cwd, "", set(shown) | set(named) | set(paths) | set(here))
             new = lambda s: (ss.get(s["name"]) or {}).get("sig") != fsig(s["file"])
-            if src == "compact":                            # the scenes given since the previous compaction, again
-                sc = [(s, "compact") for s in self.uniq(self.scenes) if (ss.get(s["name"]) or {}).get("when", "") > (since or "")]
-                for k in [k for k in ss if k not in {s["name"] for s, _ in sc}]:
-                    ss.pop(k)
+            if src == "compact":                            # the rules come again with the next tool call that hits
+                ss.clear()                                  # their scene, not all at once here
             elif prompt:
                 for k in self.seen(prompt):                 # a worker's request already carries these blocks
                     s = next(x for x in self.scenes if x["name"] == k)
@@ -1028,9 +1062,8 @@ class Hook:
             left = TOTAL[tool] - len("\n\n".join(lead + out)) - 2 - index_room
             texts, given, missed = self.pack(sc, left)
             out += texts
-            for s, why, v, ids in given:                    # a re-print at compaction keeps when it was given
-                ss[s["name"]] = {"sig": fsig(s["file"]), "when": (ss.get(s["name"]) or {}).get("when", stamp)
-                                 if why == "compact" else stamp}
+            for s, why, v, ids in given:
+                ss[s["name"]] = {"sig": fsig(s["file"]), "when": stamp}
                 self.entries.append((s["name"], ids, len(v), "full", why))
             for s, why, v, ids in missed:
                 ss.pop(s["name"], None)
@@ -1131,8 +1164,9 @@ class Hook:
         return ""
 
     def on_tool(self, h, st):
-        """A tool call that hits a scene (command pattern or file glob) gets its rules, once per context (a subagent's
-        own), whole or named in one line within TOOL_MAX."""
+        """A tool call that hits a scene (command pattern, file glob or operation) gets its rules, once per context (a
+        subagent's own), whole or named in one line within TOOL_MAX; a later call that is the scene's operation gets
+        the instruction parts of its rules (`short_forms`)."""
         if self.layers:
             before = copy.deepcopy(st)
             if not self.in_run:                             # a host that calls on_tool itself: save() starts the check
@@ -1151,7 +1185,8 @@ class Hook:
                           ensure_ascii=False)
 
     def scene_texts(self, h, st, room, project_cmd=None):
-        """The rule texts of the scenes a tool call hits, each once per context, within room characters."""
+        """The rule texts of the scenes a tool call hits, within room characters: a scene's full block the first time in
+        a context, and after that, when the call is the scene's operation, its short form every time."""
         if not self.scenes:
             return []
         t = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
@@ -1160,12 +1195,18 @@ class Hook:
         if name == "Agent":
             cmd = "Agent %s %s" % (t.get("subagent_type") or "", t.get("description") or "")
         paths = [t[k] for k in ("file_path", "notebook_path", "path") if isinstance(t.get(k), str)]
+        op = operation_text(name, h.get("tool_input"))     # Codex's apply_patch input is the patch string itself
         by_cmd = lambda s: bool(cmd and s["_cmd"] and s["_cmd"].search(cmd))
         by_path = lambda s: any(fnmatch.fnmatch(os.path.basename(p), g) or fnmatch.fnmatch(p, g) for p in paths for g in s["paths"])
         due = [] if h.get("agent_id") or not self.layers else st.get("due") or []   # the prompt's scenes, the main context's
         said = self.request_text(h) if self.layers else ""
         by_said = lambda s: bool(said and s["_words"] and s["_words"].search(said))
-        hits = self.uniq([s for s in self.scenes if by_cmd(s) or by_path(s) or s["name"] in due or by_said(s)])
+        ops = {}                                            # scene name: the rule numbers its matching operation rows select
+        for s in self.scenes:
+            if s["_op"] and s["_op"].search(op):
+                had = ops.get(s["name"], ())
+                ops[s["name"]] = None if had is None or s["op_rules"] is None else tuple(sorted({*had, *s["op_rules"]}))
+        hits = self.uniq([s for s in self.scenes if by_cmd(s) or by_path(s) or s["name"] in due or by_said(s) or s["name"] in ops])
         if due:
             st["due"] = []
             self.dirty = True
@@ -1187,7 +1228,11 @@ class Hook:
         shown = sub.setdefault("scenes", {})
         new = [s for s in hits if (shown.get(s["name"]) or {}).get("sig") != fsig(s["file"])]
         quiet = {s["name"] for s in new if (shown.get(s["name"]) or {}).get("line") == fsig(s["file"])}
-        texts, given, missed = self.pack([(s, "command" if by_cmd(s) else "path" if by_path(s) else "word") for s in new], room, quiet)
+        why = lambda s: "command" if by_cmd(s) else "path" if by_path(s) else "operation" if s["name"] in ops else "word"
+        texts, given, missed = self.pack([(s, why(s)) for s in new], room, quiet)
+        fresh = {s["name"] for s in new}
+        texts += self.short_forms([s for s in hits if s["name"] in ops and s["name"] not in fresh], ops,
+                                  room - sum(len(x) + 2 for x in texts))
         named = [x for x in missed if x[0]["name"] not in quiet]
         stamp = now()
         for s, why, v, ids in given:
@@ -1706,6 +1751,53 @@ def scene_rules(s, lex=JA):
     if s["section"]:
         text = sect(text, s["section"], lex)
     return [l for l in sect(text, lex.must_heading, lex).split("\n")[1:] if l.strip() and active(l, lex)]
+
+
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}|\d{4}年")     # a date inside a parenthesized group
+OPENS, CLOSES = "（(", "）)"
+
+
+def paren_groups(text):
+    """The (start, end) spans of the outermost parenthesized groups of text, full-width and ASCII, nested or mixed;
+    an unclosed group is no group."""
+    out, depth, start = [], 0, 0
+    for i, c in enumerate(text):
+        if c in OPENS:
+            if not depth:
+                start = i
+            depth += 1
+        elif c in CLOSES and depth:
+            depth -= 1
+            if not depth:
+                out.append((start, i + 1))
+    return out
+
+
+def unparen(text, keep=lambda inside: False):
+    """text without its outermost parenthesized groups, except a group whose inside keep() accepts: that one stays,
+    with the groups inside it treated the same way."""
+    out, at = [], 0
+    for a, b in paren_groups(text):
+        out.append(text[at:a])
+        if keep(text[a + 1:b - 1]):
+            out.append(text[a] + unparen(text[a + 1:b - 1], keep) + text[b - 1])
+        at = b
+    return "".join(out) + text[at:]
+
+
+def rule_instruction(line, lex=JA):
+    """The instruction part of a rule line. An incident line, "what went wrong (when) → what to do (when 「quote」)",
+    gives what follows its first arrow; a line with a sentence before its arrow, or with no arrow, stays whole. The
+    parenthesized groups that hold a date (when it happened, the user's words) are left out."""
+    s = line.strip()
+    s = s[2:] if s.startswith("- ") else s
+    before, arrow, after = s.partition("→")
+    head = unparen(before).strip()
+    if arrow and not ("。" in head if lex.language == "ja" else ". " in head or head.endswith(".")):
+        s = after
+    s = unparen(s, lambda inside: not DATE.search(unparen(inside)))
+    s = re.sub(r"[ \t\u3000]+(?=。)|[ \t]+(?=\.(?:\s|$))", "", s)     # the space a group left before a sentence end
+    return re.sub(r" {2,}", " ", s).strip()
 
 
 def applies(s, names, domains, lex=JA):

@@ -4,7 +4,8 @@ Four layers, each with its own moment and form (the caps are defaults; `hook.lay
 
 - state: the project in work (purpose, constraints, open work, the newest status entries). Printed when the session
   enters a project, after a compaction (after a resume only if the track changed), and on the recall words. Body text, 6,000 characters.
-- required rules: the rules of a scene, verbatim, right before the tool call that hits the scene, once per context.
+- required rules: the rules of a scene, verbatim, right before the tool call that hits the scene, once per context;
+  at each later tool call that is the scene's operation, the instruction part of its rules (400 characters).
 - references: decisions, knowledge files, shelf papers, skills and other projects, one line each (kind, name, title,
   path). Printed when a prompt or a tool input names one, and before a question. Five lines, 600 characters.
 - statements: what the user said and answered in this session, verbatim, given back after a compaction.
@@ -28,7 +29,7 @@ HANDED = 600                      # seconds a request handed back may take to co
 DEFAULTS = {"state_max": 6000, "state_entries": 2, "rule_max": 4000, "ref_lines": 5, "ref_max": 600,
             "ledger_max": 4000, "ask_work": 0.4, "ask_other": 0.55, "ask_units": 6, "ask_lines": 3, "enter_named": 2,
             "recall_lines": 8, "recall_min": 0.2, "recall_skill_min": 0.33, "keyword_hits": 1,
-            "literature_words": LITERATURE_WORDS}
+            "literature_words": LITERATURE_WORDS, "op_max": 400}
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 ASK_TOOLS = {"AskUserQuestion", "request_user_input"}
 FETCH_TOOLS = {"WebSearch", "WebFetch"}
@@ -434,9 +435,8 @@ def on_event(hk, ev, h, st):
         for k in ("asked", "index", "rows", "skills"):
             st.pop(k, None)
         refs.clear()
-        again = list(ss) if src in ("compact", "resume") else []
-        ss.clear()                                          # the rules come again with the next tool call that hits,
-        st["due"] = again                                   # and those of the context before, with the next tool call
+        ss.clear()                                          # the rules come again with the next tool call that hits
+        st["due"] = []                                      # their scene, not all at once with the first tool call
         st.setdefault("when", {}).clear()
         st.setdefault("rp", {}).clear()
         if src in ("startup", "clear") or not src:          # a fresh context

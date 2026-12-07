@@ -424,7 +424,7 @@ class HookTest(unittest.TestCase):
         self.prompt("alpha と qsub")
         out = self.run_hook("SessionStart", source="compact")
         self.assertIn("%s の最新の track" % os.path.join(self.alpha, "AGENTS.md"), out)
-        self.assertIn("場面「ジョブ」", out)
+        self.assertNotIn("場面「ジョブ」", out)                      # the rules come again with their next tool call
         self.assertIn("%s の教訓" % os.path.join(self.root, "AGENTS.md"), out)
         self.assertIn("誤った → 直した", out)
         self.assertNotIn("%s の最新の track" % os.path.join(self.beta, "AGENTS.md"), out)   # the cwd track, unchanged
@@ -432,6 +432,8 @@ class HookTest(unittest.TestCase):
         again = self.run_hook("SessionStart", source="compact")       # nothing named or touched since
         self.assertIn("memo-cross：前に出した track", again)
         self.assertNotIn("場面「ジョブ」", again)
+        call = {"tool_name": "Bash", "tool_input": {"command": "qsub run.pbs"}}
+        self.assertIn("場面「ジョブ」", self.run_hook("PreToolUse", **call))
 
     def test_compaction_brings_touched_projects(self):
         tr = self.transcript([{"type": "assistant", "timestamp": "2099-01-01T00:00:00Z", "message": {"content": [

@@ -329,6 +329,8 @@ _VALUES = {
         'memo-cross：前に出した track（必要時に参照）：%s'),
     'hook_shead': ('memo-cross: rules for the scene %s (verbatim; source %s, IDs %s)',
         'memo-cross：場面「%s」の規則（原文。出典 %s、ID %s）'),
+    'hook_ohead': ('memo-cross: rules for the scene %s, instructions only (full text in %s)',
+        'memo-cross：場面「%s」の規則の指示（全文は %s）'),
     'hook_sline': ('memo-cross: scene rules left out (read when needed): %s',
         'memo-cross：省いた場面の規則（必要時に参照）：%s'),
     'hook_where': ('the "Required rules" section of %s%s', '%s%s の「必ず守る」'),
