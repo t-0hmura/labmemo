@@ -132,7 +132,7 @@ Run `memo-cross check --records` for additional checks of record formatting and 
 
 ## Agent connection
 
-Connect Claude Code or Codex with the plugin, with `memo-cross setup` or by hand. Use one method for each client so that the hooks do not run twice.
+Connect Claude Code or Codex with the plugin, with `memo-cross setup` or by hand, and agy (Antigravity CLI) with `memo-cross setup` or by hand. Use one method for each client so that the hooks do not run twice.
 
 memo-cross has no server to register: the agent runs the `memo-cross` command from its shell. If `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set, the files below under `~/.claude` or `~/.codex` are in that directory instead, and `memo-cross setup` writes there.
 
@@ -164,7 +164,7 @@ When switching from `memo-cross setup` to the plugin, remove the old memo-cross 
 
 ### `memo-cross setup`
 
-Run `memo-cross setup claude` or `memo-cross setup codex` to preview the hook settings and the skill installation, and add `--apply` to make the changes. Setup registers the Python that runs it (`python -m memo_cross`), so the client finds memo-cross without the virtual environment on `PATH`. It keeps existing hook entries and saves a `.bak` copy of each settings file the first time it changes the file. `--config PATH` passes a memo-cross config file to the hooks. If an earlier version registered an MCP server, setup tells you how to remove it.
+Run `memo-cross setup claude`, `memo-cross setup codex` or `memo-cross setup agy` to preview the hook settings and the skill installation, and add `--apply` to make the changes. For agy, setup writes a hook named `memo-cross` to `~/.gemini/config/hooks.json` and the skill to `~/.gemini/config/skills/`. Setup registers the command that starts memo-cross with the Python that runs setup (`python -m memo_cross`), so the client finds memo-cross without the virtual environment on `PATH`. It keeps existing hook entries and saves a `.bak` copy of each settings file the first time it changes the file. `--config PATH` passes a memo-cross config file to the hooks. If an earlier version registered an MCP server, setup tells you how to remove it.
 
 Restart the client to load the changes, and review the new hooks in Codex when prompted.
 
@@ -192,6 +192,8 @@ Add the hooks for Claude Code (`~/.claude/settings.json`):
 
 For Codex (`~/.codex/hooks.json`, with `hooks = true` under `[features]` in `~/.codex/config.toml`), copy the `SessionStart`, `UserPromptSubmit` and `PreToolUse` entries above, replacing the command with `memo-cross hook codex` and the `PreToolUse` matcher with `Bash|exec_command|apply_patch`. Add `"additionalContextLimit": 8000` to the `SessionStart` and `UserPromptSubmit` handlers, because by default Codex replaces a hook's context over about 2,500 tokens with a preview (`memo-cross setup codex` writes this setting).
 
+For agy, copy the skill to `~/.gemini/config/skills/` and add a hook named `memo-cross` to `~/.gemini/config/hooks.json` that runs `memo-cross hook agy` on `SessionStart`, `PreInvocation`, `PreToolUse` (matcher `run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|read_url_content|search_web|ask_question`), `PostToolUse` (matcher `ask_question`) and `Stop`.
+
 From the cloned repository, preview the hook output for a prompt that names the configured petase-path project and for a following tool call:
 
 ```bash
@@ -200,7 +202,7 @@ memo-cross hook codex --dry-run --prompt 'Check the IRC jobs of petase-path' --c
 
 ## Daily upkeep
 
-To run `memo-cross nightly` from cron at 03:30 every day, replace `/path/to/venv/bin/python` with the Python that has memo-cross installed:
+To run `memo-cross nightly` from cron at 03:30 every day, replace `/path/to/venv/bin/python` with the path of the Python that has memo-cross installed:
 
 ```cron
 30 3 * * * /path/to/venv/bin/python -m memo_cross nightly > /dev/null 2>&1

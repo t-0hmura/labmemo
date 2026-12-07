@@ -52,8 +52,8 @@ from .words import JA
 COMMANDS = ("hook", "brief")
 # characters: Claude moves hook output over 10,000 characters to a file; `memo-cross setup codex` sets
 # additionalContextLimit to 8000 tokens (Codex's default is about 2,500)
-TOTAL, TRACK_MAX, LESSONS_MAX, MIN_PART = {"claude": 9500, "codex": 7000}, 9000, 3000, 1200
-TOOL_MAX = {"claude": 4000, "codex": 2000}                     # scene rules on a tool call
+TOTAL, TRACK_MAX, LESSONS_MAX, MIN_PART = {"claude": 9500, "codex": 7000, "agy": 9500}, 9000, 3000, 1200
+TOOL_MAX = {"claude": 4000, "codex": 2000, "agy": 4000}       # scene rules on a tool call
 SCENE_MAX, ROWS_MAX, INDEX_MAX, BRIEF_MAX, PLAN_MAX = 2500, 2000, 1200, 10000, 1200
 DECISION_MAX = 0  # decision bodies on every prompt are off (they anchored the agent on stale and just-recorded decisions)
 STATE_LOCK_WAIT, MAX_LOG_WRITERS = 2, 4
@@ -1837,7 +1837,7 @@ def _memory(memory_or_config):
 
 
 def main(tool, config_path=None, stdin=None, stdout=None):
-    """`memo-cross hook claude|codex`: the hook's JSON on stdin, the output on stdout; always 0."""
+    """`memo-cross hook claude|codex|agy`: the hook's JSON on stdin, the output on stdout; always 0."""
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout.buffer
     hk = None
@@ -1846,7 +1846,11 @@ def main(tool, config_path=None, stdin=None, stdout=None):
         if not isinstance(h, dict):
             return 0
         hk = Hook(_memory(config_path), tool)
-        out = hk.run(h)
+        if tool == "agy":
+            from . import agy
+            out = agy.run(hk, h)
+        else:
+            out = hk.run(h)
         if out:
             stdout.write((out + "\n").encode("utf-8"))
             stdout.flush()
@@ -1867,7 +1871,7 @@ def dry_run(tool, config_path, prompt, cwd, tool_command=None):
         st = {}
         events = [("UserPromptSubmit", hk.event("UserPromptSubmit", {"cwd": cwd, "prompt": prompt}, st))]
         if tool_command is not None:
-            h = {"cwd": cwd, "tool_name": "Bash" if tool == "claude" else "exec_command",
+            h = {"cwd": cwd, "tool_name": "exec_command" if tool == "codex" else "Bash",
                  "tool_input": {"command": tool_command}}
             out = hk.on_tool(h, st)
             context = json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
@@ -1916,8 +1920,8 @@ def brief_main(d, with_text=False, config_path=None, stdin=None, stdout=None):
 
 def register(sub):
     """Add the `hook` and `brief` subcommands to an argparse subparsers object."""
-    s = sub.add_parser("hook", help=tx("run as a Claude Code or Codex hook (the hook's JSON on stdin)"))
-    s.add_argument("tool", choices=["claude", "codex"])
+    s = sub.add_parser("hook", help=tx("run as a Claude Code, Codex or agy hook (the hook's JSON on stdin)"))
+    s.add_argument("tool", choices=["claude", "codex", "agy"])
     s.add_argument("--dry-run", action="store_true", help=tx("preview hook output in a fresh session"))
     s.add_argument("--prompt", help=tx("text for UserPromptSubmit in a dry run"))
     s.add_argument("--cwd", help=tx("working directory for a dry run (default: current directory)"))

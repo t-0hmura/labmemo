@@ -102,7 +102,7 @@ petase-path:D1  [decision/active] Decisions
 total: 1
 ```
 
-**5. Agent connection.** Preview the changes first, then run with `--apply` to install the hooks and the skill. For Codex, use `codex` instead of `claude`.
+**5. Agent connection.** Preview the changes first, then run with `--apply` to install the hooks and the skill. For Codex or agy, use `codex` or `agy` instead of `claude`.
 
 ```bash
 memo-cross setup claude

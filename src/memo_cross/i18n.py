@@ -87,7 +87,7 @@ JA = {
     'decision, rejection and constraint lines and LOG entries of every project, by words': '全 project の決定・却下・制約の行と LOG の項目を語で検索',
     'active decisions of other projects on the subject of the text on stdin': '標準入力の文と同じ主題の、ほかの project の有効な決定',
     'the directory of the project the text belongs to': '文が属する project の dir',
-    "run as a Claude Code or Codex hook (the hook's JSON on stdin)": 'Claude Code か Codex の hook として実行（hook の JSON を標準入力から読み込み）',
+    "run as a Claude Code, Codex or agy hook (the hook's JSON on stdin)": 'Claude Code・Codex・agy の hook として実行（hook の JSON を標準入力から読み込み）',
     'preview hook output in a fresh session': '新しい session での hook の出力を試しに表示',
     'text for UserPromptSubmit in a dry run': '試行で渡す UserPromptSubmit の文',
     'working directory for a dry run (default: current directory)': '試行時の作業 dir（既定は今の dir）',

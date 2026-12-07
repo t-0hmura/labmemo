@@ -132,7 +132,7 @@ memo-cross は、プロジェクトの root にある日付付きの作業ディ
 {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"}
 ```
 
-**論文の棚。** `bookshelf` source は、論文ごとに 1 つのディレクトリがあり、その中に `ABSTRACT.md` が置かれている構成を前提とします。最初の見出しが題になり、`- 著者:` や `- 年:` の行が一覧の著者と年になります。
+**論文の棚。** `bookshelf` source は、論文ごとに 1 つのディレクトリがあり、その中に `ABSTRACT.md` が置かれている構成を前提とします。最初の見出しが題になり、`- 著者:` や `- 年:` の行の値が、一覧の著者と年になります。
 
 ```markdown
 # MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields

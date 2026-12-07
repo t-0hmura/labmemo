@@ -1254,6 +1254,8 @@ def question_text(t):
         for o in q.get("options") if isinstance(q.get("options"), list) else []:
             if isinstance(o, dict):
                 parts.append("%s %s" % (o.get("label") or "", o.get("description") or ""))
+            elif isinstance(o, str):                    # agy's ask_question: options as strings
+                parts.append(o)
     return asked, RECOMMENDED.sub(" ", "\n".join(parts))
 
 

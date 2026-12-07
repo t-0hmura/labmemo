@@ -103,7 +103,7 @@ petase-path:D1  [decision/active] 決定
 件数：1
 ```
 
-**5. エージェントの接続。** 1つ目のコマンドは変更内容を表示します。`--apply` を付けると、hookとskillをインストールします。Codexでは `claude` を `codex` に置き換えます。
+**5. エージェントの接続。** 1つ目のコマンドは変更内容を表示します。`--apply` を付けると、hookとskillをインストールします。Codexとagyでは、`claude` をそれぞれ `codex`、`agy` に置き換えます。
 
 ```bash
 memo-cross setup claude

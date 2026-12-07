@@ -112,6 +112,25 @@ def _hooks(path, original, client, command):
     return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode() if changed else original
 
 
+def _agy_hooks(path, original, command):
+    """The named hook memo-cross in agy's hooks.json: the session's start, each model call (the prompt, and the context
+    kept since the previous call), the tool calls, the answers of a question and the stop. An entry of an earlier setup
+    is replaced; its "enabled" is kept."""
+    from .agy import MATCHER
+    data = _json_object(original, path)
+    handler = lambda: [{"type": "command", "command": command}]
+    spec = {"SessionStart": handler(), "PreInvocation": handler(),
+            "PreToolUse": [{"matcher": MATCHER, "hooks": handler()}],
+            "PostToolUse": [{"matcher": "ask_question", "hooks": handler()}], "Stop": handler()}
+    old = data.get(NAME)
+    if isinstance(old, dict) and "enabled" in old:
+        spec = {"enabled": old["enabled"], **spec}
+    if old == spec:
+        return original
+    data[NAME] = spec
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
+
+
 def plugin_hooks(client):
     """Generate the bundled hooks with the same handlers as user-level setup."""
     root = "PLUGIN_ROOT" if client == "codex" else "CLAUDE_PLUGIN_ROOT"
@@ -189,12 +208,16 @@ def setup(client, apply=False, config=None):
         original = _read(path)
         changes.append((path, original, _codex_config(path, original), tx("hook feature")))
         hooks_path = config_dir / "hooks.json"
+    elif client == "agy":
+        config_dir = Path(expand("~/.gemini/config"))       # agy's global customization root
+        hooks_path = config_dir / "hooks.json"
     else:
         config_dir = Path(expand(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"))
         _claude_registration(config_dir)
         hooks_path = config_dir / "settings.json"
     original = _read(hooks_path)
-    changes.append((hooks_path, original, _hooks(hooks_path, original, client, command), tx("hook entries")))
+    updated = _agy_hooks(hooks_path, original, command) if client == "agy" else _hooks(hooks_path, original, client, command)
+    changes.append((hooks_path, original, updated, tx("hook entries")))
     skill_dir = config_dir / "skills" / NAME
     skill_changes = []
     for file in sorted(source.rglob("*")):
@@ -220,7 +243,7 @@ def setup(client, apply=False, config=None):
 
 def register(sub):
     s = sub.add_parser("setup", help=tx("install the hooks and the skill for a client"))
-    s.add_argument("client", choices=["claude", "codex"])
+    s.add_argument("client", choices=["claude", "codex", "agy"])
     s.add_argument("--apply", action="store_true", help=tx("apply the planned changes"))
     s.add_argument("--config", default=argparse.SUPPRESS, help=tx("memo-cross config file to pass to the hooks"))
 

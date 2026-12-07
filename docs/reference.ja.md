@@ -20,10 +20,10 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
   - きっかけと subagent：prompt が場面の `prompt` に一致したときは、次の tool の呼び出しの直前に規則を出力します。subagent への依頼（Claude Code の `Agent`）が場面に該当したときは、規則を示して依頼を 1 回だけ差し戻すので、エージェントは該当する内容を依頼文に書いて出し直します。shell の呼び出しでプロジェクト名を照合するときは、実行名の `memo-cross` を除き、引数はそのまま使います。
 - **参照**：prompt が別のプロジェクト、知識のファイル、skill、決定の番号（`D12`、`petase-path:D12`）に触れると、読む場所のパスを付けて 1 件 1 行で出力します（5 行・600 字まで）。決定には記録の日付を表示します。ファイルには、最終更新日が分かり、選ばれた参照とともに上限に収まる場合に日付を付けます。
   - 論文と棚：論文や文献の棚の参照は、prompt に「論文」や `paper` などの語、DOI、arXiv ID のいずれかが含まれるときに出力します。論文は記録の名前、題の固有の語、DOI、arXiv ID で特定します。web の検索・取得やダウンロードのコマンドが棚にある論文を指すときも、実行の前に同じ行を出力します。
-  - キーワードの表：キーワードの表（設定の `"keywords"`）がある場合、prompt や subagent への依頼に記録のキーワードが含まれるときも、その記録の行を出力します。表は 1 記録 1 行とし、記録の ID（`petase-path:D12`、`skill:sbatch`、または `memo-cross search` が表示する ID）、tab、コンマ区切りのキーワードを書きます。`project:petase-md` の行は、そのプロジェクトを指す 1 行の参照を出力し、そのプロジェクトを作業中にはしません。プロジェクトの決定と制約は、そのプロジェクトが作業中のときだけ出力します。記録はキーワード 1 つで出力されます。`hook.layers` の `keyword_hits` に数を指定すると、その数のキーワードが出たときだけ出力します（記録の種類ごとに指定する場合は `{"skill": 1, "project": 1, "*": 2}`）。新しい決定の行は `record decide … --keywords "a, b"` で追加できます（そのプロジェクトの行がある表、無ければ最初の表に入ります）。
+  - キーワードの表：キーワードの表（設定の `"keywords"`）がある場合、prompt や subagent への依頼に記録のキーワードが含まれるときも、その記録の行を出力します。表は 1 記録 1 行とし、記録の ID（`petase-path:D12`、`skill:sbatch`、または `memo-cross search` が表示する ID）、tab、コンマ区切りのキーワードを書きます。`project:petase-md` の行があると、hook はそのプロジェクトを指す 1 行の参照を出力し、そのプロジェクトを作業中にはしません。プロジェクトの決定と制約は、そのプロジェクトが作業中のときだけ出力します。記録はキーワード 1 つで出力されます。`hook.layers` の `keyword_hits` に数を指定すると、その数のキーワードが出たときだけ出力します（記録の種類ごとに指定する場合は `{"skill": 1, "project": 1, "*": 2}`）。新しい決定の行は `record decide … --keywords "a, b"` で追加できます（そのプロジェクトの行がある表、無ければ最初の表に入ります）。
 - **過去の失敗**：tool の呼び出しで変更するファイルや実行するスクリプトに、失敗・一部成功の試行や incident の記録がある場合、ファイルごとに件数と最新の 1 件を 1 行で出力します（会話ごとに 1 回）。memo-cross 自身を実行する呼び出しでは、その実行ファイルと引数についてはこの行を出力しません。全件はエージェントが `memo-cross precheck FILE` で読みます。
 - **質問**：エージェントがユーザーに質問する直前（Claude Code の `AskUserQuestion`）に、質問と選択肢を、作業中のプロジェクトの有効な決定・却下・制約と照合します。ほかのプロジェクトの決定・却下・制約と共通の規則とも、高い閾値で照合します。エージェントが選んだと記録された決定は、ユーザーの答えの代わりにならないため、照合の対象から外します。記録がその質問に関わるときは、記録の行を 3 件まで示して、質問を 1 回だけ差し戻します。同じ質問をもう一度出すと通ります。
-- **発言**：既定では、prompt と質問への答えを session の状態の隣のファイル（`<state_dir>/hook/<session>.ledger.jsonl`。本人だけが読めます）に原文のまま控えます（1 件 4,000 字まで）。compaction の後に古い順で出力し（4,000 字まで。入りきらないときは新しい発言を優先します）、その session で記録した決定の ID も示します。`"hook": {"ledger": false}` で発言の保存と再表示を停止します。`memo-cross statements` は発言の控えの件数・容量・日付を表示し、`--delete` を付けると最終更新から 30 日を超えたファイルを削除します。Claude Code では、compaction の前に、常時の規則の Compact Instructions を要約の指示に追加します。
+- **発言**：既定では、prompt と質問への答えを session の状態ファイルと同じディレクトリのファイル（`<state_dir>/hook/<session>.ledger.jsonl`。本人だけが読めます）に原文のまま控えます（1 件 4,000 字まで）。compaction の後に古い順で出力し（4,000 字まで。入りきらないときは新しい発言を優先します）、その session で記録した決定の ID も示します。`"hook": {"ledger": false}` で発言の保存と再表示を停止します。`memo-cross statements` は発言の控えの件数・容量・日付を表示し、`--delete` を付けると最終更新から 30 日を超えたファイルを削除します。Claude Code では、compaction の前に、常時の規則の Compact Instructions を要約の指示に追加します。
 - **未記録の失敗**：失敗の兆候（guard に拒否された tool の呼び出し、誤りを認めるエージェント自身の言葉）があり、incident を記録しないまま Claude の turn が終わると、記録するか、incident に該当しない理由を述べるよう、エージェントに 1 回求めます。
 
 ### 設定とモード
@@ -32,12 +32,13 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 - **開始時の track**：作業ディレクトリを含むプロジェクトの状態は、開始時には出力しません。client がそのプロジェクトの `AGENTS.md` を自身で読み込むためです（Claude Code の v2.1.277 以降は、作業ディレクトリとその上に `CLAUDE.md` が無ければ直接読み込み、あれば `@AGENTS.md` の行から読み込みます）。開始時にも出力する場合は、設定に `"hook": {"startup_track": true}` を書きます。
 - **上限と閾値**：`"hook": {"layers": {…}}` で、上限（`state_max`、`state_entries`、`compact_state_max`、`rule_max`、`op_max`、`ref_lines`、`ref_max`、`ledger_max`）と、質問の照合の閾値（`ask_work`、`ask_other`、`ask_units`、`ask_lines`）を変更できます。
 - **harness source**：`harness` source を使うときは、harness 自身の hook と memo-cross の hook のどちらか一方だけを有効にしてください。
+- **agy**：agy の hook には prompt と compaction の event が無く、tool の呼び出しで context も追加できません。hook は、turn の最初のモデル呼び出し（`PreInvocation`）の event から prompt を読み取り、prompt と、前回のモデル呼び出し以降の tool の呼び出しの context を、次のモデル呼び出しの前に渡します。止める tool の呼び出しには理由とともに `"decision": "deny"` を返し、それ以外の呼び出しには何も出力しないため、agy 自身の承認が適用されます。
 
 ### client 自身のメモリ
 
 - **Claude Code が読み込む track**：Claude Code（v2.1.277 以降）は、session を始めたディレクトリとその上のディレクトリの `AGENTS.md` を自身で読み込み、compaction の後にも読み直します。この track には、hook は状態の代わりに、ファイルを示す 1 行、決定の引き方、分野の規則だけを出力します。判定はファイルで行います。track が session を始めたディレクトリかその上にあり、そこから上に `CLAUDE.md`・`.claude/CLAUDE.md`・`CLAUDE.local.md` が無いことが条件です（ユーザー自身の `~/.claude/CLAUDE.md` は数えません。プロジェクトのディレクトリの `CLAUDE.md` が `@AGENTS.md` を取り込んでいれば、track は読み込まれます）。
 - **session のディレクトリより下のプロジェクト**：session を始めたディレクトリより下にあるプロジェクトの track は、エージェントがそこのファイルを読んだときに Claude Code が読み込みます。この track には、hook は状態の代わりにそのことを伝える 1 行と、決定の引き方、分野の規則を出力し、compaction の後には短い状態を出力します。条件は、プロジェクトのディレクトリにも、session を始めたディレクトリとその上にも、`CLAUDE.md`・`.claude/CLAUDE.md`・`CLAUDE.local.md` が代わりに置かれていないことです。
-- **例外と Codex**：Claude Code の `claudeMdExcludes` が指す track には状態を出力します。古い Claude Code を使う場合や **Project instructions** の設定を変更している場合は、`"hook": {"native_track": "off"}` を指定して状態を出力させます。Codex の session には通常の状態を出力します。
+- **例外と Codex**：Claude Code の `claudeMdExcludes` が指す track には状態を出力します。古い Claude Code を使う場合や **Project instructions** の設定を変更している場合は、`"hook": {"native_track": "off"}` を指定して状態を出力させます。Codex と agy の session には通常の状態を出力します。
 - **auto memory**：Claude Code の auto memory は、エージェントが書いたメモをリポジトリごと、端末ごとに `~/.claude/projects/<project>/memory/` に保存し、有効な場合は `MEMORY.md` の先頭 200 行または 25 KB のうち先に達する方までを読み込みます。Codex のメモリは `$CODEX_HOME` に生成され、既定では無効です。memo-cross はどちらのメモリも読み書きしません。守るべき決定や規則は、`memo-cross record` で決定としてプロジェクトのファイルに残してください。
 
 ### 場面と共通の規則
@@ -80,7 +81,7 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 
 | コマンド | 説明 |
 |---|---|
-| `recall PROJECT [--task TEXT] [--command CMD] [--path FILE] [--json]` | プロジェクトの状態、command か path が該当する場面の規則、task が名前を挙げた記録と task に該当する記録の行を出力する。該当する記録は、そのプロジェクトの記録を 8 件まで、名前か目的が task に合う skill（最もよく合う skill の点数の 1/3 以上のもの）、task の語を 2 つ以上含み、その語の 2 割以上を含む共通の規則と知識、ほかのプロジェクトの記録を 4 件まで。skill と共通の規則に件数の上限は無く、関連の強さで決まる。`--json` は、該当した記録を本文付きで返す。 |
+| `recall PROJECT [--task TEXT] [--command CMD] [--path FILE] [--json]` | プロジェクトの状態、command か path が該当する場面の規則、task が名前を挙げた記録と task に該当する記録の行を出力する。該当する記録は、そのプロジェクトの記録を 8 件まで、名前か目的が task に合う skill（最もよく合う skill の点数の 1/3 以上のもの）、task の語を 2 つ以上、かつ task の語の 2 割以上含む共通の規則と知識、ほかのプロジェクトの記録を 4 件まで。skill と共通の規則に件数の上限は無く、関連の強さで決まる。`--json` は、該当した記録を本文付きで返す。 |
 | `search QUERY [-p PROJECT] [-k KIND] [-s STATUS] [-n LIMIT] [--json]` | 日本語か英語の語、`petase-path:D12` のような ID、題、表のキーワードで検索する。`-p` を省略すると、全プロジェクト・共通の規則・skill・論文を検索する。query が空のときに `-p` か `-k` を指定すると、該当する記録を順に並べる（決定は番号順）。 |
 | `read ID… [--history] [--json]` | 各記録の現在の本文をファイルから読み直して、その revision とともに出力する。`--history` を付けると、この記録が置き換えた記録と、この記録を置き換えた記録も出力する。 |
 | `refs TARGET`、`refs --check`、`refs --cites FILE [--edges]`、`refs --used-in PAPER [--edges]`、`map [words]`、`decisions PROJECT [--offset N]` | 参照、地図の行、有効な決定の一覧を出力する。 |
@@ -107,12 +108,12 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 | `statements [--older-than DAYS] [--delete]` | 発言の控えの件数・合計バイト数・最古と最新の更新日・`DAYS` 日より古いファイルの件数を表示する（既定は 30 日）。`--delete` を付けると hook の状態ディレクトリにある該当ファイルを削除し、`--older-than 0 --delete` を指定すると、そこにある発言の控えをすべて削除する。 |
 | `visualize [-p PROJECT] [-o FILE] [--open]` | 記録の 3 画面（全プロジェクトの一覧、プロジェクトの時系列、記録が挙げたファイルの地図）を、オフラインで開ける 1 つの HTML ファイルに書き出す。`-p` を付けると、そのプロジェクトだけを載せて時系列から開く。既定のファイルは `<state_dir>/visualize.html`。 |
 | `hook claude\|codex`、`brief DIR [-]` | hook を実行するか、作業役への依頼文の前に付ける context を出力する。 |
-| `hook claude\|codex --dry-run --prompt TEXT [--cwd DIR] [--tool-command CMD]` | 保存された状態を読み書きせずに、新しい session での出力、文字数、該当した項目、量のために削った項目を出力する。 |
-| `eval cases.json`、`eval --scenes [FILE…] [--days N] [--codex] [--json] [--examples K]` | 検索の事例の一覧について、期待した記録との一致と誤検出を報告する。`--scenes` では、記録された session で、各場面の操作が手順の後に来た割合を報告する。 |
+| `hook claude\|codex --dry-run --prompt TEXT [--cwd DIR] [--tool-command CMD]` | 保存された状態を読み書きせずに、新しい session での出力、文字数、該当した項目、字数の上限で省いた項目を出力する。 |
+| `eval cases.json`、`eval --scenes [FILE…] [--days N] [--codex] [--json] [--examples K]` | 検索の事例の一覧について、期待した記録との一致と誤検出を報告する。`--scenes` では、記録された session で、各場面の操作のうち、先に手順が実行されていた割合を報告する。 |
 
 ## 評価
 
-**検索の事例**　`memo-cross eval cases.json` は、`[{"query": "IRC", "projects": ["petase-path"], "expect": ["petase-path:D12"]}]` のような JSON の検索の事例の一覧を実行します。期待した ID のいずれかが上位の結果（既定は 5 件。`-k` で変更できます）に含まれていれば合格です。`expect` が空の事例では query の結果が無いことを期待し、結果が 1 件でも出れば誤検出として数えます。
+**検索の事例**　`memo-cross eval cases.json` は、`[{"query": "IRC", "projects": ["petase-path"], "expect": ["petase-path:D12"]}]` のような JSON に並べた検索の事例を実行します。期待した ID のいずれかが上位の結果（既定は 5 件。`-k` で変更できます）に含まれていれば合格です。`expect` が空の事例では query の結果が無いことを期待し、結果が 1 件でも出れば誤検出として数えます。
 
 **場面の手順の遵守**　`memo-cross eval --scenes` は、記録された session を再生し、`operation` と `step` の両方を持つ場面の行ごとに、手順の後に来た操作の数を報告します。読み込むのは指定した FILE で、指定が無い場合は直近 N 日（既定は 7 日）の transcript です。Claude Code の session とその subagent、`--codex` では Codex の rollout を、`sessions` のディレクトリから読み込みます。tool の呼び出しは hook と同じ形で読み、transcript 1 本を 1 つの context とし、compaction で新しい context に入ります。出力は、行ごとに場面、操作の pattern、操作の数、手順の後に来た数、割合、transcript の数を示し、手順が無かった操作を K 件まで（既定は 3 件）`file:line` と操作で示します。`--json` では行をオブジェクトで返します。release の前に `memo-cross eval --scenes --days 7` を実行し、前回の release と割合を比べます。
 

@@ -18,14 +18,14 @@
 | `log/decisions_replaced.md` | 古い決定。見出し `## YYYY-MM-DD corrected by D<n>`・`## YYYY-MM-DD replaced by D<n>`・`## YYYY-MM-DD retracted: reason` が状態を決め、後継の決定があればその決定につなぐ。ほかの見出しの下にある決定は保管扱い。 |
 | `AGENTS.md` | プロジェクトの track。`##` 節ごとに 1 件（`Purpose`・`State`・`To-do` など）。`## Constraints` の下にある `S<n> text` の行（箇条書きでもよい）は 1 行ずつ別の制約。 |
 | `LOG.md`、`log/YYYY-MM.md` | 日付の節 `## YYYY-MM-DD title` ごとに 1 件。題が `incident` で始まる節は incident の記録、`attempt (failed\|partial\|worked): FILE: what was tried` の節はそのファイルに対する試行の記録。 |
-| `ARCHIVE.md` | 節 `## A<n> YYYY-MM-DD section` ごとに 1 件。track が先頭の 1 文で保持する現状・今後の作業項目の原文（[プロジェクトのファイルへの書き込み](#プロジェクトのファイルへの書き込み)を参照）。 |
+| `ARCHIVE.md` | 節 `## A<n> YYYY-MM-DD section` ごとに 1 件。track で先頭の 1 文に縮めた、現状・今後の作業の各項目の原文（[プロジェクトのファイルへの書き込み](#プロジェクトのファイルへの書き込み)を参照）。 |
 | `YYYYMMDD_name/`（日付のついた作業ディレクトリ） | メモ。対象ファイルの `##` 節ごと（HTML では `<h1>` または `<h2>` ごと）に 1 件とし、最初の見出しより前に本文があればその部分も 1 件とする。対象は、直下の `README.md`・`report*.md`・`report*.html`、1 階層下の `README.md`、`report*` ディレクトリ内の `.md` と `.html`。日付はディレクトリ名から取得する。source に `"dated": false` を指定すると読み込まない。 |
 
 決定、制約、アーカイブした項目の ID は番号から決まります（`petase-path:D12`、`petase-path:S3`、`petase-path:A7` など）。却下と LOG の節の ID は、日付と本文または題の hash から生成します。前後に行を追加しても ID は変わりません。
 
 ### ほかの source
 
-- `markdown` source は、root の下にある、隠しディレクトリ以外のすべての `.md` ファイルから、`##` 節ごとに 1 件の記録を作成します。
+- `markdown` source は、root の下にある、隠しディレクトリの外にあるすべての `.md` ファイルから、`##` 節ごとに 1 件の記録を作成します。
 - `bookshelf` source は、論文ごとに 1 つのディレクトリを設け、それぞれに `ABSTRACT.md` を置いた文献の棚です。各論文は種類 `paper`、ID `shelf:<directory name>` の記録になります。root に `CATALOG.tsv` がある場合は、そこに記載された論文のみが記録になります。その 1 列目には論文ディレクトリを root からの相対パスで記載し、各論文の記録には同じ行の筆頭著者・年・題・DOI・arXiv ID が入ります。論文ディレクトリより上位にある各 `INDEX.md` は、種類 `shelf` の記録になります。論文の全文検索では、`memo-cross papers --update` が source の `"pages"` ディレクトリ（既定は `~/.local/state/memo-cross/` の下）に抽出した PDF 本文を頁ごとに検索します。
 - `harness` source は、所定の配置にある次のファイルを読み込みます。
   - `desk/projects.tsv`：プロジェクトの地図（英語の列 `project`・`aliases`・`track`・`domain` と、省略可能な `description`）。
