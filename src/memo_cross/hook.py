@@ -519,7 +519,6 @@ class Hook:
         words = self.opts.get("recall_words")
         self.recall = re.compile(words or (RECALL.pattern if lex.language == "ja" else lex.hook_recall), re.I)
         self.entries = []                                   # the scene log's rows of this call
-        self.shown_ids = set()                              # track, domain and decision IDs delivered
         self.trace = defaultdict(set) if preview else None
         self.lead = ""                                      # a text printed first, inside the budget (a harness's own)
         self.layers = self.opts.get("mode") == "layers"     # the layered hook (selector.py); else the hook as before
@@ -820,7 +819,6 @@ class Hook:
             if len(line) + (1 if out else 0) <= room:
                 room -= len(line) + (1 if out else 0)
                 out.append(line)
-                self.shown_ids.add(rid)
         return "\n".join(out)
 
     # --- events ----------------------------------------------------------------------------------------
@@ -833,7 +831,6 @@ class Hook:
             return self.precompact(h)
         if ev not in ("SessionStart", "UserPromptSubmit", "PreToolUse") and not (self.layers and ev == "PostToolUse"):
             return ""
-        self.shown_ids.clear()
         self.in_run = True
         if self.layers:
             self.want_refresh = selector.index(self).stale()
@@ -975,12 +972,6 @@ class Hook:
                 body, whole = cut(txt[k], path, got[k], lex, list_omitted=k in named_paths)
                 out.append(head + body)
                 at[k] = len(out)
-                lines = [line for line in body.splitlines() if line != _word(self.lex, "MORE") % path]
-                if p:
-                    self.shown_ids.update(r["id"] for r in sources.track(p["name"], path, self.lex, lines=lines))
-                elif scope:
-                    self.shown_ids.update(r["id"] for r in sources.markdown_sections(
-                        path, scope, "rule", scope + ":rules", skip_must=True, v=self.lex, lines=lines))
             else:
                 skipped = path
                 if k in named_paths:
@@ -1076,7 +1067,6 @@ class Hook:
             put.append((at["skip"], _word(lex, "SKIP") % lex.hook_path_separator.join(skipped)))
         for i, b in reversed(put):
             out.insert(i, b)
-        self.shown_ids.update(delivered)
         if self.trace is not None:
             matched = self.trace["Matched decisions"]
             for p in [p for _, p in dec] + [self.by_track(t) for t in paths if not got.get(t) and t not in named_paths]:
@@ -1123,7 +1113,6 @@ class Hook:
                 line = candidate
         if line:
             st.setdefault("skills", []).extend(ids)
-            self.shown_ids.update(ids)
         return line
 
     def notice(self, src, here):
@@ -1368,9 +1357,9 @@ class Hook:
             self.flush_log()                                # after the lock: a detached child brings the index up to date
 
     def log(self, event, session, tool=None):
-        """Queue the shown record IDs and scene deliveries to be written after the hook output."""
+        """Queue the scene deliveries to be written after the hook output."""
         entries, self.entries = self.entries, []
-        if not entries and not self.shown_ids:
+        if not entries:
             return
         path = expand(self.opts["scene_log"], self.m.base) if self.opts.get("scene_log") else \
             os.path.join(self.m.state_dir, "scene_log.tsv")
@@ -1378,11 +1367,11 @@ class Hook:
         rows = ["\t".join(str(x).replace("\t", " ").replace("\n", " ") for x in (
             jst(), host, tool or self.tool, event, str(session or "")[:36], s, ",".join(ids), n, how, why)) + "\n"
             for s, ids, n, how, why in entries]
-        self._pending_log = (path, rows, sorted(self.shown_ids))
+        self._pending_log = (path, rows)
 
     def flush_log(self, detach=True):
-        path, rows, ids = getattr(self, "_pending_log", (None, None, None))
-        self._pending_log = (None, None, None)
+        path, rows = getattr(self, "_pending_log", (None, None))
+        self._pending_log = (None, None)
         refresh = getattr(self, "layers", False) and getattr(self, "want_refresh", False)
         self.want_refresh = False
         if not path and not refresh:
@@ -1412,8 +1401,6 @@ class Hook:
                 finally:
                     if null > 2:
                         os.close(null)
-            if ids:
-                self.m._log("shown", ids, tool="hook", background=slot is None)
             if refresh:                                     # re-read the records that changed, after the output
                 with suppress(Exception):
                     ix = selector.index(self)

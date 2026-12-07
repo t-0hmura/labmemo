@@ -207,9 +207,6 @@ def state_text(hk, t, budget, *, conflict=True):
     text, _ = H.cut("\n".join(out), path, room, lex, list_omitted=True)
     if not text.strip():
         return ""
-    if p:
-        hk.shown_ids.update(r["id"] for r in sources.track(p["name"], path, lex, lines=text.splitlines())
-                            if r["kind"] == "constraint")
     return "\n".join([head, text] + ([look] if look else []))
 
 
@@ -392,7 +389,6 @@ def pack_refs(hk, shown, items, head, lines_max, room):
     if not out:
         return ""
     shown.update((k, stamp) for k, _, _ in out)
-    hk.shown_ids.update(k for k, _, _ in out)
     hk.dirty = True
     lines = [head]
     for _, line, path in out:
@@ -947,7 +943,6 @@ def fail_block(hk, h, st, name, t, cmd, room):
         lines.append(line)
         used += len(line) + 1
         seen[p] = H.now()
-        hk.shown_ids.add(rid)
         hk.dirty = True
     return "\n".join(lines) if len(lines) > 1 else ""
 
@@ -1081,7 +1076,6 @@ def ask(hk, h, st, t):
         return ""
     seen[k] = H.now()
     st.setdefault("refs", {}).update((r["id"], seen[k]) for _, _, r in hits)
-    hk.shown_ids.update(r["id"] for _, _, r in hits)
     hk.dirty = True
     reason = hk.lex.layer_ask + "\n" + "\n".join(record_ref(hk, r) for _, _, r in hits)
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",

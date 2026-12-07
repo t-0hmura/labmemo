@@ -1088,12 +1088,14 @@ class LayersTest(unittest.TestCase):
                                                        "options": [{"label": "使う"}, {"label": "使わない"}]}])
         self.assertNotIn("alpha:D9", json.dumps(out, ensure_ascii=False))   # a pending decision answers nothing
 
-    def test_note_and_used_take_the_place_of_the_server_tools(self):
+    def test_note_takes_the_place_of_the_server_tools_and_used_and_usage_are_gone(self):
         code, out, _ = self.cli("note", "knowhow", "tip", "--project", "beta", "--body", "use a cache")
         rid = json.loads(out)["id"]
         self.assertTrue(json.loads(out)["created"])
-        code, out, _ = self.cli("used", rid, "applied", "--project", "beta")
-        self.assertEqual(json.loads(out)["outcome"], "applied")
+        for args in (("used", rid, "applied", "--project", "beta"), ("usage",), ("usage", "--days", "7")):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as error:
+                self.cli(*args)
+            self.assertEqual(error.exception.code, 2)           # argparse: invalid choice
 
     def test_a_decision_with_a_title_and_the_check_for_one_on_the_same_subject(self):
         cfg = dict(self.cfg, record={"confirm_similar": True})

@@ -87,35 +87,9 @@ def _modified_after(target, roots, day, tz):
         return False
 
 
-def _revision(record):
-    """The revision `memo-cross used` writes for a record: its title and text."""
-    from .store import sha
-    return sha(record["title"] + "\n" + record["text"])
-
-
-def _last_checked(m, events, tz):
-    """{record id: [(revision or None, day)]} of the `used` marks (applied or verified). A mark keeps a record out of
-    the age check only for the revision it was made on and for RECONCILE_AGE_DAYS after its day; an old mark without
-    a revision counts for its day."""
-    out = {}
-    for e in events:
-        if e.get("event") != "used" or e.get("outcome") not in ("verified", "applied") or not isinstance(e.get("ids"), list):
-            continue
-        try:
-            t = datetime.datetime.fromisoformat(str(e.get("time")))
-        except ValueError:
-            continue
-        day = (t.astimezone(tz) if tz and t.tzinfo else t).date()
-        rev = e.get("revision") if isinstance(e.get("revision"), str) else None
-        for rid in e["ids"]:
-            if isinstance(rid, str):
-                out.setdefault(rid, []).append((rev, day))
-    return out
-
-
 def reconcile(m, project=None, limit=RECONCILE_LIMIT, today=None):
-    """Read project records and usage without refreshing the on-disk cache or exporting the usage spool."""
-    from . import refs, usage
+    """Read project records without refreshing the on-disk cache."""
+    from . import refs
 
     m._load_hidden()
     m.projects = m._projects()
@@ -127,7 +101,6 @@ def reconcile(m, project=None, limit=RECONCILE_LIMIT, today=None):
              [p[key] for p in m.projects.values() for key in ("root", "records")]}
     ctx = refs.Ctx(m)
     scope, runtime = refs.check_scope(ctx)
-    checked = _last_checked(m, usage._events(m.state_dir), tz)
     rows = []
     for name in projects:
         info = m.projects[name]
@@ -153,8 +126,7 @@ def reconcile(m, project=None, limit=RECONCILE_LIMIT, today=None):
                 missing.update(refs.broken_paths(paths, line, scope, runtime))
                 targets.update(p for p, _ in paths)
             newer = [p for p in sorted(targets - missing) if day and _modified_after(p, roots, day, tz)]
-            since = max([day] + [d for rev, d in checked.get(rid, ()) if rev in (None, _revision(record))]) if day else None
-            overdue = bool(day and rid in active and (today - since).days > RECONCILE_AGE_DAYS)
+            overdue = bool(day and rid in active and (today - day).days > RECONCILE_AGE_DAYS)
             reasons = [v.reconcile_missing % p for p in sorted(missing)] + [v.reconcile_newer % p for p in newer]
             if overdue:
                 reasons.append(v.reconcile_overdue % RECONCILE_AGE_DAYS)

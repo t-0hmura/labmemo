@@ -2,7 +2,7 @@
 
 It reports and does not rewrite records. It moves earlier months of each project's LOG.md to log/YYYY-MM.md (as
 `memo-cross rotate`), and rewrites each shelf's CATALOG.tsv (as `memo-cross shelf catalog`). Either can be turned off.
-It also exports this host's local usage spool. The report goes to stdout and to <state_dir>/nightly.txt.
+The report goes to stdout and to <state_dir>/nightly.txt.
 
   log months       earlier months moved out of each LOG.md
   obsolete         lines of tracks, skills and rules that cite a replaced, corrected or retracted decision
@@ -15,7 +15,6 @@ It also exports this host's local usage spool. The report goes to stdout and to 
   shared across projects  current decisions and constraints that could become a shared rule
   reconcile        number of records in the default reconciliation worklist
   shelf catalog    each shelf's CATALOG.tsv written again
-  usage            how often recalled records are shown and how agents used them
 """
 
 import datetime
@@ -32,7 +31,6 @@ from collections import defaultdict
 from .i18n import tx
 from . import refs
 from .index import CHANGE
-from .store import flush_usage
 from .text import units
 
 COMMANDS = ("nightly",)
@@ -50,7 +48,7 @@ CANDIDATE_LIMIT = 10
 
 def nightly(m, rotate=True, catalog=True, today=None):
     """[(section, [lines], error or "")] in the order of the module's docstring."""
-    from . import checks, fulltext, usage, writer
+    from . import checks, fulltext, writer
     m.refresh()
     today = today or checks.local_today(m)
     out = []
@@ -83,11 +81,6 @@ def nightly(m, rotate=True, catalog=True, today=None):
     if catalog:
         step("shelf catalog", lambda: [fulltext.catalog(m, s["root"]) for s in fulltext.shelves(m)
                                        if os.path.isdir(s["root"])])
-    try:
-        flush_usage(m.state_dir)
-    except OSError as e:
-        out.append(("usage spool", [], "%s: %s" % (type(e).__name__, e)))
-    step("usage", lambda: usage.usage(m))
     return out
 
 
