@@ -2,16 +2,16 @@
 
 English | [日本語](quickstart.ja.md)
 
-The five steps below take about five minutes. They set up one sample project, show what the agent will receive and record a first decision. In the outputs below, `~` stands for your home directory.
+In about five minutes, these five steps set up a sample project, show what the agent receives and record a first decision. In the outputs below, `~` stands for your home directory.
 
-**1. Install.** [uv](https://docs.astral.sh/uv/) puts the command in its own environment and downloads a suitable Python if the system has none.
+**1. Installation.** [uv](https://docs.astral.sh/uv/) installs `memo-cross` in an isolated environment and downloads Python if needed.
 
 ```bash
 uv tool install git+https://github.com/t-0hmura/memo-cross
 memo-cross init                      # writes ~/.config/memo-cross/config.json
 ```
 
-Without uv, clone the repository and install memo-cross into a virtual environment.
+Without uv, clone the repository and install it in a virtual environment:
 
 ```bash
 git clone https://github.com/t-0hmura/memo-cross && cd memo-cross
@@ -21,7 +21,7 @@ source "$HOME/.venvs/memo-cross/bin/activate"
 memo-cross init
 ```
 
-**2. Describe one project.** A project is a directory with three Markdown files. `AGENTS.md` is the project track: what the project is for, where it stands, what is open and what must hold.
+**2. Sample project.** A project is a directory with three Markdown files: `AGENTS.md`, `DECISIONS.md` and `LOG.md`. `AGENTS.md` is the project track, with the purpose, state, to-dos and constraints.
 
 ```bash
 mkdir -p ~/work/petase-path && cd ~/work/petase-path
@@ -44,7 +44,7 @@ printf '# petase-path — Decisions\n\n## Decisions\n' > DECISIONS.md
 printf '# petase-path — Log\n' > LOG.md
 ```
 
-Tell memo-cross where the project is. The command below replaces the config that `memo-cross init` wrote.
+Register the project in `config.json` and verify the setup. The command below replaces the file that `memo-cross init` wrote.
 
 ```bash
 cat > ~/.config/memo-cross/config.json <<'EOF'
@@ -65,9 +65,9 @@ config ~/.config/memo-cross/config.json: 1 projects, 4 records
 no problems
 ```
 
-For a directory that you already have, `memo-cross add DIR` does this in one step: it adds the line to `sources` and writes `DECISIONS.md` and `LOG.md` with their headings if they are missing.
+For an existing project directory, `memo-cross add DIR` does this in one step: it registers the directory in `sources` and creates `DECISIONS.md` and `LOG.md` with starter headings if missing.
 
-**3. See what the agent will receive.** `--dry-run` prints what the hook would add to a prompt, without a client.
+**3. Preview of what the agent receives.** Use `--dry-run` to print what the hook adds to a prompt without needing a client:
 
 ```bash
 memo-cross hook claude --dry-run --prompt "Let's continue the TS search in petase-path." --cwd ~
@@ -84,7 +84,7 @@ Find the reaction path of PETase with an MLIP (TS and IRC) and compute the barri
 …
 ```
 
-**4. Record a decision.** The first argument after the project is the decision, and the second is what you said.
+**4. First decision.** Pass the project name, the decision and your own words, then search for it:
 
 ```bash
 memo-cross record decide petase-path "Use ωB97M-V/def2-TZVPD for the barrier" "Use ωB97M-V/def2-TZVPD single points for the barrier."
@@ -102,21 +102,19 @@ petase-path:D1  [decision/active] Decisions
 total: 1
 ```
 
-**5. Connect your agent.** The first command previews the changes, and `--apply` installs the hooks and the skill. Use `codex` in place of `claude` for Codex.
+**5. Agent connection.** Preview the changes first, then run with `--apply` to install the hooks and the skill. For Codex, use `codex` instead of `claude`.
 
 ```bash
 memo-cross setup claude
 memo-cross setup claude --apply
 ```
 
-You can install the plugin in place of this step. It carries the same hooks and the skill.
+Alternatively, install the plugin, which bundles the same hooks and skill. The command below is for Claude Code 2.1.275 or later. For earlier versions and for Codex, see [setup.md](setup.md#plugin).
 
 ```text
 /plugin install memo-cross --marketplace t-0hmura/memo-cross
 ```
 
-This line is for Claude Code 2.1.275 or later. [setup.md](setup.md#install-as-a-plugin) gives the commands for earlier versions and for Codex.
+Restart your client. Mention the project name in your prompts and work as usual. When you make a decision, the agent records it.
 
-Restart the client. From now on, name the project in a prompt and work as usual. When you decide something, the agent records it.
-
-[setup.md](setup.md) covers the configuration keys, the manual setup of the hooks and the daily upkeep.
+See [setup.md](setup.md) for configuration keys, manual hook setup and daily maintenance.

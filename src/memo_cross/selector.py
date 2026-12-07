@@ -455,6 +455,81 @@ def keyword_refs(hk, text, work=()):
     return [x[2] for x in sorted(out, key=lambda x: -x[0])]
 
 
+SLASH = re.compile(r"\s*/([A-Za-z0-9][\w:.-]*)(?=\s|$)")    # a prompt that starts a skill: "/write …"
+
+
+def step_rows(hk):
+    """The scene rows whose step is enforced (`stop:` in the step column)."""
+    return [s for s in hk.scenes if s.get("step_stop") and s.get("_op") and s.get("_step")]
+
+
+def step_key(s):
+    return "%s\t%s\t%s" % (s["name"], s["_op"].pattern, s["_step"].pattern)
+
+
+def mark_steps(hk, sub, text):
+    """Marks, in a context's state sub, the enforced rows whose step the call text is."""
+    steps = sub.setdefault("steps", {})
+    for s in step_rows(hk):
+        if s["_step"].search(text) and step_key(s) not in steps:
+            steps[step_key(s)] = time.strftime("%Y-%m-%dT%H:%M:%S")
+            hk.dirty = True
+
+
+def step_event(hk, ev, h, st):
+    """A new or compacted context has taken no step yet (a resumed one keeps its steps); a prompt that starts a skill
+    with /name is the step `Skill name`."""
+    if ev == "SessionStart" and str(h.get("source") or "") != "resume":
+        if st.pop("steps", None) is not None:
+            hk.dirty = True
+    elif ev == "UserPromptSubmit" and step_rows(hk):
+        m = SLASH.match(str(h.get("prompt") or ""))
+        if m:
+            mark_steps(hk, st, "Skill " + m.group(1))
+
+
+def step_gate(hk, h, st):
+    """Before a tool call: the call is marked as the step it is, then refused when it is the operation of an enforced
+    row whose step has not come in its context (with `each:`, since that row's previous operation), with the step and
+    the scene's rules. A call that is both takes the step first. Nothing is refused for a row whose projects are not
+    in play."""
+    from . import hook as H
+    rows = step_rows(hk)
+    if not rows:
+        return ""
+    text = H.operation_text(h.get("tool_name"), h.get("tool_input"))
+    sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
+    mark_steps(hk, sub, text)
+    steps, missing = sub.setdefault("steps", {}), []
+    for s in rows:
+        if not s["_op"].search(text):
+            continue
+        if step_key(s) in steps:
+            if s["step_mode"] == "each":
+                steps.pop(step_key(s))
+                hk.dirty = True
+        elif s not in missing:
+            missing.append(s)
+    if missing and any(str(s.get("projects") or "*").strip() not in ("", "*") for s in missing):
+        t = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
+        paths = [t[k] for k in ("file_path", "notebook_path", "path") if isinstance(t.get(k), str)]
+        cwd = h.get("cwd") or (t.get("workdir") if isinstance(t.get("workdir"), str) else "")
+        names = hk.in_play(cwd, project_command(t.get("command")) + " " + " ".join(paths), set(st.get("shown") or {}))
+        names |= {n for p in paths for n in [hk.m.project_of_path(p)] if n}
+        missing = [s for s in missing if H.applies(s, names, hk.domains(), hk.lex)]
+    if not missing:
+        return ""
+    lex, texts = hk.lex, []
+    for s in missing:
+        v, ids = hk.short_view(s, s["op_rules"])
+        texts.append((lex.layer_step_each if s["step_mode"] == "each" else lex.layer_step) % (s["name"], s["_step"].pattern)
+                     + ("\n" + v if v else ""))
+        hk.entries.append((s["name"], ids, len(v), "deny", "step"))
+    hk.dirty = True
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                              "permissionDecisionReason": "\n\n".join(texts)}}, ensure_ascii=False)
+
+
 def hand_back(hk, h, st):
     """Before a request goes to a subagent: when its words hit a scene whose rules this context has not had and the
     request does not carry, the call is handed back once with the rules, for the agent to write what applies into the

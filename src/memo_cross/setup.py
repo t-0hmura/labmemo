@@ -19,7 +19,7 @@ from .core import expand
 NAME = "memo-cross"
 WHEEL_SKILL = "share/memo-cross/skill/memo-cross/SKILL.md"
 SESSION_MATCHER = "startup|clear|compact|resume"
-CLAUDE_TOOLS = "Bash|Read|Edit|Write|NotebookEdit|Agent|AskUserQuestion|WebSearch|WebFetch"
+CLAUDE_TOOLS = "Bash|Read|Edit|Write|NotebookEdit|Agent|Skill|AskUserQuestion|WebSearch|WebFetch"
 # tokens: Codex replaces a hook's context over about 2,500 tokens with a preview unless the handler raises the limit
 CODEX_CONTEXT_LIMIT, CODEX_CONTEXT_EVENTS = 8000, ("SessionStart", "UserPromptSubmit")
 

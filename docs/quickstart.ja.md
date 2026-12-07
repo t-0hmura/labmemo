@@ -2,9 +2,9 @@
 
 [English](quickstart.md) | 日本語
 
-次の5つの手順は、約5分で実行できます。見本のプロジェクトを1つ用意し、エージェントに渡る内容を確認して、最初の決定を記録します。下の出力では、ホームディレクトリを `~` と表記しています。
+次の5つの手順は、約5分で実行できます。見本のプロジェクトを1つ用意し、エージェントに渡る内容を確認して、最初の決定を記録します。以下の出力では、ホームディレクトリを `~` と表記しています。
 
-**1. インストールする。** [uv](https://docs.astral.sh/uv/)は、コマンドを専用の環境に入れ、合うPythonが無ければ取得します。
+**1. インストール。** [uv](https://docs.astral.sh/uv/)は、コマンドを専用の環境にインストールし、対応するPythonが無ければ取得します。
 
 ```bash
 uv tool install git+https://github.com/t-0hmura/memo-cross
@@ -21,7 +21,7 @@ source "$HOME/.venvs/memo-cross/bin/activate"
 memo-cross init
 ```
 
-**2. プロジェクトを1つ用意する。** プロジェクトは、3つのMarkdownファイルを持つディレクトリです。`AGENTS.md` はプロジェクトのtrackで、目的、現状、今後の作業、守る制約を書きます。
+**2. 見本のプロジェクト。** プロジェクトは、`AGENTS.md`・`DECISIONS.md`・`LOG.md` の3つのMarkdownファイルを持つディレクトリです。`AGENTS.md` はプロジェクトのtrackで、目的、現状、今後の作業、守るべき制約を記載します。
 
 ```bash
 mkdir -p ~/work/petase-path && cd ~/work/petase-path
@@ -44,7 +44,7 @@ printf '# petase-path — 決定\n\n## 決定\n' > DECISIONS.md
 printf '# petase-path — LOG\n' > LOG.md
 ```
 
-memo-crossにプロジェクトの場所を伝えます。次のコマンドは、`memo-cross init` が書いた設定を置き換えます。`"language": "ja"` は、日本語の見出しと出力を選びます。
+プロジェクトを `config.json` に登録し、設定を確認します。次のコマンドは、`memo-cross init` が作成したファイルを置き換えます。`"language": "ja"` を指定すると、見出しと出力が日本語になります。
 
 ```bash
 cat > ~/.config/memo-cross/config.json <<'EOF'
@@ -66,9 +66,9 @@ memo-cross check
 問題なし
 ```
 
-すでにあるディレクトリは、`memo-cross add DIR` の 1 回で登録できます。`sources` に 1 行を足し、`DECISIONS.md` と `LOG.md` が無ければ見出しだけのファイルを書きます。
+既存のディレクトリは、`memo-cross add DIR` を1回実行すれば登録できます。このコマンドは、`sources` に1行を追加し、`DECISIONS.md` と `LOG.md` が無ければ見出しだけのファイルを作成します。
 
-**3. エージェントに渡る内容を確認する。** `--dry-run` は、clientを使わずに、hookがpromptに加える内容を表示します。
+**3. エージェントに渡る内容の確認。** `--dry-run` を指定すると、clientを使わずに、hookがpromptに追加する内容を表示します。
 
 ```bash
 memo-cross hook claude --dry-run --prompt "petase-path の TS 探索を続けよう。" --cwd ~
@@ -85,7 +85,7 @@ PETase の反応経路を MLIP で求め（TS・IRC）、障壁を DFT の一点
 …
 ```
 
-**4. 決定を記録する。** プロジェクト名の次の引数が決定で、その次がユーザーの言葉です。
+**4. 最初の決定。** プロジェクト名の次の引数に決定、その次にユーザーの言葉を指定し、記録した決定を検索します。
 
 ```bash
 memo-cross record decide petase-path "障壁は ωB97M-V/def2-TZVPD の一点計算で出す" "障壁は ωB97M-V/def2-TZVPD の一点計算で出して。"
@@ -103,21 +103,19 @@ petase-path:D1  [decision/active] 決定
 件数：1
 ```
 
-**5. エージェントを接続する。** 1つ目のコマンドは変更の内容を表示し、`--apply` を付けるとhookとskillを入れます。Codexでは `claude` を `codex` に替えます。
+**5. エージェントの接続。** 1つ目のコマンドは変更内容を表示します。`--apply` を付けると、hookとskillをインストールします。Codexでは `claude` を `codex` に置き換えます。
 
 ```bash
 memo-cross setup claude
 memo-cross setup claude --apply
 ```
 
-この手順の代わりに、プラグインを入れることもできます。プラグインは同じhookとskillを持ちます。
+この手順の代わりに、プラグインをインストールすることもできます。プラグインには同じhookとskillが含まれます。次のコマンドはClaude Code 2.1.275以降向けです。それより前の版とCodexのコマンドは[setup.ja.md](setup.ja.md#プラグイン)に記載しています。
 
 ```text
 /plugin install memo-cross --marketplace t-0hmura/memo-cross
 ```
 
-この行はClaude Code 2.1.275以降用です。それより前の版とCodexのコマンドは[setup.ja.md](setup.ja.md#プラグインとしてインストール)にあります。
+clientを再起動します。以後は、promptにプロジェクト名を含めて、いつもどおり作業します。何かを決めると、エージェントが記録します。
 
-clientを再起動します。以後は、promptにプロジェクトの名前を入れて、いつもどおり作業します。何かを決めると、エージェントが記録します。
-
-設定のキー、hookを手で設定する方法、毎日の点検は[setup.ja.md](setup.ja.md)で説明しています。
+設定キー、hookの手動設定方法、毎日の点検については、[setup.ja.md](setup.ja.md)で説明しています。

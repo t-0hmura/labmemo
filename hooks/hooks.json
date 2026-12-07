@@ -29,7 +29,7 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/memo-cross\" hook claude"
           }
         ],
-        "matcher": "Bash|Read|Edit|Write|NotebookEdit|Agent|AskUserQuestion|WebSearch|WebFetch"
+        "matcher": "Bash|Read|Edit|Write|NotebookEdit|Agent|Skill|AskUserQuestion|WebSearch|WebFetch"
       }
     ],
     "PostToolUse": [

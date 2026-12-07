@@ -92,6 +92,15 @@ class HarnessLayout(unittest.TestCase):
         self.assertEqual(summary["source"], {"path": str(skills / "draft-helper" / "SKILL.md"), "line": 3, "end_line": 5})
         self.assertEqual(records["global:skill:draft-helper:Steps"]["text"], "Check references.")
 
+        refs = directory / "references"                     # the other Markdown files of a linked skill
+        refs.mkdir()
+        (refs / "preferences.md").write_text("# Preferences\n\n## Words\nWrite memo, not note.\n", encoding="utf-8")
+        (refs / "loop").symlink_to(directory, target_is_directory=True)     # a link back is read once
+        records = self.by_id(sources.harness_shared(self.root))
+        prefs = [r for i, r in records.items() if i.startswith("global:skill:draft-helper/references/preferences")]
+        self.assertIn("Write memo, not note.", " ".join(r["text"] for r in prefs))
+        self.assertFalse(any("/loop/" in i for i in records))
+
         path.write_text("---\nname: draft-helper\n---\n# Heading\n\nFirst paragraph.\nContinued.\n\nSecond.\n",
                         encoding="utf-8")
         summary, = sources.skill_summary(path)

@@ -771,7 +771,12 @@ def harness_shared_files(home, research_domain=None, v=JA):
            (os.path.join(home, "ORIGINS.md"), origins)]
     skills = os.path.join(home, "skills")
     out.extend((path, lambda p: _harness_skill(p, v)) for path in harness_skill_paths(home))
-    for dirpath, dirs, names in os.walk(skills):
+    walked = set()
+    for dirpath, dirs, names in os.walk(skills, followlinks=True):   # a skill is often a link into its own repository
+        if os.path.realpath(dirpath) in walked:                     # a link back to a directory already read
+            dirs[:] = []
+            continue
+        walked.add(os.path.realpath(dirpath))
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (dirpath == skills and d == "synced"))
         for n in sorted(names):
             f = os.path.join(dirpath, n)

@@ -740,6 +740,48 @@ class LayersTest(unittest.TestCase):
         self.call(legacy, "Write", file_path="/w/a.md", session_id="legacy")
         self.assertIn("双子:1 Keep the twin short.", self.call(legacy, "Write", file_path="/w/b.md", session_id="legacy"))
 
+    def test_an_operation_without_its_enforced_step_is_refused_until_the_step(self):
+        cfg = self.deliver((r"1: ^Write .*README", ""))
+        cfg["scenes"][0]["step"] = r"stop:^Skill (write|proofread-(ja|en))\b"
+        call = lambda name, agent=None, **t: self.run_hook("PreToolUse", cfg=cfg, tool_name=name, tool_input=t, cwd=self.beta,
+                                                           **({"agent_id": agent} if agent else {}))
+        refused = lambda out: out and json.loads(out)["hookSpecificOutput"].get("permissionDecision") == "deny"
+        reason = json.loads(call("Write", file_path="/w/README.md", content="x"))["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertTrue(reason.startswith("memo-cross：停止。この呼び出しは場面「渡す」の操作"), reason)
+        self.assertIn("`^Skill (write|proofread-(ja|en))\\b`", reason)
+        self.assertIn("渡す:1 渡す前に `check.py scan` を流す。", reason)
+        self.assertNotIn("渡す:3", reason)                                           # the row's rule numbers
+        self.assertTrue(refused(call("Write", file_path="/w/README.md")))            # again until the step comes
+        self.assertEqual(call("Write", file_path="/w/notes.md"), "")                 # not the operation
+        self.assertFalse(refused(call("Skill", skill="write")))
+        self.assertIn("規則（原文。", self.call(cfg, "Write", file_path="/w/README.md"))   # goes through, with the rules
+        self.assertFalse(refused(call("Write", file_path="/w/README.md")))           # "context": once is enough
+        self.assertTrue(refused(call("Write", agent="a1", file_path="/w/README.md")))   # a subagent's own context
+        self.run_hook("SessionStart", source="compact", cfg=cfg)
+        self.assertTrue(refused(call("Write", file_path="/w/README.md")))            # a compaction: the step again
+        self.prompt("/proofread-ja README を直して", cfg=cfg)                        # a skill the user starts is the step
+        self.assertFalse(refused(call("Write", file_path="/w/README.md")))
+        self.run_hook("SessionStart", source="resume", cfg=cfg)
+        self.assertFalse(refused(call("Write", file_path="/w/README.md")))           # a resumed context keeps it
+
+    def test_an_each_step_is_needed_before_every_operation_and_a_call_can_be_both(self):
+        cfg = self.deliver((r"^Bash .*\bsbatch\s", ""))
+        cfg["scenes"][0]["step"] = r"stop: each: \bsinfo\b"
+        call = lambda c: self.run_hook("PreToolUse", cfg=cfg, tool_name="Bash", tool_input={"command": c}, cwd=self.beta)
+        refused = lambda out: bool(out) and json.loads(out)["hookSpecificOutput"].get("permissionDecision") == "deny"
+        self.assertIn("操作のたびに手順", json.loads(call("sbatch a.sh"))["hookSpecificOutput"]["permissionDecisionReason"])
+        call("sinfo -p gpu")
+        self.assertFalse(refused(call("sbatch a.sh")))
+        self.assertTrue(refused(call("sbatch b.sh")))
+        self.assertFalse(refused(call("sinfo && sbatch c.sh")))                      # the step first, then the operation
+        plain = self.deliver((r"^Bash .*\bsbatch\s", ""))                             # without stop: counted, not refused
+        plain["scenes"][0]["step"] = r"each: \bsinfo\b"
+        out = self.run_hook("PreToolUse", cfg=plain, tool_name="Bash", tool_input={"command": "sbatch a.sh"}, cwd=self.beta,
+                            session_id="plain")
+        self.assertNotIn("permissionDecision", out)
+        rows = hook.compile_scenes([dict(plain["scenes"][0], name="x", file="f", prompt="", command="", step="stop:context:a")])
+        self.assertEqual((rows[0]["step_stop"], rows[0]["step_mode"], rows[0]["_step"].pattern), (True, "context", "a"))
+
     def test_a_scene_named_in_one_line_for_lack_of_room_comes_whole_with_its_next_call(self):
         scenes = []
         for name, tag, cmd in (("大3", "three", r"sbatch|srun"), ("大1", "one", r"qsub"), ("大2", "two", r"qsub|sbatch|srun")):

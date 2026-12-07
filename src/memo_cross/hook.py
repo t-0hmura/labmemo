@@ -891,6 +891,8 @@ class Hook:
         return "\n\n".join(([instructions] if instructions else []) + self.plans(tracks, max(0, budget - len(instructions) - 2)))
 
     def event(self, ev, h, st):
+        with suppress(Exception):
+            selector.step_event(self, ev, h, st)
         if self.layers:
             return selector.on_event(self, ev, h, st)
         lex = self.lex
@@ -1155,7 +1157,15 @@ class Hook:
     def on_tool(self, h, st):
         """A tool call that hits a scene (command pattern, file glob or operation) gets its rules, once per context (a
         subagent's own), whole or named in one line within TOOL_MAX; a later call that is the scene's operation gets
-        the instruction parts of its rules (`short_forms`)."""
+        the instruction parts of its rules (`short_forms`). An operation without the step its scene row enforces is
+        refused (selector.step_gate)."""
+        try:
+            stop = selector.step_gate(self, h, st)
+        except Exception as e:                              # a broken check never stops a tool call
+            sys.stderr.write(tx("memo-cross hook: step check ignored: %r\n") % (e,))
+            stop = ""
+        if stop:
+            return stop
         if self.layers:
             before = copy.deepcopy(st)
             if not self.in_run:                             # a host that calls on_tool itself: save() starts the check
@@ -1668,14 +1678,15 @@ def config_scenes(m):
 
 
 OP_RULES = re.compile(r"\s*(\d+(?:\s*[,，]\s*\d+)*)\s*:\s*(\S.*)$", re.S)   # "5: pattern", "2,8: pattern"
-STEP_MODE = re.compile(r"\s*(each|context)\s*:\s*(\S.*)$", re.S)             # "each: pattern", "context: pattern"
+STEP_MODE = re.compile(r"\s*(?:(stop)\s*:\s*)?(?:(each|context)\s*:\s*)?(\S.*)$", re.S)   # "[stop:][each:|context:]pattern"
 
 
 def compile_scenes(scenes):
     """The scenes whose patterns compile. Beside the trigger patterns, a scene can have an operation (the tool calls its
     rules govern: `_op`, with `op_rules`, the rule numbers to show, or None for all) and a step (the tool call that must
     come before such an operation: `_step`, with `step_mode` "context" (earlier in the same context) or "each" (after
-    the previous operation of the same row)). Both match operation_text()."""
+    the previous operation of the same row), and `step_stop` when the step column starts with `stop:`, so that the
+    hook refuses such an operation without its step). Both match operation_text()."""
     out = []
     for s in scenes:
         if not s["name"] or not s["file"]:
@@ -1683,13 +1694,13 @@ def compile_scenes(scenes):
         op, step = str(s.get("operation") or "").strip(), str(s.get("step") or "").strip()
         m, k = OP_RULES.match(op), STEP_MODE.match(step)
         s["op_rules"] = tuple(int(n) for n in re.split(r"\s*[,，]\s*", m.group(1).strip())) if m else None
-        s["step_mode"] = k.group(1) if k else "context"
+        s["step_stop"], s["step_mode"] = bool(k and k.group(1)), (k.group(2) if k and k.group(2) else "context")
         try:        # re.A: \b and \w are ASCII, so 「hostの」 and 「jobを」 end a word
             s["_words"] = re.compile(s["prompt"], re.I | re.A) if s["prompt"] else None
             s["_cmd"] = re.compile(s["command"], re.I | re.A) if s["command"] else None
             # re.S: a command of several lines is one operation; ^ is the start of the tool name
             s["_op"] = re.compile(m.group(2) if m else op, re.I | re.A | re.S) if op else None
-            s["_step"] = re.compile(k.group(2) if k else step, re.I | re.A | re.S) if step else None
+            s["_step"] = re.compile(k.group(3), re.I | re.A | re.S) if step else None
         except re.error:
             continue
         out.append(s)
