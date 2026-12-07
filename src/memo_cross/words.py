@@ -96,6 +96,8 @@ _VALUES = {
     'scene_name': ('scene', '場面'),
     'scene_source': ('source', '正本'),
     'scene_prompt': ('prompt words', 'prompt の語'),
+    'scene_operation': ('operation', '操作'),
+    'scene_step': ('step', '手順'),
 
     # Record and log rotation messages and formats.
     'related_head': ('Active decisions of other projects on the same subject (matched by words):', 'ほかの project の同じ主題の決定（有効な行。語の一致で選んだ候補）：'),

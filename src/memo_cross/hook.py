@@ -1618,6 +1618,7 @@ def harness_scenes(home, lex=JA):
         f, _, sec = src.partition("#")
         out.append({"name": r[lex.scene_name], "prompt": r.get(lex.scene_prompt, ""), "command": r.get("command", ""),
                     "paths": (r.get("path") or "").split(), "projects": r.get("project", "*"),
+                    "operation": r.get(lex.scene_operation, ""), "step": r.get(lex.scene_step, ""),
                     "file": f if f.startswith("/") else os.path.join(root, f), "section": sec.strip()})
     return out
 
@@ -1629,22 +1630,71 @@ def config_scenes(m):
         paths = s.get("paths", [])
         out.append({"name": s.get("name", ""), "prompt": s.get("prompt", ""), "command": s.get("command", ""),
                     "paths": paths.split() if isinstance(paths, str) else list(paths),
+                    "operation": s.get("operation", ""), "step": s.get("step", ""),
                     "projects": s.get("projects", "*"), "file": expand(f, m.base) if f else "", "section": sec.strip()})
     return out
 
 
+OP_RULES = re.compile(r"\s*(\d+(?:\s*[,，]\s*\d+)*)\s*:\s*(\S.*)$", re.S)   # "5: pattern", "2,8: pattern"
+STEP_MODE = re.compile(r"\s*(each|context)\s*:\s*(\S.*)$", re.S)             # "each: pattern", "context: pattern"
+
+
 def compile_scenes(scenes):
+    """The scenes whose patterns compile. Beside the trigger patterns, a scene can have an operation (the tool calls its
+    rules govern: `_op`, with `op_rules`, the rule numbers to show, or None for all) and a step (the tool call that must
+    come before such an operation: `_step`, with `step_mode` "context" (earlier in the same context) or "each" (after
+    the previous operation of the same row)). Both match operation_text()."""
     out = []
     for s in scenes:
         if not s["name"] or not s["file"]:
             continue
+        op, step = str(s.get("operation") or "").strip(), str(s.get("step") or "").strip()
+        m, k = OP_RULES.match(op), STEP_MODE.match(step)
+        s["op_rules"] = tuple(int(n) for n in re.split(r"\s*[,，]\s*", m.group(1).strip())) if m else None
+        s["step_mode"] = k.group(1) if k else "context"
         try:        # re.A: \b and \w are ASCII, so 「hostの」 and 「jobを」 end a word
             s["_words"] = re.compile(s["prompt"], re.I | re.A) if s["prompt"] else None
             s["_cmd"] = re.compile(s["command"], re.I | re.A) if s["command"] else None
+            # re.S: a command of several lines is one operation; ^ is the start of the tool name
+            s["_op"] = re.compile(m.group(2) if m else op, re.I | re.A | re.S) if op else None
+            s["_step"] = re.compile(k.group(2) if k else step, re.I | re.A | re.S) if step else None
         except re.error:
             continue
         out.append(s)
     return out
+
+
+def operation_text(name, t):
+    """One string for a tool call, which the operation and step patterns of a scene match: the tool name, a space, and
+    its target. The target is the command of a shell call; the file paths of a call that reads or writes files (also
+    the paths in a patch and the files of a publish); the subagent type and description of an Agent call; the skill of
+    a Skill call; the query or URL of a search or fetch. A call with none of these is its name alone."""
+    name = str(name or "")
+    if isinstance(t, str):                                  # Codex sends apply_patch's patch as the whole input
+        t = {"patch": t}
+    t = t if isinstance(t, dict) else {}
+    parts = []
+    cmd = t.get("command", t.get("cmd"))
+    if name == "apply_patch":
+        patch = next((t[k] for k in ("patch", "command", "input") if isinstance(t.get(k), str)), "")
+        parts += selector.PATCH_FILE.findall(patch)
+    elif isinstance(cmd, list):
+        parts.append(" ".join(map(str, cmd)))
+    elif isinstance(cmd, str):
+        parts.append(cmd)
+    if name == "Agent":
+        parts += [str(t.get("subagent_type") or ""), str(t.get("description") or "")]
+    if name == "Skill" and t.get("skill"):
+        parts.append(str(t["skill"]))
+    parts += [t[k] for k in ("file_path", "notebook_path", "path") if isinstance(t.get(k), str)]
+    for f in t.get("files") if isinstance(t.get("files"), list) else []:
+        if isinstance(f, dict):
+            parts += [str(f[k]) for k in ("path", "as") if isinstance(f.get(k), str)]
+        elif isinstance(f, str):
+            parts.append(f)
+    if not parts:
+        parts += [str(t[k]) for k in ("query", "url") if isinstance(t.get(k), str)]
+    return " ".join([name] + [p.strip() for p in parts if p and p.strip()])
 
 
 def scene_rules(s, lex=JA):
