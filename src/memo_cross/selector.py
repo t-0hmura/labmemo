@@ -4,6 +4,8 @@ Four layers, each with its own moment and form (the caps are defaults; `hook.lay
 
 - state: the project in work (purpose, constraints, open work, the newest status entries). Printed when the session
   enters a project, after a compaction (after a resume only if the track changed), and on the recall words. Body text, 6,000 characters.
+  After a compaction it is short: the constraints that concern what the user said in full, the others by ID and leading
+  phrase, 1,500 characters of full text. A track Claude Code loads or attaches itself gets a one-line notice instead.
 - required rules: the rules of a scene, verbatim, right before the tool call that hits the scene, once per context.
 - references: decisions, knowledge files, shelf papers, skills and other projects, one line each (kind, name, title,
   path). Printed when a prompt or a tool input names one, and before a question. Five lines, 600 characters.
@@ -12,6 +14,7 @@ Four layers, each with its own moment and form (the caps are defaults; `hook.lay
 An ordinary prompt gets nothing. A project that is only named is a one-line reference, never a body.
 """
 
+import fnmatch
 import json
 import os
 import re
@@ -20,7 +23,7 @@ import time
 
 from . import CONSOLE_SCRIPT, ledger, sources
 from .index import ARXIV, CHANGE, DOI, LIVE, RefIndex, lead
-from .text import normalize
+from .text import Index, normalize
 from .i18n import tx
 from .words import LITERATURE_WORDS
 
@@ -28,7 +31,7 @@ HANDED = 600                      # seconds a request handed back may take to co
 DEFAULTS = {"state_max": 6000, "state_entries": 2, "rule_max": 4000, "ref_lines": 5, "ref_max": 600,
             "ledger_max": 4000, "ask_work": 0.4, "ask_other": 0.55, "ask_units": 6, "ask_lines": 3, "enter_named": 2,
             "recall_lines": 8, "recall_min": 0.2, "recall_skill_min": 0.33, "keyword_hits": 1,
-            "literature_words": LITERATURE_WORDS}
+            "literature_words": LITERATURE_WORDS, "compact_state_max": 1500}
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 ASK_TOOLS = {"AskUserQuestion", "request_user_input"}
 FETCH_TOOLS = {"WebSearch", "WebFetch"}
@@ -72,6 +75,10 @@ RECORD_CMD = re.compile(r"(?<![\w-])record[ \t]+(?:decide|reject)[ \t]+([\w.\-]+
 ID_REF = re.compile(r"(?<![A-Za-z0-9_/.\-])([DS])(\d{1,4})(?![A-Za-z0-9_])")    # D12 and petase-path:D12
 RECOMMENDED = re.compile(r"[（(]\s*(?:recommended|推奨)\s*[）)]", re.I)
 CLAUDE_OWN = ("CLAUDE.md", os.path.join(".claude", "CLAUDE.md"), "CLAUDE.local.md")   # where these exist, Claude Code reads them, not AGENTS.md
+SAID_MAX = 2000                   # characters of the user's statements the short state ranks the constraints against
+PHRASE_END = re.compile(r"[、，。；;]|[,.](?=\s|$)")   # where a leading phrase ends ("0.5" and "1,500" go on)
+ITEM_MARK = re.compile(r"^\s*(?:[-*]|\d+\.)\s+")       # a list item's mark
+MOVED_TAG = re.compile(r"\s*([〔\[][^〔〕\[\]]*[〕\]])\s*$")   # the source that ends a moved rule ("〔8yh1 S1〕")
 
 
 def cfg(hk, k):
@@ -100,7 +107,7 @@ def client_loads(hk, t):
     directory the session started in and the directories above it, unless a CLAUDE.md, .claude/CLAUDE.md or
     CLAUDE.local.md exists there or above; then it reads the AGENTS.md only through an @AGENTS.md import
     (https://code.claude.com/docs/en/memory#agents-md). A track in a subdirectory is loaded only when the agent reads
-    a file there, which is after the hook, so its state is printed as before."""
+    a file there, which is after the hook (client_attaches)."""
     start, path = os.environ.get("CLAUDE_PROJECT_DIR") or "", t.split("#")[0]
     if (hk.tool != "claude" or hk.opts.get("native_track", "auto") != "auto" or os.path.basename(path) != "AGENTS.md"
             or not os.path.isabs(start)):
@@ -108,15 +115,62 @@ def client_loads(hk, t):
     start, root = os.path.realpath(start), os.path.realpath(os.path.dirname(path))
     if start != root and not start.startswith(os.path.join(root, "")):
         return False
-    # the user's own ~/.claude/CLAUDE.md loads beside AGENTS.md and does not count
+    return reads_agents(root, claude_own(start, up=True))
+
+
+def client_attaches(hk, t):
+    """True when Claude Code attaches track t by itself once the agent reads a file in its directory, and again on the
+    first such read after a compaction, so that outside a compaction the hook does not print the same file a second
+    time: an AGENTS.md or CLAUDE.md in a directory below the one the session started in, that no `claudeMdExcludes`
+    pattern of the user's or the project's Claude Code settings names. An AGENTS.md is attached only when no CLAUDE.md
+    takes its place in its own directory, or in the start directory and above (https://code.claude.com/docs/en/memory).
+    The start directory and the ones above it are client_loads()."""
+    start, path = os.environ.get("CLAUDE_PROJECT_DIR") or "", t.split("#")[0]
+    name = os.path.basename(path)
+    if (hk.tool != "claude" or hk.opts.get("native_track", "auto") != "auto" or name not in ("AGENTS.md", "CLAUDE.md")
+            or not os.path.isabs(start)):
+        return False
+    start, root = os.path.realpath(start), os.path.realpath(os.path.dirname(path))
+    if not root.startswith(os.path.join(start, "")):
+        return False
+    if name == "AGENTS.md" and not reads_agents(root, claude_own(root) + claude_own(start, up=True)):
+        return False
+    files = {os.path.abspath(path), os.path.realpath(path)}
+    return not any(fnmatch.fnmatchcase(f, g) for g in md_excludes(start) for f in files)
+
+
+def claude_own(d, up=False):
+    """The CLAUDE.md, .claude/CLAUDE.md and CLAUDE.local.md files of directory d (and of the directories above it with
+    up), which Claude Code reads in place of an AGENTS.md. The user's own ~/.claude/CLAUDE.md loads beside AGENTS.md and
+    does not count."""
     user = os.path.realpath(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "CLAUDE.md"))
-    own, d = [], start
+    own = []
     while True:
         own += [f for f in (os.path.join(d, n) for n in CLAUDE_OWN) if os.path.isfile(f) and os.path.realpath(f) != user]
-        if os.path.dirname(d) == d:
-            break
+        if not up or os.path.dirname(d) == d:
+            return own
         d = os.path.dirname(d)
+
+
+def reads_agents(root, own):
+    """Whether Claude Code reads the AGENTS.md of directory root, given the CLAUDE files own that would take its place:
+    when there are none, or when one in root imports it with @AGENTS.md."""
     return not own or any(os.path.dirname(f) in (root, os.path.join(root, ".claude")) and "@AGENTS.md" in _text(f) for f in own)
+
+
+def md_excludes(start):
+    """The `claudeMdExcludes` glob patterns of the user's Claude Code settings and of the project's settings in the
+    start directory (the lists add up)."""
+    user = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    out = []
+    for f in (os.path.join(user, "settings.json"), os.path.join(start, ".claude", "settings.json"),
+              os.path.join(start, ".claude", "settings.local.json")):
+        try:
+            v = json.loads(_text(f) or "{}").get("claudeMdExcludes")
+        except (ValueError, AttributeError):
+            continue
+        out += [g for g in v if isinstance(g, str) and g] if isinstance(v, list) else []
+    return out
 
 
 def _text(path):
@@ -127,35 +181,135 @@ def _text(path):
         return ""
 
 
+def moved_rules(hk, p):
+    """(the domain's rules file, the lines it holds for project p): the rules moved there from the project's track."""
+    f = next((hk.domain_files[x] for x in sorted(p["domains"]) if x in hk.domain_files), "") if p else ""
+    return f, [line for line, src in hk.constraints(p, f) if src == f] if f else []
+
+
 def state_extras(hk, p):
     """Project rules and decision lookup that live outside its track."""
     from . import hook as H
     if not p:
         return "", ""
     rules, look = "", ""
-    f = next((hk.domain_files[x] for x in sorted(p["domains"]) if x in hk.domain_files), "")
-    if f:
-        moved = [line for line, src in hk.constraints(p, f) if src == f]
-        if moved:
-            rules = "## %s · %s\n%s" % (hk.lex.moved_rules_heading, f, "\n".join(moved))
+    f, moved = moved_rules(hk, p)
+    if moved:
+        rules = "## %s · %s\n%s" % (hk.lex.moved_rules_heading, f, "\n".join(moved))
     if not hk.m._excluded(os.path.join(p["records"], "DECISIONS.md")):
         look = H.lookup(p["records"], p["name"], hk.lex)
     return rules, look
 
 
-def hook_state(hk, t, budget):
-    """What a hook prints for the project of track t: its state, or a short notice with the lines that are not in the
-    track (the decision lookup and the domain's rules) when the client loads the track itself."""
+def hook_state(hk, t, budget, *, compact=False, said=""):
+    """What a hook prints for the project of track t. A short notice with the lines that are not in the track (the
+    decision lookup and the domain's rules) when Claude Code loads the track itself, or attaches it when a file in its
+    directory is read (not after a compaction: Claude Code attaches it again only on the next such read). Else the
+    short state after a compaction (ranked against what the user said), and the state elsewhere."""
     try:
-        if client_loads(hk, t):
+        notice = (hk.lex.layer_native_track if client_loads(hk, t)
+                  else hk.lex.layer_attach_track if not compact and client_attaches(hk, t) else "")
+        if notice:
             p = hk.by_track(t)
             rules, look = state_extras(hk, p)
-            short = "\n".join(x for x in (hk.lex.layer_native_track % (p["name"] if p else "-", t.split("#")[0]), look, rules) if x)
+            short = "\n".join(x for x in (notice % (p["name"] if p else "-", t.split("#")[0]), look, rules) if x)
             if len(short) <= budget:
                 return short
     except Exception:                                      # the shortcut must never suppress the state on error
         pass
-    return state_text(hk, t, budget)
+    return short_state(hk, t, budget, said) if compact else state_text(hk, t, budget)
+
+
+def state_head(hk, p, path, conflict=True):
+    """The title lines of a state: the project, its track and the track's date, then the record-conflict line."""
+    lex = hk.lex
+    head = lex.layer_state_head % (p["name"] if p else path, path)
+    date = file_date(path)
+    if date:
+        head += " · " + lex.layer_state_date % date
+    return head + ("\n" + lex.record_conflict if conflict else "")
+
+
+def leading_phrase(text, width=40):
+    """The text up to its first 、，。；; (or , . before a space or the end) or width characters, whichever comes first,
+    with … when the rest is cut."""
+    s = " ".join(text.split())
+    m = PHRASE_END.search(s)
+    if m and 0 < m.start() <= width:
+        return s[:m.start()].rstrip() + ("…" if s[m.end():].strip() else "")
+    return s[:width].rstrip() + ("…" if len(s) > width else "")
+
+
+def concerned(texts, said):
+    """The indices of the texts that concern what the user said, best first: a positive score in a text.Index of the
+    texts and at least two search units in common."""
+    if not said.strip() or not texts:
+        return []
+    ix = Index()
+    for i, x in enumerate(texts):
+        ix.add(i, x)
+    return [i for score, i, hits in ix.search(said) if score > 0 and len(set(hits)) >= 2]
+
+
+def said_since(hk, h, st):
+    """What the user said since the previous compaction, newest first (the ledger rows statements() gives back), within
+    SAID_MAX characters: the text the short state ranks the constraints against. '' without the ledger."""
+    if hk.opts.get("ledger") is False:
+        return ""
+    text = lambda r: r["text"] if r.get("kind") != "answer" else "%s %s" % (r.get("q", ""), r["text"])
+    chosen, _ = ledger.pick(ledger.rows(ledger.path_of(hk.state_path(h))), st.get("since", ""), SAID_MAX,
+                            lambda r: len(text(r)) + 1)
+    return "\n".join(map(text, chosen))
+
+
+def short_state(hk, t, budget, said=""):
+    """The state after a compaction within budget characters: the title lines, the project's constraints and the
+    domain's rules moved from its track, and the decision lookup line. The ones that concern what the user said
+    (`concerned`) come in full, best first while they fit `compact_state_max`; the others as their ID and leading
+    phrase. No purpose, open work or status entries. '' when it does not fit."""
+    from . import hook as H
+    lex, p = hk.lex, hk.by_track(t)
+    path = t.split("#")[0]
+    try:
+        lines = H.track_body(t, lex).splitlines()
+    except OSError:
+        return ""
+    items = []                                              # (section, full text, short text, record ID, text to rank)
+    for r in sources.track(p["name"] if p else path, path, lex, lines=lines):
+        if r["kind"] != "constraint":
+            continue
+        if r["id"].endswith(":track:constraints"):          # the section's lines that are not S lines: no ID
+            items += [(0, l.strip(), leading_phrase(ITEM_MARK.sub("", l)), None, l) for l in r["text"].splitlines() if l.strip()]
+        else:
+            a, b = r["source"]["line"], r["source"]["end_line"]
+            full = "\n".join(lines[a - 1:b])
+            items.append((0, full, "%s %s" % (r["id"].rsplit(":", 1)[-1], leading_phrase(r["text"])), r["id"], full))
+    f, moved = moved_rules(hk, p)
+    for l in moved:
+        m = MOVED_TAG.search(l)
+        rest = ITEM_MARK.sub("", l[:m.start()] if m else l)
+        items.append((1, l, (m.group(1) + " " if m else "") + leading_phrase(rest), None, rest))   # its source does not rank
+    _, look = state_extras(hk, p)
+    heads = ("## " + lex.track_constraints, "## %s · %s" % (lex.moved_rules_heading, f))
+
+    def block(whole):
+        out = [state_head(hk, p, path)]
+        for k, title in enumerate(heads):
+            rows = [x[1] if i in whole else x[2] for i, x in enumerate(items) if x[0] == k]
+            out += [title] + rows if rows else []
+        return "\n".join(out + ([look] if look else []))
+    size = len(block(()))
+    if size > budget:
+        return ""
+    whole, used, cap = set(), 0, cfg(hk, "compact_state_max")
+    for i in concerned([x[4] for x in items], said):
+        extra = len(items[i][1]) - len(items[i][2])
+        if used + len(items[i][1]) + 1 <= cap and size + extra <= budget:
+            whole.add(i)
+            used += len(items[i][1]) + 1
+            size += extra
+    hk.shown_ids.update(items[i][3] for i in whole if items[i][3])
+    return block(whole)
 
 
 def state_text(hk, t, budget, *, conflict=True):
@@ -195,12 +349,7 @@ def state_text(hk, t, budget, *, conflict=True):
     rules, look = state_extras(hk, p)
     if rules:
         out.append(rules)
-    head = lex.layer_state_head % (p["name"] if p else path, path)
-    date = file_date(path)
-    if date:
-        head += " · " + lex.layer_state_date % date
-    if conflict:
-        head += "\n" + lex.record_conflict
+    head = state_head(hk, p, path, conflict)
     room = budget - len(head) - 1 - (len(look) + 1 if look else 0)
     if room < 300:
         return ""
@@ -421,7 +570,7 @@ def on_event(hk, ev, h, st):
     resumed = src == "resume" and not recover_work          # the client brings the context back as it was
     recap = bool(ev == "SessionStart" or src) and not resumed
     budget = H.TOTAL[tool] - 200 - (len(hk.lead) + 2 if hk.lead else 0)
-    states, tail, task, named = [], [], "", []
+    states, tail, task, named, said = [], [], "", [], ""
     hk.dirty = True
     if ev == "SessionStart" and not resumed:
         st.pop("plan_blocks", None)
@@ -460,6 +609,7 @@ def on_event(hk, ev, h, st):
             shown.clear()
             states = sorted((t for t in work if hk.by_track(t)), key=lambda t: work[t], reverse=True)
             if not worker:
+                said = said_since(hk, h, st) if src == "compact" else ""
                 tail += statements(hk, h, st)
             if src == "compact":
                 st["since"] = stamp
@@ -498,7 +648,7 @@ def on_event(hk, ev, h, st):
     room = budget - sum(len(b) + 2 for b in tail)
     blocks, left, state_room = [], [], min(cfg(hk, "state_max"), room)
     for t in states:
-        text = hook_state(hk, t, state_room) if state_room >= 600 else ""
+        text = hook_state(hk, t, state_room, compact=src == "compact", said=said) if state_room >= 600 else ""
         if text:
             blocks.append(text)
             state_room -= len(text) + 2

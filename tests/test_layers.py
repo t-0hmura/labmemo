@@ -94,18 +94,143 @@ class LayersTest(unittest.TestCase):
             (self.alpha, "codex", self.cfg, ""),                 # another client
             (self.alpha, "claude", off, ""),                     # turned off
             ("", "claude", self.cfg, ""),                        # the start directory is unknown
-            (self.root, "claude", self.cfg, ""),                 # the track is in a subdirectory: loaded only on a read there
             (self.alpha, "claude", self.cfg, os.path.join(self.alpha, "CLAUDE.md")),          # read in place of AGENTS.md
             (self.alpha, "claude", self.cfg, os.path.join(self.root, "CLAUDE.local.md")),     # also when it is above
         ]):
             with self.subTest(i=i):
                 if own:
                     write(own, "# notes\n")
-                for out in self.session(start, "k%d" % i, tool, cfg):
-                    self.assertIn("Compare the barrier with the mutant", out)
-                    self.assertNotIn("自分で読み込む", out)
+                first, compact = self.session(start, "k%d" % i, tool, cfg)
+                self.assertIn("Compare the barrier with the mutant", first)
+                self.assertIn("project alpha の状態", compact)                    # after a compaction, the short state
+                self.assertIn("S1 Use an angle restraint", compact)
+                self.assertNotIn("Compare the barrier with the mutant", compact)
+                for out in (first, compact):
+                    self.assertNotIn("Claude Code の読み込み対象", out)
+                    self.assertNotIn("Claude Code が読み込む", out)
                 if own:
                     os.remove(own)
+
+    def test_client_attaches_a_track_below_the_start_directory(self):
+        track = os.path.join(self.alpha, "AGENTS.md")
+        settings = os.path.join(self.work, "settings.json")
+
+        def attaches(start, tool="claude", cfg=None):
+            with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": start, "CLAUDE_CONFIG_DIR": self.work}):
+                hk = self.hk(tool, cfg)
+                return selector.client_attaches(hk, track), selector.client_loads(hk, track)
+        self.assertEqual(attaches(self.root), (True, False))
+        self.assertEqual(attaches(self.alpha), (False, True))                # the start directory: client_loads
+        self.assertEqual(attaches(self.root, "codex"), (False, False))
+        self.assertEqual(attaches(self.root, cfg=dict(self.cfg, hook={"mode": "layers", "native_track": "off"})), (False, False))
+        for path, pattern in ((settings, "**/alpha/AGENTS.md"),                                  # the user's settings
+                              (os.path.join(self.root, ".claude", "settings.local.json"), self.alpha + "/*.md")):
+            with self.subTest(path=path):
+                write(path, json.dumps({"claudeMdExcludes": ["/nowhere/*", pattern]}))
+                self.assertEqual(attaches(self.root), (False, False))
+                os.remove(path)
+        write(settings, "{not json")
+        self.assertEqual(attaches(self.root), (True, False))
+        for own, text, expected in ((os.path.join(self.alpha, "CLAUDE.md"), "# notes\n", False),   # read in its place
+                                    (os.path.join(self.alpha, "CLAUDE.md"), "@AGENTS.md\n", True),
+                                    (os.path.join(self.root, "CLAUDE.md"), "# notes\n", False)):  # one at the start
+            with self.subTest(own=own, text=text):
+                write(own, text)
+                self.assertEqual(attaches(self.root)[0], expected)
+                os.remove(own)
+
+    def test_a_track_claude_code_attaches_gets_the_notice_outside_a_compaction(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.root, "CLAUDE_CONFIG_DIR": self.work}):
+            for out in (self.prompt("alpha の結果を見て"), self.prompt("前に決めたこと覚えてる？"),
+                        self.tool("Edit", file_path=os.path.join(self.beta, "notes.md"))["additionalContext"]):
+                self.assertIn("その dir の file を読むと Claude Code が読み込む", out)
+                self.assertNotIn("の状態", out)
+                self.assertNotIn("S1 Use an angle restraint", out)
+                self.assertNotIn("Compare the barrier with the mutant", out)
+            self.assertIn("有効な決定 ", self.prompt("前に決めたこと覚えてる？"))
+            out = self.run_hook("SessionStart", source="compact")            # attached again only on the next read there
+            self.assertIn("project alpha の状態", out)
+            self.assertIn("S1 Use an angle restraint", out)
+            self.assertNotIn("Claude Code が読み込む", out)
+        en = dict(self.cfg, language="en")
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.root, "CLAUDE_CONFIG_DIR": self.work}):
+            out = self.prompt("alpha", cfg=en, session_id="en")
+        self.assertIn("Claude Code attaches the track of project alpha (%s) when a file in its directory is read"
+                      % os.path.join(self.alpha, "AGENTS.md"), out)
+
+    def compact_track(self, rows):
+        """The alpha track with these constraint lines in place of S2, and two rules moved from it in the domain's file."""
+        track = os.path.join(self.alpha, "AGENTS.md")
+        with open(track, encoding="utf-8") as f:
+            text = f.read()
+        write(track, text.replace("S2 Report energies in kcal/mol.\n", "".join(r + "\n" for r in rows)))
+        write(os.path.join(self.root, "RESEARCH.md"), "\n## 各 project の track から移した規則\n### 反応経路\n"
+              "- 反応障壁は p2r で検証する。〔alpha S9〕\n- Keep the waters near the angle restraint site.〔alpha S10〕\n", "a")
+
+    def test_after_a_compaction_the_state_has_the_constraints_that_concern_the_work_in_full(self):
+        self.compact_track(["S2 Report energies in kcal/mol.",
+                            "S3 Never delete a job that someone else submitted, and ask before qdel.",
+                            "- A line without an ID, in the section."])
+        self.prompt("alpha の結果を見て")
+        self.prompt("SN2 の転移の angle restraint の入れ方を確認して")
+        hk = self.hk()
+        out = hk.run({"hook_event_name": "SessionStart", "session_id": "s1", "cwd": self.work, "source": "compact"})
+        state = out.split("\n\n")[0]
+        self.assertTrue(state.startswith("memo-cross：project alpha の状態（%s）" % os.path.join(self.alpha, "AGENTS.md")))
+        self.assertIn("\n記録と file・code、決定、制約の食い違いは報告が必要\n", state)
+        self.assertIn("\nS1 Use an angle restraint for SN2-type transfers (2026-01-05「角度拘束を入れる」)\n", state)
+        self.assertIn("\nS2 Report energies in kcal/mol\n", state)                 # the others: ID and leading phrase
+        self.assertIn("\nS3 Never delete a job that someone else sub…\n", state)
+        self.assertIn("\nA line without an ID…\n", state)
+        self.assertIn("\n〔alpha S9〕 反応障壁は p2r で検証する\n", state)           # the domain's moved rules alike
+        self.assertIn("\n- Keep the waters near the angle restraint site.〔alpha S10〕\n", state)
+        self.assertIn("有効な決定 ", state.splitlines()[-1])
+        for left_out in ("Find the rate-limiting step", "Compare the barrier with the mutant", "the restrained MD",
+                         "## 目的", "## 現状", "## 今後の作業"):
+            self.assertNotIn(left_out, out)
+        self.assertIn("compaction 前のユーザーの発言", out)                         # the statements stay
+        self.assertIn("alpha:S1", hk.shown_ids)
+        self.assertNotIn("alpha:S3", hk.shown_ids)
+        self.assertIn("project alpha の状態", self.prompt("前に決めたこと覚えてる？"))   # elsewhere the state as before
+        self.assertIn("Compare the barrier with the mutant", self.prompt("前に決めたこと覚えてる？"))
+
+    def test_after_a_compaction_without_statements_every_constraint_is_its_id_and_leading_phrase(self):
+        self.compact_track(["S2 Report energies in kcal/mol."])
+        for i, (cfg, env) in enumerate([(dict(self.cfg, hook={"mode": "layers", "ledger": False}), {}),
+                                        (self.cfg, {"MEMO_CROSS_WORKER": "1"})]):
+            with self.subTest(i=i), mock.patch.dict(os.environ, env):
+                kw = {"cfg": cfg, "session_id": "w%d" % i, "cwd": self.alpha}
+                self.run_hook("UserPromptSubmit", prompt="SN2 の angle restraint を確認して", **kw)
+                out = self.run_hook("SessionStart", source="compact", **kw)
+                self.assertIn("project alpha の状態", out)
+                self.assertIn("\nS1 Use an angle restraint for SN2-type tran…\n", out)
+                self.assertNotIn("角度拘束を入れる", out)
+
+    def test_the_full_constraints_after_a_compaction_fit_their_cap(self):
+        rows = ["S%d Use the angle restraint in case %d %s." % (i, i, " ".join(["word%d" % i] * 40)) for i in range(2, 14)]
+        self.compact_track(rows)
+        self.prompt("alpha の結果を見て")
+        self.prompt("SN2 の転移の angle restraint の入れ方を確認して")
+        full = set(rows) | {"S1 Use an angle restraint for SN2-type transfers (2026-01-05「角度拘束を入れる」)",
+                            "- Keep the waters near the angle restraint site.〔alpha S10〕"}
+        state = self.run_hook("SessionStart", source="compact").split("\n\n")[0].splitlines()
+        given = [l for l in state if l in full]
+        self.assertLessEqual(sum(len(l) + 1 for l in given), 1500)                # compact_state_max, the default
+        self.assertTrue(1 < len(set(given) & set(rows)) < len(rows))
+        self.assertEqual(len([l for l in state if l.startswith("S") and l.endswith("…")]), len(full - set(given)))
+        small = dict(self.cfg, hook={"mode": "layers", "layers": {"compact_state_max": 400, "state_max": 1200}})
+        self.prompt("alpha の SN2 の転移の angle restraint の入れ方を確認して", cfg=small, session_id="s2")
+        state = self.run_hook("SessionStart", cfg=small, session_id="s2", source="compact").split("\n\n")[0]
+        self.assertLessEqual(len(state), 1200)                                    # within the state room
+        self.assertLessEqual(sum(len(l) + 1 for l in state.splitlines() if l in full), 400)
+        self.assertIn(min(full, key=len), state)
+
+    def test_leading_phrases(self):
+        for text, phrase in [("Report energies in kcal/mol.", "Report energies in kcal/mol"),
+                             ("Use 0.5 Å steps and 1,500 frames, then stop.", "Use 0.5 Å steps and 1,500 frames…"),
+                             ("反応障壁は p2r で検証する。〔8yh1 S1〕", "反応障壁は p2r で検証する…"),
+                             ("x" * 50, "x" * 40 + "…"), ("a; b", "a…"), ("短い", "短い")]:
+            self.assertEqual(selector.leading_phrase(text), phrase)
 
     def test_first_named_project_is_entered_and_its_state_printed_once(self):
         self.assertEqual(self.run_hook("SessionStart", source="startup"), "")

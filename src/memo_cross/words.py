@@ -358,6 +358,8 @@ _VALUES = {
         'memo-cross：project %s の状態（%s）'),
     'layer_native_track': ('memo-cross: Claude Code loads the track of project %s itself (%s); read it if it is not in your context.',
         'memo-cross：project %s の track（%s）は Claude Code の読み込み対象。context に無い場合は参照'),
+    'layer_attach_track': ('memo-cross: Claude Code attaches the track of project %s (%s) when a file in its directory is read; read it if it is not in your context.',
+        'memo-cross：project %s の track（%s）は、その dir の file を読むと Claude Code が読み込む。context に無い場合は参照'),
     'layer_state_date': ('updated %s',
         '更新 %s'),
     'record_conflict': ('If a record, the files or code, a decision and a constraint disagree, report it.',
