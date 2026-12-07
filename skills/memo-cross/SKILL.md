@@ -13,8 +13,8 @@ Each block starts with `memo-cross:` and comes from the records. None of it is s
 
 | Block | When it appears | What to do |
 |---|---|---|
-| State of the project in work | When the session enters a project, after a compaction, after a resume if the track changed, and when the user asks what was decided before | Follow the constraints. The purpose, the open work and the newest status entries tell you where the work stands. The rest of the track is in the file. |
-| Rules for a scene | Right before the tool call that the rules apply to, once per conversation | Follow them in this call and in later calls of the same kind. |
+| State of the project in work | When the session enters a project, after a compaction, after a resume if the track changed, and when the user asks what was decided before | Follow the constraints. The purpose, the open work and the newest status entries tell you where the work stands. The rest of the track is in the file. After a compaction the state is short: the constraints that concern what the user said come in full, the others as their ID and first words; read the track for the rest. |
+| Rules for a scene | In full right before the first tool call that the rules apply to; then one line per rule, with only its instruction, before each later call of the kind that the rules govern | Follow them in this call and in later calls of the same kind. The full text is in the named file. |
 | References | When a prompt or a tool input names another project, a paper on the shelf, a knowledge file, a skill or a decision number | Each line is a pointer. Read the file at the given path before you rely on the record. |
 | Past failures of a file | Right before a call writes or runs a file with failed or partial attempts or incidents on record, once per conversation | Read them with `memo-cross precheck FILE` before you try the same fix again. |
 | A question handed back | When you call the question tool and the records cover the question | Read the listed records. If they answer the question, do not ask it. Otherwise ask it again; the second call goes through. |
@@ -63,13 +63,12 @@ memo-cross note knowhow "Pass the frozen-atom list to the IRC" --project petase-
 - When recording a decision, add three to five words under which it will be needed later with `--keywords "word, word"`. If you find a record only after trying other words, add the words you tried first with `memo-cross record keywords ID "word, word"`. When bringing in an existing project, add alternative search terms to frequently used records. Give the words for a topic inside a project (a tool, a sub-repository, a method's name) to the project itself with `memo-cross record keywords project:NAME "word, word"`, not as its alias.
 - When an active decision of the project covers the same subject, `record decide` stops and lists it. Run it again with `--replaces D<n>` (the new decision takes its place), `--corrects D<n>` (the earlier one was wrong) or `--beside D<n>` (both stay in force).
 - `memo-cross note rule "…"` proposes a rule for every project. It stays a candidate until the owner reviews it with `memo-cross review`. Do not run that command yourself. Tell the user which rule you proposed and what it would change.
-- After a record guided your work, run `memo-cross used ID applied` (or `not_applicable`, `verified`).
 - If `record` refuses a write, fix the request as the message says. Do not edit the decision or log files by hand instead.
 
 ## Reconcile records
 
 - When the nightly report shows records to reconcile or the user asks to tidy the records, run `memo-cross reconcile PROJECT`.
 - For same-subject decisions in nightly, read both records. If a decision needs a change, propose `memo-cross record decide PROJECT … --replaces D<n>` or `--corrects D<n>` to the user. For similar incidents or repeated decisions and constraints across projects, read the source records and propose `memo-cross note rule "…"` to the user for owner review. Run the proposed commands only after approval, leave `memo-cross review` to the owner, and never edit the records by hand.
-- For each entry, read the full record with `memo-cross read ID`, its origin in `ARCHIVE.md` or `LOG.md` where applicable, and the files it names. Decide whether it is still true, has been replaced or was wrong. Mark a record that is still true with `memo-cross used ID verified`.
+- For each entry, read the full record with `memo-cross read ID`, its origin in `ARCHIVE.md` or `LOG.md` where applicable, and the files it names. Decide whether it is still true, has been replaced or was wrong.
 - Show the user the list. For each decision that needs a change, give the exact `memo-cross record decide PROJECT … --replaces D<n>`, `memo-cross record decide PROJECT … --corrects D<n>` or `memo-cross record retract PROJECT D<n> "reason"` command and the evidence with its file and line. If no `record` command can make a change, show the user the proposed change and its evidence.
 - Run the proposed commands only after the user approves. Do not edit record files by hand.

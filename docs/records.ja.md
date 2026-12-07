@@ -78,7 +78,7 @@ sources: ["petase-path:D12"]
 Without the frozen atoms, the edge of the cluster model drifts along the IRC.
 ```
 
-store の記録を直すときは、`supersedes` を付けて新しい記録を書きます。store は Git のリポジトリに置いても、共有のファイルシステムに置いてもかまいません。memo-cross は各ファイルを仮の名前で書いて disk に書き出してから hard link で所定の名前に置くので、記録が書きかけになることも上書きされることもありません。`reviews.md` と使用の記録への追記は lock を取って書くので、同時に追記しても 1 行の中で文が混ざりません。
+store の記録を直すときは、`supersedes` を付けて新しい記録を書きます。store は Git のリポジトリに置いても、共有のファイルシステムに置いてもかまいません。memo-cross は各ファイルを仮の名前で書いて disk に書き出してから hard link で所定の名前に置くので、記録が書きかけになることも上書きされることもありません。`reviews.md` への追記は lock を取って書くので、同時に追記しても 1 行の中で文が混ざりません。
 
 ## 規則の承認
 

@@ -61,7 +61,7 @@ memo-cross：参照（使用前に path を参照）
 - 棚にある論文 Batatia_et_al_2022_mace · MACE: Higher Order Equivariant Message Passing Neural Networks for Fas · ~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22
 ```
 
-**道具を使う直前。** ある種類の作業（たとえば `sbatch` の実行）に場面を定義しておくと（定義の方法は[docs/reference.ja.md](docs/reference.ja.md#hook)）、hookは、その場面に当たる道具の呼び出しの直前に、場面の規則を会話ごとに1回渡します。
+**道具を使う直前。** ある種類の作業（たとえば `sbatch` の実行）に場面を定義しておくと（定義の方法は[docs/reference.ja.md](docs/reference.ja.md#hook)）、hookは、その場面に当たる最初の道具の呼び出しの直前に場面の規則の全文を渡し、その後は規則が対象とする呼び出しのたびに、1規則1行で指示だけを渡します。
 
 **ユーザーへの質問の直前。** 記録済みの決定で答えが出ている質問をエージェントが出そうとすると、hookはその質問を1回だけ差し戻し、決定の行を示します。
 
@@ -70,7 +70,7 @@ memo-cross：この質問に関わる記録（ユーザーの返答とは別）�
 - 決定 petase-path:D2 · 2026-11-24 障壁を報告する前に、TS を毎回 IRC で確認する · ~/work/petase-path/DECISIONS.md:5
 ```
 
-**会話が圧縮された後。** clientが長い会話を圧縮すると、hookは、そのsessionでユーザーが述べたことを原文のまま戻し、作業中のプロジェクトの状態も渡します。
+**会話が圧縮された後。** clientが長い会話を圧縮すると、hookは、そのsessionでユーザーが述べたことを原文のまま戻し、作業中のプロジェクトの短い状態も渡します。ユーザーの発言に関わる制約は全文で、ほかは冒頭の句だけを示します。
 
 **エージェントにさらに記録が必要なとき。** エージェントはshellから `memo-cross recall`、`memo-cross search`、`memo-cross sessions` を実行して、ほかのプロジェクト、共通の規則、skill、論文、過去のsessionを調べます。
 
@@ -139,7 +139,6 @@ D1 2026-11-20 · 経路は petase-md の snapshot から始める · 「MD か�
 - memo-crossは語の一致で探し、embeddingは使いません。hookが自動で示すのは、promptや道具の呼び出しに、名前かキーワードの表の語が出た記録だけです。それ以外は、エージェントが作業に必要だと判断したときに、自分の語で `memo-cross search` や `recall` を実行して調べます（[docs/reference.ja.md](docs/reference.ja.md#hook)）。
 - 質問の直前の照合は、まれにしか働きません。私たちのsession 8本では、124件の質問のうち3件を差し戻しました。
 - memo-crossは各記録の日付を示し、照合が必要な記録を一覧にしますが、記録が正しいかは確認しません。
-- プロジェクトより上のディレクトリでClaude Codeのsessionを始めると、trackが2回届くことがあります。Claude Codeの設定の `claudeMdExcludes` で止められます（[docs/reference.ja.md](docs/reference.ja.md#hook)）。
 - 記録の書式と出力のpresetは、英語と日本語です。
 - hookが動くのは、Claude CodeとCodexだけです。
 

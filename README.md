@@ -61,7 +61,7 @@ memo-cross: references (read the path before relying on one)
 - paper on the shelf Batatia_et_al_2022_mace · MACE: Higher Order Equivariant Message Passing Neural Networks for Fas · ~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22
 ```
 
-**Right before a tool call.** If you define a scene for a kind of task (for example, the command `sbatch`; see [docs/reference.md](https://github.com/t-0hmura/memo-cross/blob/main/docs/reference.md#hooks)), the hook gives its rules right before the matching tool call, once per conversation.
+**Right before a tool call.** If you define a scene for a kind of task (for example, the command `sbatch`; see [docs/reference.md](https://github.com/t-0hmura/memo-cross/blob/main/docs/reference.md#hooks)), the hook gives its rules in full right before the first matching tool call, and then one line per rule, with only its instruction, before each later call of the kind that the rules govern.
 
 **Before a question to you.** When a recorded decision already covers what the agent is about to ask, the hook hands the question back once, with the decision's line.
 
@@ -70,7 +70,7 @@ memo-cross: records on this question (not the user's reply). Read them first; if
 - decision petase-path:D2 · 2026-11-24 Check each TS with IRC before reporting · ~/work/petase-path/DECISIONS.md:5
 ```
 
-**After compaction.** When the client condenses a long conversation, the hook gives back what you said in the session, word for word, and the state of the project in work.
+**After compaction.** When the client condenses a long conversation, the hook gives back what you said in the session, word for word, and a short state of the project in work, in which the constraints that concern what you said come in full and the others by their first words.
 
 **When the agent needs more.** The agent runs `memo-cross recall`, `memo-cross search` or `memo-cross sessions` from its shell to look through other projects, shared rules, skills, papers and past sessions.
 
@@ -139,7 +139,6 @@ If your projects already have an `AGENTS.md` or a `CLAUDE.md`, decision records,
 - memo-cross matches by words, not embeddings. The hooks point only to records whose names, or words from the keywords table, appear in the prompt or the tool call. For the rest, the agent runs `memo-cross search` or `recall` in its own words when it judges that the work needs them ([docs/reference.md](https://github.com/t-0hmura/memo-cross/blob/main/docs/reference.md#hooks)).
 - The check before a question rarely fires: in a replay of eight of our sessions, it handed back 3 of 124 questions.
 - memo-cross shows the date of each record and lists the records to check, but it does not verify them.
-- When a Claude Code session starts above a project's directory, the track can arrive twice. `claudeMdExcludes` in Claude Code's settings stops this ([docs/reference.md](https://github.com/t-0hmura/memo-cross/blob/main/docs/reference.md#hooks)).
 - The presets for record syntax and messages are English and Japanese.
 - The hooks run only in Claude Code and Codex.
 

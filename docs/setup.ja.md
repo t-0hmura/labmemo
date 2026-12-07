@@ -85,7 +85,7 @@ hookの二重実行を避けるため、各クライアントではプラグイ�
 | `words` | `{}` | 選んだ preset の語を 1 つずつ置き換える。 |
 | `write_project_files` | `true` | `false` にすると、`memo-cross note` はプロジェクトのファイルを書き換えない。決定と incident は store に入り、却下・撤回・済んだ作業・LOG の項目の記録は断る。 |
 | `timezone` | システムの時間帯（`harness` source があれば `Asia/Tokyo`） | プロジェクトのファイルに書く日付の時間帯。 |
-| `state_dir` | `$XDG_STATE_HOME/memo-cross`（`~/.local/state/memo-cross`） | cache、使用の記録、hook の状態を置くディレクトリ。 |
+| `state_dir` | `$XDG_STATE_HOME/memo-cross`（`~/.local/state/memo-cross`） | cache と hook の状態を置くディレクトリ。 |
 | `records_dir` | 各プロジェクトの `root` | すべてのプロジェクトの記録を、プロジェクトの外にまとめて置くディレクトリ。プロジェクト `petase-path` の `DECISIONS.md`・`LOG.md`・`log/`・`ARCHIVE.md` を `<records_dir>/petase-path/` で読み書きする。`AGENTS.md` は client が読むので、プロジェクトの `root` に残る。設定するときは、既にあるファイルをそこへ移す。 |
 | `projects` | | 設定したプロジェクト（`harness` source が挙げるものなど）に足す `aliases` や `domains`：`{"petase-path": {"aliases": ["PETase path"]}}`。 |
 | `hook` | | `mode`（`memo-cross init` が書く `"layers"` で、[hook](reference.ja.md#hook) に書いた動作になる。無いときは track の全文を出す）、`layers`（その hook の字数の上限、閾値、文献に関する語）、`startup_track`、`recall_words`（hook に状態をもう一度出させる prompt に当たる正規表現）、`state_dir` と `scene_log`（hook の状態と、出した規則の記録の置き場所）。`native_track` の既定は `"auto"` で、Claude Code が自分で読み込む track の状態を省く（[hook](reference.ja.md#hook)）。`"off"` にすると通常の状態を出す。`ledger` の既定は `true`。`false` にすると発言の保存と再表示を停止する。`hook.layers.literature_words` に `["paper", "論文"]` のような語のリストを設定すると、英語と日本語の既定語を置き換える。DOI と arXiv ID はどの設定でも判定に使う。 |

@@ -78,7 +78,7 @@ sources: ["petase-path:D12"]
 Without the frozen atoms, the edge of the cluster model drifts along the IRC.
 ```
 
-To correct a store record, write a new one with `supersedes`. You can keep the store in a Git repository or put it on a shared file system. memo-cross writes each file under a temporary name, flushes it to disk and then links it into place, so a record is never half-written or overwritten. Lines appended to `reviews.md` and to the usage log are written under a lock, so concurrent appends cannot mix text within a line.
+To correct a store record, write a new one with `supersedes`. You can keep the store in a Git repository or put it on a shared file system. memo-cross writes each file under a temporary name, flushes it to disk and then links it into place, so a record is never half-written or overwritten. Lines appended to `reviews.md` are written under a lock, so concurrent appends cannot mix text within a line.
 
 ## Approving rules
 
