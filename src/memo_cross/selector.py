@@ -831,6 +831,17 @@ def console_script_spans(cmd, start=0, substitution=False):
             words, spans = [], []
 
 
+def runs_console_script(words):
+    """Whether one simple command runs memo-cross: the console script by name or path, or an interpreter given it as
+    its script. (`python -m memo_cross` names no file: the scan of an interpreter's words stops at -m.)"""
+    head = shell_head(words)
+    if head is None:
+        return False
+    cmd = os.path.basename(words[head])
+    return cmd == CONSOLE_SCRIPT or bool(INTERPRETER.fullmatch(cmd)) and any(
+        os.path.basename(p) == CONSOLE_SCRIPT for p in shell_targets(words))
+
+
 def project_command(command):
     """The shell text used to match project names, with the console script's executions blanked out."""
     cmd = shlex.join(map(str, command)) if isinstance(command, list) else command if isinstance(command, str) else ""
@@ -863,7 +874,8 @@ def shell_file_paths(cmd, cwd):
                     patch = re.sub(r"^\t+", "", patch, flags=re.M)
                 yield from ((p, patch_dir) for p in PATCH_FILE.findall(patch))
         else:
-            yield from ((p, cwd) for p in shell_targets(words))
+            if not runs_console_script(words):          # memo-cross itself: its own failures are not this call's
+                yield from ((p, cwd) for p in shell_targets(words))
             if len(words) == 2 and words[0] == "cd" and word in (";", "\n", "&&"):
                 new = absolute_path(words[1], cwd)
                 if os.path.isdir(new):
@@ -876,7 +888,8 @@ def shell_file_paths(cmd, cwd):
 
 
 def call_paths(name, t, cmd, cwd):
-    """The absolute paths of the files a tool call writes or runs."""
+    """The absolute paths of the files a tool call writes or runs. The executable and arguments of a command that runs
+    memo-cross are left out; its redirects and the other commands of the shell line still count."""
     if name in WRITE_TOOLS:
         paths = ((t[k], cwd) for k in ("file_path", "notebook_path") if isinstance(t.get(k), str))
     elif name == "apply_patch":
