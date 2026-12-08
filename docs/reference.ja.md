@@ -4,7 +4,7 @@
 
 ## hook
 
-<img src="figures/session-hooks.ja.svg" alt="chat の画面で表した 1 つの session。プロジェクト名が出た prompt にはその状態を、別のプロジェクトに触れたり論文について尋ねたりする prompt には 1 行の参照を、棚にある論文の web 検索には棚の写しを加え、通常の prompt には何も加えない。決定で答えが出ている質問は差し戻し、sbatch のコマンドには場面の規則を加える。tool の呼び出しが拒否された turn は 1 回差し戻し、incident の記録を求める。圧縮の後には、状態、ユーザーの発言、session で記録した決定を戻す。" width="830">
+<img src="figures/session-hooks.ja.svg" alt="chat の画面で表した 1 つの session。プロジェクト名が出た prompt にはその状態を、別のプロジェクトに触れたり論文について尋ねたりする prompt には 1 行の参照を、棚にある論文の web 検索には棚の写しを加え、通常の prompt には何も加えない。sbatch のコマンドには場面の規則を加える。tool の呼び出しが拒否された turn は 1 回差し戻し、incident の記録を求める。圧縮の後には、状態、ユーザーの発言、session で記録した決定を戻す。" width="830">
 
 hook は、エージェントが tool を呼ばなくても、会話に context を追加します。各 block は `memo-cross：` で始まります。通常の prompt には何も追加しません。hook は、名前を参照の索引（`index_dir` の SQLite ファイル）から引きます。索引は、記録が変わると `memo-cross` のコマンドと、hook が切り離して起動する子 process が再構築します。
 

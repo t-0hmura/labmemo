@@ -4,7 +4,7 @@ English | [日本語](reference.ja.md)
 
 ## Hooks
 
-<img src="figures/session-hooks.svg" alt="One session as a chat: naming a project injects its state; naming another project or asking about a paper adds one-line references; a web search for a paper on the shelf gets the copy on the shelf; an ordinary prompt adds nothing; a question covered by a decision is handed back; an sbatch command gets its scene's rules; a turn that ends after a refused tool call is handed back once to record the incident; and after a compaction the hook restores the state, what the user said and the decisions recorded in the session." width="830">
+<img src="figures/session-hooks.svg" alt="One session as a chat: naming a project injects its state; naming another project or asking about a paper adds one-line references; a web search for a paper on the shelf gets the copy on the shelf; an ordinary prompt adds nothing; an sbatch command gets its scene's rules; a turn that ends after a refused tool call is handed back once to record the incident; and after a compaction the hook restores the state, what the user said and the decisions recorded in the session." width="830">
 
 Hooks inject context into the conversation without a tool call. Each injected block begins with `memo-cross:`. An ordinary prompt gets nothing. The hook resolves names through a reference index, a SQLite file in `index_dir` that `memo-cross` commands and a detached child process of the hook rebuild when the records change.
 

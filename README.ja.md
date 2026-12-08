@@ -8,7 +8,7 @@
 
 各プロジェクトの記録はMarkdown（`AGENTS.md`、`DECISIONS.md`、`LOG.md`）のまま索引化され、共通の規則・skill・棚の論文も同じ索引から引けます。Claude Code・Codex・agyのhook、コマンド、skillからなり、Python 3.11以降の標準ライブラリだけで動作します。
 
-<img src="docs/figures/overview.ja.svg" alt="ユーザーがエージェントに指示し、エージェントはユーザーに質問する。A：エージェントは memo-cross record で決定・却下・LOG項目・incidentを、memo-cross note でノウハウと規則の案を記録する。AGENTS.md には現状・今後の作業・制約、DECISIONS.md には決定・ユーザーの言葉・却下した案、LOG.md には作業の経緯・incident・完了した作業、store にはノウハウ・規則の案・メモが入る。これらのファイルはプロジェクトごとにある。プロジェクト横断の索引は、これらのファイルと、プロジェクト共通の規則（全体・分野別）・skill（作業の手順）・論文の棚（論文とPDF）・知識（知見とメモ）から作る。B：1つのsessionで、hookは作業開始時にプロジェクトの状態、記録への言及時に1件1行の参照、道具を使う直前に作業の規則、質問の直前に該当する記録を加える。圧縮後には、想起済みの状態・規則とユーザーの発言の原文を再び加える。残りは、エージェントが recall、search、read で調べる。" width="830">
+<img src="docs/figures/overview.ja.svg" alt="ユーザーがエージェントに指示し、エージェントはユーザーに質問する。A：エージェントは memo-cross record で決定・却下・LOG項目・incidentを、memo-cross note でノウハウと規則の案を記録する。AGENTS.md には現状・今後の作業・制約、DECISIONS.md には決定・ユーザーの言葉・却下した案、LOG.md には作業の経緯・incident・完了した作業、store にはノウハウ・規則の案・メモが入る。これらのファイルはプロジェクトごとにある。プロジェクト横断の索引は、これらのファイルと、プロジェクト共通の規則（全体・分野別）・skill（作業の手順）・論文の棚（論文とPDF）・知識（知見とメモ）から作る。B：1つのsessionで、hookは作業開始時にプロジェクトの状態、記録への言及時に1件1行の参照、道具を使う直前に作業の規則を加える。圧縮後には、想起済みの状態・規則とユーザーの発言の原文を再び加える。残りは、エージェントが recall、search、read で調べる。" width="830">
 
 
 ## 使用例

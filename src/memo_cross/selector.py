@@ -9,7 +9,7 @@ Four layers, each with its own moment and form (the caps are defaults; `hook.lay
 - required rules: the rules of a scene, verbatim, right before the tool call that hits the scene, once per context;
   at each later tool call that is the scene's operation, the instruction part of its rules (400 characters).
 - references: decisions, knowledge files, shelf papers, skills and other projects, one line each (kind, name, title,
-  path). Printed when a prompt or a tool input names one, and before a question. Five lines, 600 characters.
+  path). Printed when a prompt or a tool input names one. Five lines, 600 characters.
 - statements: what the user said and answered in this session, verbatim, given back after a compaction.
 
 An ordinary prompt gets nothing. A project that is only named is a one-line reference, never a body.
