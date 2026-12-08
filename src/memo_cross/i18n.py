@@ -66,7 +66,7 @@ JA = {
     'with --scenes: the days of transcripts to read (default 7)': '--scenes と併用：読む transcript の日数（既定 7）',
     'with --scenes: read the Codex rollouts instead of the Claude Code transcripts': '--scenes と併用：Claude Code の transcript の代わりに Codex の rollout を読む',
     'with --scenes: operations without the step to list per row (default 3)': '--scenes と併用：行ごとに挙げる、手順の無い操作の数（既定 3）',
-    "write one HTML file with three views of the projects' records: all projects, a project's timeline and a file map": '記録の 3 画面（全 project の一覧、project の時系列、file の地図）を単体の HTML に書き出し',
+    "write one HTML file with three views of the projects' records: all projects, a project's timeline, and a map of the projects and their files": '記録の 3 画面（全 project の一覧、project の時系列、project と file の地図）を単体の HTML に書き出し',
     'only this project (the page opens at its timeline)': 'この project のみ（頁は時系列から表示）',
     'the HTML file to write (default <state_dir>/visualize.html)': '書き出す HTML の file（既定は <state_dir>/visualize.html）',
     'open the written file in a web browser': '書き出した file を web browser で表示',

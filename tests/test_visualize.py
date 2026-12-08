@@ -1,5 +1,6 @@
-"""memo-cross visualize: the page's data for the three views (all projects, a project's timeline, the file map), the
-self-contained HTML and the switch between English and Japanese."""
+"""memo-cross visualize: the page's data for the three views (all projects, a project's timeline, the map of the
+references between projects and of the files the records name), the self-contained HTML and the switch between English
+and Japanese."""
 
 import contextlib
 import datetime
@@ -121,10 +122,11 @@ class VisualizeTest(unittest.TestCase):
         self.en = self.config("en", [("alpha", alpha), ("beta", beta)])
         self.ja = self.config("ja", [("gamma", gamma)])
 
-    def config(self, language, projects):
-        cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state-" + language),
+    def config(self, language, projects, name=None):
+        name = name or language
+        cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state-" + name),
                "language": language, "sources": [{"type": "project", "name": n, "root": r} for n, r in projects]}
-        path = os.path.join(self.work, language + ".json")
+        path = os.path.join(self.work, name + ".json")
         write(path, json.dumps(cfg))
         return path
 
@@ -176,6 +178,38 @@ class VisualizeTest(unittest.TestCase):
         self.assertEqual((app["dir"], app["name"], len(app["e"]), app["rank"], app["hot"]), ("src", "app.py", 3, 203, False))
         self.assertEqual(files["docs/guide.md"]["c"], {"worked": 1})
 
+    def test_references_between_projects(self):
+        delta, epsilon = os.path.join(self.work, "delta"), os.path.join(self.work, "epsilon")
+        write(os.path.join(delta, "AGENTS.md"), "# delta\n")
+        write(os.path.join(delta, "LOG.md"), "# delta — Log\n\n## 2026-12-04 Checked the table\n"
+              "- Follows epsilon D1 and epsilon:D1, reads %s/data/table.tsv and /shared/common.md.\n" % epsilon)
+        write(os.path.join(epsilon, "AGENTS.md"), "# epsilon\n")
+        write(os.path.join(epsilon, "DECISIONS.md"), "# epsilon — Decisions\n\n## Decisions\nD1 2026-11-01 · Keep the table · \"x\"\n")
+        write(os.path.join(epsilon, "LOG.md"), "# epsilon — Log\n\n## 2026-12-03 Read /shared/common.md\n- Done.\n")
+        d = self.build(self.config("en", [("delta", delta), ("epsilon", epsilon)], "de"))
+        self.assertEqual(d["links"], [["delta", "epsilon", 1, 1]])            # one decision cited, one file named
+        dp = d["projects"][0]
+        self.assertEqual(dp["xr"], [[0, "epsilon", "d", "D1"], [0, "epsilon", "f", "data/table.tsv"]])
+        table = [f for f in dp["files"] if f.get("o")][0]
+        self.assertEqual((table["o"], table["op"]), ("epsilon", "data/table.tsv"))
+        self.assertEqual(d["shared"], [{"p": "/shared/common.md", "by": ["delta", "epsilon"]}])
+        common = [f for f in dp["files"] if f["p"] == "/shared/common.md"][0]
+        self.assertEqual(common["sh"], ["epsilon"])
+        self.assertEqual(self.build(self.en)["links"], [])
+
+    def test_paths_taken_from_japanese_prose(self):
+        tidy = visualize._tidy
+        self.assertEqual(tidy("詳細は20261004_tsirc/README.mdにある"), "20261004_tsirc/README.md")
+        self.assertEqual(tidy("20260929_lys_contacts/にanalyze_contacts.py"), "20260929_lys_contacts/analyze_contacts.py")
+        self.assertIsNone(tidy("10/2の最終display_check.jsonは"))                # prose runs through it
+        self.assertEqual(tidy("資料/まとめ.pdf"), "資料/まとめ.pdf")               # a name written in Japanese stays
+        self.assertEqual(tidy("~/notes/a.md"), "~/notes/a.md")
+        key = visualize._file_key
+        self.assertEqual(key("詳細は/srv/x/README.md", []), "/srv/x/README.md")
+        self.assertEqual(key("/srv/x/table.tsvに記録", []), "/srv/x/table.tsv")
+        self.assertEqual(key("受領原本は.archive/a.docx", []), ".archive/a.docx")
+        self.assertIsNone(key("1.05/2.10", []))                                  # numbers, not a file
+
     def test_page_is_self_contained_and_escaped(self):
         html = visualize.render(self.build(self.en))
         self.assertNotIn("<script src", html)
@@ -187,7 +221,7 @@ class VisualizeTest(unittest.TestCase):
 
     def test_english_and_japanese(self):
         en, ja = self.build(self.en), self.build(self.ja)
-        self.assertEqual((en["words"]["viz_nav_files"], ja["words"]["viz_nav_files"]), ("File map", "file の地図"))
+        self.assertEqual((en["words"]["viz_nav_files"], ja["words"]["viz_nav_files"]), ("Map", "地図"))
         self.assertEqual(ja["words"]["outcomes"]["failed"], "失敗")
         self.assertEqual(ja["months"]["labels"][-1], "12月")
         self.assertEqual(set(en["words"]), set(ja["words"]))
