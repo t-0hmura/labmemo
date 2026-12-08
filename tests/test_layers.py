@@ -764,6 +764,22 @@ class LayersTest(unittest.TestCase):
         self.run_hook("SessionStart", source="resume", cfg=cfg)
         self.assertFalse(refused(call("Write", file_path="/w/README.md")))           # a resumed context keeps it
 
+    def test_a_relative_path_meets_the_exclusions_written_for_absolute_paths(self):
+        dated = os.path.join(self.beta, "20261208_work")
+        os.makedirs(dated, exist_ok=True)
+        cfg = self.deliver((r"""1: ^Bash [\s\S]*>>?\s*['"]?(?![^\s'"]*\d{8}_[^\s'"]*README)[^\s'"<>()]*README\.md""", ""))
+        cfg["scenes"][0]["step"] = r"stop:^Skill write\b"
+        call = lambda c, cwd=self.beta: self.run_hook("PreToolUse", cfg=cfg, tool_name="Bash", tool_input={"command": c},
+                                                      cwd=cwd)
+        refused = lambda out: bool(out) and json.loads(out)["hookSpecificOutput"].get("permissionDecision") == "deny"
+        self.assertFalse(refused(call("cat >> %s/README.md <<'EOF'\nx\nEOF" % dated)))     # absolute: excluded as before
+        self.assertFalse(refused(call("cd %s && cat >> README.md <<'EOF'\nx\nEOF" % dated)))
+        self.assertFalse(refused(call("cat >> README.md", cwd=dated)))                  # the session's own directory
+        self.assertTrue(refused(call("cd %s && echo x > README.md" % self.beta)))       # a project README: still refused
+        self.assertTrue(refused(call("cd %s && echo x > README.md; cd 20261208_work" % self.beta)))
+        self.assertEqual(selector.absolute_command("cd sub && tee -a 'a b.md' < x > c.md", "/r"),
+                         "cd sub && tee -a '/r/a b.md' < x > /r/c.md")              # /r/sub is no directory: cd stays
+
     def test_an_each_step_is_needed_before_every_operation_and_a_call_can_be_both(self):
         cfg = self.deliver((r"^Bash .*\bsbatch\s", ""))
         cfg["scenes"][0]["step"] = r"stop: each: \bsinfo\b"

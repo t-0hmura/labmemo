@@ -1194,7 +1194,8 @@ class Hook:
         if name == "Agent":
             cmd = "Agent %s %s" % (t.get("subagent_type") or "", t.get("description") or "")
         paths = [t[k] for k in ("file_path", "notebook_path", "path") if isinstance(t.get(k), str)]
-        op = operation_text(name, h.get("tool_input"))     # Codex's apply_patch input is the patch string itself
+        cwd = h.get("cwd") or (t.get("workdir") if isinstance(t.get("workdir"), str) else "")
+        ops_text = operation_texts(name, h.get("tool_input"), cwd)   # Codex's apply_patch input is the patch string itself
         by_cmd = lambda s: bool(cmd and s["_cmd"] and s["_cmd"].search(cmd))
         by_path = lambda s: any(fnmatch.fnmatch(os.path.basename(p), g) or fnmatch.fnmatch(p, g) for p in paths for g in s["paths"])
         due = [] if h.get("agent_id") or not self.layers else st.get("due") or []   # the prompt's scenes, the main context's
@@ -1202,7 +1203,7 @@ class Hook:
         by_said = lambda s: bool(said and s["_words"] and s["_words"].search(said))
         ops = {}                                            # scene name: the rule numbers its matching operation rows select
         for s in self.scenes:
-            if s["_op"] and s["_op"].search(op):
+            if s["_op"] and all(s["_op"].search(x) for x in ops_text):
                 had = ops.get(s["name"], ())
                 ops[s["name"]] = None if had is None or s["op_rules"] is None else tuple(sorted({*had, *s["op_rules"]}))
         hits = self.uniq([s for s in self.scenes if by_cmd(s) or by_path(s) or s["name"] in due or by_said(s) or s["name"] in ops])
@@ -1211,7 +1212,6 @@ class Hook:
             self.dirty = True
         if not hits and self.trace is None:
             return []
-        cwd = h.get("cwd") or (t.get("workdir") if isinstance(t.get("workdir"), str) else "")
         if name == "Agent":
             project_cmd = cmd
         elif project_cmd is None:
@@ -1738,6 +1738,20 @@ def operation_text(name, t):
     if not parts:
         parts += [str(t[k]) for k in ("query", "url") if isinstance(t.get(k), str)]
     return " ".join([name] + [p.strip() for p in parts if p and p.strip()])
+
+
+def operation_texts(name, t, cwd=""):
+    """operation_text(), and for a shell command run in a known directory, also the text with its relative file
+    operands as absolute paths. A scene's operation pattern hits a call only when it matches every text, so a relative
+    path meets the exclusions written for absolute paths (the README of a dated directory)."""
+    texts = [operation_text(name, t)]
+    d = t if isinstance(t, dict) else {}
+    key = "command" if "command" in d else "cmd"
+    if cwd and isinstance(d.get(key), str) and name != "apply_patch":
+        cmd = selector.absolute_command(d[key], cwd)
+        if cmd != d[key].replace("\\\n", ""):
+            texts.append(operation_text(name, dict(d, **{key: cmd})))
+    return texts
 
 
 def scene_rules(s, lex=JA):

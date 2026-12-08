@@ -9,7 +9,7 @@ import re
 import time
 
 from . import fulltext
-from .hook import Hook, operation_text
+from .hook import Hook, operation_texts
 
 DEFAULT_DAYS = 7
 EXAMPLES = 3
@@ -183,10 +183,11 @@ def replay(path, rows, keep=EXAMPLES):
                 done = [False] * len(rows)
                 continue
             for name, t in calls(d):
-                text = operation_text(name, t)
+                texts = operation_texts(name, t, cwd)
+                text = texts[0]
                 for i, s in enumerate(rows):
                     done[i] = done[i] or bool(s["_step"].search(text))
-                    if not s["_op"].search(text):
+                    if not all(s["_op"].search(x) for x in texts):
                         continue
                     c = counts[i]
                     c[0] += 1

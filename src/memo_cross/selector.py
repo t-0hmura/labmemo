@@ -497,12 +497,15 @@ def step_gate(hk, h, st):
     rows = step_rows(hk)
     if not rows:
         return ""
-    text = H.operation_text(h.get("tool_name"), h.get("tool_input"))
+    t0 = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
+    texts = H.operation_texts(h.get("tool_name"), h.get("tool_input"),
+                              h.get("cwd") or (t0.get("workdir") if isinstance(t0.get("workdir"), str) else ""))
+    text = texts[0]
     sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
     mark_steps(hk, sub, text)
     steps, missing = sub.setdefault("steps", {}), []
     for s in rows:
-        if not s["_op"].search(text):
+        if not all(s["_op"].search(x) for x in texts):
             continue
         if step_key(s) in steps:
             if s["step_mode"] == "each":
@@ -1073,6 +1076,41 @@ def project_command(command):
     for start, end in console_script_spans(cmd):
         masked[start:end] = " " * (end - start)
     return "".join(masked)
+
+
+def absolute_command(cmd, cwd):
+    """The command with its relative file operands (redirect targets and what shell_targets finds) written as absolute
+    paths, each resolved in the directory where it is used (a literal `cd` moves it). The rest of the text is kept."""
+    cmd = cmd.replace("\\\n", "")
+    words, spans, dirs, subst = [], [], [], []
+    for kind, word, first, last, redirect in shell_parts(cmd):
+        if kind == "word":
+            if redirect in (">", ">>", ">|", "&>", "&>>"):
+                subst.append((first, last, word, cwd))
+            elif not redirect:
+                words.append(word)
+                spans.append((first, last))
+        elif kind == "separator":
+            targets = set() if runs_console_script(words) else set(shell_targets(words))
+            subst += [(a, b, w, cwd) for w, (a, b) in zip(words, spans) if w in targets]
+            if len(words) == 2 and words[0] == "cd" and word in (";", "\n", "&&"):
+                new = absolute_path(words[1], cwd)
+                if os.path.isdir(new):
+                    cwd = new
+            if word == "(":
+                dirs.append(cwd)
+            elif word == ")" and dirs:
+                cwd = dirs.pop()
+            words, spans = [], []
+    out, pos = [], 0
+    for first, last, word, where in sorted(subst):
+        if first < pos or os.path.isabs(os.path.expanduser(word)) or any(c in word for c in "$`*?"):
+            continue
+        path = absolute_path(word, where)
+        if path:
+            out += [cmd[pos:first], shlex.quote(path)]
+            pos = last
+    return "".join(out + [cmd[pos:]])
 
 
 def shell_file_paths(cmd, cwd):
