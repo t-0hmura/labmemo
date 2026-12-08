@@ -51,7 +51,6 @@ cat > ~/.config/memo-cross/config.json <<'EOF'
 {
   "store": "~/.memo-cross",
   "language": "ja",
-  "hook": {"mode": "layers"},
   "record": {"confirm_similar": true},
   "sources": [
     {"type": "project", "name": "petase-path", "root": "~/work/petase-path"}

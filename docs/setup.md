@@ -38,7 +38,6 @@ Add your projects to the config file (see [examples/config.example.json](../exam
   "store": "~/.memo-cross",
   "keywords": "~/.memo-cross/keywords.tsv",
   "language": "en",
-  "hook": {"mode": "layers"},
   "record": {"confirm_similar": true},
   "sources": [
     {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path"], "domains": ["research"]},
@@ -77,8 +76,7 @@ Relative paths in the config are resolved against the config file's directory. O
 
 `hook` takes these options:
 
-- `mode`: `"layers"`, which `memo-cross init` writes, selects the hook described in [Hooks](reference.md#hooks). Without it, the hook prints whole tracks.
-- `layers`: Limits, thresholds and literature terms of that hook. Set `hook.layers.literature_words` to an array of words such as `["paper", "論文"]` to replace the English and Japanese defaults. DOIs and arXiv IDs count with any list.
+- `layers`: Limits, thresholds and literature terms of the hook. Set `hook.layers.literature_words` to an array of words such as `["paper", "論文"]` to replace the English and Japanese defaults. DOIs and arXiv IDs count with any list.
 - `native_track` (default `"auto"`): Leaves out the state of a track that Claude Code loads by itself (see [Hooks](reference.md#hooks)). Set it to `"off"` to show the usual state block.
 - `ledger` (default `true`): Set it to `false` to stop saving and replaying statements.
 - `recall_words`: Regular expression that matches prompts that make the hook show the state again.

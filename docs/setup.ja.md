@@ -38,7 +38,6 @@ memo-cross init
   "store": "~/.memo-cross",
   "keywords": "~/.memo-cross/keywords.tsv",
   "language": "en",
-  "hook": {"mode": "layers"},
   "record": {"confirm_similar": true},
   "sources": [
     {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path"], "domains": ["research"]},
@@ -77,8 +76,7 @@ source の種類によっては、次の項目も指定できます。
 
 `hook` には次の項目があります。
 
-- `mode`：`memo-cross init` が設定する `"layers"` で、[hook](reference.ja.md#hook) に記載の動作になる。未指定時は track の全文を出力する。
-- `layers`：その hook の文字数の上限、閾値、文献に関する語。`hook.layers.literature_words` に `["paper", "論文"]` のような語のリストを設定すると、英語と日本語の既定語を置き換える。DOI と arXiv ID は設定にかかわらず判定に使う。
+- `layers`：hook の文字数の上限、閾値、文献に関する語。`hook.layers.literature_words` に `["paper", "論文"]` のような語のリストを設定すると、英語と日本語の既定語を置き換える。DOI と arXiv ID は設定にかかわらず判定に使う。
 - `native_track`（既定は `"auto"`）：Claude Code 自身が読み込む track の状態を省く（[hook](reference.ja.md#hook)）。`"off"` にすると通常の状態を出力する。
 - `ledger`（既定は `true`）：`false` にすると発言の保存と再表示を停止する。
 - `recall_words`：hook に状態を再出力させる prompt に一致する正規表現。

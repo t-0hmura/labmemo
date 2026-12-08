@@ -25,9 +25,8 @@ Hooks inject context into the conversation without a tool call. Each injected bl
 - **Statements.** By default, saves each prompt and each answer to a question verbatim, up to 4,000 characters each, in a file next to the session's state (`<state_dir>/hook/<session>.ledger.jsonl`, readable only by you). After a compaction, replays them oldest first (4,000 characters at most, newer statements taking priority) with the IDs of the decisions recorded during the session. Set `"hook": {"ledger": false}` to stop saving and replaying statements. `memo-cross statements` shows the files' count, size and dates; add `--delete` to remove files older than 30 days by last modification time. Before a compaction in Claude Code, the hook also adds the always-on rules' Compact Instructions to the summary instructions.
 - **Unrecorded failures.** When a Claude turn ends after a sign of failure (a tool call refused by a guard, or the agent's own words admitting an error) without recording an incident, the hook asks the agent once to record it or to explain why the failure does not qualify as an incident.
 
-### Configuration and modes
+### Configuration
 
-- **Mode.** Without `"hook": {"mode": "layers"}`, the hook prints a named project's whole track with the index of its decisions and has no references or statements.
 - **Startup track.** At startup, the hook does not show the state of the project that contains the working directory, because the client loads that project's `AGENTS.md` itself (Claude Code v2.1.277 and later read it directly when no `CLAUDE.md` is in the working directory or above it, and through an `@AGENTS.md` line when one is). Set `"hook": {"startup_track": true}` to show it at startup as well.
 - **Limits.** `"hook": {"layers": {…}}` changes the limits (`state_max`, `state_entries`, `compact_state_max`, `rule_max`, `op_max`, `ref_lines`, `ref_max`, `ledger_max`).
 - **Harness sources.** If you use a `harness` source, enable either the harness's own hooks or memo-cross's, not both.

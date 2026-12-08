@@ -25,9 +25,8 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 - **発言**：既定では、prompt と質問への答えを session の状態ファイルと同じディレクトリのファイル（`<state_dir>/hook/<session>.ledger.jsonl`。本人だけが読めます）に原文のまま控えます（1 件 4,000 字まで）。compaction の後に古い順で出力し（4,000 字まで。入りきらないときは新しい発言を優先します）、その session で記録した決定の ID も示します。`"hook": {"ledger": false}` で発言の保存と再表示を停止します。`memo-cross statements` は発言の控えの件数・容量・日付を表示し、`--delete` を付けると最終更新から 30 日を超えたファイルを削除します。Claude Code では、compaction の前に、常時の規則の Compact Instructions を要約の指示に追加します。
 - **未記録の失敗**：失敗の兆候（guard に拒否された tool の呼び出し、誤りを認めるエージェント自身の言葉）があり、incident を記録しないまま Claude の turn が終わると、記録するか、incident に該当しない理由を述べるよう、エージェントに 1 回求めます。
 
-### 設定とモード
+### 設定
 
-- **モード**：`"hook": {"mode": "layers"}` が無いときは、名前の出たプロジェクトの track の全文と決定の索引を出力し、参照と発言の控えはありません。
 - **開始時の track**：作業ディレクトリを含むプロジェクトの状態は、開始時には出力しません。client がそのプロジェクトの `AGENTS.md` を自身で読み込むためです（Claude Code の v2.1.277 以降は、作業ディレクトリとその上に `CLAUDE.md` が無ければ直接読み込み、あれば `@AGENTS.md` の行から読み込みます）。開始時にも出力する場合は、設定に `"hook": {"startup_track": true}` を書きます。
 - **上限**：`"hook": {"layers": {…}}` で、上限（`state_max`、`state_entries`、`compact_state_max`、`rule_max`、`op_max`、`ref_lines`、`ref_max`、`ledger_max`）を変更できます。
 - **harness source**：`harness` source を使うときは、harness 自身の hook と memo-cross の hook のどちらか一方だけを有効にしてください。
