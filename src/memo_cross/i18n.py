@@ -160,8 +160,6 @@ JA = {
     "supersedes: %s is in a project file, not in the memo-cross store; record the change in that project's own decision log instead": 'supersedes：%s は memo-cross の store ではなく project の file の記録。変更はその project の決定の記録に記載',
     'read a related record before reusing it; reusing is your decision, not automatic': '関連の記録は再利用の前に参照。再利用の可否は agent の判断（自動の再利用なし）',
     'written, but the files could not be read again: %s': '記録済み。ただし file の再読み込みに失敗：%s',
-    'key %r was already used for other content; use a new key for a new record': 'key %r は別の内容で使用済み。新しい記録には新しい key が必要',
-    'key %r: another call with this key has not finished; try again': 'key %r：同じ key の別の呼び出しが実行中。後で再実行',
     '%d items left out to stay under %d characters; ask for fewer or read by id': '%d 件を省略（%d 字に収めるため）。件数を減らすか id で参照',
     'no words to search for': '検索する語なし',
     'no page text in %s (run `memo-cross papers --update`); searched CATALOG.tsv and ABSTRACT.md only': '%s に頁の本文なし（`memo-cross papers --update` で作成）。CATALOG.tsv と ABSTRACT.md のみを検索',

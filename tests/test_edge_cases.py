@@ -56,28 +56,11 @@ class Writes(Base):
         log = text(os.path.join(self.d, "LOG.md"))
         self.assertIn("## %s a title\n- one\n- ## two\n" % writer.Writer(self.m).today(), log)
 
-    def test_a_key_for_other_content_is_refused(self):
-        first = self.m.record("a", "decision", "Use the CDN", "", key="k", words="w")
-        again = self.m.record("a", "decision", "Use the CDN", "", key="k", words="w")
-        self.assertEqual((again["id"], again["created"]), (first["id"], False))
-        with self.assertRaises(MemoryError_):
-            self.m.record("a", "decision", "Drop IE support", "", key="k", words="w")
-        self.assertNotIn("Drop IE", self.decisions())
-
-    def test_a_key_is_free_again_after_a_failed_write(self):
-        with mock.patch.object(writer, "write", side_effect=OSError(28, "No space left on device")):
-            with self.assertRaises(OSError):
-                self.m.record("a", "decision", "use X", "", key="k1", words="w")
-        r = self.m.record("a", "decision", "use X", "", key="k1", words="w")
-        self.assertEqual((r["id"], r["created"]), ("a:D2", True))
-
     def test_a_failed_track_prune_after_the_write_is_a_warning(self):
         with mock.patch.object(writer.Writer, "_prune_track", side_effect=writer.Changed("AGENTS.md")):
-            r = self.m.record("a", "decision", "use X", "", key="k2", words="w")
+            r = self.m.record("a", "decision", "use X", "", words="w")
         self.assertEqual(r["id"], "a:D2")
         self.assertTrue(any("2 回続けて変わった" in w for w in r["warnings"]))
-        again = self.m.record("a", "decision", "use X", "", key="k2", words="w")
-        self.assertFalse(again["created"])
         self.assertEqual(self.decisions().count("use X"), 1)
 
     def test_new_decision_follows_its_sections_order(self):

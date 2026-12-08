@@ -163,7 +163,7 @@ class RefsTest(unittest.TestCase):
         self.assertEqual([d["id"] for d in refs.decisions(self.m, "alpha")["decisions"]], ["alpha:D3", "alpha:D6"])
 
     def test_command_line_reads_only_record_files(self):
-        """decisions, history, lines and related on the command line read only the projects' record files (light()),
+        """decisions, history and related on the command line read only the projects' record files (light()),
         map no record at all, and they print what the full read gives."""
         p = argparse.ArgumentParser()
         refs.register(p.add_subparsers(dest="cmd"))
@@ -183,8 +183,6 @@ class RefsTest(unittest.TestCase):
         _, rows = cli("history", "alpha", "D2")
         self.assertEqual(len(rows), len(refs.history(self.m, "alpha", "D2")["nodes"]) +
                          len(refs.history(self.m, "alpha", "D2")["edges"]))
-        _, rows = cli("lines", "radius", "--limit", "5")
-        self.assertEqual(len(rows), len(refs.search_lines(self.m, ["radius"], 5)["rows"]))
         lm = self.m.light()
         lm.refresh()
         self.assertFalse([r for r in lm.records.values() if r["kind"] in ("note", "paper", "knowledge", "skill")])
@@ -215,20 +213,6 @@ class RefsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             refs.history(self.m, "alpha", "D99")
 
-    def test_search_lines(self):
-        res = refs.search_lines(self.m, ["cluster", "radius"])
-        self.assertEqual([(r["project"], r["kind"], r["id"]) for r in res["rows"]], [("alpha", "D", "D3")])  # D1 is replaced
-        res = refs.search_lines(self.m, ["job script"])
-        self.assertEqual([(r["kind"], r["id"]) for r in res["rows"]][:1], [("incident", "2026-01-10")])
-        for p in ("beta", "alpha"):                  # equal scores and dates: path and line order
-            write(os.path.join(self.root, "projects", p, "DECISIONS.md"), "D9 2026-02-01 · keep the solvent shell · 「溶媒も」\n", "a")
-        self.m.refresh()
-        rows = refs.search_lines(self.m, ["solvent shell"])["rows"]
-        self.assertEqual([r["project"] for r in rows], ["alpha", "beta"])
-        self.assertTrue(rows[0]["text"].startswith("D9 2026-02-01 · keep the solvent shell"))
-        with self.assertRaises(ValueError):
-            refs.search_lines(self.m, ["a"])
-
     def test_related(self):
         head = "Related:"
         lines, ids = refs.related(self.m, self.beta, "the cluster radius of the model", head)
@@ -249,7 +233,6 @@ class RefsTest(unittest.TestCase):
                                  (["map", "enzymes"], 0, "- 文献の棚 enzymes："),
                                  (["decisions", "alpha"], 0, "memo-cross decisions alpha: 2 件、offset=0"),
                                  (["history", "alpha", "D3"], 0, "2026-01-08\tsupersedes\talpha:D3 -> alpha:D1"),
-                                 (["lines", "cluster", "radius"], 0, "alpha\tD\tD3\t"),
                                  (["history", "alpha", "3"], 2, ""),
                                  (["refs", "nothing_like_it"], 1, "")):
             buf = io.StringIO()

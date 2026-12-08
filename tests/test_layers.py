@@ -1236,7 +1236,7 @@ class LayersTest(unittest.TestCase):
         self.assertEqual(record["by"], "agent")
         self.assertEqual(record["text"], text + " · （agent が選択）")
         for args in [("recall", "alpha", "--task", text), ("read", "alpha:D5"), ("decisions", "alpha"),
-                     ("history", "alpha", "D5"), ("search", "alpha:D5"), ("lines", "interferometer")]:
+                     ("history", "alpha", "D5"), ("search", "alpha:D5")]:
             with self.subTest(command=args[0]):
                 code, out, err = self.cli(*args)
                 self.assertEqual(code, 0, err)

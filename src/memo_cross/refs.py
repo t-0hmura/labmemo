@@ -12,7 +12,6 @@ Nothing is indexed on disk: every call reads the files named by the memory's sou
   map_rows(m, words)       the map's project, knowledge and shelf rows (kg map)
   decisions(m, project)    the active decisions of a project, one line each (kg decisions)
   history(m, project, d)   the chain of replacements, corrections and retractions around a decision (kg history)
-  search_lines(m, words)   decision, rejection and constraint lines and LOG entries by 3-character units (kg search)
   related(m, dir, text)    active decisions of other projects on the subject of a text (kg related)
   obsolete(m)              references to replaced, corrected or retracted decisions in tracks, skills and rules
 """
@@ -32,7 +31,7 @@ from . import sources
 from .words import JA
 from .core import expand
 
-COMMANDS = ("refs", "map", "decisions", "history", "lines", "related")
+COMMANDS = ("refs", "map", "decisions", "history", "related")
 CAT_MAX = 30
 WIDTH = 240                 # a shown line is the quote and at most this many characters around it
 HTML_RAW = 2_000_000        # HTML reports up to this size are searched in the file (links too); larger ones in their text
@@ -974,7 +973,6 @@ def decisions(m, project, offset=0, limit_chars=10000):
 # --- the record lines: history, search and related decisions (kg history, search, related) ---------------
 
 LINE_KINDS = ("D", "×", "S", "log", "incident")
-SEARCH_MIN = 0.3                    # a hit needs this share of the query's weight
 RELATED_MIN, RELATED_COMMON, RELATED_TOP, RELATED_MAX = 0.08, 0.05, 3, 450
 LINE_WIDTH = 160
 DPREFIX = re.compile(r"^(?:- )?D\d+ \d{4}-\d{2}-\d{2}\s*·?\s*")
@@ -1077,39 +1075,6 @@ def _hidden(m, path):
         return True
     rp = os.path.realpath(path)
     return any(x == r or x.startswith(r + "/") for r in m.hidden_roots for x in (path, rp))
-
-
-def search_lines(m, words, limit=10):
-    """The active decision, rejection and constraint lines and the LOG entries and incidents of every project that
-    contain the units of ``words``, best first (newest first among equal scores):
-    {"total", "hidden", "rows": [{"project", "kind", "id", "source", "text" (None in a hidden root)}]}."""
-    units = grams(" ".join(words))
-    if not units:
-        raise ValueError(tx("no word to match (give words of two or more characters)"))
-    docs = line_records(m)
-    got = [[u for u in units if u in t] for t in (_fold(d[6]) for d in docs)]
-    df = {}
-    for g in got:
-        for u in g:
-            df[u] = df.get(u, 0) + 1
-    w = {u: math.log(1 + len(docs) / n) for u, n in df.items()}   # a unit in fewer lines weighs more
-    floor = SEARCH_MIN * sum(w.values())
-    hits = [h for h in ((sum(w[u] for u in g), d, g) for d, g in zip(docs, got) if g) if h[0] >= floor]
-    hits.sort(key=lambda h: h[1][3], reverse=True)
-    hits.sort(key=lambda h: -round(h[0], 6))
-    rows, hidden = [], False
-    for _, (pj, kind, ident, date, path, line, text), g in hits:
-        if len(rows) == limit:
-            break
-        if not os.path.isfile(path):
-            continue
-        zone = _hidden(m, path)
-        hidden = hidden or zone
-        record = m.records.get("%s:%s" % (pj, ident), {}) if kind == "D" and not zone else {}
-        tag = m.words.choice_tag(record.get("by"))
-        rows.append({"project": pj, "kind": kind, "id": ident, "source": "%s:%d" % (path, line),
-                     "text": None if zone else cut(text, sorted(g, key=lambda u: -w[u])) + tag})
-    return {"total": len(hits), "hidden": hidden, "rows": rows}
 
 
 def overlap_weights(size, frequencies):
@@ -1340,9 +1305,6 @@ def register(sub):
     s = sub.add_parser("history", help=tx("the replacements, corrections and retractions around a decision"))
     s.add_argument("project")
     s.add_argument("decision", metavar="D<n>")
-    s = sub.add_parser("lines", help=tx("decision, rejection and constraint lines and LOG entries of every project, by words"))
-    s.add_argument("words", nargs="+")
-    s.add_argument("--limit", type=int, default=10)
     s = sub.add_parser("related", help=tx("active decisions of other projects on the subject of the text on stdin"))
     s.add_argument("dir", help=tx("the directory of the project the text belongs to"))
 
@@ -1356,7 +1318,7 @@ def run(m, a):
     v = m.words
     if a.cmd == "map":
         m.projects_only()                                   # the map, knowledge and shelf indexes: no record is read
-    elif a.cmd in ("decisions", "history", "lines", "related"):
+    elif a.cmd in ("decisions", "history", "related"):
         m = m.light()                                       # the projects' record files are all they read
         m.refresh()
     else:
@@ -1376,7 +1338,7 @@ def run(m, a):
             lines.append(v.decisions_next % (res["project"], res["next_offset"]))
         _say(lines)
         return 0
-    if a.cmd in ("history", "lines", "related"):
+    if a.cmd in ("history", "related"):
         try:
             if a.cmd == "history":
                 if not re.fullmatch(r"D\d+", a.decision):
@@ -1386,12 +1348,6 @@ def run(m, a):
                                                  first_line(x["text"]), x["source"])
                       for x in res["nodes"]] +
                      ["%s\t%s\t%s -> %s" % (e["date"] or "-", e["rel"], e["from"], e["to"]) for e in res["edges"]])
-            elif a.cmd == "lines":
-                if a.limit < 1:
-                    raise ValueError(tx("--limit is 1 or more"))
-                res = search_lines(m, a.words, a.limit)
-                _say(["\t".join([r["project"], r["kind"], r["id"], r["source"]] + ([r["text"]] if r["text"] else []))
-                      for r in res["rows"]])
             else:
                 _say(related(m, a.dir, sys.stdin.read(), v.related_head)[0])
         except ValueError as e:

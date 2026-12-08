@@ -44,14 +44,6 @@ class RecordFiles(unittest.TestCase):
         self.assertIn("角度拘束を入れる · 「入れて」", self.text("DECISIONS.md"))
         self.assertIn("alpha:D5", self.m.records)                      # refreshed after writing
 
-    def test_key_makes_a_retry_safe(self):
-        args = {"project": "alpha", "kind": "decision", "title": "x を使う", "words": "x で", "topic": "計算", "key": "k1"}
-        first = self.call(args)["structuredContent"]
-        again = self.call(args)["structuredContent"]
-        self.assertEqual(again["id"], first["id"])
-        self.assertFalse(again["created"])
-        self.assertEqual(self.text("DECISIONS.md").count("x を使う"), 1)
-
     def test_log_and_incident(self):
         self.call({"project": "alpha", "kind": "log", "title": "試験を流した", "body": "- 3 件が通った\n- 1 件を直した"})
         out = self.call({"project": "alpha", "kind": "incident", "title": "取り違え", "body": "問題：x\n対処：y",

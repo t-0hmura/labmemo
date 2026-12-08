@@ -84,7 +84,7 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 | `search QUERY [-p PROJECT] [-k KIND] [-s STATUS] [-n LIMIT] [--json]` | 日本語か英語の語、`petase-path:D12` のような ID、題、表のキーワードで検索する。`-p` を省略すると、全プロジェクト・共通の規則・skill・論文を検索する。query が空のときに `-p` か `-k` を指定すると、該当する記録を順に並べる（決定は番号順）。 |
 | `read ID… [--history] [--json]` | 各記録の現在の本文をファイルから読み直して、その revision とともに出力する。`--history` を付けると、この記録が置き換えた記録と、この記録を置き換えた記録も出力する。 |
 | `refs TARGET`、`refs --check`、`refs --cites FILE [--edges]`、`refs --used-in PAPER [--edges]`、`map [words]`、`decisions PROJECT [--offset N]` | 参照、地図の行、有効な決定の一覧を出力する。 |
-| `history PROJECT D<n>`、`lines words… [--limit N]`、`related DIR` | ある決定の前後の置き換え・訂正・撤回のつながりを示す。全プロジェクトの有効な決定・却下・制約の行と LOG の項目（前の月を含む）を検索する（一致度が同じなら新しい順）。stdin の文と同じ主題の、ほかのプロジェクトの有効な決定（`record` が決定の後に示すもの）を示す。 |
+| `history PROJECT D<n>`、`related DIR` | ある決定の前後の置き換え・訂正・撤回のつながりを示す。stdin の文と同じ主題の、ほかのプロジェクトの有効な決定（`record` が決定の後に示すもの）を示す。 |
 | `papers words…`、`papers --update`、`sessions [-q TEXT] [--codex]`、`shelf catalog`、`shelf check INBOX` | 論文の全文検索、PDF の本文の抽出、過去の session の検索、棚の `CATALOG.tsv` の作成、新しい PDF と棚の照合。 |
 | `precheck FILE… [--json]` | ファイルごとに、試行の記録とそのファイルを挙げた incident を新しい順に出力する。 |
 

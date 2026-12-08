@@ -10,10 +10,8 @@ import hashlib
 import json
 import os
 import re
-import socket
 import tempfile
 import threading
-import time
 import unicodedata
 
 from . import __version__, sources
@@ -648,7 +646,7 @@ class Memory:
         project's own files (``write_file``); know-how, a rule proposal or a note (and anything without a project)
         into the store, with up to three related active records of other projects."""
         if project and kind in FILE_KINDS and self.config.get("write_project_files", True):
-            return self.write_file(project, kind, title, body, key=key, **extra)
+            return self.write_file(project, kind, title, body, **extra)
         if kind not in KINDS:
             raise MemoryError_(tx("kind %s writes into a project's files, which write_project_files turns off" if project
                                   else "kind %s writes into a project's files: name the project") % kind
@@ -683,24 +681,12 @@ class Memory:
                            number=a.get("number"), affects=a.get("affects", ""))
 
     def write_file(self, project, kind, title="", body="", words="", topic=None, replaces=None, corrects=None, ids=None,
-                   number=None, affects="", key="", session=None):
+                   number=None, affects="", session=None):
         """Write into a project's own files as the harness's bin/record does (writer.Writer): under the lock that
-        bin/record and the LOG rotation also take, re-reading each file just before replacing it. With ``key``, a
-        retry returns what the first call wrote."""
+        bin/record and the LOG rotation also take, re-reading each file just before replacing it."""
         from . import writer
         title, body = (title or "").strip(), (body or "").strip()
         w = writer.Writer(self)
-        marker = None
-        if key:
-            try:
-                _, d = w.project_dir(project)
-            except writer.WriteError as e:
-                raise MemoryError_(str(e))
-            what = json.dumps([kind, os.path.realpath(d), title, body, words, topic, replaces, corrects, ids, number,
-                               affects], ensure_ascii=False, default=str)
-            marker = self._claim_key(os.path.realpath(d), key, sha(what))
-            if marker[1] is not None:
-                return dict(marker[1], created=False)
         try:
             if kind == "decision":
                 text = self.words.decision_body_format % (title, body) if title and body and body != title else (title or body)
@@ -718,27 +704,21 @@ class Memory:
                 m = re.match(r"none(?:\s*[:：]\s*|\s*$)", affects.strip())      # "none: why"; "none found…" is a result
                 res = w.incident(project, title, _lines(body), "none" if m else affects,
                                  affects.strip()[m.end():].strip() if m else None, session=session)
-        except BaseException as e:                     # nothing was written: a retry with the key may write
-            if marker:
-                self._release_key(marker[0])
-            if isinstance(e, writer.WriteError):
-                raise MemoryError_(str(e))
-            raise
+        except writer.WriteError as e:
+            raise MemoryError_(str(e))
         out = {"path": res.get("path"), "written": res.get("written", []), "created": True}
         if res.get("id"):
             out["id"] = res["id"]
         for k in ("shown", "moved", "warnings"):
             if res.get(k):
                 out[k] = res[k]
-        try:                                           # the lines are written: the key keeps them whatever happens next
+        try:
             self.refresh()
             found = self._ids_of(res.get("path"), res.get("written", []))
             if found and "id" not in out:
                 out["id"] = found[0]
         except Exception as e:
             out.setdefault("warnings", []).append(tx("written, but the files could not be read again: %s") % e)
-        if marker:
-            self._finish_key(marker[0], marker[2], out)
         if res.get("related"):
             out["related_elsewhere"] = res["related"]
             out["note"] = tx("read a related record before reusing it; reusing is your decision, not automatic")
@@ -758,57 +738,6 @@ class Memory:
                     out.append(rid)
         return out
 
-    KEY_STALE = 120          # seconds after which an unfinished claim of a key counts as abandoned (LOCK_WAIT is 60)
-
-    def _claim_key(self, root, key, what):
-        """(marker path, result written before or None, what). The marker is claimed with O_EXCL, so of two processes
-        retrying with one key only one writes; the other waits for its result. A key reused for other content is
-        refused, as the store refuses it; a claim whose process is gone (same host) or older than KEY_STALE is taken
-        over."""
-        path = os.path.join(self.store.root, ".file-keys", sha("%s\n%s" % (root, key)))
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        mine = json.dumps({"what": what, "host": socket.gethostname(), "pid": os.getpid(), "time": time.time()})
-        for _ in range(100):
-            try:
-                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(mine)
-                return path, None, what
-            except FileExistsError:
-                pass
-            try:
-                with open(path, encoding="utf-8") as f:
-                    m = json.loads(f.read() or "{}")
-            except (OSError, ValueError):
-                m = {}
-            if m.get("what") not in (None, what):
-                raise MemoryError_(tx("key %r was already used for other content; use a new key for a new record") % key)
-            if "result" in m:
-                return path, m["result"], what
-            if m and "what" not in m:                  # a marker of an earlier version: the result itself
-                return path, m, what
-            gone = m.get("host") == socket.gethostname() and m.get("pid") and not _alive(m["pid"])
-            if gone or time.time() - m.get("time", time.time()) > self.KEY_STALE:
-                self._release_key(path)
-                continue
-            time.sleep(0.1)
-        raise MemoryError_(tx("key %r: another call with this key has not finished; try again") % key)
-
-    @staticmethod
-    def _finish_key(path, what, result):
-        """Keep what was written (not the related records of other projects, which a later call may not see)."""
-        tmp = path + ".%d.tmp" % os.getpid()
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"what": what, "result": result}, f, ensure_ascii=False)
-        os.replace(tmp, path)
-
-    @staticmethod
-    def _release_key(path):
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-
     def _cap(self, out, *, count_notice=False):
         """Keep a result under OUT_MAX characters by dropping list items from the end, and say so."""
         text = json.dumps(out, ensure_ascii=False)
@@ -827,16 +756,6 @@ class Memory:
         if dropped and not count_notice:
             out["truncated"] = notice % (dropped, OUT_MAX)
         return out
-
-
-def _alive(pid):
-    try:
-        os.kill(int(pid), 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except (OSError, ValueError):
-        return True
 
 
 def _lines(body):

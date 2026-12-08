@@ -333,7 +333,7 @@ def main(argv=None):
     s.add_argument("--path")
     s.add_argument("--json", action="store_true", help=tx("the matching records as JSON (as before the layered hook)"))
     s = sub.add_parser("note", help=tx("write know-how, a rule proposal or a note into the store"))
-    s.add_argument("kind")
+    s.add_argument("kind", choices=("knowhow", "rule", "note"))
     s.add_argument("title")
     s.add_argument("--project", default="")
     s.add_argument("--body", default="", help=tx("the text; '-' reads it from standard input"))
