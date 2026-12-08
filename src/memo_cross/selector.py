@@ -30,7 +30,7 @@ from .words import LITERATURE_WORDS
 
 HANDED = 600                      # seconds a request handed back may take to come again and go through
 DEFAULTS = {"state_max": 6000, "state_entries": 2, "rule_max": 4000, "ref_lines": 5, "ref_max": 600,
-            "ledger_max": 4000, "ask_work": 0.4, "ask_other": 0.55, "ask_units": 6, "ask_lines": 3, "enter_named": 2,
+            "ledger_max": 4000, "ask_work": 0.4, "enter_named": 2,
             "recall_lines": 8, "recall_min": 0.2, "recall_skill_min": 0.33, "keyword_hits": 1,
             "literature_words": LITERATURE_WORDS, "op_max": 400, "compact_state_max": 1500}
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -74,7 +74,6 @@ VALUE_OPTIONS = {
 FAIL_WHAT = 60                    # characters of what was tried, in a failure line
 RECORD_CMD = re.compile(r"(?<![\w-])record[ \t]+(?:decide|reject)[ \t]+([\w.\-]+)")
 ID_REF = re.compile(r"(?<![A-Za-z0-9_/.\-])([DS])(\d{1,4})(?![A-Za-z0-9_])")    # D12 and petase-path:D12
-RECOMMENDED = re.compile(r"[（(]\s*(?:recommended|推奨)\s*[）)]", re.I)
 CLAUDE_OWN = ("CLAUDE.md", os.path.join(".claude", "CLAUDE.md"), "CLAUDE.local.md")   # where these exist, Claude Code reads them, not AGENTS.md
 SAID_MAX = 2000                   # characters of the user's statements the short state ranks the constraints against
 PHRASE_END = re.compile(r"[、，。；;]|[,.](?=\s|$)")   # where a leading phrase ends ("0.5" and "1,500" go on)
@@ -654,7 +653,7 @@ def on_event(hk, ev, h, st):
         states = sorted((t for t in work if hk.by_track(t) and t in shown and shown[t] != H.fsig(t)),
                         key=lambda t: work[t], reverse=True)
     elif recap:
-        for k in ("asked", "index", "rows", "skills"):
+        for k in ("index", "rows", "skills"):
             st.pop(k, None)
         refs.clear()
         ss.clear()                                          # the rules come again with the next tool call that hits
@@ -810,7 +809,7 @@ def is_record_write(hk, path):
 
 
 def on_tool(hk, h, st):
-    """PreToolUse: a question is checked against the records; any other tool call gets the rules of its scene, the
+    """PreToolUse: a question tool gets nothing; any other tool call gets the rules of its scene, the
     state of a project the session starts to write in, and the shelf's and the knowledge files' names before a fetch.
     A write into a project in work, or a shell call that runs in it, also moves that project's time on (`goes_on`)."""
     from . import hook as H
@@ -820,7 +819,7 @@ def on_tool(hk, h, st):
     cmd = " ".join(map(str, cmd)) if isinstance(cmd, list) else cmd if isinstance(cmd, str) else ""
     main = not h.get("agent_id") and not H.is_worker()
     if name in ASK_TOOLS:
-        return ask(hk, h, st, t) if main else ""
+        return ""
     if name == "Agent":
         back = hand_back(hk, h, st)
         if back:
@@ -1281,69 +1280,6 @@ def recall(hk, project, task="", command="", path=""):
     if d["references"]:
         blocks.append(hk.lex.layer_refs_head + "\n" + "\n".join(r["line"] for r in d["references"]))
     return "\n\n".join(blocks)
-
-
-def question_text(t):
-    """(the questions, the questions with their options) of a question tool's input."""
-    qs = [q for q in (t.get("questions") if isinstance(t.get("questions"), list) else []) if isinstance(q, dict)]
-    asked = " ".join(str(q.get("question") or "") for q in qs) or str(t.get("question") or "")
-    parts = [asked]
-    for q in qs:
-        for o in q.get("options") if isinstance(q.get("options"), list) else []:
-            if isinstance(o, dict):
-                parts.append("%s %s" % (o.get("label") or "", o.get("description") or ""))
-            elif isinstance(o, str):                    # agy's ask_question: options as strings
-                parts.append(o)
-    return asked, RECOMMENDED.sub(" ", "\n".join(parts))
-
-
-def ask_hits(hk, st, text):
-    """[(score, units, record)]: the active decisions, rejections and constraints of the projects in work, and the
-    other projects' and the shared rules, that cover the question above the thresholds. A decision the agent chose
-    itself is left out: it cannot answer a question for the user."""
-    ix, n = index(hk), cfg(hk, "ask_lines")
-    work = [hk.by_track(t)["name"] for t in st.get("work", {}) if hk.by_track(t)]
-    shown, rec0, extra = st.get("refs", {}), st.get("rec0", {}), getattr(hk, "ref_skip", None)
-
-    cited = {m.group(1) + m.group(2) for m in ID_REF.finditer(text)}
-
-    def skip(r):
-        if r["id"] in shown or r["id"].rsplit(":", 1)[-1] in cited:
-            return True                                     # in this context already, or named by the question itself
-        m = re.search(r":D(\d+)$", r["id"])
-        if m and r["project"] in rec0 and int(m.group(1)) > rec0[r["project"]]:
-            return True                                     # recorded by this session
-        return bool(extra and extra(r))
-
-    kinds, hits = ("decision", "rejection", "constraint"), []
-    if work:
-        hits += [x for x in ix.search(text, projects=work, kinds=kinds, limit=n, skip=skip, exclude_agent_choices=True)
-                 if x[0] >= cfg(hk, "ask_work") and len(x[1]) >= cfg(hk, "ask_units")]
-    hits += [x for x in ix.search(text, projects=work, kinds=kinds + ("rule",), others=True, limit=n, skip=skip,
-                                  exclude_agent_choices=True, applies_to=work)
-             if x[0] >= cfg(hk, "ask_other") and len(x[1]) >= cfg(hk, "ask_units")]
-    return sorted(hits, key=lambda x: -x[0])[:n]
-
-
-def ask(hk, h, st, t):
-    """Before a question: when records cover it, hand the question back once with their lines."""
-    from . import hook as H
-    asked, text = question_text(t)
-    if not asked.strip():
-        return ""
-    k = sources.h6(normalize(asked))
-    seen = st.setdefault("asked", {})
-    if k in seen:
-        return ""                                           # asked again after the records were read
-    hits = ask_hits(hk, st, text)
-    if not hits:
-        return ""
-    seen[k] = H.now()
-    st.setdefault("refs", {}).update((r["id"], seen[k]) for _, _, r in hits)
-    hk.dirty = True
-    reason = hk.lex.layer_ask + "\n" + "\n".join(record_ref(hk, r) for _, _, r in hits)
-    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                              "permissionDecisionReason": reason}}, ensure_ascii=False)
 
 
 def on_post(hk, h, st):

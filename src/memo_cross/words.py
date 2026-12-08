@@ -397,8 +397,6 @@ _VALUES = {
     'statements_error': ('memo-cross: error managing statement files: %s', 'memo-cross：発言の控えの処理でエラーが発生しました：%s'),
     'layer_recorded': ('memo-cross: decisions recorded in this session: %s',
         'memo-cross：この session で記録した決定：%s'),
-    'layer_ask': ("memo-cross: records on this question (not the user's reply). Read them first; if they answer it, do not ask. If it is still needed, ask again (the second call goes through).",
-        'memo-cross：この質問に関わる記録（ユーザーの返答とは別）。先に参照し、答えがあれば質問は不要。まだ必要なら同じ質問を再送（2 回目は通過）'),
     'layer_request': ('memo-cross: this request falls under the rules below, which it does not hold. Write what applies (for example the skills to read first) into it and call again (the second call goes through).',
         'memo-cross：この依頼は下の規則の場面に該当するが、依頼文に規則なし。該当する内容（事前に参照する skill など）を書き加えて再送（2 回目は通過）'),
     'layer_step': ('memo-cross: stopped. This call is an operation of the scene "%s", whose step has not come in this context: a tool call that matches `%s`. Take the step, then make this call again.',

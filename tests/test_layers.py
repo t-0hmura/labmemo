@@ -961,10 +961,6 @@ class LayersTest(unittest.TestCase):
         track = os.path.join(self.alpha, "AGENTS.md")
         request = {"tool_name": "Agent", "tool_input": {"prompt": "memo-cross の検索を調べて"}}
         self.assertEqual(hk.named(hk.request_text(request)), [track])
-        with mock.patch.object(selector, "ask_hits", return_value=[]) as hits:
-            self.run_hook("PreToolUse", tool_name="AskUserQuestion", cfg=cfg, session_id="alias-ask",
-                          tool_input={"question": "memo-cross の検索はどうする？"})
-        self.assertEqual(hk.named(hits.call_args.args[-1]), [track])
 
     def test_recall_command_does_not_use_the_executable_as_the_qualifier_of_a_decision(self):
         cfg = dict(self.cfg, projects={"alpha": {"aliases": [CONSOLE_SCRIPT]}})
@@ -1036,70 +1032,24 @@ class LayersTest(unittest.TestCase):
         self.assertTrue(RefIndex.backed("Kastner_2011_umbrella", "kästner umbrella sampling review"))
         self.assertFalse(RefIndex.backed("Li_2024_stability", "stability of li ion cells"))
 
-    def ask(self, question, options=()):
-        return self.tool("AskUserQuestion", questions=[{"question": question, "header": "h", "multiSelect": False,
-                                                        "options": [{"label": o, "description": ""} for o in options]}])
-
-    def test_a_question_the_records_cover_is_handed_back_once(self):
+    def test_a_question_goes_through_even_when_the_records_cover_it(self):
         write(os.path.join(self.alpha, "DECISIONS.md"),
-              "D4 2026-01-09 · The cluster keeps the waters within 5 Å of the substrate and the catalytic residues, and the "
-              "counter ions are removed before the cluster extraction · 「水は 5 Å」\n", "a")
+              "D4 2026-01-09 · The cluster keeps the waters within 5 Å of the substrate and the catalytic residues · 「水は 5 Å」\n",
+              "a")
         self.index().refresh()
         self.prompt("alpha の結果を見て")
         q = "Which waters does the cluster keep: those within 5 Å of the substrate and catalytic residues, or all waters?"
-        out = self.ask(q, ["within 5 Å (Recommended)", "all waters"])
-        self.assertEqual(out.get("permissionDecision"), "deny")
-        self.assertIn("alpha:D4", out["permissionDecisionReason"])
-        self.assertIn("2 回目は通過", out["permissionDecisionReason"])
-        self.assertEqual(self.ask(q, ["within 5 Å (Recommended)", "all waters"]), {})       # asked again: it goes through
-        self.assertEqual(self.ask("Which colour should the figure use for the wild type?", ["blue", "red"]), {})
+        self.assertEqual(self.tool("AskUserQuestion", questions=[{"question": q, "header": "h", "multiSelect": False,
+                                   "options": [{"label": "within 5 Å", "description": ""}]}]), {})
 
-    def test_agent_choices_do_not_hand_back_a_question(self):
-        text = "Calibrate the interferometer using an ultraviolet reference before alignment"
-        for project in (self.alpha, self.beta):
-            write(os.path.join(project, "DECISIONS.md"), f"D10 2026-01-10 · {text} · （agent が選択）\n", "a")
-        self.index().refresh()
+    def test_the_decisions_a_session_records_come_back_after_a_compaction(self):
         self.prompt("alpha の結果を見て")
-        question = text + "?"
-        self.assertEqual(self.ask(question), {})
-
-        write(os.path.join(self.alpha, "DECISIONS.md"), f"D11 2026-01-11 · {text} · 「その参照で校正して」\n", "a")
-        self.index().refresh()
-        out = self.ask(question)
-        self.assertEqual(out.get("permissionDecision"), "deny")
-        self.assertIn("alpha:D11", out["permissionDecisionReason"])
-        self.assertNotIn(":D10", out["permissionDecisionReason"])
-        self.assertEqual(self.ask(question), {})
-
-    def test_a_shared_rule_still_hands_back_a_question(self):
-        self.prompt("alpha の結果を見て")
-        out = self.ask("Never delete a job you did not submit?")
-        self.assertEqual(out.get("permissionDecision"), "deny")
-        self.assertIn("Never delete a job you did not submit.", out["permissionDecisionReason"])
-
-    def test_rejections_and_constraints_still_hand_back_questions(self):
-        self.prompt("alpha の結果を見て")
-        for question, record in [("Embedding search for the notes missed half of the questions?", "alpha:x:"),
-                                 ("Generate the CLI reference from --help, never by hand?", "beta:S1")]:
-            with self.subTest(question=question):
-                out = self.ask(question)
-                self.assertEqual(out.get("permissionDecision"), "deny")
-                self.assertIn(record, out["permissionDecisionReason"])
-
-    def test_a_question_is_not_answered_by_what_it_names_or_what_the_session_recorded(self):
-        text = ("The cluster keeps the waters within 5 Å of the substrate and the catalytic residues, and the counter ions "
-                "are removed before the cluster extraction")
-        write(os.path.join(self.alpha, "DECISIONS.md"), "D4 2026-01-09 · %s · 「水は 5 Å」\n" % text, "a")
-        self.index().refresh()
-        self.prompt("alpha の結果を見て")
-        self.assertEqual(self.ask("D4 says: %s. Keep it?" % text), {})                      # the question names D4 itself
         self.tool("Bash", command="memo-cross record decide alpha 'x' 'y'")                   # the session starts to record
-        write(os.path.join(self.alpha, "DECISIONS.md"), "D5 2026-01-10 · %s, again · 「同じ」\n" % text, "a")
+        write(os.path.join(self.alpha, "DECISIONS.md"), "D5 2026-01-10 · The cluster keeps the waters · 「同じ」\n", "a")
         self.index().refresh()
-        out = self.ask("Which waters does the cluster keep: those within 5 Å of the substrate and catalytic residues?")
-        self.assertNotIn("alpha:D5", out.get("permissionDecisionReason", ""))
-        self.run_hook("SessionStart", source="compact")
-        self.assertIn("この session で記録した決定：alpha:D5", self.run_hook("SessionStart", source="compact"))
+        out = self.run_hook("SessionStart", source="compact")
+        self.assertIn("この session で記録した決定：", out)
+        self.assertIn("alpha:D5", out.split("この session で記録した決定：")[1])
 
     # --- the session's statements ------------------------------------------------------------------------------
     def test_statements_and_answers_come_back_after_a_compaction(self):
