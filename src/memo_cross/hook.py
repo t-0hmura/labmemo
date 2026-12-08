@@ -1,24 +1,13 @@
-"""`memo-cross hook claude|codex` and `memo-cross brief <dir> [-]`: what the client shows the agent without a tool call.
+"""`memo-cross hook claude|codex|agy` and `memo-cross brief <dir> [-]`: what the client shows the agent without a tool call.
 
-Claude Code and Codex run the hook with the hook's JSON on stdin. It follows the harness's recall hooks (track.py,
-context.py, scenes.py, incident_check.py) and their budgets (characters):
+Claude Code, Codex and agy run the hook with the hook's JSON on stdin. selector.py (the layered hook) decides what enters
+the context, when and in which form; this module reads the configuration, the map and the per-session state, gives it
+each event and keeps the budgets (characters):
 
-- UserPromptSubmit: a prompt that names a project (its name, an alias or its directory's name) gets the project's track,
-  once per context and again when the file changes; recall words (「覚えてる」「前に決めた」…) print the tracks shown so far
-  again. On the first prompt the working directory's project is only marked as shown (clients load its AGENTS.md).
-  Named projects get space for their constraints first, then their decision indexes, before status text. Indexes that
-  do not fit share one source line. Spare room carries up to three task-ranked decisions. A project whose domain has a
-  rules file (the harness's RESEARCH.md for the research domain) also gets that file: its lead, the sections no scene takes, and of
-  the moved-rules section only the lines of the projects in the output. Words that hit a scene give the lines
-  of its required-rules section verbatim, once per context. Names of knowledge files, shelves of papers and projects give
-  their map rows. Active stage plans (PLAN.md) named in a printed track's to-do section are listed.
-- SessionStart: startup/clear forget what was shown (and print the domain rules and the decision index of the working
-  directory's project); compact/resume print again the tracks named or touched by a tool call since the previous
-  compaction (most recent first) and the lessons of the always-on rules. A compaction forgets the scenes given: their
-  rules come again with the next tool call that hits them.
-- PreToolUse: a command, a file path or an operation (the tool calls a scene's rules govern) that hits a scene gives
-  its rules as additionalContext, once per context (a subagent has its own); each later call that is the scene's
-  operation gets the instruction part of its rules again, within op_max characters.
+- SessionStart, UserPromptSubmit: the state of a project the session enters, the references a prompt names, the user's
+  statements after a compaction, and the active stage plans (PLAN.md) of a project the session writes in.
+- PreToolUse: the rules of the scenes the call hits, once per context (a subagent has its own), and the references its
+  input names.
 - PreCompact: the Compact Instructions of the always-on rules (and the active plans) for the summarizer.
 - Stop: a turn with a sign of a failure (a hook refused a tool call, a deploy was refused, the agent admitted an error)
   and no incident recorded is sent back once with {"decision": "block"}.
@@ -46,48 +35,30 @@ from .i18n import tx
 from . import ledger, selector, sources
 from .core import Memory, MemoryError_, expand
 from .store import fcntl, local_lock, private_local_dir, wait_for_lock
-from .text import Index, rank_skills, units
 from .words import JA
 
 COMMANDS = ("hook", "brief")
 # characters: Claude moves hook output over 10,000 characters to a file; `memo-cross setup codex` sets
 # additionalContextLimit to 8000 tokens (Codex's default is about 2,500)
-TOTAL, TRACK_MAX, LESSONS_MAX, MIN_PART = {"claude": 9500, "codex": 7000, "agy": 9500}, 9000, 3000, 1200
+TOTAL, TRACK_MAX = {"claude": 9500, "codex": 7000, "agy": 9500}, 9000
 TOOL_MAX = {"claude": 4000, "codex": 2000, "agy": 4000}       # scene rules on a tool call
-SCENE_MAX, ROWS_MAX, INDEX_MAX, BRIEF_MAX, PLAN_MAX = 2500, 2000, 1200, 10000, 1200
-DECISION_MAX = 0  # decision bodies on every prompt are off (they anchored the agent on stale and just-recorded decisions)
+BRIEF_MAX, PLAN_MAX = 10000, 1200
 STATE_LOCK_WAIT, MAX_LOG_WRITERS = 2, 4
-KEEP = re.escape(JA.track_constraints) + "|" + re.escape(JA.moved_rules_heading)
-MOVED = JA.moved_rules_heading
 RECALL = re.compile(JA.hook_recall, re.I)
 NOTE = re.compile(r"\s*(<(task-notification|teammate-message|agent-message)\b|Another Claude session sent a message:|\[jobwait )")
-INACTIVE = re.compile(JA.inactive_pattern)
 CTX_END = "\n\n---\n\n"                                         # a worker's brief ends here, its task follows
 WORKER_ENV = ("MEMO_CROSS_WORKER",)              # set in a worker agent's environment (a setup may add its own)
 QUIET_ENV = ()                                # also skip the Stop check when one of these is set
 
-HEAD = JA.hook_head
 MORE = JA.hook_more
-RHEAD = JA.hook_rhead
-LHEAD = JA.hook_lhead
-IHEAD = JA.hook_ihead
-TAIL = JA.hook_tail
-SKIP = JA.hook_skip
-REST = JA.hook_rest
-OLDER = JA.hook_older
 SHEAD = JA.hook_shead
 OHEAD = JA.hook_ohead
 SLINE = JA.hook_sline
 WHERE = JA.hook_where
 WHERE_SEC = JA.hook_where_sec
 POINTER = JA.hook_pointer
-NMORE = JA.hook_nmore
 LIST_SEP = JA.hook_list_sep
 SEEN_CUT = JA.hook_seen_cut
-MHEAD = JA.hook_mhead
-ROW_KNOWLEDGE = JA.hook_row_knowledge
-ROW_SHELF = JA.hook_row_shelf
-MSKIP = JA.hook_mskip
 BHEAD = JA.hook_bhead
 LOOKUP = JA.hook_lookup
 
@@ -267,66 +238,7 @@ def priority_cut(s, path, budget, lex=JA, list_omitted=False):
     return "\n".join(out + [note]) if len(note) <= budget else ""
 
 
-def reserve_constraints(items, named, room, lex):
-    """Share room for named tracks' constraints, redistributing any share a smaller section doesn't need."""
-    sizes = []
-    for k, path, head, s, _ in items:
-        keep = sum(len(p) + 1 for p, retain in parts(s, lex) if retain) if k in named else 0
-        if keep:
-            sizes.append((min(len(s), TRACK_MAX, keep + len(_word(lex, "MORE") % path)), k, len(head) + 2))
-    got = {}
-    for i, (need, k, overhead) in enumerate(sorted(sizes, key=lambda x: x[0] + x[2])):
-        share = min(need, room // (len(sizes) - i) - overhead)
-        if share > 0:
-            got[k] = share
-            room -= share + overhead
-    return got, room
-
-
-def reserve_keep(items, room, lex, reserved=None):
-    """Allocate new KEEP sections after any named-track reservations."""
-    reserved = reserved or {}
-    got = {k: reserved.get(k, 0) for k, _, _, _, _ in items}
-    for k, path, head, s, new in items:
-        if k in reserved:
-            continue
-        kp = sum(len(p) + 1 for p, keep in parts(s, lex) if keep)
-        need = min(len(s), kp + len(_word(lex, "MORE") % path))
-        if new and kp and len(head) + 2 + min(need, MIN_PART) <= room:
-            got[k] = min(need, room - len(head) - 2)
-            room -= len(head) + 2 + got[k]
-    return got, room
-
-
-def fill_other_sections(items, got, room):
-    """Use the remaining room for other sections in order."""
-    for k, path, head, s, new in items:
-        if got[k] or room - len(head) - 2 >= MIN_PART:
-            room -= 0 if got[k] else len(head) + 2
-            more = max(0, min(len(s), TRACK_MAX, got[k] + room) - got[k])
-            got[k], room = got[k] + more, room - more
-    return got
-
-
-def fill(items, room, lex=JA, reserved=None):
-    """Share room among items [(key, path, head, text, new)], keeping new KEEP sections first."""
-    got, room = reserve_keep(items, room, lex, reserved)
-    return fill_other_sections(items, got, room)
-
-
-def track_text(name, root, room=TRACK_MAX, track=None, lex=JA):
-    """A project's track as the hook prints it (the head line and the body cut to room characters)."""
-    t = track or os.path.join(root, "AGENTS.md")
-    try:
-        body = track_body(t, lex)
-    except OSError:
-        return ""
-    head = _word(lex, "HEAD") % t.split("#")[0]
-    s, _ = cut(body, t.split("#")[0], max(0, room - len(head) - 1), lex)
-    return head + "\n" + s
-
-
-# --- the decision index (as context.py) --------------------------------------------------------------
+# --- the decision lookup line (as context.py) ------------------------------------------------------------
 
 def decision_lines(lines, lex):
     """Current decision file lines outside the stored index block."""
@@ -349,86 +261,9 @@ def index_rows(lines, lex=JA):
     return out
 
 
-def index_line(row, k, lex=JA):
-    head, ds, xs, whole = row
-    if len(ds) <= k:
-        return whole
-    what = lex.id_separator.join(["…"] + ds[len(ds) - k:]) + lex.index_count % len(ds)
-    if xs:
-        what += lex.list_separator + lex.index_rejections % xs
-    return lex.index_row_format % (head, what)
-
-
 def _decision_rows(root, lex=JA):
     path = os.path.join(root, "DECISIONS.md")
     return path, index_rows(current(read(path), path, lex).split("\n"), lex)
-
-
-def index(root, budget=INDEX_MAX, lex=JA):
-    """The decision index of <root>/DECISIONS.md ending with a pointer, within budget characters: every D list cut to
-    the newest k numbers, k as large as fits. '' when there is none; None when headings and counts alone do not fit."""
-    try:
-        path, rs = _decision_rows(root, lex)
-    except OSError:
-        return ""
-    if not rs:
-        return ""
-    tail = _word(lex, "TAIL") % path
-    rs = [(h, sorted(ds, key=lambda d: int(d[1:])), xs, w) for h, ds, xs, w in rs]
-    size = lambda k: sum(len(index_line(r, k, lex)) + 1 for r in rs) + len(tail)
-    lo, hi = -1, max(len(r[1]) for r in rs)
-    while lo < hi:
-        k = (lo + hi + 1) // 2
-        lo, hi = (k, hi) if size(k) <= budget else (lo, k - 1)
-    return "\n".join([index_line(r, lo, lex) for r in rs] + [tail]) if lo >= 0 else None
-
-
-def least(root, lex=JA):
-    """The characters of index()'s smallest form (every D list cut to its count); 0 when there is none."""
-    try:
-        path, rs = _decision_rows(root, lex)
-    except OSError:
-        return 0
-    return sum(len(index_line(r, 0, lex)) + 1 for r in rs) + len(_word(lex, "TAIL") % path) if rs else 0
-
-
-def decisions(name, root, budget=INDEX_MAX, lex=JA):
-    """(index with its head line, characters of the smallest form); ('', 0) when there is none."""
-    ih = _word(lex, "IHEAD") % name
-    s, few = index(root, budget - len(ih) - 1, lex), least(root, lex)
-    return (s and ih + "\n" + s), (few and len(ih) + 1 + few)
-
-
-def index_ids(name, text):
-    """The decision IDs of an index's topic rows ("- topic：D1・D2" or "- topic: D1, D2")."""
-    return {"%s:%s" % (name, number) for line in (text or "").splitlines() if line.startswith("- ")
-            for number in re.findall(r"\bD\d+\b", re.split(r"[：:]", line)[-1])}
-
-
-def share(extra, room, lex=JA):
-    """{key: characters} for decision indexes extra [(key, characters, fewest, path with separator length)] from the room left once
-    everything else is printed (as track.py): each its fewest in turn, then the rest up to its characters; a printed
-    track's index that does not fit gets 0 (one line names its DECISIONS.md); the working directory's (key 'index:…')
-    waits for a call with room."""
-    line = len(_word(lex, "SKIP") % "") + 2 - len(lex.hook_path_separator)
-    may = [e for e in extra if not e[0].startswith("index:") or not e[1]]
-    keep = line + sum(e[3] for e in may) if may else 0
-    keep = keep if keep <= room else 0
-    ix, room = {}, room - keep
-    for k, full, few, ptr in extra:
-        if full and few <= room:
-            ix[k], room = few, room - few
-    named = [e for e in may if e[0] not in ix]
-    need = line + sum(e[3] for e in named) if named else 0
-    fits, room = need <= room + keep, room + keep
-    if fits:
-        ix.update((e[0], 0) for e in named)
-        room -= need
-    for k, full, few, ptr in extra:
-        if ix.get(k):
-            more = max(0, min(full - ix[k], room))
-            ix[k], room = ix[k] + more, room - more
-    return ix
 
 
 def lookup(root, name, lex=JA):
@@ -442,7 +277,6 @@ def lookup(root, name, lex=JA):
 
 
 # --- stage plans (PLAN.md tables, display only; approval gates stay in the harness's guard) ------------
-
 
 
 def plan_cells(line):
@@ -524,8 +358,7 @@ class Hook:
         self.entries = []                                   # the scene log's rows of this call
         self.trace = defaultdict(set) if preview else None
         self.lead = ""                                      # a text printed first, inside the budget (a harness's own)
-        self.layers = self.opts.get("mode") == "layers"     # the layered hook (selector.py); else the hook as before
-        self.dirty = False                                  # the layered hook changed the session state in a tool call
+        self.dirty = False                                  # a tool call changed the session state
         self.want_refresh = False                           # the reference index is due for a check of its sources
         self.in_run = False                                 # run() drives the event (else a host calls load, on_tool, save)
 
@@ -611,44 +444,6 @@ class Hook:
             rank = (foreign, start, name)
             where[t] = min(rank, where.get(t, rank))
         return sorted(where, key=where.get)
-
-    def map_rows(self, prompt, shown_tracks):
-        """[(key, names, row)] of knowledge files, shelves and projects whose name or alias the prompt has."""
-        lex = self.lex
-        rows = []
-        for home in self.homes:
-            kdir = os.path.join(home, "knowledge")
-            for idx in sorted(_glob(os.path.join(kdir, "*", "INDEX.md"))):
-                if self.m._excluded(idx):
-                    continue
-                for l in sources.read_lines(idx) or []:
-                    m = re.match(r"- \[([\w.+-]+\.md)\]\(([^)]+)\)\s*·\s*(.*)$", l)
-                    if not m or m.group(1) == "INDEX.md":
-                        continue
-                    f = os.path.normpath(os.path.join(os.path.dirname(idx), m.group(1)))
-                    al = re.search(lex.alias_pattern() + r"\s*(.+)$", l)
-                    aliases = [a for a in re.split(r"\s*[,、，;；]\s*", " ".join(al.group(1).split()).rstrip("。")) if a] if al else []
-                    when = re.split(r"\s*·\s*" + lex.alias_pattern(), m.group(3))[0].strip()
-                    rows.append(("knowledge:" + m.group(1), [m.group(1), m.group(1)[:-3]] + aliases,
-                                 _word(lex, "ROW_KNOWLEDGE") % (show_path(f), when, ", ".join(aliases))))
-            shelf = os.path.join(home, "bookshelf", "INDEX.md")
-            for l in ([] if self.m._excluded(shelf) else sources.read_lines(shelf) or []):
-                m = re.match(r"\|\s*\[([^\]]+)\]\(\1/INDEX\.md\)\s*\|\s*([^|]*)\|", l)
-                if m:
-                    rows.append(("shelf:" + m.group(1), [m.group(1)], _word(lex, "ROW_SHELF") % (
-                        m.group(1), m.group(2).strip(), show_path(os.path.join(home, "bookshelf", m.group(1), "INDEX.md")))))
-        for p in self.table if self.opts.get("map_projects", True) else []:
-            if p["track"] not in shown_tracks:
-                continue                                    # a project whose track is not in this output gets its row
-            rows.append(("project:" + p["name"], [p["name"]] + list(p["aliases"]), tx("- project %s: aliases %s · track %s · "
-                         "domain %s · %s") % (p["name"], ", ".join(p["aliases"]) or "-", p["track"],
-                                              ", ".join(sorted(p["domains"])) or "-", p["what"] or "-")))
-        out = []
-        for key, names, row in rows:
-            alt = "|".join(sorted({re.escape(n) for n in names if n}, key=len, reverse=True))
-            if alt and re.search(r"(?<![A-Za-z0-9_])(%s)(?![A-Za-z0-9_])" % alt, prompt, re.I):
-                out.append((key, names, row))
-        return out
 
     # --- scenes --------------------------------------------------------------------------------------
     def rule_entries(self, s):
@@ -753,34 +548,6 @@ class Hook:
                 out.append(s)
         return out
 
-    # --- the domain rules (RESEARCH.md) ----------------------------------------------------------------
-    def domain_body(self, f, projs, lead=True):
-        """The domain file as printed for its projects projs [(name, alias regex)]: when lead, its lead and the sections
-        no scene takes; then the moved-rules section with only those projects' lines and the ### headings
-        above them."""
-        lex = self.lex
-        s = current(read(f), f, lex)
-        taken = [x["section"] for x in self.scenes if x["section"] and os.path.realpath(x["file"]) == os.path.realpath(f)]
-        out = []
-        for p in re.split(r"\n(?=## )", s):
-            m = re.match(r"## (.*)", p)
-            if not m:
-                out += [p] if lead else []
-            elif lex.moved_rules_heading in m.group(1):
-                keep, sub, head = [p.split("\n")[0]], "", None
-                for l in p.split("\n")[1:]:
-                    h3 = re.match(r"###\s+(.*)", l)
-                    if h3:
-                        ff = re.match(lex.moved_project_pattern, h3.group(1))
-                        sub, head = (ff.group(1) if ff else ""), l
-                    elif l.strip() and any((sub and rx.fullmatch(sub)) or rx.search(l) for _, rx in projs):
-                        keep += ([head] if head is not None else []) + [l]
-                        head = None
-                out += ["\n".join(keep)] if len(keep) > 1 else []
-            elif lead and not any(re.match(re.escape(c) + lex.heading_suffix_pattern, m.group(1)) for c in taken):
-                out.append(p)
-        return "\n".join(out).strip("\n")
-
     # --- plans -----------------------------------------------------------------------------------------
     def plans(self, tracks, budget):
         """Lines of the active plans (a PLAN.md path in the to-do section of a track) within budget characters."""
@@ -829,34 +596,6 @@ class Hook:
         except OSError:
             return ""
 
-    def ranked_decisions(self, track, task, room):
-        """Rank active decisions from one file, without opening the memory search index."""
-        p = self.by_track(track)
-        path = os.path.join(p["records"], "DECISIONS.md")
-        if room <= 0 or self.m._excluded(path):
-            return ""
-        try:
-            lines = decision_lines(current(read(path), path, self.lex).splitlines(), self.lex)
-        except OSError:
-            return ""
-        index, records, topic = Index(common=1.0), {}, ""  # terms common in one project can still be task cues
-        for line in lines:
-            if line.startswith("## "):
-                topic = line[3:]
-            m = sources.D_LINE.match(line)
-            if m:
-                rid = "%s:D%s" % (p["name"], m[1])
-                tag = self.lex.choice_tag(sources.decision_by(m[3], self.lex))
-                records[rid] = p["name"] + ":" + line.removeprefix("- ") + tag
-                index.add(rid, topic + "\n" + topic + "\n" + m[3])
-        out = []
-        for _, rid, _ in index.search(task)[:3]:
-            line = records[rid]
-            if len(line) + (1 if out else 0) <= room:
-                room -= len(line) + (1 if out else 0)
-                out.append(line)
-        return "\n".join(out)
-
     # --- events ----------------------------------------------------------------------------------------
     def run(self, h):
         ev = h.get("hook_event_name") or ""
@@ -865,11 +604,10 @@ class Hook:
             return json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False) if reason else ""
         if ev == "PreCompact":
             return self.precompact(h)
-        if ev not in ("SessionStart", "UserPromptSubmit", "PreToolUse") and not (self.layers and ev == "PostToolUse"):
+        if ev not in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"):
             return ""
         self.in_run = True
-        if self.layers:
-            self.want_refresh = selector.index(self).stale()
+        self.want_refresh = selector.index(self).stale()
         st, path = self.load(h)
         try:
             out = (self.on_tool(h, st) if ev == "PreToolUse" else selector.on_post(self, h, st) if ev == "PostToolUse"
@@ -893,262 +631,7 @@ class Hook:
     def event(self, ev, h, st):
         with suppress(Exception):
             selector.step_event(self, ev, h, st)
-        if self.layers:
-            return selector.on_event(self, ev, h, st)
-        lex = self.lex
-        src = str(h.get("source") or "")
-        cwd = os.path.join(str(h.get("cwd") or "/nonexistent"), "")
-        here = self.here(cwd)
-        out, tool, stamp = [], self.tool, now()
-        shown, when, lessons, paths, older = st.setdefault("shown", {}), st.setdefault("when", {}), "", [], []
-        recap, first, named = bool(ev == "SessionStart" or src), False, []
-        had = {f for f in self.domain_files.values() if f in shown}
-        hits, prompt, since, ss, rpm = [], "", None, st.setdefault("scenes", {}), st.setdefault("rp", {})
-        if ev == "SessionStart":
-            st.pop("plan_blocks", None)
-        if recap:
-            st.pop("index", None)                           # the cwd project's index is not in the new context
-            st.pop("rows", None)                            # nor the map rows
-            if src in ("startup", "clear") or not src:      # fresh context: nothing has been shown yet
-                shown.clear(), when.clear(), ss.clear(), rpm.clear()
-                st.pop("since", None), st.pop("agents", None)
-                if self.opts.get("startup_track") and here:
-                    paths = list(here)
-            else:                                           # compact, resume: most recently shown or touched first
-                act = touched(h.get("transcript_path") or "", self.table)
-                tracks = [p["track"] for p in self.table]
-                cand = [t for t in sorted((set(shown) | set(act) | set(here)) & set(tracks))
-                        if t not in here or shown.get(t) != fsig(t)]
-                cand = sorted(cand, key=lambda t: (t in here, max(when.get(t, ""), act.get(t, ""))), reverse=True)
-                since = st.get("since", "")
-                paths = [t for t in cand if t in here or max(when.get(t, ""), act.get(t, "")) > since]
-                older = [t.split("#")[0] for t in cand if t not in paths]
-                shown.update((t, "cut") for t in cand if t not in paths and t in shown)
-                st["since"] = stamp
-                core = self.core_text()
-                b, note = section(core, lex.lessons_pattern), "\n" + _word(lex, "MORE") % self.core
-                lessons = b if len(b) <= LESSONS_MAX else b[:b.rfind("\n", 0, LESSONS_MAX - len(note))] + note
-        else:
-            prompt, t0 = str(h.get("prompt") or ""), time.time()
-            prompt = "" if NOTE.match(prompt) else prompt
-            first, force = st.setdefault("start", t0) == t0, bool(self.recall.search(prompt))
-            named = self.named(prompt) if prompt else []
-            cand = named or (sorted((t for t in shown if t not in self.domain_files.values()), key=lambda t: when.get(t, ""),
-                                    reverse=True) + here if force else here if first else [])
-            for t in sorted(set(cand), key=cand.index):
-                if self.by_track(t) is None:
-                    continue
-                if first and t in here and t not in named:   # the tools load the cwd project's AGENTS.md themselves
-                    shown[t] = fsig(t)
-                elif force or shown.get(t) != fsig(t):
-                    paths.append(t)
-        items = [(t, t.split("#")[0], _word(lex, "HEAD") % t.split("#")[0] + "\n") for t in paths]
-        # domain rules: for the projects of each domain among the printed, named and (at startup) cwd tracks
-        involved = paths + named + (here if recap or first else [])
-        if self.trace is not None:
-            self.trace["Matched projects"].update(self.by_track(t)["name"] for t in involved if self.by_track(t))
-        bodies = {}
-        for d, f in sorted(self.domain_files.items(), reverse=True):
-            projs = [t for t in involved if self.by_track(t) and d in self.by_track(t)["domains"]]
-            rp = rpm.setdefault(f, {})
-            if not projs and not (f in had and src in ("compact", "resume")):
-                continue
-            lead = recap or shown.get(f) != fsig(f)
-            due = sorted({t for t in projs if recap or rp.get(t) != fsig(f)} | (set(rp) if src in ("compact", "resume") else set()))
-            body = self.domain_body(f, [(self.by_track(t)["name"], self.by_track(t)["rx"]) for t in due if self.by_track(t)],
-                                    lead) if lead or due else ""
-            if body:
-                items.insert(0, (f, f, _word(lex, "RHEAD") % (d, f) + "\n"))
-                bodies[f] = (body, due, "domain:" + d)
-            else:
-                rp.update((t, fsig(f)) for t in due)
-        sc = []
-        if self.scenes:
-            names = self.in_play(cwd, "", set(shown) | set(named) | set(paths) | set(here))
-            new = lambda s: (ss.get(s["name"]) or {}).get("sig") != fsig(s["file"])
-            if src == "compact":                            # the rules come again with the next tool call that hits
-                ss.clear()                                  # their scene, not all at once here
-            elif prompt:
-                for k in self.seen(prompt):                 # a worker's request already carries these blocks
-                    s = next(x for x in self.scenes if x["name"] == k)
-                    ss[k] = {"sig": fsig(s["file"]), "when": stamp}
-                task = prompt.split(CTX_END, 1)[1] if is_worker() and CTX_END in prompt else prompt
-                sc = [(s, "word") for s in self.uniq([x for x in self.scenes if x["_words"] and x["_words"].search(task)])
-                      if new(s) and applies(s, names, self.domains(), self.lex)]
-        reserve = min(SCENE_MAX, sum(len(self.view(s)[0]) + 2 for s, why in sc if why == "word")) if sc else 0
-        room, rest = TOTAL[tool] - len(lessons and _word(lex, "LHEAD") % self.core + "\n" + lessons) - 200 - reserve, []
-        lead = [self.lead] if self.lead else []
-        if lead and not recap:
-            room -= len(self.lead) + 2
-        txt = {}
-        for k, _, _ in items:
-            txt[k] = bodies[k][0] if k in bodies else track_body(k, lex)
-        track_items = [(k, p, hd, txt[k], recap or shown.get(k) != "cut") for k, p, hd in
-                       sorted(items, key=lambda x: x[0] in bodies)]
-        named_paths = [t for t in paths if t in named]
-        reserved, room = reserve_constraints(track_items, named_paths, room, lex)
-        plans = self.new_plans(set(paths) | set(here) | set(shown), min(PLAN_MAX, max(0, room)), st)
-        room -= sum(len(b) + 2 for b in plans)
-        got, room = reserve_keep(track_items, room, lex, reserved)
-        # Track layout depends on the named tracks, regardless of whether they have decision files.
-        index_room = min(INDEX_MAX * len(named_paths), max(0, room))
-        got = fill_other_sections(track_items, got, room - index_room)
-        at = {}
-        for k, path, head in items:
-            p = self.by_track(k)
-            scope = bodies[k][2] if k in bodies else ""
-            if self.trace is not None:
-                if p:
-                    self.trace["Matched rules"].update(r["id"] for r in sources.track(p["name"], path, self.lex, lines=txt[k].splitlines())
-                                                       if r["kind"] == "constraint")
-                elif scope:
-                    self.trace["Matched rules"].update(r["id"] for r in sources.markdown_sections(
-                        path, scope, "rule", scope + ":rules", skip_must=True, v=self.lex, lines=txt[k].splitlines()))
-            if got[k]:
-                body, whole = cut(txt[k], path, got[k], lex, list_omitted=k in named_paths)
-                out.append(head + body)
-                at[k] = len(out)
-            else:
-                skipped = path
-                if k in named_paths:
-                    ids = ["S" + m[1] for part, keep in parts(txt[k], lex) if keep
-                           for line in part.splitlines() if (m := sources.S_LINE.match(line.strip()))]
-                    if ids:
-                        skipped += " (" + ", ".join(ids) + ")"
-                rest.append(skipped)
-                whole = False
-            if not whole:
-                self.trace_cut(("shortened: " if got[k] else "omitted: ") + path)
-            shown[k] = fsig(k) if whole else "cut"
-            if k in bodies and whole:
-                rpm.setdefault(k, {}).update((t, fsig(k)) for t in bodies[k][1])
-            if k not in bodies and not recap:
-                when[k] = stamp
-        out.extend(plans)
-        if plans:
-            st.setdefault("plan_blocks", []).extend(plans)
-        at["index:"] = len(out)
-        note = self.notice(src, here)
-        if note:
-            out.append(note)
-        lists = []
-        if rest:
-            lists.append((len(out), _word(lex, "REST"), rest))
-            out.append(_word(lex, "REST") % lex.hook_path_separator.join(rest))
-        at["skip"] = len(out)
-        if older:
-            lists.append((len(out), _word(lex, "OLDER"), older))
-            out.append(_word(lex, "OLDER") % lex.hook_path_separator.join(older))
-        if lessons.strip():
-            out.append(_word(lex, "LHEAD") % self.core + "\n" + lessons.strip("\n"))
-        over = len("\n\n".join(lead + out)) - TOTAL[tool]
-        for i, tmpl, names in reversed(lists):             # long lists of left-out paths: cut them to fit the budget
-            if over <= 0:
-                break
-            keep = list(names)
-            while keep and len(out[i]) > 0 and over > 0:
-                keep.pop()
-                line = tmpl % lex.hook_path_separator.join(keep) + _word(lex, "NMORE") % (len(names) - len(keep))
-                over -= len(out[i]) - len(line)
-                out[i] = line
-        if sc:
-            left = TOTAL[tool] - len("\n\n".join(lead + out)) - 2 - index_room
-            texts, given, missed = self.pack(sc, left)
-            out += texts
-            for s, why, v, ids in given:
-                ss[s["name"]] = {"sig": fsig(s["file"]), "when": stamp}
-                self.entries.append((s["name"], ids, len(v), "full", why))
-            for s, why, v, ids in missed:
-                ss.pop(s["name"], None)
-                self.entries.append((s["name"], ids, 0, "line", why))
-        if prompt:                                          # map rows, once per context, from what is left
-            printed = {k for k, _, _ in items if got.get(k)}
-            hits = [x for x in self.map_rows(prompt, {t for t in named if t not in printed}) if x[0] not in st.get("rows", {})]
-        if hits:
-            left = TOTAL[tool] - len("\n\n".join(lead + out)) - 2 - index_room
-            b = _word(lex, "MHEAD") + "\n" + "\n".join(r for _, _, r in hits)
-            b = b if len(b) <= min(ROWS_MAX, left) else _word(lex, "MSKIP") % lex.hook_path_separator.join(n[0] for _, n, _ in hits)
-            if not b.startswith(_word(lex, "MHEAD")):
-                self.trace_cut("map rows: " + ", ".join(k for k, _, _ in hits))
-            if len(b) <= left:
-                out.append(b)
-                if b.startswith(_word(lex, "MHEAD")):
-                    st.setdefault("rows", {}).update((k, stamp) for k, _, _ in hits)
-        # All indexes share the remaining space and use one source line for the ones that do not fit.
-        dec = [(t, self.by_track(t)) for t in paths if got.get(t) or t in named_paths]
-        if here and here[0] not in paths and not st.get("index") and not is_worker():
-            dec.append(("index:" + here[0], self.by_track(here[0])))
-        dec = [(k, p) for k, p in dec if p and not self.m._excluded(os.path.join(p["records"], "DECISIONS.md"))]
-        ixs = {k: decisions(p["name"], p["records"], lex=lex) for k, p in dec}
-        dec = [(k, p) for k, p in dec if ixs[k][1]]
-        room = TOTAL[tool] - len("\n\n".join(lead + out) + "\n")
-        gix = share([(k, len(ixs[k][0]) + 2 if ixs[k][0] else 0, ixs[k][1] + 2,
-                      len(os.path.join(p["records"], "DECISIONS.md")) + len(lex.hook_path_separator))
-                     for k, p in dec], room, lex)
-        put, skipped = [], []
-        delivered = set()
-        for k, p in dec:
-            if gix.get(k):
-                b = ixs[k][0]
-                if gix[k] < len(b) + 2:
-                    b = decisions(p["name"], p["records"], gix[k] - 2, lex)[0]
-                put.append((at.get(k, at["index:"]), b))
-                delivered.update(index_ids(p["name"], b))
-            elif k in gix:
-                skipped.append(os.path.join(p["records"], "DECISIONS.md"))
-            if k in gix and (k.startswith("index:") or gix[k] and k in here):
-                st["index"] = stamp
-        if skipped:
-            put.append((at["skip"], _word(lex, "SKIP") % lex.hook_path_separator.join(skipped)))
-        for i, b in reversed(put):
-            out.insert(i, b)
-        if self.trace is not None:
-            matched = self.trace["Matched decisions"]
-            for p in [p for _, p in dec] + [self.by_track(t) for t in paths if not got.get(t) and t not in named_paths]:
-                path = os.path.join(p["records"], "DECISIONS.md")
-                if self.m._excluded(path):
-                    continue
-                try:
-                    _, rows = _decision_rows(p["records"])
-                except FileNotFoundError:
-                    continue
-                matched.update("%s:%s" % (p["name"], d) for _, ids, _, _ in rows for d in ids)
-            for rid in matched - delivered:
-                self.trace_cut("decision index: " + rid)
-        text = "\n\n".join(x for x in lead + out if x)
-        task = prompt.split(CTX_END, 1)[-1] if is_worker() else prompt
-        targets = here or named
-        if task.strip() and targets:
-            supplement = self.ranked_decisions(targets[0], task, min(DECISION_MAX, TOTAL[tool] - len(text)) - 2)
-            if supplement:
-                text = "\n\n".join(filter(None, (text, supplement)))
-        room = TOTAL[tool] - len(text) - (2 if text else 0)
-        return "\n\n".join(filter(None, (text, self.skill_line(task, st, room))))
-
-    def skill_line(self, task, st, room):
-        """Suggest up to two skills, using only the space left after existing context."""
-        lex = self.lex
-        if (room <= len(lex.hook_skill_line % "") or len("".join(task.split())) < 10
-                or len(set(units(task))) < (3 if task.isascii() else 2)):
-            return ""
-        homes = (expand(s.get("home", "~/harness"), self.m.base) for s in self.m.config.get("sources", [])
-                 if s.get("type") == "harness" and s.get("shared", True))
-        records = (r for home in homes for path in sources.harness_skill_paths(home)
-                   if not self.m._excluded(path) for r in sources.skill_summary(path))
-        shown = set(st.get("skills", []))
-        items, ids, line = [], [], ""
-        for _, r, _ in rank_skills(task, records)[:2]:
-            if r["id"] in shown:
-                continue
-            item = lex.hook_skill_item % (r["title"], " ".join(r["text"].split())[:60])
-            candidate = lex.hook_skill_line % lex.hook_skill_separator.join([*items, item])
-            if len(candidate) <= room:
-                items.append(item)
-                ids.append(r["id"])
-                line = candidate
-        if line:
-            st.setdefault("skills", []).extend(ids)
-        return line
+        return selector.on_event(self, ev, h, st)
 
     def notice(self, src, here):
         """A harness's own lines after the plans (none here)."""
@@ -1166,17 +649,16 @@ class Hook:
             stop = ""
         if stop:
             return stop
-        if self.layers:
-            before = copy.deepcopy(st)
-            if not self.in_run:                             # a host that calls on_tool itself: save() starts the check
-                with suppress(Exception):
-                    self.want_refresh = selector.index(self).stale()
-            try:
-                return selector.on_tool(self, h, st)
-            except Exception as e:                          # the layered parts never stop a tool call: the rules alone
-                sys.stderr.write(tx("memo-cross hook: layered tool hook ignored: %r\n") % (e,))
-                st.clear()                                  # a rule it had marked as shown was not shown
-                st.update(before)
+        before = copy.deepcopy(st)
+        if not self.in_run:                                 # a host that calls on_tool itself: save() starts the check
+            with suppress(Exception):
+                self.want_refresh = selector.index(self).stale()
+        try:
+            return selector.on_tool(self, h, st)
+        except Exception as e:                              # the layered parts never stop a tool call: the rules alone
+            sys.stderr.write(tx("memo-cross hook: layered tool hook ignored: %r\n") % (e,))
+            st.clear()                                      # a rule it had marked as shown was not shown
+            st.update(before)
         texts = self.scene_texts(h, st, TOOL_MAX[self.tool])
         if not texts:
             return ""
@@ -1198,8 +680,8 @@ class Hook:
         ops_text = operation_texts(name, h.get("tool_input"), cwd)   # Codex's apply_patch input is the patch string itself
         by_cmd = lambda s: bool(cmd and s["_cmd"] and s["_cmd"].search(cmd))
         by_path = lambda s: any(fnmatch.fnmatch(os.path.basename(p), g) or fnmatch.fnmatch(p, g) for p in paths for g in s["paths"])
-        due = [] if h.get("agent_id") or not self.layers else st.get("due") or []   # the prompt's scenes, the main context's
-        said = self.request_text(h) if self.layers else ""
+        due = [] if h.get("agent_id") else st.get("due") or []   # the prompt's scenes, the main context's
+        said = self.request_text(h)
         by_said = lambda s: bool(said and s["_words"] and s["_words"].search(said))
         ops = {}                                            # scene name: the rule numbers its matching operation rows select
         for s in self.scenes:
@@ -1238,9 +720,8 @@ class Hook:
             shown[s["name"]] = {"sig": fsig(s["file"]), "when": stamp}
             self.entries.append((s["name"], ids, len(v), "context", why))
         self.entries += [(s["name"], ids, 0, "line", why) for s, why, v, ids in named]
-        if self.layers:                                     # the one line that names a scene's rules is given once; the rules
-            for s, why, v, ids in named:                    # themselves still come whole with the next call that hits the scene
-                shown[s["name"]] = {"line": fsig(s["file"]), "when": stamp}   # and has room for them
+        for s, why, v, ids in named:    # the line that names a scene's rules is given once; the rules themselves still
+            shown[s["name"]] = {"line": fsig(s["file"]), "when": stamp}   # come whole with a later call that has room
         if given or named:
             self.dirty = True
         return texts
@@ -1408,7 +889,7 @@ class Hook:
                     os.unlink(tmp)
             with suppress(OSError):
                 lock.close()
-        if getattr(self, "layers", False) and not getattr(self, "in_run", False) and getattr(self, "want_refresh", False):
+        if not getattr(self, "in_run", False) and getattr(self, "want_refresh", False):
             self.flush_log()                                # after the lock: a detached child brings the index up to date
 
     def log(self, event, session, tool=None):
@@ -1427,7 +908,7 @@ class Hook:
     def flush_log(self, detach=True):
         path, rows = getattr(self, "_pending_log", (None, None))
         self._pending_log = (None, None)
-        refresh = getattr(self, "layers", False) and getattr(self, "want_refresh", False)
+        refresh = getattr(self, "want_refresh", False)
         self.want_refresh = False
         if not path and not refresh:
             return
@@ -1754,17 +1235,6 @@ def operation_texts(name, t, cwd=""):
     return texts
 
 
-def scene_rules(s, lex=JA):
-    """The non-empty, active lines of a scene's required-rules section (inside its named section when it has one)."""
-    try:
-        text = read(s["file"])
-    except OSError:
-        return []
-    if s["section"]:
-        text = sect(text, s["section"], lex)
-    return [l for l in sect(text, lex.must_heading, lex).split("\n")[1:] if l.strip() and active(l, lex)]
-
-
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}|\d{4}年")     # a date inside a parenthesized group
 OPENS, CLOSES = "（(", "）)"
 
@@ -1824,20 +1294,6 @@ def applies(s, names, domains, lex=JA):
         if w in names:
             return True
     return False
-
-
-def mentions(text, name):
-    """Whether text names ``name``: as a whole word for ASCII names, as a substring otherwise."""
-    if not name or len(name) < 2:
-        return False
-    if name.isascii():
-        return re.search(r"(?<![A-Za-z0-9_\-])%s(?![A-Za-z0-9_\-])" % re.escape(name), text, re.I) is not None
-    return name in text
-
-
-def _glob(pattern):
-    import glob
-    return glob.glob(pattern)
 
 
 # --- entry points -------------------------------------------------------------------------------------------

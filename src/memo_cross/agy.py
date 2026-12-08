@@ -92,8 +92,7 @@ def run(hk, d):
     try:
         if ev == "PreToolUse":
             name, t = tool_call(d)
-            if hk.layers:
-                hk.want_refresh = selector.index(hk).stale()
+            hk.want_refresh = selector.index(hk).stale()
             got = hk.on_tool(dict(h, hook_event_name="PreToolUse", tool_name=name, tool_input=t), st)
             reason = denial(got)
             if reason:
@@ -103,20 +102,17 @@ def run(hk, d):
                 hk.dirty = True
         elif ev == "PostToolUse":
             name, t = tool_call(d)
-            if hk.layers:
-                selector.on_post(hk, dict(h, hook_event_name="PostToolUse", tool_name=name, tool_input=t,
-                                          tool_response=d.get("result")), st)
+            selector.on_post(hk, dict(h, hook_event_name="PostToolUse", tool_name=name, tool_input=t,
+                                      tool_response=d.get("result")), st)
         else:
             texts = []
             if ev == "SessionStart":                        # the same conversation again is a resume
                 source = "resume" if "work" in st else "startup"
-                if hk.layers:
-                    hk.want_refresh = selector.index(hk).stale()
+                hk.want_refresh = selector.index(hk).stale()
                 texts.append(context(hk.event("SessionStart", dict(h, hook_event_name="SessionStart", source=source), st)))
             elif not sub_ctx and d.get("invocationNum") == 0 and d.get("lastUserInput"):
                 logged = "UserPromptSubmit"                 # the first model call of a turn: the user's prompt
-                if hk.layers:
-                    hk.want_refresh = selector.index(hk).stale()
+                hk.want_refresh = selector.index(hk).stale()
                 texts.append(context(hk.event("UserPromptSubmit", dict(h, hook_event_name="UserPromptSubmit",
                                                                        prompt=str(d["lastUserInput"])), st)))
             queued = sub.pop("agy_queue", None)

@@ -16,7 +16,7 @@ import unicodedata
 
 from . import __version__, sources
 from .store import KINDS, Store, StoreError, file_name, parse, read_text, sha
-from .text import Index, complete_excerpt, merge_term_counts, normalize, rank_skills, snippet, term_counts, units
+from .text import Index, merge_term_counts, normalize, snippet, term_counts
 from .words import load_words
 from .i18n import set_language, tx
 
@@ -543,58 +543,6 @@ class Memory:
         if not matched:
             return tx("the id matched")
         return tx("matched: ") + ", ".join(matched[:6])
-
-    def recall(self, project=None, path=None, task="", command=""):
-        """What applies to the work at hand: the project's state and constraints, and the shared rules and
-        project decisions that match the task, command or path, and the skills that match the task.
-        Other projects are only counted."""
-        self.refresh()
-        name = self.resolve(project) if project else (self.project_of_path(path) if path else None)
-        if not name:
-            raise MemoryError_(tx("name a project (or give a path inside one); known projects: %s")
-                               % ", ".join(sorted(self.projects)))
-        mine = [r for r in self.records.values() if r["project"] == name]
-        state = [self.brief(r) for r in mine if r["kind"] in ("state", "todo") and r["status"] == "active"]
-        constraints = [self.brief(r) for r in mine if r["kind"] == "constraint" and r["status"] == "active"]
-        work = " ".join(x for x in (task, command, os.path.basename(path or "")) if x)
-        skills = (r for r in self.records.values() if r["kind"] == "skill" and r["status"] in ("active", "trial")
-                  and self._shared_applies(r, {name}))
-        out = {"project": name, "domains": sorted(self.domains_of(name)), "state": state, "constraints": constraints,
-               "skills": [self.brief(r, hits, why=self._why(r["id"], hits) if hits else None)
-                          for _, r, hits in rank_skills(task, skills)[:3]]}
-        if work.strip():
-            shared = {rid for rid, r in self.records.items() if r["kind"] in SHARED_KINDS and r["kind"] != "skill"
-                      and r["status"] in ("active", "trial") and self._shared_applies(r, {name})}
-            out["rules"] = [self.brief(self.records[rid], m, why=self._why(rid, m))
-                            for _, rid, m in self.index.search(work, shared, min_units=2)[:6]]
-            decided = {r["id"] for r in mine if r["kind"] in ("decision", "rejection", "knowhow", "incident")
-                       and r["status"] == "active"}
-            out["decisions"] = [self.brief(self.records[rid], m, why=self._why(rid, m))
-                                for _, rid, m in self.index.search(work, decided)[:6]]
-            others = {r["id"] for r in self.records.values() if r["project"] and r["project"] != name and r["status"] == "active"}
-            n = len(self.index.search(work, others))
-            if n:
-                out["elsewhere"] = tx("%d records in other projects also match; call search without projects to see them") % n
-        out = self._cap(out, count_notice=True)
-        self._fit_recall_excerpts(out, work)
-        return out
-
-    def _fit_recall_excerpts(self, out, work):
-        """Use the remaining response budget without displacing the selected records."""
-        room = OUT_MAX - len(json.dumps(out, ensure_ascii=False))
-        hits = set(units(work))
-        items = [r for key in ("constraints", "decisions", "rules", "state") for r in out.get(key, [])]
-        for item in sorted(items, key=lambda r: r["kind"] not in ("decision", "rule", "constraint")):
-            old = item["snippet"]
-            if not old.startswith("…") and not old.endswith("…"):
-                continue
-            old_size = len(json.dumps(old, ensure_ascii=False))
-            record = self.records[item["id"]]
-            matched = set() if item["kind"] == "constraint" else hits
-            excerpt = complete_excerpt(record["text"], matched, old_size + room, decision=item["kind"] == "decision")
-            if excerpt is not None:
-                item["snippet"] = excerpt
-                room += old_size - len(json.dumps(excerpt, ensure_ascii=False))
 
     def read(self, ids, history=False, offset=0):
         """The current text of each record (TEXT_MAX characters from ``offset``), with its revision and replacement chain."""

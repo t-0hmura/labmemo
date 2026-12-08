@@ -41,7 +41,7 @@ class AddTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         cfg = json.loads(self.config.read_text(encoding="utf-8"))
         self.assertEqual(cfg["sources"], [{"type": "project", "name": "shop", "root": str(self.repo)}])
-        self.assertEqual(cfg["hook"], {"mode": "layers"})                      # the config `init` writes
+        self.assertNotIn("hook", cfg)                                          # the config `init` writes
         self.assertEqual((self.repo / "DECISIONS.md").read_text(encoding="utf-8"), "# shop — Decisions\n\n## Decisions\n")
         self.assertEqual((self.repo / "LOG.md").read_text(encoding="utf-8"), "# shop — Log\n")
         self.assertEqual((self.repo / "AGENTS.md").read_text(encoding="utf-8"), notes)
@@ -49,7 +49,9 @@ class AddTest(unittest.TestCase):
         code, out, err = self.cli("record", "decide", "shop", "Ship on Fridays", "fine by me")
         self.assertEqual(code, 0, err)
         self.assertIn("D1 ", (self.repo / "DECISIONS.md").read_text(encoding="utf-8"))
-        self.assertEqual(Memory(config_path=str(self.config)).recall("shop")["project"], "shop")
+        m = Memory(config_path=str(self.config))
+        m.refresh()
+        self.assertEqual(m.resolve("shop"), "shop")
 
     def test_init_configures_keywords_for_search_check_and_hooks(self):
         for language, store, word, help_line, added, unchanged, unknown, no_table in (

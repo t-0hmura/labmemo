@@ -144,7 +144,7 @@ class Reviews(Base):
         self.m.store.review(r["id"], "active", "global", rev, "ok")
         self.m.record("beta", "note", "obsolete", "the rule is obsolete", supersedes=r["id"])
         self.assertEqual(self.m.read([r["id"]])["records"][0]["status"], "active")
-        self.assertIn(r["id"], [x["id"] for x in self.m.recall("beta", task="free nodes GPU jobs")["rules"]])
+        self.assertIn(r["id"], [x["id"] for x in self.m.search("free nodes GPU jobs", projects=["beta"], kinds=["rule"])["results"]])
 
     def test_supersedes_only_between_store_records(self):
         with self.assertRaises(MemoryError_):
@@ -181,8 +181,9 @@ class Exclusion(Base):
 
     def test_an_excluded_project_is_not_known(self):
         m = Memory(dict(self.cfg, exclude_paths=[self.alpha]), "test")
+        m.refresh()
         with self.assertRaises(MemoryError_):
-            m.recall("alpha")
+            m.resolve("alpha")
 
     def test_two_unnamed_markdown_sources_do_not_collide(self):
         roots = []

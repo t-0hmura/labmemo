@@ -5,11 +5,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-from unittest.mock import patch
 
 from helpers import harness_copy
-from memo_cross.core import OUT_MAX, Memory, MemoryError_
-from memo_cross.text import complete_excerpt, term_counts, units
+from memo_cross.core import Memory, MemoryError_
+from memo_cross.text import term_counts
 from memo_cross.writer import Writer
 
 
@@ -45,96 +44,20 @@ class CoreOnFixture(unittest.TestCase):
         self.assertEqual(self.m.project_of_path(os.path.join(self.root, "projects", "alpha", "runs", "x.in")), "alpha")
         self.assertIsNone(self.m.project_of_path(self.work))
 
-    # --- recall -----------------------------------------------------------------------------------
-    def test_recall_gives_state_and_constraints_and_only_matching_rules(self):
-        r = self.m.recall("alpha", task="submit the GPU job for the restrained MD")
-        self.assertEqual(r["project"], "alpha")
-        self.assertEqual(r["domains"], ["研究"])
-        self.assertTrue(any(x["title"] == "現状" for x in r["state"]))
-        self.assertEqual(sorted(x["id"] for x in r["constraints"]), ["alpha:S1", "alpha:S2"])
-        self.assertTrue(any("free nodes" in x["snippet"] for x in r["rules"]))
-
-    def test_recall_without_task_shows_no_rules(self):
-        r = self.m.recall("alpha")
-        self.assertNotIn("rules", r)
-        self.assertNotIn("decisions", r)
-        self.assertEqual(r["skills"], [])
-
-    def test_recall_ranks_at_most_three_skills_and_search_finds_the_shared_records(self):
+    # --- shared records -------------------------------------------------------------------------------
+    def test_search_finds_the_shared_skills(self):
         for skill in ["diagram-review", "figures", "layouts", "panel-review"]:
             path = Path(self.root, "skills", skill, "SKILL.md")
             path.parent.mkdir()
             path.write_text("---\ndescription: Render a diagram with a clear figure layout.\n---\n"
                             "# Design\n\n## Drawing\nUse arrows to show relationships.\n", encoding="utf-8")
-        result = self.m.recall("beta", task="use diagram-review to render an explanatory figure")
-        self.assertEqual(len(result["skills"]), 3)
-        self.assertEqual(result["skills"][0]["id"], "global:skill:diagram-review")
-        self.assertTrue(all(r["kind"] == "skill" and r["scope"] == "global" for r in result["skills"]))
-        self.assertFalse(any(r["kind"] == "skill" for r in result["rules"]))
         results = self.m.search("render diagram", projects=["beta"], kinds=["skill"])["results"]
         self.assertEqual(len(results), 4)
-        self.assertEqual(self.m.recall("beta", task="restart the routing service")["skills"], [])
-        self.assertLessEqual(len(json.dumps(result, ensure_ascii=False)), OUT_MAX)
+        self.assertTrue(all(r["kind"] == "skill" and r["scope"] == "global" for r in results))
 
     def test_research_rules_stay_out_of_a_non_research_project(self):
-        r = self.m.recall("beta", task="submit the GPU job")
-        self.assertFalse(any(x["scope"].startswith("domain:") for x in r["rules"]))
-
-    def test_recall_counts_other_projects_without_showing_them(self):
-        r = self.m.recall("beta", task="restrained MD wild type")
-        self.assertIn("elsewhere", r)
-        self.assertFalse(any(x["project"] == "alpha" for k in ("state", "constraints", "rules", "decisions")
-                             for x in r.get(k, [])))
-
-    def test_recall_needs_a_project(self):
-        with self.assertRaises(MemoryError_):
-            self.m.recall(None, path=self.work)
-
-    def test_recall_returns_complete_decisions_and_constraints_when_they_fit(self):
-        action = ("For a frostlock release, double-check the current project scope and read the dispatch "
-                  "instructions before sharing any material with outside reviewers. Record the delivery in "
-                  "the work log once they confirm they received it.")
-        alpha = os.path.join(self.root, "projects", "alpha")
-        with open(os.path.join(alpha, "DECISIONS.md"), "a", encoding="utf-8") as f:
-            f.write("\nD99 2026-01-10 · " + action + "\n")
-        with open(os.path.join(alpha, "AGENTS.md"), "a", encoding="utf-8") as f:
-            f.write("\n## 本 project 固有の制約\nS99 " + action + "\n")
-        recalled = self.m.recall("alpha", task="frostlock release")
-        self.assertEqual(recalled["decisions"][0]["snippet"], action)
-        self.assertEqual(recalled["constraints"][-1]["snippet"], action)
-        self.assertLessEqual(len(json.dumps(recalled, ensure_ascii=False)), OUT_MAX)
-        self.assertNotEqual(self.m.search("alpha:D99")["results"][0]["snippet"], action)
-
-    def test_recall_counts_the_truncation_notice_in_its_budget(self):
-        with patch("memo_cross.core.OUT_MAX", 1000):
-            out = self.m.recall("alpha", task="submit the GPU job for the restrained MD")
-        self.assertIn("truncated", out)
-        self.assertLessEqual(len(json.dumps(out, ensure_ascii=False)), 1000)
-
-    def test_complete_excerpt_fits_matched_sentences_and_counts_json_escapes(self):
-        action = 'Use "widest" for the rim. Save the map.'
-        text = "This earlier sentence has unrelated information. " + action + " This later sentence is also irrelevant."
-        expected = "…" + action + "…"
-        budget = len(json.dumps(expected, ensure_ascii=False))
-        self.assertEqual(complete_excerpt(text, set(units("widest")), budget), expected)
-        self.assertEqual(complete_excerpt(text, set(units("widest")), budget - 1),
-                         '…Use "widest" for the rim.…')
-        self.assertIsNone(complete_excerpt(text, set(units("widest")), 8))
-
-    def test_complete_excerpt_preserves_japanese_and_inline_code(self):
-        action = "転記には`候補。確定`を使う。"
-        text = "途中の説明を先にまとめて書く。" + action + "続きを別の資料に長く書く。"
-        self.assertEqual(complete_excerpt(text, set(units("転記")), len(action) + 4), "…" + action + "…")
-
-    def test_complete_excerpt_prefers_a_matching_sentence_that_fits(self):
-        action = "Check the frostlock before sending the file."
-        text = "Frostlock " + "description " * 25 + "continues here. " + action
-        self.assertEqual(complete_excerpt(text, {"frostlock"}, len(action) + 3), "…" + action)
-
-    def test_complete_excerpt_can_omit_a_trailing_decision_quote(self):
-        action = "Preserve the original reference. Read its current use first."
-        text = action + " · 「" + "Background " * 100 + "」"
-        self.assertEqual(complete_excerpt(text, {"reference"}, len(action) + 3, decision=True), action + "…")
+        rules = self.m.search("submit the GPU job", projects=["beta"], kinds=["rule"])["results"]
+        self.assertFalse(any(x["scope"].startswith("domain:") for x in rules))
 
     # --- search -----------------------------------------------------------------------------------
     def test_japanese_search_across_projects(self):
@@ -187,7 +110,6 @@ class CoreOnFixture(unittest.TestCase):
                 hit, = memory.search(query)["results"]
                 self.assertEqual(hit["id"], record["id"])
                 self.assertEqual(hit["snippet"], record["snippet"])
-        self.assertEqual(memory.recall("alpha", task="xylophone"), self.m.recall("alpha", task="xylophone"))
 
     def test_search_rereads_an_edited_keywords_table(self):
         table = Path(self.work, "keywords.tsv")
@@ -199,7 +121,7 @@ class CoreOnFixture(unittest.TestCase):
         fresh = Memory(config, "test")
         with mock.patch.object(Memory, "_save_disk", side_effect=AssertionError("rewrote the cache")), \
                 mock.patch("memo_cross.core.term_counts", wraps=term_counts) as count:
-            fresh.recall("alpha", task="xylophone")
+            fresh.refresh()
             count.assert_not_called()
             self.assertEqual(fresh.search("xylophone")["results"][0]["id"], "alpha:D2")
             count.assert_called_once_with("xylophone")
@@ -318,21 +240,22 @@ class CoreOnFixture(unittest.TestCase):
     def test_rules_are_candidates_until_the_owner_reviews_them(self):
         r = self.m.record("", "rule", "Name jobs by date only", "Job names must not reveal the research.")
         self.assertEqual(self.m.read([r["id"]])["records"][0]["status"], "candidate")
-        self.assertEqual(self.m.recall("beta", task="job names by date").get("rules", [])
-                         and [x["id"] for x in self.m.recall("beta", task="job names by date")["rules"]
-                              if x["id"] == r["id"]], [])
+        rules = lambda: [x["id"] for x in self.m.search("job names by date", projects=["beta"], kinds=["rule"])["results"]]
+        self.assertNotIn(r["id"], rules())
         rec = self.m.records[r["id"]]
         from memo_cross.store import sha
         self.m.store.review(r["id"], "active", "global", sha(rec["title"] + "\n" + rec["text"]), "ok")
         self.assertEqual(self.m.read([r["id"]])["records"][0]["status"], "active")
-        self.assertIn(r["id"], [x["id"] for x in self.m.recall("beta", task="job names by date")["rules"]])
+        self.assertIn(r["id"], rules())
 
     def test_a_trial_reaches_only_the_project_it_names(self):
         r = self.m.record("", "rule", "Date-only job names", "Job names must not reveal the research.")
         rev = self.m.read([r["id"]])["records"][0]["revision"]
         self.m.store.review(r["id"], "trial", "project:beta", rev, "try on beta")
-        self.assertIn(r["id"], [x["id"] for x in self.m.recall("beta", task="job names research")["rules"]])
-        self.assertNotIn(r["id"], [x["id"] for x in self.m.recall("alpha", task="job names research")["rules"]])
+        rules = lambda p: [x["id"] for x in self.m.search("job names research", projects=[p], kinds=["rule"],
+                                                          statuses=["active", "trial"])["results"]]
+        self.assertIn(r["id"], rules("beta"))
+        self.assertNotIn(r["id"], rules("alpha"))
 
     def test_hand_edit_after_review_needs_review_again(self):
         r = self.m.record("", "rule", "Check free nodes", "Check the free nodes first.")

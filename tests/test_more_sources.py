@@ -157,18 +157,21 @@ class MoreSources(unittest.TestCase):
 
     def test_disk_terms_reused_and_changed_record_recounted(self):
         query = "distinctive fallback vocabulary"
-        before = self.m.recall("alpha", task=query)
+        before = self.m.search(query, projects=["alpha"])
         fresh = Memory(self.cfg, "test")
         with patch.object(core, "term_counts", wraps=core.term_counts) as count:
-            self.assertEqual(fresh.recall("alpha", task=query), before)
+            fresh.refresh(search=True)
             count.assert_not_called()
+            self.assertEqual(fresh.search(query, projects=["alpha"]), before)
             with open(os.path.join(self.alpha, "DECISIONS.md"), "a", encoding="utf-8") as f:
                 f.write("\n## New decisions\nD4 2026-01-10 · Use distinctive fallback vocabulary\n")
-            after = fresh.recall("alpha", task=query)
+            count.reset_mock()
+            fresh.refresh(search=True)
             count.assert_called_once()
-        self.assertEqual(after["decisions"][0]["id"], "alpha:D4")
-        self.assertEqual(after, Memory(self.cfg, "test", state_dir=os.path.join(self.work, "cold")).recall(
-            "alpha", task=query))
+        after = fresh.search(query, projects=["alpha"])
+        self.assertEqual(after["results"][0]["id"], "alpha:D4")
+        self.assertEqual(after, Memory(self.cfg, "test", state_dir=os.path.join(self.work, "cold")).search(
+            query, projects=["alpha"]))
 
     def test_v2_disk_cache_reuses_parsed_html(self):
         cache = self.m._cache_file()
@@ -182,8 +185,8 @@ class MoreSources(unittest.TestCase):
             json.dump(data, f)
         with patch.object(sources, "html_sections", side_effect=AssertionError("parsed HTML again")):
             fresh = Memory(self.cfg, "test")
-            self.assertEqual(fresh.recall("alpha", task="windows umbrella"),
-                             self.m.recall("alpha", task="windows umbrella"))
+            self.assertEqual(fresh.search("windows umbrella", projects=["alpha"]),
+                             self.m.search("windows umbrella", projects=["alpha"]))
         with open(cache, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["version"][0], core.CACHE_VERSION)
         with open(legacy, encoding="utf-8") as f:

@@ -112,7 +112,9 @@ class ArchiveTest(unittest.TestCase):
         self.assertIn("mail relay is still on the old host", json.dumps(got, ensure_ascii=False))
         hits = m.search("mail relay", projects=["shop"])
         self.assertIn("shop:A1", json.dumps(hits, ensure_ascii=False))
-        self.assertNotIn("mail relay", json.dumps(m.recall("shop")["state"], ensure_ascii=False))   # recall gives the track
+        code, out, err = self.cli("recall", "shop")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("mail relay", out)                                    # recall gives the track
 
     def test_japanese_marks_and_full_stops_inside_brackets(self):
         self.setup(TRACK_JA, language="ja")

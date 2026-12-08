@@ -1,4 +1,4 @@
-"""The layered hook (hook.mode "layers"): state, required rules, one-line references, the session's statements."""
+"""The layered hook: state, required rules, one-line references, the session's statements."""
 
 import datetime
 import io
@@ -29,7 +29,7 @@ class LayersTest(unittest.TestCase):
         self.beta = os.path.join(self.root, "projects", "beta")
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
                     "index_dir": os.path.join(self.work, "index"), "language": "ja",
-                    "hook": {"mode": "layers"}, "sources": [{"type": "harness", "home": self.root}]}
+                    "sources": [{"type": "harness", "home": self.root}]}
         self.index().refresh()
 
     def tearDown(self):
@@ -89,7 +89,7 @@ class LayersTest(unittest.TestCase):
         self.assertIn("Claude Code の読み込み対象", self.session(self.alpha, "n9")[1])
 
     def test_a_track_claude_code_does_not_load_keeps_its_state(self):
-        off = dict(self.cfg, hook={"mode": "layers", "native_track": "off"})
+        off = dict(self.cfg, hook={"native_track": "off"})
         for i, (start, tool, cfg, own) in enumerate([
             (self.alpha, "codex", self.cfg, ""),                 # another client
             (self.alpha, "claude", off, ""),                     # turned off
@@ -122,7 +122,7 @@ class LayersTest(unittest.TestCase):
         self.assertEqual(attaches(self.root), (True, False))
         self.assertEqual(attaches(self.alpha), (False, True))                # the start directory: client_loads
         self.assertEqual(attaches(self.root, "codex"), (False, False))
-        self.assertEqual(attaches(self.root, cfg=dict(self.cfg, hook={"mode": "layers", "native_track": "off"})), (False, False))
+        self.assertEqual(attaches(self.root, cfg=dict(self.cfg, hook={"native_track": "off"})), (False, False))
         for path, pattern in ((settings, "**/alpha/AGENTS.md"),                                  # the user's settings
                               (os.path.join(self.root, ".claude", "settings.local.json"), self.alpha + "/*.md")):
             with self.subTest(path=path):
@@ -194,7 +194,7 @@ class LayersTest(unittest.TestCase):
 
     def test_after_a_compaction_without_statements_every_constraint_is_its_id_and_leading_phrase(self):
         self.compact_track(["S2 Report energies in kcal/mol."])
-        for i, (cfg, env) in enumerate([(dict(self.cfg, hook={"mode": "layers", "ledger": False}), {}),
+        for i, (cfg, env) in enumerate([(dict(self.cfg, hook={"ledger": False}), {}),
                                         (self.cfg, {"MEMO_CROSS_WORKER": "1"})]):
             with self.subTest(i=i), mock.patch.dict(os.environ, env):
                 kw = {"cfg": cfg, "session_id": "w%d" % i, "cwd": self.alpha}
@@ -216,7 +216,7 @@ class LayersTest(unittest.TestCase):
         self.assertLessEqual(sum(len(l) + 1 for l in given), 1500)                # compact_state_max, the default
         self.assertTrue(1 < len(set(given) & set(rows)) < len(rows))
         self.assertEqual(len([l for l in state if l.startswith("S") and l.endswith("…")]), len(full - set(given)))
-        small = dict(self.cfg, hook={"mode": "layers", "layers": {"compact_state_max": 400, "state_max": 1200}})
+        small = dict(self.cfg, hook={"layers": {"compact_state_max": 400, "state_max": 1200}})
         self.prompt("alpha の SN2 の転移の angle restraint の入れ方を確認して", cfg=small, session_id="s2")
         state = self.run_hook("SessionStart", cfg=small, session_id="s2", source="compact").split("\n\n")[0]
         self.assertLessEqual(len(state), 1200)                                    # within the state room
@@ -294,7 +294,7 @@ class LayersTest(unittest.TestCase):
         self.assertIn("entry 7", out)
         self.assertNotIn("entry 6", out)
         self.assertIn("新しい 2 項目", out)
-        small = dict(self.cfg, hook={"mode": "layers", "layers": {"state_max": 700}})
+        small = dict(self.cfg, hook={"layers": {"state_max": 700}})
         out = self.run_hook("UserPromptSubmit", prompt="alpha の続き", cfg=small, session_id="s2")
         self.assertLessEqual(len(out), 700)
         self.assertIn("S1 Use an angle restraint", out)             # the constraints come first
@@ -404,35 +404,30 @@ class LayersTest(unittest.TestCase):
         text = ("| 段 | 内容 | 合格の条件 | 承認 | 状態 | 操作 |\n|---|---|---|---|---|---|\n"
                 "| 1 | 試験 | 通る | 不要 | 未 | |\n| 2 | 本番 | 収束 | 要 | 未 | |\n")
         write(os.path.join(self.alpha, "AGENTS.md"), "\n## 今後の作業\n- `%s`\n" % plan)
-        for mode in ("layers", "legacy"):
-            with self.subTest(mode=mode):
-                write(plan, text)
-                kw = {"cfg": dict(self.cfg, hook={"mode": mode}), "cwd": self.alpha, "session_id": mode}
+        write(plan, text)
+        kw = {"cwd": self.alpha}
 
-                def write_in_alpha():                       # the layered hook lists the plans of projects written in
-                    if mode == "layers":
-                        self.run_hook("PreToolUse", tool_name="Write",
-                                      tool_input={"file_path": os.path.join(self.alpha, "notes.md")}, **kw)
+        def write_in_alpha():                               # the plans of the projects the session writes in
+            self.run_hook("PreToolUse", tool_name="Write", tool_input={"file_path": os.path.join(self.alpha, "notes.md")}, **kw)
+        write_in_alpha()
+        self.assertIn("今は段 1「試験」", self.prompt("始めて", **kw))
+        for _ in range(3):
+            self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
+        for source in ("startup", "clear", "compact"):
+            out = self.run_hook("SessionStart", source=source, **kw)
+            if source != "compact":                         # a fresh context has written nothing yet
+                self.assertNotIn("段の一覧", out)
                 write_in_alpha()
-                self.assertIn("今は段 1「試験」", self.prompt("始めて", **kw))
-                for _ in range(3):
-                    self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
-                for source in ("startup", "clear", "compact"):
-                    out = self.run_hook("SessionStart", source=source, **kw)
-                    if mode == "layers" and source != "compact":   # a fresh context has written nothing yet
-                        self.assertNotIn("段の一覧", out)
-                        write_in_alpha()
-                        out = self.prompt("続けて", **kw)
-                    self.assertIn("今は段 1「試験」", out)
-                    self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
-                if mode == "layers":                        # a resume brings the context back: the list is in it
-                    self.assertNotIn("段の一覧", self.run_hook("SessionStart", source="resume", **kw))
-                    self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
-                write(plan, text.replace("通る | 不要 | 未", "通る | 不要 | 済み"))
-                self.assertIn("今は段 2「本番」", self.prompt("続けて", **kw))
-                self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
-                write(plan, text)
-                self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
+                out = self.prompt("続けて", **kw)
+            self.assertIn("今は段 1「試験」", out)
+            self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
+        self.assertNotIn("段の一覧", self.run_hook("SessionStart", source="resume", **kw))   # the context keeps the list
+        self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
+        write(plan, text.replace("通る | 不要 | 未", "通る | 不要 | 済み"))
+        self.assertIn("今は段 2「本番」", self.prompt("続けて", **kw))
+        self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
+        write(plan, text)
+        self.assertNotIn("段の一覧", self.prompt("続けて", **kw))
 
     def test_a_plan_comes_only_for_a_project_the_session_writes_in(self):
         plan = os.path.join(self.beta, "PLAN.md")
@@ -474,7 +469,7 @@ class LayersTest(unittest.TestCase):
             self.tool("Bash", command="git -C %s/repo status" % root("pc"))
             self.assertGreater(self.state()["work"][os.path.join(root("pc"), "AGENTS.md")], "2026-11-30T04:02:00")
             self.tool("Edit", file_path=os.path.join(root("pa"), "notes.md"))
-            small = dict(self.cfg, hook={"mode": "layers", "layers": {"state_max": 700}})
+            small = dict(self.cfg, hook={"layers": {"state_max": 700}})
             out = self.run_hook("SessionStart", source="compact", cfg=small)
         self.assertIn("project pa の状態", out)
         self.assertLess(out.index("project pa の状態"), out.index("project pi の状態") if "project pi の状態" in out
@@ -529,7 +524,7 @@ class LayersTest(unittest.TestCase):
 
     def test_prompt_literature_words_gate_paper_and_shelf_names(self):
         names = "Lee_2021_barriers, enzymes, jobs, mdtool"
-        cfg = dict(self.cfg, hook={"mode": "layers", "layers": {"ref_max": 1400}})
+        cfg = dict(self.cfg, hook={"layers": {"ref_max": 1400}})
         for i, (word, show_literature) in enumerate((
             ("", False), ("paper-fetch", False), ("論文を読む", True), ("PAPER", True),
             ("書誌", True), ("bookshelf", True), ("本棚", True),
@@ -542,14 +537,14 @@ class LayersTest(unittest.TestCase):
                 self.assertIn("- 知識 mdtool.md", out)
 
     def test_prompt_bibliographic_identifiers_count_as_literature(self):
-        cfg = dict(self.cfg, hook={"mode": "layers", "layers": {"literature_words": []}})
+        cfg = dict(self.cfg, hook={"layers": {"literature_words": []}})
         doi = self.prompt("10.1000/EXAMPLE.1", cfg=cfg)
         arxiv = self.prompt("2101.00001v2", cfg=cfg)
         self.assertIn("- 棚にある論文 Smith_2020_rates", doi)
         self.assertIn("- 棚にある論文 Lee_2021_barriers", arxiv)
 
     def test_prompt_literature_words_can_be_replaced(self):
-        cfg = dict(self.cfg, hook={"mode": "layers", "layers": {"literature_words": ["publication"]}})
+        cfg = dict(self.cfg, hook={"layers": {"literature_words": ["publication"]}})
         self.assertEqual(self.prompt("Lee_2021_barriers paper 論文", cfg=cfg), "")
         out = self.prompt("Lee_2021_barriers publication", cfg=cfg)
         self.assertIn("- 棚にある論文 Lee_2021_barriers", out)
@@ -592,7 +587,7 @@ class LayersTest(unittest.TestCase):
         for path in files.values():
             os.utime(path, (stamp, stamp))
         self.prompt("alpha")
-        cfg = dict(self.cfg, hook={"mode": "layers", "layers": {"ref_max": 1400}})
+        cfg = dict(self.cfg, hook={"layers": {"ref_max": 1400}})
         out = self.prompt("beta と mdtool と jobs と Lee_2021_barriers の論文と D3", cfg=cfg)
         for label in files:
             line = next((line for line in out.splitlines() if line.startswith(label)), "")
@@ -608,7 +603,7 @@ class LayersTest(unittest.TestCase):
         text = "jobs と mdtool"
         with mock.patch.object(selector, "file_date", return_value=""):
             original = self.prompt(text, session_id="baseline")
-        cfg = dict(self.cfg, hook={"mode": "layers", "layers": {"ref_max": len(original) + 1}})
+        cfg = dict(self.cfg, hook={"layers": {"ref_max": len(original) + 1}})
         with mock.patch.object(selector, "file_date", return_value="2025-08-06"):
             self.assertEqual(self.prompt(text, cfg=cfg, session_id="limited"), original)
             dated = self.prompt(text, session_id="dated")
@@ -673,7 +668,7 @@ class LayersTest(unittest.TestCase):
                      "- 図は 1 枚ずつ開く。開かずに渡すと崩れが残る → 開いてから渡す。\n"
                      "- 公開は非公開のリンクで行う。\n")
         scenes = [{"name": "渡す", "operation": op, "paths": paths, "projects": "*", "rules": rules} for op, paths in rows]
-        return dict(self.cfg, scenes=scenes, hook={"mode": "layers", "layers": layers})
+        return dict(self.cfg, scenes=scenes, hook={"layers": layers})
 
     def call(self, cfg, name, agent=None, session_id="s1", **tool_input):
         """The additionalContext of a PreToolUse call ('' when the hook gives nothing)."""
@@ -734,11 +729,11 @@ class LayersTest(unittest.TestCase):
         self.assertIn("渡す:3 公開は非公開のリンクで行う。", out)               # the first is whole beyond op_max
         self.assertNotIn("Keep the twin short.", out)
         self.assertTrue(out.endswith("memo-cross：省いた場面の規則（必要時に参照）：双子:1（%s の「必ず守る」 を参照）" % twin), out)
-        roomy = dict(cfg, hook={"mode": "layers", "layers": {"op_max": 1000}})
+        roomy = dict(cfg, hook={"layers": {"op_max": 1000}})
         self.assertIn("双子:1 Keep the twin short.", self.call(roomy, "Write", file_path="/w/c.md"))
-        legacy = dict(cfg, hook={})                             # the default, 400, without the layered hook as well
-        self.call(legacy, "Write", file_path="/w/a.md", session_id="legacy")
-        self.assertIn("双子:1 Keep the twin short.", self.call(legacy, "Write", file_path="/w/b.md", session_id="legacy"))
+        plain = dict(cfg, hook={})                              # the default, 400
+        self.call(plain, "Write", file_path="/w/a.md", session_id="plain")
+        self.assertIn("双子:1 Keep the twin short.", self.call(plain, "Write", file_path="/w/b.md", session_id="plain"))
 
     def test_an_operation_without_its_enforced_step_is_refused_until_the_step(self):
         cfg = self.deliver((r"1: ^Write .*README", ""))
@@ -879,7 +874,7 @@ class LayersTest(unittest.TestCase):
         self.index(both).refresh()
         self.prompt("beta の続き", cfg=both, session_id="k7")
         self.assertIn("beta:D1", self.prompt("Which basis set?", cfg=both, session_id="k7"))
-        two = dict(cfg, hook={"mode": "layers", "layers": {"keyword_hits": {"skill": 1, "*": 2}}})  # two of a record's keywords
+        two = dict(cfg, hook={"layers": {"keyword_hits": {"skill": 1, "*": 2}}})  # two of a record's keywords
         self.prompt("alpha の続き", cfg=two, session_id="k6")
         out = self.prompt("Which functional for the batch-queue run?", cfg=two, session_id="k6")
         self.assertIn("skill jobs", out)
@@ -1084,7 +1079,7 @@ class LayersTest(unittest.TestCase):
         path = ledger.path_of(self.hk().state_path({"session_id": "s1"}))
         existing = ledger.rows(path)
         self.assertEqual([r["text"] for r in existing], ["alpha の古い発言"])
-        cfg = dict(self.cfg, hook={"mode": "layers", "ledger": False})
+        cfg = dict(self.cfg, hook={"ledger": False})
         with mock.patch.object(ledger, "add") as add, mock.patch.object(ledger, "rows") as rows:
             self.prompt("alpha の新しい発言", cfg=cfg)
             self.run_hook("PostToolUse", cfg=cfg, tool_name="AskUserQuestion",
@@ -1129,7 +1124,7 @@ class LayersTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(path))
 
     def test_statements_uses_the_same_state_directory_override_as_the_hook(self):
-        cfg = dict(self.cfg, language="en", hook={"mode": "layers", "state_dir": "custom-state"})
+        cfg = dict(self.cfg, language="en", hook={"state_dir": "custom-state"})
         self.assertEqual(self.cli("statements", cfg=cfg),
                          (0, "0 statement files, 0 bytes total. Oldest: -. Newest: -. Older than 30 days: 0.\n", ""))
         self.assertFalse(os.path.exists(os.path.join(self.work, "custom-state")))
@@ -1264,7 +1259,7 @@ class LayersTest(unittest.TestCase):
                      "最後に共同研究者へ送る文面も用意する。締切は金曜で、順番は任せる。")
         self.assertIn("- skill global:skill:figures", refs(long_task))       # a skill is ranked whatever the length
         self.assertNotIn("Never delete a job", refs(long_task))              # a small share of a long task: cut
-        loose = dict(self.cfg, hook={"mode": "layers", "layers": {"recall_min": 0.02}})
+        loose = dict(self.cfg, hook={"layers": {"recall_min": 0.02}})
         self.assertIn("Never delete a job", refs(long_task, loose))          # the cut is a setting
         self.assertNotIn("skill", refs("来週の予定を確認する"))               # nothing fits: nothing is added
 
@@ -1343,12 +1338,6 @@ class LayersTest(unittest.TestCase):
         code, _, err = self.cli("record", "decide", "alpha", "Report barriers with zero-point corrections", "入れて",
                                 "--topic", "計算", cfg=cfg)
         self.assertEqual(code, 0, err)                                                      # nothing like it: no question
-
-    def test_the_hook_as_before_is_the_default(self):
-        cfg = {k: v for k, v in self.cfg.items() if k != "hook"}
-        out = self.run_hook("UserPromptSubmit", prompt="Alpha の結果を見て", cfg=cfg)
-        self.assertIn("の最新の track", out)
-        self.assertEqual(self.run_hook("PostToolUse", cfg=cfg, tool_name="AskUserQuestion", tool_response={}), "")
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ class AgyHookTest(unittest.TestCase):
             f.write("# deliver\n\n## 必ず守る\n- 渡す前に `check.py scan` を流す。\n")
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
                     "index_dir": os.path.join(self.work, "index"), "language": "ja",
-                    "hook": {"mode": "layers"}, "sources": [{"type": "harness", "home": self.root}],
+                    "sources": [{"type": "harness", "home": self.root}],
                     "scenes": [{"name": "渡す", "operation": r"^Write .*README", "step": r"stop:^Read .*SKILL\.md",
                                 "projects": "*", "rules": rules}]}
         RefIndex(Memory(self.cfg, "test")).refresh()

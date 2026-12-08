@@ -65,7 +65,7 @@ class RecordsDirTest(unittest.TestCase):
         m = Memory(config_path=str(self.config))
         m.refresh()
         self.assertEqual(m.projects["shop"]["records"], str(self.records))
-        got = json.dumps(m.recall("shop", task="which day do we ship"), ensure_ascii=False)
+        got = json.dumps(m.search("which day do we ship", projects=["shop"]), ensure_ascii=False)
         self.assertIn("Ship on Thursdays", got)
         self.assertIn("Never ship on a Monday", got)
         self.assertIn(str(self.records / "DECISIONS.md"), got)
@@ -76,7 +76,7 @@ class RecordsDirTest(unittest.TestCase):
 
         code, out, err = self.cli("recall", "shop", "--task", "which day do we ship")
         self.assertEqual(code, 0, err)
-        self.assertIn("Ship on Thursdays", out)
+        self.assertIn("Never ship on a Monday", out)
         self.assertIn(str(self.records / "DECISIONS.md"), out)                   # where to read the decisions
         self.assertNotIn(str(self.repo / "DECISIONS.md"), out)
 

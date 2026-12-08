@@ -30,7 +30,7 @@ class AttemptsTest(unittest.TestCase):
         write(self.script, "#!/bin/sh\n")
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
                     "index_dir": os.path.join(self.work, "index"), "language": "ja",
-                    "hook": {"mode": "layers"}, "sources": [{"type": "harness", "home": self.root}]}
+                    "sources": [{"type": "harness", "home": self.root}]}
         self.cfg_path = os.path.join(self.work, "config.json")
         write(self.cfg_path, json.dumps(self.cfg))
 

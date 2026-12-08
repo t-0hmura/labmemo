@@ -28,7 +28,7 @@ def _print(obj, as_json, words):
 
 def _new_config(store="~/.memo-cross", language="en"):
     return {"store": store, "keywords": os.path.join(store, "keywords.tsv"), "language": language,
-            "hook": {"mode": "layers"}, "record": {"confirm_similar": True}, "sources": []}
+            "record": {"confirm_similar": True}, "sources": []}
 
 
 def cmd_init(a):
@@ -331,7 +331,7 @@ def main(argv=None):
     s.add_argument("--task", default="")
     s.add_argument("--command", default="")
     s.add_argument("--path")
-    s.add_argument("--json", action="store_true", help=tx("the matching records as JSON (as before the layered hook)"))
+    s.add_argument("--json", action="store_true", help=tx("the same as JSON"))
     s = sub.add_parser("note", help=tx("write know-how, a rule proposal or a note into the store"))
     s.add_argument("kind", choices=("knowhow", "rule", "note"))
     s.add_argument("title")
@@ -416,18 +416,15 @@ def main(argv=None):
     try:
         if a.cmd == "search":
             _print(m.search(a.query, a.projects, a.kinds, a.statuses, a.limit), a.json, m.words)
-        elif a.cmd == "recall":
-            if (m.config.get("hook") or {}).get("mode") == "layers":    # the text and the JSON hold the same records
-                from . import hook, selector
-                hk = hook.Hook(m, "claude")
-                selector.index(hk).refresh()
-                if a.json:
-                    print(json.dumps(selector.recall_data(hk, a.project, a.task, a.command, a.path or ""),
-                                     ensure_ascii=False, indent=1))
-                else:
-                    print(selector.recall(hk, a.project, a.task, a.command, a.path or ""))
+        elif a.cmd == "recall":                          # the text and the JSON hold the same records
+            from . import hook, selector
+            hk = hook.Hook(m, "claude")
+            selector.index(hk).refresh()
+            if a.json:
+                print(json.dumps(selector.recall_data(hk, a.project, a.task, a.command, a.path or ""),
+                                 ensure_ascii=False, indent=1))
             else:
-                print(json.dumps(m.recall(a.project, a.path, a.task, a.command), ensure_ascii=False, indent=1))
+                print(selector.recall(hk, a.project, a.task, a.command, a.path or ""))
         elif a.cmd == "note":
             body = sys.stdin.read() if a.body == "-" else a.body
             print(json.dumps(m.record_from(dict(vars(a), body=body)), ensure_ascii=False, indent=1))

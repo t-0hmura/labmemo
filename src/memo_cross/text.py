@@ -6,7 +6,6 @@ Single kanji are left out (too common to say anything).
 """
 
 from collections import Counter, defaultdict
-import json
 import math
 import re
 import unicodedata
@@ -16,7 +15,6 @@ _KANJI = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff々〆ヶ]+")
 _KATAKANA = re.compile(r"[\u30a1-\u30fa\u30fc\u31f0-\u31ff]+")
 _KANA = re.compile(r"[\u3041-\u3096]+")
 _STOP = {"the", "a", "an", "of", "to", "in", "and", "or", "is", "for", "on", "with", "it", "be", "as", "at", "by"}
-_SENTENCE_END = re.compile(r"`+[^`]*`+|[。！？]+(?![。！？」』）】])|(?<!\b[A-Za-z])[.!?]+(?=\s+[A-Z])")
 
 
 def normalize(s):
@@ -131,38 +129,6 @@ def snippet(text, hits, width=160):
     start = max(0, at - width // 3)
     piece = flat[start:start + width]
     return ("…" if start else "") + piece + ("…" if start + width < len(flat) else "")
-
-
-def complete_excerpt(text, hits, width, *, decision=False):
-    """Fit a record or complete sentences into a budget measured as a JSON string."""
-    flat = " ".join(text.split())
-
-    def fits(piece):
-        return len(json.dumps(piece, ensure_ascii=False)) <= width
-
-    if fits(flat):
-        return flat
-    main = flat.split(" · 「", 1)[0] if decision else flat
-    if main != flat and fits(main + "…"):
-        return main + "…"
-    bounds = [0] + [m.end() for m in _SENTENCE_END.finditer(main)
-                    if not m[0].startswith("`") and m.end() < len(main)] + [len(main)]
-
-    def excerpt(left, right):
-        piece = main[bounds[left]:bounds[right]].strip()
-        return ("…" if left else "") + piece + ("…" if bounds[right] < len(flat) else "")
-
-    matches = [len(hits.intersection(units(main[left:right]))) for left, right in zip(bounds, bounds[1:])]
-    relevant = [i for i, count in enumerate(matches) if count] or [0]
-    start = max((i for i in relevant if fits(excerpt(i, i + 1))), key=matches.__getitem__, default=None)
-    if start is None:
-        return None
-    end = start + 1
-    while start and fits(excerpt(start - 1, end)):
-        start -= 1
-    while end < len(bounds) - 1 and fits(excerpt(start, end + 1)):
-        end += 1
-    return excerpt(start, end)
 
 
 class Index:

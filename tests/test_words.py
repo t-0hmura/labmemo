@@ -121,28 +121,28 @@ class EnglishRecords(unittest.TestCase):
         self.assertEqual(titles["incident: Local failure"], "incident")
         self.assertTrue(all("has no Affects line" not in line for line in checks.records(self.m, datetime.date(2026, 11, 28))))
 
-    def test_hook_shows_english_track_index_and_scene(self):
+    def test_hook_shows_english_state_lookup_and_scene(self):
         config = dict(self.config, scenes=[{"name": "deploy", "prompt": "deploy", "rules": str(self.root / "DEPLOY.md")}])
-        out = hook.Hook(Memory(config), "codex").event(
-            "UserPromptSubmit", {"prompt": "deploy atlas", "cwd": str(self.work)}, {}
-        )
-        self.assertIn("memo-cross: the current track of", out)
+        hk, state = hook.Hook(Memory(config), "codex"), {}
+        out = hk.event("UserPromptSubmit", {"prompt": "deploy atlas", "cwd": str(self.work)}, state)
+        self.assertIn("memo-cross: state of project atlas", out)
         self.assertIn("## Constraints\nS1 Keep the previous build for one day.", out)
-        self.assertIn("- Deploy: D5 (1)", out)
+        self.assertIn("2 active decisions. List: `memo-cross search", out)
         self.assertNotIn("Automate deployment", out)
-        self.assertIn('the "Required rules" section', out)
+        out = hk.on_tool({"tool_name": "exec_command", "tool_input": {"cmd": "ls"}, "cwd": str(self.work)}, state)
+        self.assertIn('the \\"Required rules\\" section', out)                  # the prompt's scene, with the next call
         self.assertIn("- Check the staging endpoint before deploying.", out)
 
-    def test_english_prompt_that_asks_what_was_decided_shows_the_track_again(self):
+    def test_english_prompt_that_asks_what_was_decided_shows_the_state_again(self):
         h = hook.Hook(Memory(self.config), "codex")
         state = {}
-        self.assertIn("memo-cross: the current track of", h.event("UserPromptSubmit", {"prompt": "atlas", "cwd": str(self.work)}, state))
-        self.assertNotIn("current track", h.event("UserPromptSubmit", {"prompt": "atlas again", "cwd": str(self.work)}, state))
-        self.assertIn("memo-cross: the current track of",
-                      h.event("UserPromptSubmit", {"prompt": "atlas: what did we decide?", "cwd": str(self.work)}, state))
+        head = "memo-cross: state of project atlas"
+        self.assertIn(head, h.event("UserPromptSubmit", {"prompt": "atlas", "cwd": str(self.work)}, state))
+        self.assertNotIn(head, h.event("UserPromptSubmit", {"prompt": "atlas again", "cwd": str(self.work)}, state))
+        self.assertIn(head, h.event("UserPromptSubmit", {"prompt": "atlas: what did we decide?", "cwd": str(self.work)}, state))
 
     def test_overrides_and_legacy_hook_names_are_isolated(self):
-        cfg = dict(self.config, words={"track_constraints": "Rules", "track_todo": "Queue", "hook_head": "Custom: %s"})
+        cfg = dict(self.config, words={"track_constraints": "Rules", "track_todo": "Queue", "hook_bhead": "Custom: %s"})
         track = self.root / "AGENTS.md"
         track.write_text(self.read_file("AGENTS.md").replace("Constraints", "Rules").replace("To-do", "Queue"), encoding="utf-8")
         custom = Memory(cfg)
@@ -153,11 +153,10 @@ class EnglishRecords(unittest.TestCase):
         self.assertIn("atlas:S1", custom.records)
         self.assertNotIn("atlas:S1", self.m.records)
         self.assertEqual(custom.records["atlas:track:Queue"]["kind"], "todo")
-        event = ("UserPromptSubmit", {"prompt": "atlas", "cwd": str(self.work)})
-        with patch.object(hook, "HEAD", "Harness: %s"):
-            self.assertIn("Custom:", hook.Hook(custom, "codex").event(*event, {}))
-            self.assertIn("Harness:", hook.Hook(ja, "codex").event(*event, {}))
-            self.assertIn("memo-cross: the current track", hook.Hook(self.m, "codex").event(*event, {}))
+        with patch.object(hook, "BHEAD", "Harness: %s"):                      # the worker's brief
+            self.assertIn("Custom:", hook.Hook(custom, "codex").base(str(self.root)))
+            self.assertIn("Harness:", hook.Hook(ja, "codex").base(str(self.root)))
+            self.assertIn("memo-cross: decision lookup and constraints of", hook.Hook(self.m, "codex").base(str(self.root)))
         writer.Writer(custom, today="2026-11-28").done("atlas", 1)
         self.assertIn("Done: Queue 1", self.read_file("LOG.md"))
         self.assertIn("角度", units("角度拘束"))
