@@ -533,15 +533,17 @@ def step_gate(hk, h, st):
 
 
 def hand_back(hk, h, st):
-    """Before a request goes to a subagent: when its words hit a scene whose rules this context has not had and the
-    request does not carry, the call is handed back once with the rules, for the agent to write what applies into the
-    request. (A hook cannot add them itself: a call whose input a hook rewrote is not reviewed in auto mode.)"""
+    """Before a request goes to a new subagent (not a fork, which shares this context): when its words hit a scene whose
+    rules this context has not had and the request does not carry, the call is handed back once with the rules in short
+    form, for the agent to write what applies into the request. (A hook cannot add them itself: a call whose input a hook rewrote is not reviewed in auto mode.)"""
     from . import hook as H
     lex, text = hk.lex, hk.request_text(h)
     req = hk.request(h)
     if not req:
         return ""
     t = h["tool_input"]
+    if t.get("subagent_type") == "fork":                     # a fork shares this context and its rules
+        return ""
     cmd = "Agent %s %s" % (t.get("subagent_type") or "", t.get("description") or "")
     sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
     if time.time() - float(sub.pop("handed", 0) or 0) < HANDED:

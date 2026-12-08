@@ -172,7 +172,7 @@ class HookTest(unittest.TestCase):
         ctx = out["hookSpecificOutput"]["additionalContext"]
         self.assertIn("場面「ジョブ」", ctx)
         self.assertIn("場面「研究のジョブ」", ctx)                  # alpha's field is 研究
-        self.assertIn("- Point -o of the job script at the dated dir.", ctx)
+        self.assertIn(" Point -o of the job script at the dated dir.", ctx)
         self.assertEqual(self.run_hook("PreToolUse", tool_name="Bash", tool_input={"command": "qsub b.pbs"}, cwd=self.alpha), "")
 
     def test_subagent_has_its_own_scene_state(self):

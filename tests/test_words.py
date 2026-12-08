@@ -131,7 +131,7 @@ class EnglishRecords(unittest.TestCase):
         self.assertNotIn("Automate deployment", out)
         out = hk.on_tool({"tool_name": "exec_command", "tool_input": {"cmd": "ls"}, "cwd": str(self.work)}, state)
         self.assertIn('the \\"Required rules\\" section', out)                  # the prompt's scene, with the next call
-        self.assertIn("- Check the staging endpoint before deploying.", out)
+        self.assertIn(" Check the staging endpoint before deploying.", out)
 
     def test_english_prompt_that_asks_what_was_decided_shows_the_state_again(self):
         h = hook.Hook(Memory(self.config), "codex")

@@ -676,34 +676,34 @@ class LayersTest(unittest.TestCase):
                             session_id=session_id, **({"agent_id": agent} if agent else {}))
         return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
 
-    def test_an_operation_gets_the_whole_rules_first_then_their_instructions_each_time(self):
+    def test_an_operation_gets_the_instructions_of_its_rules_each_time(self):
         cfg = self.deliver((r"^Write .*\.html$|^mcp__claude-artifacts__publish_", "*.html"))
         hk = self.hk(cfg=cfg)
         short = "memo-cross：場面「渡す」の規則の指示（全文は %s の「必ず守る」）\n" % hk.scenes[-1]["file"] + \
                 "渡す:1 渡す前に `check.py scan` を流す。\n渡す:2 図は 1 枚ずつ開く。開かずに渡すと崩れが残る → 開いてから渡す。\n" \
                 "渡す:3 公開は非公開のリンクで行う。"
         first = self.call(cfg, "Write", file_path="/w/a.html", content="x")
-        self.assertIn("場面「渡す」の規則（原文。", first)
-        self.assertIn("（2026-11-01「必ず流して」）", first)
+        self.assertEqual(first, short)                                                  # no history, no quotes
+        self.assertNotIn("（2026-11-01「必ず流して」）", first)
         self.assertEqual(self.call(cfg, "Write", file_path="/w/b.html", content="x"), short)
         self.assertEqual(self.call(cfg, "mcp__claude-artifacts__publish_files", files=[{"as": "index.html", "path": "/w/b.html"}]),
                          short)
         self.assertEqual(self.call(cfg, "Read", file_path="/w/b.html"), "")              # a context hit: once per context
         self.assertEqual(self.call(cfg, "Bash", command="ls /w"), "")
-        self.assertIn("規則（原文。", self.call(cfg, "Write", agent="a1", file_path="/w/c.html"))   # a subagent's own context
+        self.assertIn("規則の指示（全文は", self.call(cfg, "Write", agent="a1", file_path="/w/c.html"))   # a subagent's own context
         self.assertEqual(self.call(cfg, "Write", agent="a1", file_path="/w/c.html"), short)
         hk.run({"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": self.beta, "tool_name": "Write",
                 "tool_input": {"file_path": "/w/d.html"}})
         self.assertIn("\t渡す\t渡す:1,渡す:2,渡す:3\t%d\toperation\toperation\n" % len(short), hk._pending_log[1][0])
         self.run_hook("SessionStart", source="compact", cfg=cfg)
         self.assertEqual(self.call(cfg, "Bash", command="ls /w"), "")                    # nothing comes back at once
-        self.assertIn("規則（原文。", self.call(cfg, "Write", file_path="/w/e.html"))     # the next hit: whole again
+        self.assertIn("規則の指示（全文は", self.call(cfg, "Write", file_path="/w/e.html"))     # the next hit: whole again
         self.assertEqual(self.call(cfg, "Write", file_path="/w/f.html"), short)
 
     def test_a_codex_patch_is_an_operation(self):
         cfg = self.deliver((r"^apply_patch .*\.html", ""))
         patch = "*** Begin Patch\n*** Add File: /w/a.html\n+x\n*** End Patch\n"
-        self.assertIn("規則（原文。", self.call(cfg, "apply_patch", patch=patch))
+        self.assertIn("規則の指示（全文は", self.call(cfg, "apply_patch", patch=patch))
         out = self.run_hook("PreToolUse", tool="codex", cfg=cfg, tool_name="apply_patch", tool_input=patch, cwd=self.beta)
         self.assertIn("渡す:3 公開は非公開のリンクで行う。", json.loads(out)["hookSpecificOutput"]["additionalContext"])
 
@@ -716,7 +716,7 @@ class LayersTest(unittest.TestCase):
         self.assertEqual(self.call(cfg, "Bash", command="./publish.sh").splitlines()[1:],
                          ["渡す:2 図は 1 枚ずつ開く。開かずに渡すと崩れが残る → 開いてから渡す。"])
         gone = self.deliver(("8: ^Write ", ""))                # no rule left to show: nothing after the whole block
-        self.assertIn("規則（原文。", self.call(gone, "Write", file_path="/w/x.md", session_id="gone"))
+        self.assertIn("規則の指示（全文は", self.call(gone, "Write", file_path="/w/x.md", session_id="gone"))
         self.assertEqual(self.call(gone, "Write", file_path="/w/x.md", session_id="gone"), "")
 
     def test_the_short_forms_of_one_call_share_op_max(self):
@@ -749,7 +749,7 @@ class LayersTest(unittest.TestCase):
         self.assertTrue(refused(call("Write", file_path="/w/README.md")))            # again until the step comes
         self.assertEqual(call("Write", file_path="/w/notes.md"), "")                 # not the operation
         self.assertFalse(refused(call("Skill", skill="write")))
-        self.assertIn("規則（原文。", self.call(cfg, "Write", file_path="/w/README.md"))   # goes through, with the rules
+        self.assertIn("規則の指示（全文は", self.call(cfg, "Write", file_path="/w/README.md"))   # goes through, with the rules
         self.assertFalse(refused(call("Write", file_path="/w/README.md")))           # "context": once is enough
         self.assertTrue(refused(call("Write", agent="a1", file_path="/w/README.md")))   # a subagent's own context
         self.run_hook("SessionStart", source="compact", cfg=cfg)
@@ -840,6 +840,7 @@ class LayersTest(unittest.TestCase):
         self.assertFalse(fresh("carries", prompt=block + hook.CTX_END + ask["prompt"]))          # the agent wrote them in
         self.assertFalse(fresh("carries"))
         self.assertFalse(fresh("other-words", prompt="README を読んで要約する"))
+        self.assertNotIn('"deny"', fresh("fork", subagent_type="fork"))                          # a fork shares the context
         self.run_hook("PreToolUse", tool_name="Bash", tool_input={"command": "qsub run.pbs"}, cwd=self.beta,
                       session_id="had")                                                           # a context that has the rules
         self.assertFalse(fresh("had"))

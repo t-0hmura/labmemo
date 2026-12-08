@@ -516,7 +516,7 @@ class Hook:
         with how to read it, in one closing line (counted in room too). A scene in quiet was named before: it is not
         named again."""
         lex = self.lex
-        vs = [(s, why) + self.view(s) for s, why in items]
+        vs = [(s, why) + self.short_view(s) for s, why in items]
         vs = [v for v in vs if v[2]]
         take = [True] * len(vs)
         while True:
@@ -538,7 +538,9 @@ class Hook:
     def seen(self, prompt):
         """The scenes whose block a prompt already carries (a worker's request with a brief's scene blocks)."""
         lex = self.lex
-        return {s["name"] for s in self.scenes if prompt and (_word(lex, "SHEAD") % (s["name"], "", "")).split(_word(lex, "SEEN_CUT"))[0] + _word(lex, "SEEN_CUT") in prompt}
+        heads = lambda s: [(_word(lex, k) % ((s["name"], "", "") if k == "SHEAD" else (s["name"], ""))).split(_word(lex, "SEEN_CUT"))[0]
+                           + _word(lex, "SEEN_CUT") for k in ("SHEAD", "OHEAD")]
+        return {s["name"] for s in self.scenes if prompt and any(x in prompt for x in heads(s))}
 
     def uniq(self, rs):
         seen, out = set(), []
@@ -666,8 +668,9 @@ class Hook:
                           ensure_ascii=False)
 
     def scene_texts(self, h, st, room, project_cmd=None):
-        """The rule texts of the scenes a tool call hits, within room characters: a scene's full block the first time in
-        a context, and after that, when the call is the scene's operation, its short form every time."""
+        """The rule texts of the scenes a tool call hits, within room characters: a scene's rules in short form (the
+        instruction of each rule and where the full text is) the first time in a context, and after that, when the call
+        is the scene's operation, the short form of the operation's rules every time."""
         if not self.scenes:
             return []
         t = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
