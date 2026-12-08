@@ -442,7 +442,7 @@ def main(argv=None):
                                                                        r["text"], r["source"], r["revision"]))
                 for k in ("note", "truncated"):
                     if k in out:
-                        print("%s: %s" % (k, out[k]))
+                        print(tx("%s: %s") % (tx(k), out[k]))
         elif a.cmd == "review":
             return cmd_review(m, a)
         elif a.cmd == "check":

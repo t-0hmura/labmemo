@@ -183,7 +183,7 @@ Add the hooks for Claude Code (`~/.claude/settings.json`):
 {"hooks": {
   "SessionStart": [{"matcher": "startup|clear|compact|resume", "hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
   "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
-  "PreToolUse": [{"matcher": "Bash|Read|Edit|Write|NotebookEdit|Agent|Skill|AskUserQuestion|WebSearch|WebFetch", "hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
+  "PreToolUse": [{"matcher": "Bash|Read|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch", "hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
   "PostToolUse": [{"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
   "PreCompact": [{"hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
   "Stop": [{"hooks": [{"type": "command", "command": "memo-cross hook claude"}]}]

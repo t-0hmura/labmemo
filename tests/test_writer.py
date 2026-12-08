@@ -141,6 +141,17 @@ class Base(unittest.TestCase):
 
 
 class Formats(Base):
+    def test_a_name_of_two_projects_is_ambiguous_not_unknown(self):
+        tsv = os.path.join(self.tmp, "harness", "desk", "projects.tsv")
+        with open(tsv, encoding="utf-8") as f:
+            text = f.read()
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write(text.replace("\tdash\t", "\tdash, pl\t"))
+        w = Writer(Memory(config(self.tmp), "test"), related=False)
+        with self.assertRaises(writer.WriteError) as c:
+            w.project_dir("pl")
+        self.assertIn("複数の project", str(c.exception))                     # Japanese: not "地図に無い"
+
     def test_decide_next_number_and_file_style(self):
         r = self.w.decide("pl", "新しい決定", "ユーザーの言葉")
         new = "D10 %s · 新しい決定 · 「ユーザーの言葉」" % today()           # D9 in LOG.md counts

@@ -47,15 +47,15 @@ Search ranks records by the share of query words they contain, not by date: in r
 
 ### Record origins
 
-- User decisions carry the user's words as a quotation in the last field; older decisions without a third field also count as user decisions. Both keep their usual display and are used by the question check before a question is asked.
-- Agent choices carry `(agent's choice)` in the last field (`（agent が選択）` in Japanese). Both forms are recognized under either language setting. The CLI and hook label them `[agent's choice]` (`［agent が選択］` in Japanese), and the question check skips them.
-- Reference material is everything else: knowledge files, papers, notes, and shared-rule proposals that the owner has not reviewed. The hook points to matching knowledge files and papers in one line each. A paper name in a prompt calls up a reference when the prompt contains a literature term, DOI, or arXiv ID. The agent looks up everything else on demand. The question check skips reference material.
+- User decisions carry the user's words as a quotation in the last field; older decisions without a third field also count as user decisions. Both keep their usual display.
+- Agent choices carry `(agent's choice)` in the last field (`（agent が選択）` in Japanese). Both forms are recognized under either language setting. The CLI and hook label them `[agent's choice]` (`［agent が選択］` in Japanese).
+- Reference material is everything else: knowledge files, papers, notes, and shared-rule proposals that the owner has not reviewed. The hook points to matching knowledge files and papers in one line each. A paper name in a prompt calls up a reference when the prompt contains a literature term, DOI, or arXiv ID. The agent looks up everything else on demand.
 
 In JSON output, decision records include a `by` field set to `user` or `agent`.
 
 ## Project file updates
 
-`memo-cross record decide|reject|retract|done|log|incident|index|archive` writes entries in the formats memo-cross reads:
+`memo-cross record decide|keywords|reject|retract|done|log|incident|attempt|index|archive` writes entries in the formats memo-cross reads:
 
 - `decide` appends `D<n> YYYY-MM-DD · text · "words"` under `## Decisions` (or the topic's `##` heading) in `DECISIONS.md`, using the next number after the largest `D<n>` in the project's decision and log files.
   - Pass `--by agent` to write `(agent's choice)` instead of a quotation. For a user decision, supply the user's words, with or without `--by user`.

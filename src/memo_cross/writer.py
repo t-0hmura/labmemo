@@ -691,7 +691,7 @@ class Writer:
         except MemoryError_ as e:
             hits = [n for n, p in self.m.projects.items() if os.path.basename(p["root"].rstrip("/")).lower() == project.lower()]
             if len(hits) != 1:
-                if "several" in str(e):
+                if getattr(e, "candidates", None):                # the name is ambiguous, not unknown
                     raise WriteError(v.project_ambiguous % (project, e))
                 raise WriteError(v.project_unknown % project)
             name = hits[0]

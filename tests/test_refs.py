@@ -60,6 +60,14 @@ class RefsTest(unittest.TestCase):
         shutil.rmtree(self.root, ignore_errors=True)
         shutil.rmtree(self.work, ignore_errors=True)
 
+
+    def test_map_table_skips_comment_rows(self):
+        d = tempfile.mkdtemp(prefix="memocross_tbl_")
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "projects.tsv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("project\ttrack\n# old\t/x/OLD.md\nalpha\t/x/AGENTS.md\n")
+        self.assertEqual([r["project"] for r in refs._table(path)], ["alpha"])
     def test_pointing_to_by_name_alias_and_path(self):
         skill = os.path.join(self.root, "skills", "jobs", "SKILL.md")
         mdtool = os.path.join(self.root, "knowledge", "tools", "mdtool.md")

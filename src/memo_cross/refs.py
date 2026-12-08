@@ -832,7 +832,8 @@ def _table(path):
     except OSError:
         return []
     cols = [c.strip() for c in lines[0].split("\t")] if lines else []
-    rows = [dict(zip(cols, [c.strip() for c in l.split("\t")] + [""] * len(cols))) for l in lines[1:] if l.strip()]
+    rows = [dict(zip(cols, [c.strip() for c in l.split("\t")] + [""] * len(cols))) for l in lines[1:]
+            if l.strip() and not l.startswith("#")]                     # a comment, as the map's reader skips it
     return [r for r in rows if r.get("project") and re.match(r"/\S+\.md(#.*)?$", r.get("track") or "")]
 
 

@@ -638,12 +638,11 @@ class RefIndex:
                 for pos, row in sorted(best.values(), key=lambda x: x[0])]
 
     def search(self, text, projects=None, kinds=("decision", "constraint", "rule"), others=False, limit=10, skip=None,
-               floor=0.0, exclude_agent_choices=False, applies_to=None):
+               floor=0.0, applies_to=None):
         """[(score, matched units, record)] for the records that cover the text's search units best.
 
         The score is the share of the text's units (weighted by how rare each is in the pool) that the record has.
         `projects` limits the pool to those projects; `others` takes every record outside them instead.
-        `exclude_agent_choices` removes decisions made by the agent from the pool.
         `skip(record)` leaves a record out (shown already, written by this session, later than a replayed moment).
         `floor` leaves out the records that score below it; with `limit=None` every record above it comes back.
         `applies_to` (project names) leaves out the shared records whose scope (a domain, or `project:<name>`) does not
@@ -655,8 +654,6 @@ class RefIndex:
             return []
         db, names = self.db, list(projects or [])
         where = "kind IN (%s) AND status IN ('active', 'trial')" % ",".join("?" * len(kinds))
-        if exclude_agent_choices:
-            where += " AND decision_by IS NOT 'agent'"
         args = list(kinds)
         if applies_to is not None:
             reach = self.scopes_reaching(applies_to)

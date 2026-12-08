@@ -462,7 +462,9 @@ class Memory:
         if len(hits) == 1:
             return hits[0]
         if hits:
-            raise MemoryError_(tx("%r matches several projects: %s") % (name, ", ".join(sorted(hits))))
+            e = MemoryError_(tx("%r matches several projects: %s") % (name, ", ".join(sorted(hits))))
+            e.candidates = sorted(hits)
+            raise e
         near = sorted(p for p in self.projects if low in normalize(p) or normalize(p) in low)
         raise MemoryError_(tx("unknown project %r%s") % (name, (tx(" (did you mean: %s?)") % ", ".join(near)) if near else ""))
 
@@ -648,9 +650,9 @@ class Memory:
         if project and kind in FILE_KINDS and self.config.get("write_project_files", True):
             return self.write_file(project, kind, title, body, key=key, **extra)
         if kind not in KINDS:
-            raise MemoryError_(("kind %s writes into a project's files, which write_project_files turns off" if project
-                                else tx("kind %s writes into a project's files: name the project")) % kind
-                               if kind in FILE_KINDS else "unknown kind %s" % kind)
+            raise MemoryError_(tx("kind %s writes into a project's files, which write_project_files turns off" if project
+                                  else "kind %s writes into a project's files: name the project") % kind
+                               if kind in FILE_KINDS else tx("unknown kind %s") % kind)
         self.refresh()
         name = self.resolve(project) if project else ""
         if supersedes and supersedes not in self.records:

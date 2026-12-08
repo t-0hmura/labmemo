@@ -89,7 +89,7 @@ class SetupTest(unittest.TestCase):
         data = json.loads(settings.read_text(encoding="utf-8"))
         self.assertEqual(data["hooks"]["PreToolUse"][0], USER_HOOK)
         self.assertEqual(set(data["hooks"]), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"})
-        self.assertIn("AskUserQuestion", data["hooks"]["PreToolUse"][1]["matcher"])
+        self.assertNotIn("AskUserQuestion", data["hooks"]["PreToolUse"][1]["matcher"])   # a question is seen after it
         self.assertEqual(data["hooks"]["PostToolUse"][0]["matcher"], "AskUserQuestion")
         self.assertEqual(settings.with_suffix(".json.bak").read_text(encoding="utf-8"), original)
         self.assertTrue((self.claude / "skills/memo-cross/SKILL.md").is_file())

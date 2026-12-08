@@ -154,6 +154,8 @@ JA = {
     '%d records in other projects also match; call search without projects to see them': 'ほかの project にも当たる記録が %d 件。project を指定しない search で表示',
     'unknown ids (or hidden by the configuration): %s': '未知の id（または設定で隠れた id）：%s',
     "kind %s writes into a project's files: name the project": '種類 %s は project の file に記録。project の指定が必要',
+    "kind %s writes into a project's files, which write_project_files turns off": '種類 %s は project の file に記録。write_project_files の設定で無効',
+    'unknown kind %s': '未知の種類 %s',
     'supersedes: unknown id %s': 'supersedes：未知の id %s',
     "supersedes: %s is in a project file, not in the memo-cross store; record the change in that project's own decision log instead": 'supersedes：%s は memo-cross の store ではなく project の file の記録。変更はその project の決定の記録に記載',
     'read a related record before reusing it; reusing is your decision, not automatic': '関連の記録は再利用の前に参照。再利用の可否は agent の判断（自動の再利用なし）',

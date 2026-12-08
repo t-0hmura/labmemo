@@ -21,7 +21,6 @@ Each block starts with `memo-cross:` and comes from the records, never from the 
 | Scene rules | In full right before the first tool call that the rules apply to, then one line per rule, with only its instruction, before each later call of the same kind | Follow them in this call and in later calls of that kind. The full text is in the named file. |
 | References | When a prompt or a tool input names another project, a paper on the shelf, a knowledge file, a skill or a decision number | Treat each line as a pointer, and read the file at its path before you rely on the record. |
 | Past failures of a file | Once per conversation, right before a call writes or runs a file with failed or partial attempts or incidents on record | Read them with `memo-cross precheck FILE` before you try the same fix again. |
-| Returned question | When you call the question tool and the records cover the question | Read the listed records. If they answer the question, do not ask it. Otherwise ask it again; the second call goes through. |
 | What the user said before the compaction | After a compaction | These are the user's own words. They take precedence over the compaction summary where the two differ. |
 
 An ordinary prompt gets no block. A project that the user only mentions appears as a one-line reference; read its track when the work needs it.

@@ -1888,8 +1888,8 @@ def dry_run(tool, config_path, prompt, cwd, tool_command=None):
             h = {"cwd": cwd, "tool_name": "exec_command" if tool == "codex" else "Bash",
                  "tool_input": {"command": tool_command}}
             out = hk.on_tool(h, st)
-            context = json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
-            events.append(("PreToolUse", context))
+            from . import agy                               # reads both a refusal and plain context
+            events.append(("PreToolUse", agy.denial(out) or agy.context(out)))
     except (OSError, ValueError) as e:
         print(tx("memo-cross hook: %s") % e, file=sys.stderr)
         return 2

@@ -1066,6 +1066,13 @@ class LayersTest(unittest.TestCase):
         self.assertNotIn("task-notification", out)
         self.assertLess(out.index("alpha の結果を見て"), out.index("原子の構成"))            # oldest first
 
+    def test_a_dry_run_shows_a_refused_call(self):
+        cfg = self.deliver((r"^Bash .*\bsbatch\s", ""))
+        cfg["scenes"][0]["step"] = r"stop: each: \bsinfo\b"
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(hook.dry_run("claude", cfg, "alpha", self.beta, tool_command="sbatch a.sh"), 0)
+        self.assertIn("操作のたびに手順", out.getvalue())
+
     def test_a_dry_run_keeps_no_statement(self):
         with mock.patch("sys.stdout", io.StringIO()) as out:
             self.assertEqual(hook.dry_run("claude", self.cfg, "alpha の続き", self.work), 0)
