@@ -1,7 +1,7 @@
-"""`memo-cross nightly`: the upkeep checks to run once a day (for example from cron), in one command.
+"""`research-mem nightly`: the upkeep checks to run once a day (for example from cron), in one command.
 
 It reports and does not rewrite records. It moves earlier months of each project's LOG.md to log/YYYY-MM.md (as
-`memo-cross rotate`), and rewrites each shelf's CATALOG.tsv (as `memo-cross shelf catalog`). Either can be turned off.
+`research-mem rotate`), and rewrites each shelf's CATALOG.tsv (as `research-mem shelf catalog`). Either can be turned off.
 The report goes to stdout and to <state_dir>/nightly.txt.
 
   log months       earlier months moved out of each LOG.md
@@ -64,7 +64,7 @@ def nightly(m, rotate=True, catalog=True, today=None):
         logs = [os.path.join(r, "LOG.md") for r in roots]
         step("log months", lambda: writer.Writer(m, related=False).rotate(logs)["messages"])
     step("obsolete", lambda: refs.obsolete(m))
-    step("replaced lines", lambda: ["%s:%d\t%s -> D%s\tmemo-cross record index %s --move-replaced" % x for x in replaced(m)])
+    step("replaced lines", lambda: ["%s:%d\t%s -> D%s\tresearch-mem record index %s --move-replaced" % x for x in replaced(m)])
     step("references", lambda: refs.check(m))
     memo = []
 
@@ -173,7 +173,7 @@ def same_subject_decisions(m):
              for score, j, shared in index.matches(i, SUBJECT_MIN, identical_limit=CANDIDATE_LIMIT))
     for _, i, j, shared in heapq.nsmallest(CANDIDATE_LIMIT, pairs, key=lambda row: row[:3]):
         pair = (records[i], records[j])
-        command = "`memo-cross read %s`" % " ".join(shlex.quote(r["id"]) for r in pair)
+        command = "`research-mem read %s`" % " ".join(shlex.quote(r["id"]) for r in pair)
         yield _candidate_row(v, [_decision_label(r, v) for r in pair], shared, index, command)
 
 
@@ -253,7 +253,7 @@ def replaced(m):
 
 
 def report(sections, when):
-    lines = ["memo-cross nightly %s" % when]
+    lines = ["research-mem nightly %s" % when]
     for name, rows, err in sections:
         if name != "reconcile" or err:
             lines.append(tx("## %s: %s") % (tx(name), tx("failed (%s)") % err if err else "%d" % len(rows)))

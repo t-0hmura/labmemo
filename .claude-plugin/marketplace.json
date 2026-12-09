@@ -1,12 +1,12 @@
 {
-  "name": "memo-cross",
+  "name": "research-mem",
   "description": "Lets AI coding agents recall the decisions, rules and know-how that your projects keep in Markdown, and look them up across projects.",
   "owner": {
     "name": "Takuto Ohmura"
   },
   "plugins": [
     {
-      "name": "memo-cross",
+      "name": "research-mem",
       "source": "./",
       "description": "Lets AI coding agents recall the decisions, rules and know-how that your projects keep in Markdown, and look them up across projects."
     }

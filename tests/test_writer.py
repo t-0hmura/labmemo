@@ -21,9 +21,9 @@ import time
 import unittest
 from unittest import mock
 
-from memo_cross import writer
-from memo_cross.core import Memory
-from memo_cross.writer import WriteError, Writer
+from research_mem import writer
+from research_mem.core import Memory
+from research_mem.writer import WriteError, Writer
 
 HARNESS_BIN = os.environ.get("MEMOTREE_HARNESS_BIN", "")
 SESSION = "sess-1234"
@@ -93,14 +93,14 @@ def config(tmp, **extra):
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="memo-cross")
+    p = argparse.ArgumentParser(prog="research-mem")
     sub = p.add_subparsers(dest="cmd", required=True)
     writer.register(sub)
     return p
 
 
-def run_memocross(tmp, args, cfg=None):
-    """(rc, stdout, stderr) of `memo-cross record …` / `memo-cross rotate …` run in this process on tree tmp."""
+def run_researchmem(tmp, args, cfg=None):
+    """(rc, stdout, stderr) of `research-mem record …` / `research-mem rotate …` run in this process on tree tmp."""
     out, err = io.StringIO(), io.StringIO()
     env = {"CLAUDE_CODE_SESSION_ID": SESSION}
     with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
@@ -111,8 +111,8 @@ def run_memocross(tmp, args, cfg=None):
 
 
 def tree_text(root):
-    """{relative path: text} of every file under root except the store and state of memo-cross and the empty lock files
-    (memo-cross also locks the projects that share decision numbers, so it may leave one more)."""
+    """{relative path: text} of every file under root except the store and state of research-mem and the empty lock files
+    (research-mem also locks the projects that share decision numbers, so it may leave one more)."""
     out = {}
     for dp, dns, fns in os.walk(root):
         dns[:] = sorted(d for d in dns if d not in ("_store", "_state"))
@@ -127,7 +127,7 @@ def tree_text(root):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="memocross_wr_")
+        self.tmp = tempfile.mkdtemp(prefix="researchmem_wr_")
         make_tree(self.tmp)
         self.m = Memory(config(self.tmp), "test")
         self.w = Writer(self.m, related=False)
@@ -172,7 +172,7 @@ class Formats(Base):
         self.assertIn("plain:D10\t汎関数, functional", r["messages"][-1])
         r = w.decide("dash", "別の決定", "言葉", keywords="basis set")
         self.assertEqual(self.text("kw2.tsv"), "dash:D1\told word\n%s\tbasis set\n" % r["id"])   # the table with the project's lines
-        rc, out, err = run_memocross(self.tmp, ["record", "decide", "pl", "三つ目の決定", "言葉", "--keywords", "cutoff, 截断"], cfg)
+        rc, out, err = run_researchmem(self.tmp, ["record", "decide", "pl", "三つ目の決定", "言葉", "--keywords", "cutoff, 截断"], cfg)
         self.assertEqual((rc, err), (0, ""))
         self.assertTrue(self.text("kw.tsv").endswith("\tcutoff, 截断\n"))
         before = tree_text(self.tmp)
@@ -325,16 +325,16 @@ class Formats(Base):
         self.assertEqual(w.reject("pl", "全く関係の無い案", "合わない")["related"], [])
 
     def test_cli_prints_as_record(self):
-        rc, out, err = run_memocross(self.tmp, ["record", "decide", "topic", "六", "言葉", "--topic", "モデルと系"])
+        rc, out, err = run_researchmem(self.tmp, ["record", "decide", "topic", "六", "言葉", "--topic", "モデルと系"])
         self.assertEqual(rc, 0, err)
         dec = os.path.join(self.tmp, "topic", "DECISIONS.md")
         self.assertEqual(out, "同じ話題（## モデルと系）の今の決定 2 件（置き換えるなら --replaces D<n>）：\n"
                               "  D5 2026-09-05 · 決定 · 五\n  D2 2026-09-02 · 決定 · 二\n"
                               "DECISIONS.md に足した行（%s）：\nD6 %s · 六 · 「言葉」\n" % (dec, today()))
-        rc, out, err = run_memocross(self.tmp, ["record", "decide", "topic", "x"])
+        rc, out, err = run_researchmem(self.tmp, ["record", "decide", "topic", "x"])
         self.assertEqual(rc, 2)
         self.assertTrue(err.startswith("record: 使い方: record decide"))
-        rc, out, err = run_memocross(self.tmp, ["record", "log", "plain", "題", "行"])
+        rc, out, err = run_researchmem(self.tmp, ["record", "log", "plain", "題", "行"])
         self.assertIn("- session：Claude %s" % SESSION, out)
 
 
@@ -588,8 +588,8 @@ OPS = [
                      "set MEMOTREE_HARNESS_BIN to a harness's bin/ to compare with its record and logrotate.py")
 class SameAsTheHarness(unittest.TestCase):
     def setUp(self):
-        self.a = tempfile.mkdtemp(prefix="memocross_hr_")              # the harness's tools write here
-        self.b = tempfile.mkdtemp(prefix="memocross_mt_")              # memo-cross writes here
+        self.a = tempfile.mkdtemp(prefix="researchmem_hr_")              # the harness's tools write here
+        self.b = tempfile.mkdtemp(prefix="researchmem_mt_")              # research-mem writes here
         for t in (self.a, self.b):
             make_tree(t)
             with open(os.path.join(t, "dash", "AGENTS.md"), "w", encoding="utf-8") as f:
@@ -609,7 +609,7 @@ class SameAsTheHarness(unittest.TestCase):
 
     def compare(self, a_args, b_args, tool="record"):
         ra = self.harness(tool, a_args)
-        rb = run_memocross(self.b, b_args)
+        rb = run_researchmem(self.b, b_args)
         label = " ".join(b_args)
         self.assertEqual(ra[0] == 0, rb[0] == 0, "%s: exit %s vs %s (%s | %s)" % (label, ra[0], rb[0], ra[2], rb[2]))
         if ra[0] == 0:
@@ -640,7 +640,7 @@ class SameAsTheHarness(unittest.TestCase):
         p = os.path.join(self.a, "topic", "LOG.md")
         ra = subprocess.run([sys.executable, "-B", os.path.join(HARNESS_BIN, "logrotate.py"), "--month", "2026-10", p],
                             capture_output=True, text=True)
-        rb = run_memocross(self.b, ["rotate", "--month", "2026-10", os.path.join(self.b, "topic", "LOG.md")])
+        rb = run_researchmem(self.b, ["rotate", "--month", "2026-10", os.path.join(self.b, "topic", "LOG.md")])
         self.assertEqual(rb[1], ra.stdout.replace(self.a, self.b))
         ta, tb = tree_text(self.a), tree_text(self.b)
         self.assertEqual(sorted(ta), sorted(tb))
@@ -648,7 +648,7 @@ class SameAsTheHarness(unittest.TestCase):
             self.assertEqual(tb[k].replace(self.b, "@"), ta[k].replace(self.a, "@"), k)
 
     def test_concurrent_with_the_harness(self):
-        """memo-cross's writer and the harness's bin/record, both deciding on one project at once."""
+        """research-mem's writer and the harness's bin/record, both deciding on one project at once."""
         ctx = multiprocessing.get_context("fork")
         q = ctx.Queue()
         procs = [ctx.Process(target=_decide_many, args=(self.b, t, 6, q)) for t in "ab"]

@@ -1,4 +1,4 @@
-"""`memo-cross add`: a directory becomes a project with one line in the config and two files of headings."""
+"""`research-mem add`: a directory becomes a project with one line in the config and two files of headings."""
 
 import io
 import json
@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from memo_cross.cli import main
-from memo_cross.core import Memory
+from research_mem.cli import main
+from research_mem.core import Memory
 
 
 class AddTest(unittest.TestCase):
@@ -55,10 +55,10 @@ class AddTest(unittest.TestCase):
 
     def test_init_configures_keywords_for_search_check_and_hooks(self):
         for language, store, word, help_line, added, unchanged, unknown, no_table in (
-            ("en", "~/.memo-cross", "z", 'Usage: memo-cross record keywords ID "word, word"',
+            ("en", "~/.research-mem", "z", 'Usage: research-mem record keywords ID "word, word"',
              "Added keywords to shop:D1: z", "shop:D1 already has all the supplied keywords",
              "Unknown record ID shop:D99", 'Set "keywords" in the config'),
-            ("ja", "store", "軌道共鳴", '使い方: memo-cross record keywords ID "語, 語"',
+            ("ja", "store", "軌道共鳴", '使い方: research-mem record keywords ID "語, 語"',
              "shop:D1 にキーワードを追加しました（軌道共鳴）", "shop:D1 には指定のキーワードがすべて登録済みです",
              "記録 ID shop:D99 が見つかりません", '設定の "keywords" に'),
         ):
@@ -109,7 +109,7 @@ class AddTest(unittest.TestCase):
     def test_the_config_keeps_its_lines_and_gains_one(self):
         other = self.home / "work" / "site"
         other.mkdir()
-        old = ('{\n  "store": "~/.memo-cross",\n  "language": "ja",\n  "sources": [\n'
+        old = ('{\n  "store": "~/.research-mem",\n  "language": "ja",\n  "sources": [\n'
                '    {"type": "project", "name": "site", "root": "%s", "aliases": ["web]"]},\n'
                '    {"type": "bookshelf", "root": "~/papers"}\n  ],\n  "exclude_paths": ["~/work/site/private"]\n}\n' % other)
         self.write_config(old)

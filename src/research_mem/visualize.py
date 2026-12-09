@@ -1,4 +1,4 @@
-"""memo-cross visualize: one self-contained HTML file with three views of the projects' records (all projects, one
+"""research-mem visualize: one self-contained HTML file with three views of the projects' records (all projects, one
 project's timeline, and a map of the references between projects with a tree of the files the records name), read
 from each project's own files (AGENTS.md, DECISIONS.md, LOG.md, log/).
 
@@ -73,7 +73,7 @@ def run(m, a):
     try:
         data = build(m, a.project)
     except MemoryError_ as e:
-        print(tx("memo-cross: %s") % e, file=sys.stderr)
+        print(tx("research-mem: %s") % e, file=sys.stderr)
         return 2
     out = expand(a.output) if a.output else os.path.join(m.state_dir, "visualize.html")
     os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -81,7 +81,7 @@ def run(m, a):
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(render(data))
     os.replace(tmp, out)
-    print(tx("memo-cross: wrote %s (%d projects)") % (out, len(data["projects"])))
+    print(tx("research-mem: wrote %s (%d projects)") % (out, len(data["projects"])))
     if a.open:
         webbrowser.open(pathlib.Path(out).as_uri())
     return 0
@@ -392,7 +392,7 @@ def render(data):
 
 TEMPLATE = r"""<!DOCTYPE html>
 <!--
-Written by memo-cross visualize. The view of all projects and the timeline "spine" are adapted from projectmem's
+Written by research-mem visualize. The view of all projects and the timeline "spine" are adapted from projectmem's
 visualization (https://github.com/riponcm/projectmem):
 
 MIT License
@@ -675,7 +675,7 @@ svg.focus .nd.sel circle { fill: var(--ink); }
 <body>
 <div class="app">
   <aside class="side">
-    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="19" cy="6" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="18.5" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7.4 7.3 10.6 16M16.6 7.3 13.4 16M7.6 6h8.8" fill="none" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/></svg>memo-cross</div>
+    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="19" cy="6" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="18.5" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7.4 7.3 10.6 16M16.6 7.3 13.4 16M7.6 6h8.8" fill="none" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/></svg>research-mem</div>
     <button class="nav" data-view="projects"><svg class="nic" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/><path d="M9 3v4M15 10v4M7 17v4"/></svg><span></span></button>
     <button class="nav" data-view="timeline"><svg class="nic" viewBox="0 0 24 24"><path d="M12 3v18"/><circle cx="12" cy="7" r="2"/><circle cx="12" cy="16" r="2"/><path d="M14 7h6M4 16h6"/></svg><span></span></button>
     <button class="nav" data-view="files"><svg class="nic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="4" r="1.6"/><circle cx="19" cy="15" r="1.6"/><circle cx="5" cy="15" r="1.6"/><path d="M12 5.6 18 13.6M6.5 15h11"/></svg><span></span></button>
@@ -790,7 +790,7 @@ document.querySelectorAll(".nav").forEach(function (b) {
 var pick = $("pick");
 pick.innerHTML = P.map(function (p) { return '<option value="' + esc(p.name) + '">' + esc(p.name) + "</option>"; }).join("");
 pick.addEventListener("change", function () { go(state.view === "projects" ? "timeline" : state.view, pick.value); });
-$("side-ft").innerHTML = esc(fmt("viz_generated", D.today)) + '<br><span class="mono">' + esc(D.config) + '</span><br><span class="mono">$ memo-cross visualize</span>';
+$("side-ft").innerHTML = esc(fmt("viz_generated", D.today)) + '<br><span class="mono">' + esc(D.config) + '</span><br><span class="mono">$ research-mem visualize</span>';
 
 function go(view, project) {
   var h = "#" + view + (view !== "projects" && project ? "/" + encodeURIComponent(project) : "");

@@ -1,4 +1,4 @@
-"""`memo-cross nightly`: every step runs, a failing step does not stop the others, and the report is written."""
+"""`research-mem nightly`: every step runs, a failing step does not stop the others, and the report is written."""
 
 import argparse
 import contextlib
@@ -12,9 +12,9 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from helpers import harness_copy
-from memo_cross.i18n import tx
-from memo_cross import checks, nightly, refs
-from memo_cross.core import Memory
+from research_mem.i18n import tx
+from research_mem import checks, nightly, refs
+from research_mem.core import Memory
 
 STEPS = ["log months", "obsolete", "replaced lines", "references", "record form", "incident review",
          "same-subject decisions", "similar incidents", "shared across projects", "reconcile", "shelf catalog"]
@@ -23,7 +23,7 @@ STEPS = ["log months", "obsolete", "replaced lines", "references", "record form"
 class NightlyTest(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="memocross_n_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_n_")
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
                     "language": "ja", "sources": [{"type": "harness", "home": self.root}]}
         self.m = Memory(self.cfg, "test")
@@ -59,8 +59,8 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
         beta = self.append("beta", "DECISIONS.md", "D2 2026-12-05 · 計算結果のバックアップを圧縮して保管する\n")
         rows = self.candidates("same-subject decisions")
         self.assertEqual(len(rows), 3, rows)
-        self.assertTrue(any("`memo-cross read alpha:D5 alpha:D6`" in row for row in rows), rows)
-        across = next(row for row in rows if "`memo-cross read alpha:D5 beta:D2`" in row)
+        self.assertTrue(any("`research-mem read alpha:D5 alpha:D6`" in row for row in rows), rows)
+        across = next(row for row in rows if "`research-mem read alpha:D5 beta:D2`" in row)
         self.assertIn("alpha:D5 ［agent が選択］ (%s:16)" % alpha, across)
         self.assertIn("beta:D2 (%s:5)" % beta, across)
         self.assertIn("共通する語：", across)
@@ -84,8 +84,8 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
         self.assertIn("2026-12-02 incident：Stale checkpoint symlinks (%s:3)" % beta, rows[0])
         self.assertIn("reused", rows[0])
         self.assertNotIn("Wrong units", rows[0])
-        self.assertIn('`memo-cross note rule "…"`', rows[0])
-        self.assertIn("持ち主が `memo-cross review`", rows[0])
+        self.assertIn('`research-mem note rule "…"`', rows[0])
+        self.assertIn("持ち主が `research-mem review`", rows[0])
 
     def test_shared_decision_and_constraint_until_global_rule_is_active(self):
         content = "Keep trajectory checksums beside archived replicas"
@@ -96,7 +96,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
         self.assertIn("alpha:D4 (%s:13)" % alpha, rows[0])
         self.assertIn("beta:S2 (%s:8)" % beta, rows[0])
         self.assertIn("checksums", rows[0])
-        self.assertIn('共通の規則を `memo-cross note rule "…"`', rows[0])
+        self.assertIn('共通の規則を `research-mem note rule "…"`', rows[0])
 
         rule = self.m.record("", "rule", content, "")
         rid = rule["id"]
@@ -129,7 +129,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
         self.assertTrue(any("alpha:D1 置換済み" in x for x in obsolete), obsolete)
         self.assertTrue(os.path.isfile(os.path.join(self.root, "bookshelf", "CATALOG.tsv")))
         lines = nightly.report(sections, "now")
-        self.assertEqual(lines[0], "memo-cross nightly now")
+        self.assertEqual(lines[0], "research-mem nightly now")
         self.assertIn("## 古い記録：%d" % len(obsolete), lines)
         review = dict((s[0], s[1]) for s in sections)["incident review"]
         self.assertEqual(len(review), 1, sections)            # an incident and no review in the fixture
@@ -137,8 +137,8 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
         worklist = checks.reconcile(self.m, today=today)
         self.assertEqual(len(worklist), checks.RECONCILE_LIMIT)
         self.assertGreater(len(checks.reconcile(self.m, limit=30, today=today)), len(worklist))
-        self.assertEqual([line for line in lines if "memo-cross reconcile" in line or line.startswith("## 照合")],
-                         ["照合の候補: %d 件（`memo-cross reconcile` を実行）" % len(worklist)])
+        self.assertEqual([line for line in lines if "research-mem reconcile" in line or line.startswith("## 照合")],
+                         ["照合の候補: %d 件（`research-mem reconcile` を実行）" % len(worklist)])
 
     def test_options_and_a_failing_step(self):
         with mock.patch.object(refs, "check", side_effect=OSError("disk")):

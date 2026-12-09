@@ -16,8 +16,8 @@ import time
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 
-from memo_cross import fulltext
-from memo_cross.core import Memory
+from research_mem import fulltext
+from research_mem.core import Memory
 
 HARNESS_BIN = os.environ.get("MEMOTREE_HARNESS_BIN", "")
 
@@ -70,8 +70,8 @@ class Shelf(unittest.TestCase):
     """A harness with a shelf of three papers and their page text."""
 
     def setUp(self):
-        self.home = tempfile.mkdtemp(prefix="memocross_ft_")
-        self.work = tempfile.mkdtemp(prefix="memocross_w_")
+        self.home = tempfile.mkdtemp(prefix="researchmem_ft_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
         self.shelf = os.path.join(self.home, "bookshelf")
         self.pages = os.path.join(self.home, "state", "bookshelf_text", "pages")
         cat = ["path（生成：shelf_catalog.py）\t第一著者\t年\t題名\tDOI\tarXiv ID\t媒体\tdir 名"]
@@ -368,7 +368,7 @@ class Inbox(Shelf):
 
 class Sessions(unittest.TestCase):
     def setUp(self):
-        self.work = tempfile.mkdtemp(prefix="memocross_s_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_s_")
         self.claude = os.path.join(self.work, "claude")
         self.codex = os.path.join(self.work, "codex")
         self.proj = os.path.join(self.work, "proj")

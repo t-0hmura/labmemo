@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/memo-cross\" hook claude"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/research-mem\" hook claude"
           }
         ],
         "matcher": "startup|clear|compact|resume"
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/memo-cross\" hook claude"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/research-mem\" hook claude"
           }
         ]
       }
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/memo-cross\" hook claude"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/research-mem\" hook claude"
           }
         ],
         "matcher": "Bash|Read|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch"
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/memo-cross\" hook claude"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/research-mem\" hook claude"
           }
         ],
         "matcher": "AskUserQuestion"
@@ -48,7 +48,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/memo-cross\" hook claude"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/research-mem\" hook claude"
           }
         ]
       }
@@ -58,7 +58,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/memo-cross\" hook claude"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/research-mem\" hook claude"
           }
         ]
       }

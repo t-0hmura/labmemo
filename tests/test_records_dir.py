@@ -9,9 +9,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from memo_cross import checks
-from memo_cross.cli import main
-from memo_cross.core import Memory
+from research_mem import checks
+from research_mem.cli import main
+from research_mem.core import Memory
 
 TRACK = ("# shop\n\n## State\n- 2026-12-01: Moved to the new host. The mail relay is still on the old one.\n\n"
          "## To-do\n1. Ask who pays for the domain.\n\n## Constraints\nS1 Never ship on a Monday.\n")

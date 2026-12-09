@@ -1,5 +1,5 @@
 """How often agents took a scene's required step before its operation, counted by replaying recorded sessions
-(`memo-cross eval --scenes`, mem-tree D113). The hook's tests measure what it shows; this measures what the agent did
+(`research-mem eval --scenes`, mem-tree D113). The hook's tests measure what it shows; this measures what the agent did
 next, one number per scene row that a release can be compared on."""
 
 import glob

@@ -9,10 +9,10 @@ import tempfile
 import unittest
 
 from helpers import harness_copy
-from memo_cross import CONSOLE_SCRIPT, cli, hook, sources
-from memo_cross.core import Memory
-from memo_cross.index import RefIndex
-from memo_cross.writer import Writer
+from research_mem import CONSOLE_SCRIPT, cli, hook, sources
+from research_mem.core import Memory
+from research_mem.index import RefIndex
+from research_mem.writer import Writer
 
 
 def write(path, text, mode="w"):
@@ -24,7 +24,7 @@ def write(path, text, mode="w"):
 class AttemptsTest(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="memocross_w_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
         self.alpha = os.path.join(self.root, "projects", "alpha")
         self.script = os.path.join(self.alpha, "20261101_trial", "run_irc.sh")
         write(self.script, "#!/bin/sh\n")
@@ -142,7 +142,7 @@ class AttemptsTest(unittest.TestCase):
                 self.assertIn(line, self.tool("Bash", session="run-%d" % i, cwd=cwd, command=command))
         self.assertIn(line, self.tool("Bash", cwd=self.alpha, command="cd 20261101_trial && ./run_irc.sh"))
 
-    def test_a_memo_cross_call_gets_no_failure_line_of_its_own(self):
+    def test_a_research_mem_call_gets_no_failure_line_of_its_own(self):
         console = os.path.join(self.alpha, "bin", CONSOLE_SCRIPT)
         write(console, "#!/bin/sh\n")
         write(os.path.join(self.alpha, "LOG.md"), "\n## 2026-01-12 incident：the tool's own upkeep went wrong\n"
@@ -152,17 +152,17 @@ class AttemptsTest(unittest.TestCase):
         script, tool = "- " + self.script + "：incident 1", "- " + console + "："
         self.assertIn(tool, self.tool("Edit", session="edit", file_path=console))      # a write to it still counts
         for i, command in enumerate((
-                "memo-cross record --help", console + " record --help", "env LANG=C %s record --help" % console,
-                "python %s record --help" % console, "cd .. && bin/memo-cross record --help",
-                "python -m memo_cross record --help", "PYTHONPATH=src python3 -m memo_cross read alpha:D1",
+                "research-mem record --help", console + " record --help", "env LANG=C %s record --help" % console,
+                "python %s record --help" % console, "cd .. && bin/research-mem record --help",
+                "python -m research_mem record --help", "PYTHONPATH=src python3 -m research_mem read alpha:D1",
                 '%s record attempt alpha run_irc.sh "x" failed' % console)):
             with self.subTest(command=command):
                 text = self.tool("Bash", session="own-%d" % i, cwd=cwd, command=command)
                 self.assertNotIn(tool, text)
                 self.assertNotIn(script, text)                                          # an argument does not count
         for i, command in enumerate((
-                "memo-cross read X && python run_irc.sh", "%s read X; ./run_irc.sh" % console,
-                "memo-cross read X | python run_irc.sh", "python -m memo_cross read X\nbash run_irc.sh",
+                "research-mem read X && python run_irc.sh", "%s read X; ./run_irc.sh" % console,
+                "research-mem read X | python run_irc.sh", "python -m research_mem read X\nbash run_irc.sh",
                 '%s record attempt alpha run_irc.sh "x" failed && ./run_irc.sh' % console)):
             with self.subTest(command=command):
                 text = self.tool("Bash", session="rest-%d" % i, cwd=cwd, command=command)

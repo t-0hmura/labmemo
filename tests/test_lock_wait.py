@@ -8,8 +8,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from memo_cross import hook
-from memo_cross.store import locked_append
+from research_mem import hook
+from research_mem.store import locked_append
 
 HOLD = """
 import fcntl, sys, time

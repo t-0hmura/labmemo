@@ -16,7 +16,7 @@ TOOLS = {"run_command": "Bash", "read_file": "Read", "view_file": "Read", "view_
          "edit_file": "Edit", "replace_file_content": "Edit", "multi_replace_file_content": "Edit",
          "str_replace_editor": "Edit", "read_url_content": "WebFetch", "search_web": "WebSearch",
          "ask_question": "AskUserQuestion"}
-# the PreToolUse matcher of `memo-cross setup agy`; a question is seen only after it, for its answers
+# the PreToolUse matcher of `research-mem setup agy`; a question is seen only after it, for its answers
 MATCHER = "|".join(t for t in TOOLS if t != "ask_question")
 # argument names of agy's tools as the hook's own
 ARGS = {"CommandLine": "command", "Path": "file_path", "TargetFile": "file_path", "AbsolutePath": "file_path",

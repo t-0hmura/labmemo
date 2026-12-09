@@ -7,7 +7,7 @@ FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
 def harness_copy():
     """A temporary copy of the fictional harness fixture, with @ROOT@ replaced by its path. Returns the root."""
-    root = tempfile.mkdtemp(prefix="memocross_h_")
+    root = tempfile.mkdtemp(prefix="researchmem_h_")
     shutil.copytree(os.path.join(FIXTURES, "harness"), root, dirs_exist_ok=True)
     for dirpath, _, files in os.walk(root):
         for name in files:

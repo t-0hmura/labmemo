@@ -1,10 +1,10 @@
-memo-cross
+research-mem
 Copyright 2026 Takuto Ohmura
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 The per-file failure warning (record attempt, precheck and the hook's warning before a tool call) and the
-visualization (memo-cross visualize) are based on projectmem (https://github.com/riponcm/projectmem), which is
+visualization (research-mem visualize) are based on projectmem (https://github.com/riponcm/projectmem), which is
 distributed under the MIT License:
 
 MIT License

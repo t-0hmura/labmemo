@@ -13,8 +13,8 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from helpers import harness_copy
-from memo_cross import refs
-from memo_cross.core import Memory
+from research_mem import refs
+from research_mem.core import Memory
 
 HARNESS_BIN = os.environ.get("MEMOTREE_HARNESS_BIN", "")     # a harness's bin/ to compare with (optional)
 
@@ -28,7 +28,7 @@ def write(path, text, mode="w"):
 class RefsTest(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="memocross_w_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
         r, self.alpha, self.beta = self.root, os.path.join(self.root, "projects", "alpha"), os.path.join(self.root, "projects", "beta")
         kin = os.path.join(r, "bookshelf", "enzymes", "kinetics")
         # Lee cites Smith by DOI; Smith's ABSTRACT.md records where it was used
@@ -62,7 +62,7 @@ class RefsTest(unittest.TestCase):
 
 
     def test_map_table_skips_comment_rows(self):
-        d = tempfile.mkdtemp(prefix="memocross_tbl_")
+        d = tempfile.mkdtemp(prefix="researchmem_tbl_")
         self.addCleanup(shutil.rmtree, d, True)
         path = os.path.join(d, "projects.tsv")
         with open(path, "w", encoding="utf-8") as f:
@@ -231,7 +231,7 @@ class RefsTest(unittest.TestCase):
                                  (["refs", "--used-in", "Smith_2020_rates"], 0, "## 引用している記録"),
                                  (["refs", "--edges", "--used-in", "Smith_2020_rates"], 0, "\tused-in\t"),
                                  (["map", "enzymes"], 0, "- 文献の棚 enzymes："),
-                                 (["decisions", "alpha"], 0, "memo-cross decisions alpha: 2 件、offset=0"),
+                                 (["decisions", "alpha"], 0, "research-mem decisions alpha: 2 件、offset=0"),
                                  (["history", "alpha", "D3"], 0, "2026-01-08\tsupersedes\talpha:D3 -> alpha:D1"),
                                  (["history", "alpha", "3"], 2, ""),
                                  (["refs", "nothing_like_it"], 1, "")):

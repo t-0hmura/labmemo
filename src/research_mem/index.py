@@ -88,7 +88,7 @@ def index_path(m):
     """Where the index of this configuration lives: `index_dir` of the configuration, or a per-user directory under the
     system's temporary directory (local disk; the state directory can be on a network file system)."""
     d = m.config.get("index_dir")
-    d = expand(d, m.base) if d else os.path.join(tempfile.gettempdir(), "memo-cross-%d" % os.getuid())
+    d = expand(d, m.base) if d else os.path.join(tempfile.gettempdir(), "research-mem-%d" % os.getuid())
     real = os.path.realpath                                 # one index however the configuration's path is spelled
     tag = sources.h6((real(m.config_path) if m.config_path else "") + "\0" + real(m.state_dir) + "\0" + m.words.cache_key)
     return os.path.join(d, "index-%s-v%d.sqlite" % (tag, VERSION))
@@ -306,7 +306,7 @@ class RefIndex:
 
     @staticmethod
     def keyword_names(path):
-        """The keywords table: one line per record, its id as `memo-cross search` prints it (or `skill:<name>`,
+        """The keywords table: one line per record, its id as `research-mem search` prints it (or `skill:<name>`,
         `knowledge:<category>/<file>`), a tab, and the keywords with commas between. A keyword of ASCII letters has
         three or more characters, any other two or more."""
         names = []

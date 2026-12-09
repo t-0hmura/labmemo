@@ -1330,7 +1330,7 @@ def run(m, a):
         try:
             res = decisions(m, a.project, a.offset)
         except Exception as e:                              # unknown project, bad offset
-            print(tx("memo-cross: %s") % e, file=sys.stderr)
+            print(tx("research-mem: %s") % e, file=sys.stderr)
             return 2
         lines = [v.decisions_total % (res["project"], res["total"], res["offset"])]
         lines += [_decision_row(v, d) for d in res["decisions"]]
@@ -1351,11 +1351,11 @@ def run(m, a):
             else:
                 _say(related(m, a.dir, sys.stdin.read(), v.related_head)[0])
         except ValueError as e:
-            print(tx("memo-cross: %s") % e, file=sys.stderr)
+            print(tx("research-mem: %s") % e, file=sys.stderr)
             return 2
         return 0
     if (a.cites or a.used_in) and (a.check or a.target):
-        print(tx("memo-cross refs: give one of NAME, --check, --cites FILE or --used-in PAPER"), file=sys.stderr)
+        print(tx("research-mem refs: give one of NAME, --check, --cites FILE or --used-in PAPER"), file=sys.stderr)
         return 2
     if a.cites:
         if a.edges:
@@ -1390,13 +1390,13 @@ def run(m, a):
         _say(lines)
         return 0
     if a.edges:
-        print(tx("memo-cross refs: --edges goes with --cites or --used-in"), file=sys.stderr)
+        print(tx("research-mem refs: --edges goes with --cites or --used-in"), file=sys.stderr)
         return 2
     if a.check:
         _say(refs_check(m))
         return 0
     if not a.target:
-        print(tx("memo-cross refs: give a name, an alias or a path (or --check, --cites FILE, --used-in PAPER)"), file=sys.stderr)
+        print(tx("research-mem refs: give a name, an alias or a path (or --check, --cites FILE, --used-in PAPER)"), file=sys.stderr)
         return 2
     rows = pointing_to(m, a.target)
     if not rows:

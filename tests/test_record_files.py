@@ -7,13 +7,13 @@ import tempfile
 import unittest
 
 from helpers import harness_copy
-from memo_cross.core import Memory, MemoryError_
+from research_mem.core import Memory, MemoryError_
 
 
 class RecordFiles(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="memocross_w_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
         self.alpha = os.path.join(self.root, "projects", "alpha")
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
                     "language": "ja", "sources": [{"type": "harness", "home": self.root}]}

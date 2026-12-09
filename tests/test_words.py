@@ -10,9 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from memo_cross import checks, cli, core, hook, refs, writer
-from memo_cross.core import Memory
-from memo_cross.text import units
+from research_mem import checks, cli, core, hook, refs, writer
+from research_mem.core import Memory
+from research_mem.text import units
 
 from helpers import FIXTURES
 
@@ -125,9 +125,9 @@ class EnglishRecords(unittest.TestCase):
         config = dict(self.config, scenes=[{"name": "deploy", "prompt": "deploy", "rules": str(self.root / "DEPLOY.md")}])
         hk, state = hook.Hook(Memory(config), "codex"), {}
         out = hk.event("UserPromptSubmit", {"prompt": "deploy atlas", "cwd": str(self.work)}, state)
-        self.assertIn("memo-cross: state of project atlas", out)
+        self.assertIn("research-mem: state of project atlas", out)
         self.assertIn("## Constraints\nS1 Keep the previous build for one day.", out)
-        self.assertIn("2 active decisions. List: `memo-cross search", out)
+        self.assertIn("2 active decisions. List: `research-mem search", out)
         self.assertNotIn("Automate deployment", out)
         out = hk.on_tool({"tool_name": "exec_command", "tool_input": {"cmd": "ls"}, "cwd": str(self.work)}, state)
         self.assertIn('the \\"Required rules\\" section', out)                  # the prompt's scene, with the next call
@@ -136,7 +136,7 @@ class EnglishRecords(unittest.TestCase):
     def test_english_prompt_that_asks_what_was_decided_shows_the_state_again(self):
         h = hook.Hook(Memory(self.config), "codex")
         state = {}
-        head = "memo-cross: state of project atlas"
+        head = "research-mem: state of project atlas"
         self.assertIn(head, h.event("UserPromptSubmit", {"prompt": "atlas", "cwd": str(self.work)}, state))
         self.assertNotIn(head, h.event("UserPromptSubmit", {"prompt": "atlas again", "cwd": str(self.work)}, state))
         self.assertIn(head, h.event("UserPromptSubmit", {"prompt": "atlas: what did we decide?", "cwd": str(self.work)}, state))
@@ -156,7 +156,7 @@ class EnglishRecords(unittest.TestCase):
         with patch.object(hook, "BHEAD", "Harness: %s"):                      # the worker's brief
             self.assertIn("Custom:", hook.Hook(custom, "codex").base(str(self.root)))
             self.assertIn("Harness:", hook.Hook(ja, "codex").base(str(self.root)))
-            self.assertIn("memo-cross: decision lookup and constraints of", hook.Hook(self.m, "codex").base(str(self.root)))
+            self.assertIn("research-mem: decision lookup and constraints of", hook.Hook(self.m, "codex").base(str(self.root)))
         writer.Writer(custom, today="2026-11-28").done("atlas", 1)
         self.assertIn("Done: Queue 1", self.read_file("LOG.md"))
         self.assertIn("角度", units("角度拘束"))

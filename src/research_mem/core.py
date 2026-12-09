@@ -20,7 +20,7 @@ from .text import Index, merge_term_counts, normalize, snippet, term_counts
 from .words import load_words
 from .i18n import set_language, tx
 
-DEFAULT_CONFIG = os.path.join("~", ".config", "memo-cross", "config.json")
+DEFAULT_CONFIG = os.path.join("~", ".config", "research-mem", "config.json")
 MAX_LIMIT, TEXT_MAX, OUT_MAX = 50, 4000, 12000
 SHARED_KINDS = ("rule", "knowledge", "skill")
 # kinds that `record` writes into a project's own files (DECISIONS.md, LOG.md, the track), as the harness's bin/record
@@ -51,9 +51,9 @@ def _glob_root(pat):
 
 
 def load_config(path=None):
-    path = expand(path or os.environ.get("MEMO_CROSS_CONFIG") or DEFAULT_CONFIG)
+    path = expand(path or os.environ.get("RESEARCH_MEM_CONFIG") or DEFAULT_CONFIG)
     if not os.path.exists(path):
-        return {"store": "~/.memo-cross", "sources": []}, path
+        return {"store": "~/.research-mem", "sources": []}, path
     with open(path, encoding="utf-8") as f:
         cfg = json.load(f)
     if not isinstance(cfg, dict):
@@ -70,9 +70,9 @@ class Memory:
         set_language(self.words.language)
         base = os.path.dirname(os.path.abspath(config_path)) if config_path and os.path.isfile(config_path) else None
         self.base = base                 # relative paths in the config are taken from the config's directory
-        self.store = Store(expand(config.get("store") or "~/.memo-cross", base))
+        self.store = Store(expand(config.get("store") or "~/.research-mem", base))
         self.state_dir = expand(state_dir or config.get("state_dir") or
-                                os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state", "memo-cross"), base)
+                                os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state", "research-mem"), base)
         self.exclude = []
         for p in config.get("exclude_paths", []):
             p = expand(p, base)
@@ -604,7 +604,7 @@ class Memory:
         if supersedes and supersedes not in self.records:
             raise MemoryError_(tx("supersedes: unknown id %s") % supersedes)
         if supersedes and not self.records[supersedes].get("store"):
-            raise MemoryError_(tx("supersedes: %s is in a project file, not in the memo-cross store; record the change in that "
+            raise MemoryError_(tx("supersedes: %s is in a project file, not in the research-mem store; record the change in that "
                                "project's own decision log instead") % supersedes)
         try:
             rid, path, created = self.store.write(name, kind, title, body, conditions, sources_ or [], supersedes, key)

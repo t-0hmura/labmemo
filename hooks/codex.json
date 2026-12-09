@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT}/bin/memo-cross\" hook codex",
+            "command": "\"${PLUGIN_ROOT}/bin/research-mem\" hook codex",
             "additionalContextLimit": 8000
           }
         ],
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT}/bin/memo-cross\" hook codex",
+            "command": "\"${PLUGIN_ROOT}/bin/research-mem\" hook codex",
             "additionalContextLimit": 8000
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT}/bin/memo-cross\" hook codex"
+            "command": "\"${PLUGIN_ROOT}/bin/research-mem\" hook codex"
           }
         ],
         "matcher": "Bash|exec_command|apply_patch"

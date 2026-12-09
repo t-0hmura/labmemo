@@ -1,4 +1,4 @@
-"""Project layout checks and the additional record checks for `memo-cross check --records`.
+"""Project layout checks and the additional record checks for `research-mem check --records`.
 
 The additional checks cover log references, duplicate rules, decision index size, incident sections and incident reviews.
 """

@@ -10,14 +10,14 @@ import unittest
 from unittest.mock import patch
 
 from helpers import harness_copy
-from memo_cross import core, sources
-from memo_cross.core import Memory
+from research_mem import core, sources
+from research_mem.core import Memory
 
 
 class MoreSources(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="memocross_w_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
         self.alpha = os.path.join(self.root, "projects", "alpha")
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
                     "language": "ja", "sources": [{"type": "harness", "home": self.root}]}
@@ -48,7 +48,7 @@ class MoreSources(unittest.TestCase):
             self.assertNotIn(hidden, text)
 
     def test_html_keeps_doi_and_arxiv_links(self):
-        from memo_cross import sources
+        from research_mem import sources
         p = os.path.join(self.work, "links.html")
         with open(p, "w", encoding="utf-8") as f:
             f.write('<h2>Refs</h2><p><a href="https://doi.org/10.1000/xyz">paper</a> and '
@@ -59,7 +59,7 @@ class MoreSources(unittest.TestCase):
         self.assertNotIn("example.com", body)
 
     def test_base64_split_across_chunks(self):
-        from memo_cross import sources
+        from research_mem import sources
         p = os.path.join(self.work, "big.html")
         with open(p, "w", encoding="utf-8") as f:
             f.write('<h2>A</h2><p>before</p><img src="data:image/png;base64,' + "QUJD" * 5000 + '"><p>after</p>')

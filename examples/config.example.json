@@ -1,5 +1,5 @@
 {
-  "store": "~/.memo-cross",
+  "store": "~/.research-mem",
   "record": {"confirm_similar": true},
   "sources": [
     {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path", "TS search"], "domains": ["research"]},

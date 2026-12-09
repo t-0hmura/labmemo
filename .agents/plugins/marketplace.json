@@ -1,8 +1,8 @@
 {
-  "name": "memo-cross",
+  "name": "research-mem",
   "plugins": [
     {
-      "name": "memo-cross",
+      "name": "research-mem",
       "source": {
         "source": "local",
         "path": "./"

@@ -1,14 +1,14 @@
-# memo-cross — Shared memory for AI agents across projects
+# research-mem — Shared memory for AI agents across projects
 
-[![License](https://img.shields.io/github/license/t-0hmura/memo-cross)](https://github.com/t-0hmura/memo-cross/blob/main/LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/memo-cross)](https://github.com/t-0hmura/memo-cross/releases/latest)
+[![License](https://img.shields.io/github/license/t-0hmura/research-mem)](https://github.com/t-0hmura/research-mem/blob/main/LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/research-mem)](https://github.com/t-0hmura/research-mem/releases/latest)
 
-English | [日本語](https://github.com/t-0hmura/memo-cross/blob/main/README.ja.md)
+English | [日本語](https://github.com/t-0hmura/research-mem/blob/main/README.ja.md)
 
-**memo-cross** lets **AI agents** record **decisions, rules and know-how** and recall them **across projects**. An agent working on one project can look up what was decided, tried or read in another.
+**research-mem** lets **AI agents** record **decisions, rules and know-how** and recall them **across projects**. An agent working on one project can look up what was decided, tried or read in another.
 
-Records stay in each project's Markdown files (`AGENTS.md`, `DECISIONS.md` and `LOG.md`) and are indexed alongside shared rules, skills and a bookshelf of papers. memo-cross provides a CLI, a skill, and hooks for Claude Code, Codex and agy. It runs on Python 3.11 or later using only the standard library.
+Records stay in each project's Markdown files (`AGENTS.md`, `DECISIONS.md` and `LOG.md`) and are indexed alongside shared rules, skills and a bookshelf of papers. research-mem provides a CLI, a skill, and hooks for Claude Code, Codex and agy. It runs on Python 3.11 or later using only the standard library.
 
-<img src="https://raw.githubusercontent.com/t-0hmura/memo-cross/main/docs/figures/overview.svg" alt="You prompt the agent, and the agent asks you questions. A: the agent records decisions, rejections, log entries and incidents with memo-cross record, and know-how and rule proposals with memo-cross note. AGENTS.md holds project state, to-dos and constraints; DECISIONS.md holds decisions (with your exact words) and rejections; LOG.md holds the work log, incidents and finished to-dos; and the store holds know-how, rule proposals and notes. Every project has its own set of these files. A cross-project index combines them with shared resources: global or domain rules, skills with procedures, a bookshelf of papers and PDFs, and knowledge files with facts and notes. B: during a session, the hooks add project state at project start, one-line references when a record is mentioned, task rules before a tool call, and the state, rules and your verbatim prompts again after compaction. The agent runs recall, search and read for the rest." width="830">
+<img src="https://raw.githubusercontent.com/t-0hmura/research-mem/main/docs/figures/overview.svg" alt="You prompt the agent, and the agent asks you questions. A: the agent records decisions, rejections, log entries and incidents with research-mem record, and know-how and rule proposals with research-mem note. AGENTS.md holds project state, to-dos and constraints; DECISIONS.md holds decisions (with your exact words) and rejections; LOG.md holds the work log, incidents and finished to-dos; and the store holds know-how, rule proposals and notes. Every project has its own set of these files. A cross-project index combines them with shared resources: global or domain rules, skills with procedures, a bookshelf of papers and PDFs, and knowledge files with facts and notes. B: during a session, the hooks add project state at project start, one-line references when a record is mentioned, task rules before a tool call, and the state, rules and your verbatim prompts again after compaction. The agent runs recall, search and read for the rest." width="830">
 
 
 ## Examples
@@ -18,14 +18,14 @@ When a prompt names another project or a paper, a hook gives the agent a one-lin
 > Match the protonation states to petase-md. Is the MACE paper (arXiv 2206.07697) worth reading for this?
 
 ```text
-memo-cross: references (read the path before relying on one)
+research-mem: references (read the path before relying on one)
 - project petase-md · Run MD of PETase with a bound PET fragment. · named in the message, not the project in work; its track ~/work/petase-md/AGENTS.md · 2026-11-22
 - paper on the shelf Batatia_et_al_2022_mace · MACE: Higher Order Equivariant Message Passing Neural Networks for Fas · ~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22
 ```
 
 ---
 
-When you make a decision, the agent records it in `DECISIONS.md` with your exact words. memo-cross also shows current decisions on the same topic and matching decisions from other projects.
+When you make a decision, the agent records it in `DECISIONS.md` with your exact words. research-mem also shows current decisions on the same topic and matching decisions from other projects.
 
 > Use ωB97M-V/def2-TZVPD single points for the barrier.
 
@@ -42,21 +42,21 @@ mlip-bench D1 ~/work/mlip-bench/DECISIONS.md:4 Use ωB97M-V/def2-TZVPD for the r
 
 ## Installation
 
-Ask your AI agent to "install https://github.com/t-0hmura/memo-cross", or install it from PyPI (`pip install memo-cross`). See [docs/setup.md](https://github.com/t-0hmura/memo-cross/blob/main/docs/setup.md) for the steps to connect the hooks and skill to your client.
+Ask your AI agent to "install https://github.com/t-0hmura/research-mem", or install it from PyPI (`pip install research-mem`). See [docs/setup.md](https://github.com/t-0hmura/research-mem/blob/main/docs/setup.md) for the steps to connect the hooks and skill to your client.
 
 
 ## Usage
 
 Restart your client, name the project in a prompt and work as usual. The hooks give the agent the project's state when work starts, task rules right before a tool call, and your earlier prompts after compaction.
 
-[docs/quickstart.md](https://github.com/t-0hmura/memo-cross/blob/main/docs/quickstart.md) walks through a sample project, [docs/migrate.md](https://github.com/t-0hmura/memo-cross/blob/main/docs/migrate.md) covers migrating existing projects, and [docs/reference.md](https://github.com/t-0hmura/memo-cross/blob/main/docs/reference.md) lists the hooks and commands.
+[docs/quickstart.md](https://github.com/t-0hmura/research-mem/blob/main/docs/quickstart.md) walks through a sample project, [docs/migrate.md](https://github.com/t-0hmura/research-mem/blob/main/docs/migrate.md) covers migrating existing projects, and [docs/reference.md](https://github.com/t-0hmura/research-mem/blob/main/docs/reference.md) lists the hooks and commands.
 
 
 ## License
 
-memo-cross is distributed under the Apache License 2.0. It includes code based on [projectmem](https://github.com/riponcm/projectmem) (MIT License). See [LICENSE](https://github.com/t-0hmura/memo-cross/blob/main/LICENSE) and [NOTICE](https://github.com/t-0hmura/memo-cross/blob/main/NOTICE) for details.
+research-mem is distributed under the Apache License 2.0. It includes code based on [projectmem](https://github.com/riponcm/projectmem) (MIT License). See [LICENSE](https://github.com/t-0hmura/research-mem/blob/main/LICENSE) and [NOTICE](https://github.com/t-0hmura/research-mem/blob/main/NOTICE) for details.
 
 
 ## Help
 
-If you have questions, bug reports or feature requests, please post them in [Issues](https://github.com/t-0hmura/memo-cross/issues).
+If you have questions, bug reports or feature requests, please post them in [Issues](https://github.com/t-0hmura/research-mem/issues).

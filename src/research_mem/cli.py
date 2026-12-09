@@ -1,4 +1,4 @@
-"""The memo-cross command line: what an agent calls from its shell, the hook's entry, and the owner's `review`."""
+"""The research-mem command line: what an agent calls from its shell, the hook's entry, and the owner's `review`."""
 
 import argparse
 import collections
@@ -26,15 +26,15 @@ def _print(obj, as_json, words):
             print(tx("%s: %s") % (tx(k), obj[k]))
 
 
-def _new_config(store="~/.memo-cross", language="en"):
+def _new_config(store="~/.research-mem", language="en"):
     return {"store": store, "keywords": os.path.join(store, "keywords.tsv"), "language": language,
             "record": {"confirm_similar": True}, "sources": []}
 
 
 def cmd_init(a):
-    path = expand(a.config or os.environ.get("MEMO_CROSS_CONFIG") or DEFAULT_CONFIG)
+    path = expand(a.config or os.environ.get("RESEARCH_MEM_CONFIG") or DEFAULT_CONFIG)
     if os.path.exists(path) and not a.force:
-        print(tx("memo-cross: %s exists (use --force to overwrite)") % path, file=sys.stderr)
+        print(tx("research-mem: %s exists (use --force to overwrite)") % path, file=sys.stderr)
         return 2
     cfg = _new_config(a.store, a.language)
     if a.harness:
@@ -45,7 +45,7 @@ def cmd_init(a):
         f.write("\n")
     store = expand(a.store, os.path.dirname(path))
     os.makedirs(store, exist_ok=True)
-    print(tx("memo-cross: wrote %s (store %s)") % (path, store))
+    print(tx("research-mem: wrote %s (store %s)") % (path, store))
     return 0
 
 
@@ -109,25 +109,25 @@ def cmd_add(a):
         m = Memory(cfg, path)
         known = m._projects()
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-        print(tx("memo-cross: %s") % e, file=sys.stderr)
+        print(tx("research-mem: %s") % e, file=sys.stderr)
         return 2
     root = expand(a.dir)
     if not os.path.isdir(root):
-        print(tx("memo-cross: %s is not a directory") % root, file=sys.stderr)
+        print(tx("research-mem: %s is not a directory") % root, file=sys.stderr)
         return 2
     name = a.name or os.path.basename(os.path.realpath(root))
     if not re.fullmatch(r"[\w.-]+", name):
-        print(tx("memo-cross: the name %r has characters other than letters, digits, '.', '_' and '-'; give one with --name") % name,
+        print(tx("research-mem: the name %r has characters other than letters, digits, '.', '_' and '-'; give one with --name") % name,
               file=sys.stderr)
         return 2
     same = next((n for n, p in known.items() if os.path.realpath(p["root"]) == os.path.realpath(root)), None)
     if same:
         name = same
-        print(tx("memo-cross: %s is already registered as %s") % (root, name))
+        print(tx("research-mem: %s is already registered as %s") % (root, name))
     else:
         taken = next((n for n, p in known.items() if name == n or name in p["aliases"]), None)
         if taken:
-            print(tx("memo-cross: the name %s is taken by %s; give another with --name") % (name, known[taken]["root"]), file=sys.stderr)
+            print(tx("research-mem: the name %s is taken by %s; give another with --name") % (name, known[taken]["root"]), file=sys.stderr)
             return 2
         entry = {"type": "project", "name": name, "root": root}
         if a.aliases:
@@ -140,7 +140,7 @@ def cmd_add(a):
             f.write(_with_source(text, cfg, entry))
         os.replace(tmp, path)
         os.makedirs(m.store.root, exist_ok=True)
-        print(tx("memo-cross: registered %s as %s in %s") % (root, name, path))
+        print(tx("research-mem: registered %s as %s in %s") % (root, name, path))
     v = m.words
     rd = os.path.join(expand(cfg["records_dir"], m.base), name) if cfg.get("records_dir") else root
     os.makedirs(rd, exist_ok=True)
@@ -148,13 +148,13 @@ def cmd_add(a):
                         ("LOG.md", "# %s — %s\n" % (name, v.log_title))):
         f = os.path.join(rd, fname)
         if os.path.lexists(f):
-            print(tx("memo-cross: kept %s") % f)
+            print(tx("research-mem: kept %s") % f)
             continue
         with open(f, "x", encoding="utf-8") as w:
             w.write(body)
-        print(tx("memo-cross: wrote %s") % f)
+        print(tx("research-mem: wrote %s") % f)
     if not os.path.lexists(os.path.join(root, "AGENTS.md")):
-        print(tx("memo-cross: %s has no AGENTS.md; a project's purpose, state and constraints are read from it (docs/records.md)") % root)
+        print(tx("research-mem: %s has no AGENTS.md; a project's purpose, state and constraints are read from it (docs/records.md)") % root)
     return 0
 
 
@@ -195,24 +195,24 @@ def cmd_review(m, a):
     m.refresh()
     r = m.records.get(a.id)
     if r is None or not r.get("store"):
-        print(tx("memo-cross: %s is not a record of the store (only store records are reviewed)") % a.id, file=sys.stderr)
+        print(tx("research-mem: %s is not a record of the store (only store records are reviewed)") % a.id, file=sys.stderr)
         return 2
     scope = a.scope or ("project" if r["project"] else "global")
     if scope.startswith("project:"):
         try:
             scope = "project:" + m.resolve(scope[8:])
         except MemoryError_ as e:
-            print(tx("memo-cross: %s") % e, file=sys.stderr)
+            print(tx("research-mem: %s") % e, file=sys.stderr)
             return 2
     elif scope.startswith("domain:"):
         known = sorted({d for p in m.projects.values() for d in p["domains"]})
         if scope[7:] not in known:
-            print(tx("memo-cross: unknown domain %r (known: %s)") % (scope[7:], ", ".join(known)), file=sys.stderr)
+            print(tx("research-mem: unknown domain %r (known: %s)") % (scope[7:], ", ".join(known)), file=sys.stderr)
             return 2
     try:
         line = m.store.review(a.id, a.state, scope, sha(r["title"] + "\n" + r["text"]), a.note)
     except StoreError as e:
-        print(tx("memo-cross: %s") % e, file=sys.stderr)
+        print(tx("research-mem: %s") % e, file=sys.stderr)
         return 2
     print(line)
     return 0
@@ -248,7 +248,7 @@ def cmd_eval_scenes(m, a):
     from . import comply
     rows, read, problems = comply.evaluate(m, a.scenes or None, a.codex, a.days, a.examples)
     for e in problems:
-        print(tx("memo-cross: %s") % e, file=sys.stderr)
+        print(tx("research-mem: %s") % e, file=sys.stderr)
     if a.json:
         print(json.dumps(rows, ensure_ascii=False, indent=1))
     else:
@@ -311,11 +311,11 @@ def main(argv=None):
     language = _language(argv)
     set_language(language)
     p = argparse.ArgumentParser(prog=CONSOLE_SCRIPT, description=tx("Decisions, rules and know-how across projects, for coding agents."))
-    p.add_argument("--config", help=tx("config file (default $MEMO_CROSS_CONFIG or %s)") % DEFAULT_CONFIG)
-    p.add_argument("--version", action="version", version="memo-cross " + __version__)
+    p.add_argument("--config", help=tx("config file (default $RESEARCH_MEM_CONFIG or %s)") % DEFAULT_CONFIG)
+    p.add_argument("--version", action="version", version="research-mem " + __version__)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("init", help=tx("write a config file"))
-    s.add_argument("--store", default="~/.memo-cross", help=tx("where new records go (default ~/.memo-cross)"))
+    s.add_argument("--store", default="~/.research-mem", help=tx("where new records go (default ~/.research-mem)"))
     s.add_argument("--harness", help=tx("read an existing harness (its desk/projects.tsv, tracks, decisions, logs)"))
     s.add_argument("--language", choices=("en", "ja"), default="en", help=tx("the language of the records, the output and the help (default en)"))
     s.add_argument("--force", action="store_true")
@@ -408,7 +408,7 @@ def main(argv=None):
         cfg, path = load_config(a.config)
         m = Memory(cfg, path)
     except (OSError, ValueError) as e:
-        print(tx("memo-cross: %s") % e, file=sys.stderr)
+        print(tx("research-mem: %s") % e, file=sys.stderr)
         return 2
     for mod in modules:
         if a.cmd in mod.COMMANDS:
@@ -453,7 +453,7 @@ def main(argv=None):
             try:
                 rows = checks.reconcile(m, a.project, limit)
             except OSError as e:
-                print(tx("memo-cross reconcile: %s") % e, file=sys.stderr)
+                print(tx("research-mem reconcile: %s") % e, file=sys.stderr)
                 return 2
             if a.json:
                 print(json.dumps(rows, ensure_ascii=False, indent=1))
@@ -466,6 +466,6 @@ def main(argv=None):
         elif a.cmd == "precheck":
             return cmd_precheck(m, a)
     except MemoryError_ as e:
-        print(tx("memo-cross: %s") % e, file=sys.stderr)
+        print(tx("research-mem: %s") % e, file=sys.stderr)
         return 1
     return 0

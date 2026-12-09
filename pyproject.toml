@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "memo-cross"
+name = "research-mem"
 version = "0.2.0"
 description = "Shared memory for AI agents across projects"
 readme = "README.md"
@@ -18,14 +18,14 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/t-0hmura/memo-cross"
-Issues = "https://github.com/t-0hmura/memo-cross/issues"
+Repository = "https://github.com/t-0hmura/research-mem"
+Issues = "https://github.com/t-0hmura/research-mem/issues"
 
 [project.scripts]
-memo-cross = "memo_cross.cli:main"
+research-mem = "research_mem.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.data-files]
-"share/memo-cross/skill/memo-cross" = ["skills/memo-cross/SKILL.md"]
+"share/research-mem/skill/research-mem" = ["skills/research-mem/SKILL.md"]

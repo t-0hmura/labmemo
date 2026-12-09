@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from memo_cross import fulltext, refs, writer
-from memo_cross.core import Memory, MemoryError_
+from research_mem import fulltext, refs, writer
+from research_mem.core import Memory, MemoryError_
 
 
 def put(path, text):
@@ -26,7 +26,7 @@ def text(path):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.t = tempfile.mkdtemp(prefix="memocross_e_")
+        self.t = tempfile.mkdtemp(prefix="researchmem_e_")
         self.addCleanup(shutil.rmtree, self.t, True)
         self.d = os.path.join(self.t, "a")
         put(os.path.join(self.d, "AGENTS.md"), "# a\n\n## 今後の作業\n1. one\n2. two\n")
@@ -91,7 +91,7 @@ class Writes(Base):
         self.assertIsNone(why)
         try:
             self.assertTrue(os.path.exists(os.path.join(b, ".record.lock")))
-            code = "from memo_cross import writer; held, why = writer.take_locks(%r, wait=0.3); print(held is None)" % b
+            code = "from research_mem import writer; held, why = writer.take_locks(%r, wait=0.3); print(held is None)" % b
             r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
                                env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)))
             self.assertEqual(r.stdout.strip(), "True", r.stderr)         # another process cannot take b's lock
@@ -159,7 +159,7 @@ if __name__ == "__main__":
 class CommonWords(unittest.TestCase):
     def test_a_word_in_most_records_is_still_found(self):
         """A small store whose main subject is in most records: the only query unit is "common" but still counts."""
-        from memo_cross.text import Index
+        from research_mem.text import Index
         idx = Index()
         for i in range(8):
             idx.add("r%d" % i, "rollback step %d" % i if i < 6 else "unrelated note %d" % i)

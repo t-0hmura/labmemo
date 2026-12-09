@@ -2,7 +2,7 @@
 index, and the monthly move of LOG.md.
 
 A port of the harness's ``bin/record`` and ``bin/logrotate.py``: the same formats, the same numbering and the same locks,
-so that memo-cross, the harness's tools and several agents can write one project at the same time.
+so that research-mem, the harness's tools and several agents can write one project at the same time.
 
 - Dates are today's in the configured time zone (``"timezone"`` in the config; Asia/Tokyo when a harness source is
   configured, as the harness does; else the local time).
@@ -50,7 +50,7 @@ RELATED_HEAD = JA.related_head
 ROTATE_DATE = re.compile(r"^## (\d{4}-\d{2}-\d{2})")
 ACTIONS = ("decide", "keywords", "retract", "done", "reject", "log", "incident", "attempt", "index", "archive")
 COMMANDS = ("record", "rotate")
-TMP_SUFFIX = ".memo-cross-tmp"
+TMP_SUFFIX = ".research-mem-tmp"
 INCIDENT_USAGE = JA.incident_usage
 
 _PROCESS_LOCK = threading.RLock()
@@ -1362,7 +1362,7 @@ class Writer:
 # --- the command line -------------------------------------------------------------------------------------
 
 def register(sub):
-    """Add `memo-cross record <action> …` (bin/record's arguments) and `memo-cross rotate …` (bin/logrotate.py's)."""
+    """Add `research-mem record <action> …` (bin/record's arguments) and `research-mem rotate …` (bin/logrotate.py's)."""
     p = sub.add_parser("record", help=tx("add a decision, rejection, retraction, done to-do, LOG entry or incident to a "
                                       "project's own files, write its decision index (as the harness's bin/record), "
                                       "cut its track's items to one line each (archive), or add keywords to a record"))
@@ -1419,7 +1419,7 @@ def _say(lines, stream=None):
 
 
 def run(memory, a):
-    """Run `memo-cross record …` or `memo-cross rotate …` and print what bin/record or logrotate.py print. Exit code."""
+    """Run `research-mem record …` or `research-mem rotate …` and print what bin/record or logrotate.py print. Exit code."""
     v = memory.words
     w = Writer(memory)
     if a.cmd == "rotate":

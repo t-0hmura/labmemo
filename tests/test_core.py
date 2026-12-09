@@ -7,15 +7,15 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import harness_copy
-from memo_cross.core import Memory, MemoryError_
-from memo_cross.text import term_counts
-from memo_cross.writer import Writer
+from research_mem.core import Memory, MemoryError_
+from research_mem.text import term_counts
+from research_mem.writer import Writer
 
 
 class CoreOnFixture(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="memocross_w_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
         self.addCleanup(shutil.rmtree, self.root)
         self.addCleanup(shutil.rmtree, self.work)
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
@@ -120,7 +120,7 @@ class CoreOnFixture(unittest.TestCase):
         self.assertTrue(Path(memory._cache_file()).is_file())
         fresh = Memory(config, "test")
         with mock.patch.object(Memory, "_save_disk", side_effect=AssertionError("rewrote the cache")), \
-                mock.patch("memo_cross.core.term_counts", wraps=term_counts) as count:
+                mock.patch("research_mem.core.term_counts", wraps=term_counts) as count:
             fresh.refresh()
             count.assert_not_called()
             self.assertEqual(fresh.search("xylophone")["results"][0]["id"], "alpha:D2")
@@ -243,7 +243,7 @@ class CoreOnFixture(unittest.TestCase):
         rules = lambda: [x["id"] for x in self.m.search("job names by date", projects=["beta"], kinds=["rule"])["results"]]
         self.assertNotIn(r["id"], rules())
         rec = self.m.records[r["id"]]
-        from memo_cross.store import sha
+        from research_mem.store import sha
         self.m.store.review(r["id"], "active", "global", sha(rec["title"] + "\n" + rec["text"]), "ok")
         self.assertEqual(self.m.read([r["id"]])["records"][0]["status"], "active")
         self.assertIn(r["id"], rules())
@@ -275,7 +275,7 @@ class CoreOnFixture(unittest.TestCase):
 
 class PlainMarkdownSources(unittest.TestCase):
     def test_a_project_and_a_notes_folder_without_a_harness(self):
-        work = tempfile.mkdtemp(prefix="memocross_p_")
+        work = tempfile.mkdtemp(prefix="researchmem_p_")
         self.addCleanup(shutil.rmtree, work)
         proj = os.path.join(work, "site")
         notes = os.path.join(work, "notes")

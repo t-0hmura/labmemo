@@ -1057,8 +1057,8 @@ def console_script_spans(cmd, start=0, substitution=False):
 
 
 def runs_console_script(words):
-    """Whether one simple command runs memo-cross: the console script by name or path, or an interpreter given it as
-    its script. (`python -m memo_cross` names no file: the scan of an interpreter's words stops at -m.)"""
+    """Whether one simple command runs research-mem: the console script by name or path, or an interpreter given it as
+    its script. (`python -m research_mem` names no file: the scan of an interpreter's words stops at -m.)"""
     head = shell_head(words)
     if head is None:
         return False
@@ -1134,7 +1134,7 @@ def shell_file_paths(cmd, cwd):
                     patch = re.sub(r"^\t+", "", patch, flags=re.M)
                 yield from ((p, patch_dir) for p in PATCH_FILE.findall(patch))
         else:
-            if not runs_console_script(words):          # memo-cross itself: its own failures are not this call's
+            if not runs_console_script(words):          # research-mem itself: its own failures are not this call's
                 yield from ((p, cwd) for p in shell_targets(words))
             if len(words) == 2 and words[0] == "cd" and word in (";", "\n", "&&"):
                 new = absolute_path(words[1], cwd)
@@ -1149,7 +1149,7 @@ def shell_file_paths(cmd, cwd):
 
 def call_paths(name, t, cmd, cwd):
     """The absolute paths of the files a tool call writes or runs. The executable and arguments of a command that runs
-    memo-cross are left out; its redirects and the other commands of the shell line still count."""
+    research-mem are left out; its redirects and the other commands of the shell line still count."""
     if name in WRITE_TOOLS:
         paths = ((t[k], cwd) for k in ("file_path", "notebook_path") if isinstance(t.get(k), str))
     elif name == "apply_patch":
@@ -1230,7 +1230,7 @@ def shared_picks(hk, task, text, names=()):
 
 
 def recall_data(hk, project, task="", command="", path=""):
-    """What `memo-cross recall` finds, as data: {"project", "conflict", "state", "scenes", "references"}. The text and the
+    """What `research-mem recall` finds, as data: {"project", "conflict", "state", "scenes", "references"}. The text and the
     JSON of `recall` are both made from it, so they always hold the same records."""
     from . import hook as H
     lex, ix = hk.lex, index(hk)
@@ -1275,7 +1275,7 @@ def recall_data(hk, project, task="", command="", path=""):
 
 
 def recall(hk, project, task="", command="", path=""):
-    """What `memo-cross recall` prints: the project's state, the rules of the scenes the command or path hits, and the
+    """What `research-mem recall` prints: the project's state, the rules of the scenes the command or path hits, and the
     references the task names or that cover it (the project's first, then the other projects' and the shared rules)."""
     d = recall_data(hk, project, task, command, path)
     blocks = [d["conflict"]] + [x for x in [d["state"]] if x] + d["scenes"]

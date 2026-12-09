@@ -16,8 +16,8 @@ import tomllib
 from .i18n import tx
 from .core import expand
 
-NAME = "memo-cross"
-WHEEL_SKILL = "share/memo-cross/skill/memo-cross/SKILL.md"
+NAME = "research-mem"
+WHEEL_SKILL = "share/research-mem/skill/research-mem/SKILL.md"
 SESSION_MATCHER = "startup|clear|compact|resume"
 CLAUDE_TOOLS = "Bash|Read|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch"
 # tokens: Codex replaces a hook's context over about 2,500 tokens with a preview unless the handler raises the limit
@@ -32,7 +32,7 @@ def _skill_source():
     for entry in dist.files or []:
         if entry.as_posix().endswith(WHEEL_SKILL):
             return Path(dist.locate_file(entry)).parent
-    raise ValueError(tx("the memo-cross installation is missing its skill"))
+    raise ValueError(tx("the research-mem installation is missing its skill"))
 
 
 def _read(path):
@@ -113,7 +113,7 @@ def _hooks(path, original, client, command):
 
 
 def _agy_hooks(path, original, command):
-    """The named hook memo-cross in agy's hooks.json: the session's start, each model call (the prompt, and the context
+    """The named hook research-mem in agy's hooks.json: the session's start, each model call (the prompt, and the context
     kept since the previous call), the tool calls, the answers of a question and the stop. An entry of an earlier setup
     is replaced; its "enabled" is kept."""
     from .agy import MATCHER
@@ -181,7 +181,7 @@ def _enable_hooks(text, path):
 def _codex_config(path, original):
     text = original.decode() if original is not None else ""
     if NAME in (tomllib.loads(text).get("mcp_servers") or {}):
-        print(tx("memo-cross no longer has an MCP server: remove [mcp_servers.memo-cross] from %s") % path)
+        print(tx("research-mem no longer has an MCP server: remove [mcp_servers.research-mem] from %s") % path)
     return _enable_hooks(text, path).encode()
 
 
@@ -192,14 +192,14 @@ def _claude_registration(config_dir):
     except ValueError:
         return
     if isinstance(servers, dict) and NAME in servers:
-        print(tx("memo-cross no longer has an MCP server: run `claude mcp remove --scope user memo-cross`"))
+        print(tx("research-mem no longer has an MCP server: run `claude mcp remove --scope user research-mem`"))
 
 
 def setup(client, apply=False, config=None):
-    config = config or os.environ.get("MEMO_CROSS_CONFIG")
+    config = config or os.environ.get("RESEARCH_MEM_CONFIG")
     prefix = ["--config", expand(config)] if config else []
-    exe = sys.executable                      # the Python that runs setup has memo-cross; clients may not have its PATH
-    command = shlex.join([exe, "-m", "memo_cross", *prefix, "hook", client])
+    exe = sys.executable                      # the Python that runs setup has research-mem; clients may not have its PATH
+    command = shlex.join([exe, "-m", "research_mem", *prefix, "hook", client])
     source = _skill_source()
     changes = []
     if client == "codex":
@@ -226,7 +226,7 @@ def setup(client, apply=False, config=None):
             data = file.read_bytes()
             if _read(dest) != data:
                 skill_changes.append((dest, data))
-    print(tx("%s the memo-cross skill in %s") % (tx("Install") if skill_changes else tx("Keep"), skill_dir))
+    print(tx("%s the research-mem skill in %s") % (tx("Install") if skill_changes else tx("Keep"), skill_dir))
     for path, original, updated, what in changes:
         print(tx("%s %s in %s") % (tx("Keep") if original == updated else tx("Set up"), what, path))
     if not apply:
@@ -245,13 +245,13 @@ def register(sub):
     s = sub.add_parser("setup", help=tx("install the hooks and the skill for a client"))
     s.add_argument("client", choices=["claude", "codex", "agy"])
     s.add_argument("--apply", action="store_true", help=tx("apply the planned changes"))
-    s.add_argument("--config", default=argparse.SUPPRESS, help=tx("memo-cross config file to pass to the hooks"))
+    s.add_argument("--config", default=argparse.SUPPRESS, help=tx("research-mem config file to pass to the hooks"))
 
 
 def run(a):
     try:
         setup(a.client, a.apply, a.config)
     except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError) as e:
-        print(tx("memo-cross setup: %s") % e, file=sys.stderr)
+        print(tx("research-mem setup: %s") % e, file=sys.stderr)
         return 2
     return 0

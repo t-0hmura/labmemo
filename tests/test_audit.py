@@ -8,16 +8,16 @@ import tempfile
 import unittest
 
 from helpers import harness_copy
-from memo_cross import sources
-from memo_cross.core import Memory, MemoryError_
-from memo_cross.store import Store, StoreError
+from research_mem import sources
+from research_mem.core import Memory, MemoryError_
+from research_mem.store import Store, StoreError
 
 
 
 class Base(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="memocross_a_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_a_")
         self.addCleanup(shutil.rmtree, self.root)
         self.addCleanup(shutil.rmtree, self.work)
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),

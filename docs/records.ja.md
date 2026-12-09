@@ -2,7 +2,7 @@
 
 [English](records.md) | 日本語
 
-記録の正本は手元の Markdown ファイルのままです。memo-cross はファイルにない情報を持ちません。要求のたびに変更されたファイルを読み直します。cache と hook の参照に使う索引（SQLite ファイル）は、ファイルから作り直せます。大きなファイル（HTML の報告など）は、読み取った本文を `~/.local/state/memo-cross/` に cache し、使用前に元のファイルの大きさと更新時刻を確認します。
+記録の正本は手元の Markdown ファイルのままです。research-mem はファイルにない情報を持ちません。要求のたびに変更されたファイルを読み直します。cache と hook の参照に使う索引（SQLite ファイル）は、ファイルから作り直せます。大きなファイル（HTML の報告など）は、読み取った本文を `~/.local/state/research-mem/` に cache し、使用前に元のファイルの大きさと更新時刻を確認します。
 
 <img src="figures/files-index.ja.svg" alt="1 つのプロジェクトにある 3 つのファイル。AGENTS.md には目的、現状、今後の作業、制約がある。DECISIONS.md には決定が 1 件 1 行（ID、日付、決定、ユーザーの言葉）で並び、却下もある。LOG.md には日付つきの項目が並ぶ。その下に索引がある。表 rec は記録 1 件につき 1 行、term は各記録の語、name は文中に現れうる名前、src は読み込んだファイル。session の控えには、ユーザーの prompt と回答が残る。" width="830">
 
@@ -26,7 +26,7 @@
 ### ほかの source
 
 - `markdown` source は、root の下にある、隠しディレクトリの外にあるすべての `.md` ファイルから、`##` 節ごとに 1 件の記録を作成します。
-- `bookshelf` source は、論文ごとに 1 つのディレクトリを設け、それぞれに `ABSTRACT.md` を置いた文献の棚です。各論文は種類 `paper`、ID `shelf:<directory name>` の記録になります。root に `CATALOG.tsv` がある場合は、そこに記載された論文のみが記録になります。その 1 列目には論文ディレクトリを root からの相対パスで記載し、各論文の記録には同じ行の筆頭著者・年・題・DOI・arXiv ID が入ります。論文ディレクトリより上位にある各 `INDEX.md` は、種類 `shelf` の記録になります。論文の全文検索では、`memo-cross papers --update` が source の `"pages"` ディレクトリ（既定は `~/.local/state/memo-cross/` の下）に抽出した PDF 本文を頁ごとに検索します。
+- `bookshelf` source は、論文ごとに 1 つのディレクトリを設け、それぞれに `ABSTRACT.md` を置いた文献の棚です。各論文は種類 `paper`、ID `shelf:<directory name>` の記録になります。root に `CATALOG.tsv` がある場合は、そこに記載された論文のみが記録になります。その 1 列目には論文ディレクトリを root からの相対パスで記載し、各論文の記録には同じ行の筆頭著者・年・題・DOI・arXiv ID が入ります。論文ディレクトリより上位にある各 `INDEX.md` は、種類 `shelf` の記録になります。論文の全文検索では、`research-mem papers --update` が source の `"pages"` ディレクトリ（既定は `~/.local/state/research-mem/` の下）に抽出した PDF 本文を頁ごとに検索します。
 - `harness` source は、所定の配置にある次のファイルを読み込みます。
   - `desk/projects.tsv`：プロジェクトの地図（英語の列 `project`・`aliases`・`track`・`domain` と、省略可能な `description`）。
   - `AGENTS.md` と `ORIGINS.md`：常時の規則とその由来（種類 `origin`）。
@@ -41,7 +41,7 @@
 
 ### 読み取り範囲と検索順位
 
-memo-cross を実行するエージェントは、どれも同じ記録を読めます。`exclude_paths`（パスまたは glob）に一致するファイルは、ID を指定した `read` も含め、hook とすべてのコマンドから隠します。
+research-mem を実行するエージェントは、どれも同じ記録を読めます。`exclude_paths`（パスまたは glob）に一致するファイルは、ID を指定した `read` も含め、hook とすべてのコマンドから隠します。
 
 検索の順位は、記録が問いの語を何割含むかで決まり、日付には依存しません。研究では数か月前の結果も今の判断を左右するため、記録は新しい決定で置き換え・訂正されるまで同じ重みで検索結果に出ます。
 
@@ -55,7 +55,7 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 
 ## プロジェクトのファイルへの書き込み
 
-`memo-cross record decide|keywords|reject|retract|done|log|incident|attempt|index|archive` は、memo-cross が読み込む書式で行を追加します。
+`research-mem record decide|keywords|reject|retract|done|log|incident|attempt|index|archive` は、research-mem が読み込む書式で行を追加します。
 
 - `decide` は、`DECISIONS.md` の `## Decisions` または話題の `##` 見出しの下に、`D<n> YYYY-MM-DD · text · "words"` の形で決定を追加します。番号は、プロジェクトの決定と log のファイルにある最大の `D<n>` に続く番号です。
   - `--by agent` を指定すると、引用の位置に `(agent's choice)`（日本語では `（agent が選択）`）が入ります。ユーザーの決定にはユーザーの言葉を指定します。`--by user` は省略できます。
@@ -66,9 +66,9 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 - `log` は、`LOG.md` に `## YYYY-MM-DD title` の項目を追加します。client の session が分かれば、末尾にその session を示す `session:` 行が付きます。
 - `incident` は、`LOG.md` の `## YYYY-MM-DD incident: title` の下に、`Problem:`・`Impact:`・`Cause:`・`Fix:` の見出しを付けた行を書きます。`--affects "search method: result"`（または `--affects none "reason"`）を指定すると `Affects:` 行を書き込みます。その場で気づいて修正し、session の外に影響がない誤りの記録は、見出し 1 行のみにできます。`record incident --minor PROJECT "title"` は `## YYYY-MM-DD incident (minor): title` を書き込み、`Affects:` の検査と incident の総点検ではこの行を数えません。
 - `done` は `## To-do` の番号つきの項目を、原文のまま `LOG.md` 先頭の `## YYYY-MM-DD Done: To-do <n>` へ移します。
-- `archive` は、文を失わずに track を短く保ちます。`## State` と `## To-do` の項目のうち 1 文より長いものを、先頭の 1 文と `[A7]` のような印に短縮し、元の行をそのまま `ARCHIVE.md` 末尾の `## A7 YYYY-MM-DD State` へ移します。原文は `memo-cross read petase-path:A7` で読めるほか、`search` でも見つかります。1 文の項目はそのまま残り、印の読み方を示す 1 行が `## State` の下に置かれます。短縮した項目に文を追加すると、次の番号で再度移します。設定に `"record": {"archive": true}` を指定すると、`record` で書き込むたびに、対象プロジェクトでこの処理を実行します。
+- `archive` は、文を失わずに track を短く保ちます。`## State` と `## To-do` の項目のうち 1 文より長いものを、先頭の 1 文と `[A7]` のような印に短縮し、元の行をそのまま `ARCHIVE.md` 末尾の `## A7 YYYY-MM-DD State` へ移します。原文は `research-mem read petase-path:A7` で読めるほか、`search` でも見つかります。1 文の項目はそのまま残り、印の読み方を示す 1 行が `## State` の下に置かれます。短縮した項目に文を追加すると、次の番号で再度移します。設定に `"record": {"archive": true}` を指定すると、`record` で書き込むたびに、対象プロジェクトでこの処理を実行します。
 
-書き込み後に track が 8 KB を超えていれば、14 日より古い日付つきの現状行のうち、「今後の作業」の項目から参照されていないものを、古い順に `LOG.md` へ移します。`memo-cross rotate` は `LOG.md` から前月以前の項目を `log/YYYY-MM.md` へ移します。
+書き込み後に track が 8 KB を超えていれば、14 日より古い日付つきの現状行のうち、「今後の作業」の項目から参照されていないものを、古い順に `LOG.md` へ移します。`research-mem rotate` は `LOG.md` から前月以前の項目を `log/YYYY-MM.md` へ移します。
 
 複数のエージェントが同時に書き込めます。書き込みのたびに `<project>/.record.lock`（harness 自身の `record` ツールが使う lock）で POSIX lock を取得し、置き換える直前に各ファイルを読み直します。そのうえで一時ファイルに書き込み、元のファイル名に付け替えます。読み込み後にファイルが変更されていた場合は書き込みを 1 回やり直し、再度変更されていれば書き込みを拒否します。`record` は、`exclude_paths` や harness によって隠されたファイルには書き込みません。
 
@@ -109,19 +109,19 @@ sources: ["petase-path:D12"]
 Without the frozen atoms, the edge of the cluster model drifts along the IRC.
 ```
 
-store の記録を修正するときは、`supersedes` を付けて新しい記録を作成します。store は Git リポジトリに置いても、共有ファイルシステムに置いてもかまいません。memo-cross は各ファイルを一時ファイルへ書き込み、disk に反映してから hard link で所定の名前に配置するため、記録が書きかけになることも上書きされることもありません。`reviews.md` への追記は lock を取得してから書き込むため、同時に追記しても 1 行の中で文が混ざりません。
+store の記録を修正するときは、`supersedes` を付けて新しい記録を作成します。store は Git リポジトリに置いても、共有ファイルシステムに置いてもかまいません。research-mem は各ファイルを一時ファイルへ書き込み、disk に反映してから hard link で所定の名前に配置するため、記録が書きかけになることも上書きされることもありません。`reviews.md` への追記は lock を取得してから書き込むため、同時に追記しても 1 行の中で文が混ざりません。
 
 ## 規則の承認
 
-エージェントは `memo-cross note rule "…"` で規則を提案できます。提案された規則は `candidate` のままで、`recall` には出ません。状態と範囲は `memo-cross review` で設定します。
+エージェントは `research-mem note rule "…"` で規則を提案できます。提案された規則は `candidate` のままで、`recall` には出ません。状態と範囲は `research-mem review` で設定します。
 
 ```bash
-memo-cross read shared:r-20261127-1a2b3c
-memo-cross review shared:r-20261127-1a2b3c trial  --scope project:petase-path --note "try on the current TS search"
-memo-cross review shared:r-20261127-1a2b3c active --scope global              --note "held on two projects"
-memo-cross review shared:r-20261127-1a2b3c retired --note "the job script does this now"
+research-mem read shared:r-20261127-1a2b3c
+research-mem review shared:r-20261127-1a2b3c trial  --scope project:petase-path --note "try on the current TS search"
+research-mem review shared:r-20261127-1a2b3c active --scope global              --note "held on two projects"
+research-mem review shared:r-20261127-1a2b3c retired --note "the job script does this now"
 ```
 
-`<store>/reviews.md` の各行は、1 回の review とその時点の記録の revision を残します。review 後に記録の題または本文が変更されると `needs-review` になり、`memo-cross check` が一覧に表示します。review 済みの記録を新しい記録で置き換えても、古い記録の状態は変わりません。古い記録を保管扱いにするには、その記録を再度 review してください。
+`<store>/reviews.md` の各行は、1 回の review とその時点の記録の revision を残します。review 後に記録の題または本文が変更されると `needs-review` になり、`research-mem check` が一覧に表示します。review 済みの記録を新しい記録で置き換えても、古い記録の状態は変わりません。古い記録を保管扱いにするには、その記録を再度 review してください。
 
-`memo-cross review` は実行者を確認しないため、shell を使えるエージェントも実行できます。skill では、エージェントには実行させず持ち主に任せるよう指示しています。元のファイルから読み込んだ規則には review は不要です。
+`research-mem review` は実行者を確認しないため、shell を使えるエージェントも実行できます。skill では、エージェントには実行させず持ち主に任せるよう指示しています。元のファイルから読み込んだ規則には review は不要です。

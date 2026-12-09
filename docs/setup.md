@@ -2,32 +2,32 @@
 
 English | [日本語](setup.ja.md)
 
-memo-cross requires Python 3.11 or later on a POSIX system (such as Linux) and uses only the standard library at runtime. Extracting text from PDF papers for full-text search (`memo-cross papers --update`) also requires `pypdf` (`pip install pypdf`).
+research-mem requires Python 3.11 or later on a POSIX system (such as Linux) and uses only the standard library at runtime. Extracting text from PDF papers for full-text search (`research-mem papers --update`) also requires `pypdf` (`pip install pypdf`).
 
 ## Installation
 
-With [uv](https://docs.astral.sh/uv/), one command installs `memo-cross` into an isolated environment. uv downloads a suitable Python if the system has none.
+With [uv](https://docs.astral.sh/uv/), one command installs `research-mem` into an isolated environment. uv downloads a suitable Python if the system has none.
 
 ```bash
-uv tool install git+https://github.com/t-0hmura/memo-cross
-memo-cross init                      # writes ~/.config/memo-cross/config.json (or $MEMO_CROSS_CONFIG)
+uv tool install git+https://github.com/t-0hmura/research-mem
+research-mem init                      # writes ~/.config/research-mem/config.json (or $RESEARCH_MEM_CONFIG)
 ```
 
-Run `uv tool upgrade memo-cross` to update.
+Run `uv tool upgrade research-mem` to update.
 
-Without uv, clone the repository and install memo-cross into a virtual environment:
+Without uv, clone the repository and install research-mem into a virtual environment:
 
 ```bash
-git clone https://github.com/t-0hmura/memo-cross && cd memo-cross
-python3 -m venv "$HOME/.venvs/memo-cross"
-"$HOME/.venvs/memo-cross/bin/python" -m pip install .
-source "$HOME/.venvs/memo-cross/bin/activate"
-memo-cross init
+git clone https://github.com/t-0hmura/research-mem && cd research-mem
+python3 -m venv "$HOME/.venvs/research-mem"
+"$HOME/.venvs/research-mem/bin/python" -m pip install .
+source "$HOME/.venvs/research-mem/bin/activate"
+research-mem init
 ```
 
 By default, pip downloads `setuptools>=77` from PyPI to build the package. For an offline installation, add `--no-build-isolation` to `pip install` if `setuptools>=77` is already installed in the virtual environment.
 
-Records and output are in English by default. To use Japanese, run `memo-cross init --language ja`. An agent that installs memo-cross for a user who writes in Japanese asks the user whether to use Japanese.
+Records and output are in English by default. To use Japanese, run `research-mem init --language ja`. An agent that installs research-mem for a user who writes in Japanese asks the user whether to use Japanese.
 
 ## Configuration
 
@@ -35,8 +35,8 @@ Add your projects to the config file (see [examples/config.example.json](../exam
 
 ```json
 {
-  "store": "~/.memo-cross",
-  "keywords": "~/.memo-cross/keywords.tsv",
+  "store": "~/.research-mem",
+  "keywords": "~/.research-mem/keywords.tsv",
   "language": "en",
   "record": {"confirm_similar": true},
   "sources": [
@@ -48,7 +48,7 @@ Add your projects to the config file (see [examples/config.example.json](../exam
 }
 ```
 
-`memo-cross add DIR` appends an entry for the project to `sources` and creates its `DECISIONS.md` and `LOG.md` with starter headings if they are missing ([migrate.md](migrate.md#required-files-and-config)).
+`research-mem add DIR` appends an entry for the project to `sources` and creates its `DECISIONS.md` and `LOG.md` with starter headings if they are missing ([migrate.md](migrate.md#required-files-and-config)).
 
 Source types also take these options:
 
@@ -60,11 +60,11 @@ Relative paths in the config are resolved against the config file's directory. O
 
 | Key | Default | Description |
 |---|---|---|
-| `language` | `"en"` | Language of the record syntax, output, messages and command help. Use `"ja"` for Japanese records (written by `memo-cross init --language ja`). |
+| `language` | `"en"` | Language of the record syntax, output, messages and command help. Use `"ja"` for Japanese records (written by `research-mem init --language ja`). |
 | `words` | `{}` | Overrides individual vocabulary entries from the selected language preset. |
-| `write_project_files` | `true` | When `false`, `memo-cross note` never edits project files: decisions and incidents go into the store, and rejections, retractions, finished to-dos and log entries are refused. |
+| `write_project_files` | `true` | When `false`, `research-mem note` never edits project files: decisions and incidents go into the store, and rejections, retractions, finished to-dos and log entries are refused. |
 | `timezone` | System time zone (`Asia/Tokyo` with a `harness` source) | Time zone of the dates written into project files. |
-| `state_dir` | `$XDG_STATE_HOME/memo-cross` (`~/.local/state/memo-cross`) | Directory for the cache and hook state. |
+| `state_dir` | `$XDG_STATE_HOME/research-mem` (`~/.local/state/research-mem`) | Directory for the cache and hook state. |
 | `records_dir` | Each project's `root` | Directory that holds every project's records outside the projects. For `petase-path`, `DECISIONS.md`, `LOG.md`, `log/` and `ARCHIVE.md` are read from and written to `<records_dir>/petase-path/`. `AGENTS.md` stays in the project's `root`, where clients read it. Move the existing files there when you set this key. |
 | `projects` | — | Extra `aliases` or `domains` for configured projects (such as those a `harness` source lists), e.g., `{"petase-path": {"aliases": ["PETase path"]}}`. |
 | `hook` | — | Behavior, limits and state paths of the hooks (options below). |
@@ -72,7 +72,7 @@ Relative paths in the config are resolved against the config file's directory. O
 | `index_dir` | Per-user directory under the system's temporary directory | Directory for the reference index, a SQLite file built from the records. Keep it on a local disk. |
 | `sessions` | `~/.claude`, `~/.codex` | Client directories searched for past sessions (`projects/` for Claude Code, `sessions/` for Codex), keyed by `claude` and `codex`. |
 | `scenes`, `domain_rules`, `core_rules` | — | Rules for the hooks (see [Hooks](reference.md#hooks)). |
-| `keywords` | `keywords.tsv` in `store` (set by `memo-cross init`) | Path (or list of paths) of the keywords table. Keywords help search find records and hooks call them up (see [Hooks](reference.md#hooks)). |
+| `keywords` | `keywords.tsv` in `store` (set by `research-mem init`) | Path (or list of paths) of the keywords table. Keywords help search find records and hooks call them up (see [Hooks](reference.md#hooks)). |
 
 `hook` takes these options:
 
@@ -85,7 +85,7 @@ Relative paths in the config are resolved against the config file's directory. O
 
 `record` takes these options:
 
-- `confirm_similar` (`true`, written by `memo-cross init`): Stops `record decide` when an active decision of the project already covers the same subject.
+- `confirm_similar` (`true`, written by `research-mem init`): Stops `record decide` when an active decision of the project already covers the same subject.
 - `similar_min` (default `0.5`): Minimum share of the new decision's words that an existing decision must contain to trigger `confirm_similar`.
 - `archive` (default `false`): When `true`, every `record` write cuts the track's state and to-do items to their first sentences and moves the full text to `ARCHIVE.md`, as `record archive` does.
 
@@ -113,7 +113,7 @@ Use `words` when existing records use different headings. For example, this conf
 }
 ```
 
-Other heading keys include `track_purpose`, `track_constraints`, `decision_heading`, `rejected_heading` and `must_heading`. `affects_label` changes the incident field written and checked by memo-cross, and keys such as `hook_head` and `decision_written` override output templates. The vocabulary table in [words.py](../src/memo_cross/words.py) lists all keys and their preset values.
+Other heading keys include `track_purpose`, `track_constraints`, `decision_heading`, `rejected_heading` and `must_heading`. `affects_label` changes the incident field written and checked by research-mem, and keys such as `hook_head` and `decision_written` override output templates. The vocabulary table in [words.py](../src/research_mem/words.py) lists all keys and their preset values.
 
 Overrides must be nonempty strings and must keep the placeholders of a message template and the capture groups of a parsing pattern. One vocabulary applies to all sources in a config, so choose one that matches their existing files.
 
@@ -122,47 +122,47 @@ Overrides must be nonempty strings and must keep the placeholders of a message t
 Check the configuration and try a search with a word from your own notes:
 
 ```bash
-memo-cross check
-memo-cross search "a word from your own notes"
+research-mem check
+research-mem search "a word from your own notes"
 ```
 
-Run `memo-cross check --records` for additional checks of record formatting and references.
+Run `research-mem check --records` for additional checks of record formatting and references.
 
 ## Agent connection
 
-Connect Claude Code or Codex with the plugin, with `memo-cross setup` or by hand, and agy (Antigravity CLI) with `memo-cross setup` or by hand. Use one method for each client so that the hooks do not run twice.
+Connect Claude Code or Codex with the plugin, with `research-mem setup` or by hand, and agy (Antigravity CLI) with `research-mem setup` or by hand. Use one method for each client so that the hooks do not run twice.
 
-memo-cross has no server to register: the agent runs the `memo-cross` command from its shell. If `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set, the files below under `~/.claude` or `~/.codex` are in that directory instead, and `memo-cross setup` writes there.
+research-mem has no server to register: the agent runs the `research-mem` command from its shell. If `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set, the files below under `~/.claude` or `~/.codex` are in that directory instead, and `research-mem setup` writes there.
 
 ### Plugin
 
-The plugin bundles the skill and the same hooks as `memo-cross setup`. Install the command as in [Installation](#installation) and run `memo-cross init` first. Until the configuration exists, the plugin's hooks stay silent.
+The plugin bundles the skill and the same hooks as `research-mem setup`. Install the command as in [Installation](#installation) and run `research-mem init` first. Until the configuration exists, the plugin's hooks stay silent.
 
 **Claude Code**
 
 ```bash
-claude plugin marketplace add t-0hmura/memo-cross
-claude plugin install memo-cross@memo-cross
+claude plugin marketplace add t-0hmura/research-mem
+claude plugin install research-mem@research-mem
 ```
 
-In Claude Code 2.1.275 or later, `/plugin install memo-cross --marketplace t-0hmura/memo-cross` runs both steps inside a session. Start a new session or run `/reload-plugins` in an open one.
+In Claude Code 2.1.275 or later, `/plugin install research-mem --marketplace t-0hmura/research-mem` runs both steps inside a session. Start a new session or run `/reload-plugins` in an open one.
 
 **Codex**
 
 ```bash
-codex plugin marketplace add t-0hmura/memo-cross
-codex plugin add memo-cross@memo-cross
+codex plugin marketplace add t-0hmura/research-mem
+codex plugin add research-mem@research-mem
 ```
 
-Start a new session, then review and trust the memo-cross hooks in `/hooks` or in **Settings > Hooks** in the desktop app. If you have explicitly disabled Codex hooks, re-enable them with `hooks = true` under `[features]` in `config.toml`.
+Start a new session, then review and trust the research-mem hooks in `/hooks` or in **Settings > Hooks** in the desktop app. If you have explicitly disabled Codex hooks, re-enable them with `hooks = true` under `[features]` in `config.toml`.
 
-The plugin's hooks run the bundled code through a launcher that looks for Python 3.11 or later on `PATH`. If it finds none, set `MEMO_CROSS_PYTHON` to the path of a suitable Python in the environment that starts the client. Without a suitable Python, the hooks stay silent. In Claude Code's Bash tool, `memo-cross` is also available from the plugin.
+The plugin's hooks run the bundled code through a launcher that looks for Python 3.11 or later on `PATH`. If it finds none, set `RESEARCH_MEM_PYTHON` to the path of a suitable Python in the environment that starts the client. Without a suitable Python, the hooks stay silent. In Claude Code's Bash tool, `research-mem` is also available from the plugin.
 
-When switching from `memo-cross setup` to the plugin, remove the old memo-cross entries from `~/.claude/settings.json` (commands ending in `hook claude`) or `~/.codex/hooks.json` (commands ending in `hook codex`). The client's plugin and hook views show what the session has loaded.
+When switching from `research-mem setup` to the plugin, remove the old research-mem entries from `~/.claude/settings.json` (commands ending in `hook claude`) or `~/.codex/hooks.json` (commands ending in `hook codex`). The client's plugin and hook views show what the session has loaded.
 
-### `memo-cross setup`
+### `research-mem setup`
 
-Run `memo-cross setup claude`, `memo-cross setup codex` or `memo-cross setup agy` to preview the hook settings and the skill installation, and add `--apply` to make the changes. For agy, setup writes a hook named `memo-cross` to `~/.gemini/config/hooks.json` and the skill to `~/.gemini/config/skills/`. Setup registers the command that starts memo-cross with the Python that runs setup (`python -m memo_cross`), so the client finds memo-cross without the virtual environment on `PATH`. It keeps existing hook entries and saves a `.bak` copy of each settings file the first time it changes the file. `--config PATH` passes a memo-cross config file to the hooks. If an earlier version registered an MCP server, setup tells you how to remove it.
+Run `research-mem setup claude`, `research-mem setup codex` or `research-mem setup agy` to preview the hook settings and the skill installation, and add `--apply` to make the changes. For agy, setup writes a hook named `research-mem` to `~/.gemini/config/hooks.json` and the skill to `~/.gemini/config/skills/`. Setup registers the command that starts research-mem with the Python that runs setup (`python -m research_mem`), so the client finds research-mem without the virtual environment on `PATH`. It keeps existing hook entries and saves a `.bak` copy of each settings file the first time it changes the file. `--config PATH` passes a research-mem config file to the hooks. If an earlier version registered an MCP server, setup tells you how to remove it.
 
 Restart the client to load the changes, and review the new hooks in Codex when prompted.
 
@@ -171,37 +171,37 @@ Restart the client to load the changes, and review the new hooks in Codex when p
 Copy the skill so that the agent knows how to read the hook's blocks and which commands to run:
 
 ```bash
-mkdir -p ~/.claude/skills && cp -r skills/memo-cross ~/.claude/skills/   # Claude Code
-mkdir -p ~/.codex/skills && cp -r skills/memo-cross ~/.codex/skills/     # Codex
+mkdir -p ~/.claude/skills && cp -r skills/research-mem ~/.claude/skills/   # Claude Code
+mkdir -p ~/.codex/skills && cp -r skills/research-mem ~/.codex/skills/     # Codex
 ```
 
 Add the hooks for Claude Code (`~/.claude/settings.json`):
 
 ```json
 {"hooks": {
-  "SessionStart": [{"matcher": "startup|clear|compact|resume", "hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
-  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
-  "PreToolUse": [{"matcher": "Bash|Read|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch", "hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
-  "PostToolUse": [{"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
-  "PreCompact": [{"hooks": [{"type": "command", "command": "memo-cross hook claude"}]}],
-  "Stop": [{"hooks": [{"type": "command", "command": "memo-cross hook claude"}]}]
+  "SessionStart": [{"matcher": "startup|clear|compact|resume", "hooks": [{"type": "command", "command": "research-mem hook claude"}]}],
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "research-mem hook claude"}]}],
+  "PreToolUse": [{"matcher": "Bash|Read|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch", "hooks": [{"type": "command", "command": "research-mem hook claude"}]}],
+  "PostToolUse": [{"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "research-mem hook claude"}]}],
+  "PreCompact": [{"hooks": [{"type": "command", "command": "research-mem hook claude"}]}],
+  "Stop": [{"hooks": [{"type": "command", "command": "research-mem hook claude"}]}]
 }}
 ```
 
-For Codex (`~/.codex/hooks.json`, with `hooks = true` under `[features]` in `~/.codex/config.toml`), copy the `SessionStart`, `UserPromptSubmit` and `PreToolUse` entries above, replacing the command with `memo-cross hook codex` and the `PreToolUse` matcher with `Bash|exec_command|apply_patch`. Add `"additionalContextLimit": 8000` to the `SessionStart` and `UserPromptSubmit` handlers, because by default Codex replaces a hook's context over about 2,500 tokens with a preview (`memo-cross setup codex` writes this setting).
+For Codex (`~/.codex/hooks.json`, with `hooks = true` under `[features]` in `~/.codex/config.toml`), copy the `SessionStart`, `UserPromptSubmit` and `PreToolUse` entries above, replacing the command with `research-mem hook codex` and the `PreToolUse` matcher with `Bash|exec_command|apply_patch`. Add `"additionalContextLimit": 8000` to the `SessionStart` and `UserPromptSubmit` handlers, because by default Codex replaces a hook's context over about 2,500 tokens with a preview (`research-mem setup codex` writes this setting).
 
-For agy, copy the skill to `~/.gemini/config/skills/` and add a hook named `memo-cross` to `~/.gemini/config/hooks.json` that runs `memo-cross hook agy` on `SessionStart`, `PreInvocation`, `PreToolUse` (matcher `run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|read_url_content|search_web|ask_question`), `PostToolUse` (matcher `ask_question`) and `Stop`.
+For agy, copy the skill to `~/.gemini/config/skills/` and add a hook named `research-mem` to `~/.gemini/config/hooks.json` that runs `research-mem hook agy` on `SessionStart`, `PreInvocation`, `PreToolUse` (matcher `run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|read_url_content|search_web|ask_question`), `PostToolUse` (matcher `ask_question`) and `Stop`.
 
 From the cloned repository, preview the hook output for a prompt that names the configured petase-path project and for a following tool call:
 
 ```bash
-memo-cross hook codex --dry-run --prompt 'Check the IRC jobs of petase-path' --cwd "$PWD" --tool-command 'sbatch irc_ts1.sh'
+research-mem hook codex --dry-run --prompt 'Check the IRC jobs of petase-path' --cwd "$PWD" --tool-command 'sbatch irc_ts1.sh'
 ```
 
 ## Daily upkeep
 
-To run `memo-cross nightly` from cron at 03:30 every day, replace `/path/to/venv/bin/python` with the path of the Python that has memo-cross installed:
+To run `research-mem nightly` from cron at 03:30 every day, replace `/path/to/venv/bin/python` with the path of the Python that has research-mem installed:
 
 ```cron
-30 3 * * * /path/to/venv/bin/python -m memo_cross nightly > /dev/null 2>&1
+30 3 * * * /path/to/venv/bin/python -m research_mem nightly > /dev/null 2>&1
 ```

@@ -2,7 +2,7 @@
 
 import unittest
 
-from memo_cross import hook as H
+from research_mem import hook as H
 
 
 def scene(**kw):
@@ -66,7 +66,7 @@ class Columns(unittest.TestCase):
             with open(os.path.join(d, "scenes.tsv"), "w", encoding="utf-8") as f:
                 f.write("scene\tprompt words\tcommand\tpath\tproject\toperation\tstep\tsource\n"
                         "deliver\t\t\t*.html\t*\t5: ^Write .*\\.html$\teach: check\\.py\tskills/p/SKILL.md\n")
-            from memo_cross.words import EN
+            from research_mem.words import EN
             row, = H.harness_scenes(d, EN)
             self.assertEqual(row["operation"], "5: ^Write .*\\.html$")
             self.assertEqual(row["step"], "each: check\\.py")
@@ -90,7 +90,7 @@ class Instruction(unittest.TestCase):
         self.assertEqual(H.rule_instruction(line), "試験には `adopt` を使う（D3）。結果が出たら `adopt` → `wait` へ切り替える。")
 
     def test_english_line(self):
-        from memo_cross.words import EN
+        from research_mem.words import EN
         line = '- Ran the job on the login node (2026-01-02, beta) → Submit it with qsub (2026-01-02 "use qsub").'
         self.assertEqual(H.rule_instruction(line, EN), "Submit it with qsub.")
         self.assertEqual(H.rule_instruction("- Ran it. It broke → Fix it (see D3).", EN), "Ran it. It broke → Fix it (see D3).")

@@ -7,8 +7,8 @@ import tempfile
 import unittest
 
 from helpers import harness_copy
-from memo_cross.core import Memory
-from memo_cross.store import REVIEW_LINE, Store, locked_append
+from research_mem.core import Memory
+from research_mem.store import REVIEW_LINE, Store, locked_append
 
 N, EACH = 6, 25
 
@@ -34,7 +34,7 @@ def _review(root, rid, k):
 class Concurrency(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="memocross_w_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
                     "language": "ja", "sources": [{"type": "harness", "home": self.root}]}
 
@@ -75,7 +75,7 @@ class Concurrency(unittest.TestCase):
         self.run_all(_review, lambda k: (store, rid, k))
         with open(os.path.join(store, "reviews.md"), encoding="utf-8") as f:
             text = f.read()
-        self.assertEqual(text.count("# memo-cross の review"), 1)
+        self.assertEqual(text.count("# research-mem の review"), 1)
         self.assertEqual(len([l for l in text.split("\n") if REVIEW_LINE.match(l)]), N * EACH)
 
 

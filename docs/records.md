@@ -2,7 +2,7 @@
 
 English | [日本語](records.ja.md)
 
-Your Markdown files remain the source of truth. memo-cross stores nothing beyond what is in those files: on each request, it re-reads modified files, and its cache and the hooks' SQLite reference index can be rebuilt from them. Parsed text from large files (such as HTML reports) is cached under `~/.local/state/memo-cross/` and reused only when the source file's size and modification time are unchanged.
+Your Markdown files remain the source of truth. research-mem stores nothing beyond what is in those files: on each request, it re-reads modified files, and its cache and the hooks' SQLite reference index can be rebuilt from them. Parsed text from large files (such as HTML reports) is cached under `~/.local/state/research-mem/` and reused only when the source file's size and modification time are unchanged.
 
 <img src="figures/files-index.svg" alt="Project files and index layout. The three project files are AGENTS.md (purpose, state, to-dos, and constraints), DECISIONS.md (one line per decision with ID, date, decision, and the user's words, plus rejections), and LOG.md (dated entries). Below them is the index: tables rec (one row per record), term (words in each record), name (names a text can contain), and src (files read). A session ledger stores the user's prompts and answers." width="830">
 
@@ -10,7 +10,7 @@ Your Markdown files remain the source of truth. memo-cross stores nothing beyond
 
 ### `project` sources
 
-memo-cross reads these files under `root` when present (with [`records_dir`](setup.md#configuration) set, everything except `AGENTS.md` and the dated directories is under `<records_dir>/<name>/` instead):
+research-mem reads these files under `root` when present (with [`records_dir`](setup.md#configuration) set, everything except `AGENTS.md` and the dated directories is under `<records_dir>/<name>/` instead):
 
 | File | Records |
 |---|---|
@@ -26,7 +26,7 @@ Decisions, constraints, and archived items take their IDs from their numbers (fo
 ### Other sources
 
 - A `markdown` source yields one record per `##` section of every `.md` file under `root`, outside hidden directories.
-- A `bookshelf` source is a library with one directory per paper, each holding an `ABSTRACT.md`. Each paper becomes a `paper` record with the ID `shelf:<directory name>`. If `CATALOG.tsv` exists at the root, only the papers it lists become records: its first column gives each paper's directory path relative to the root, and its row supplies the record's first author, year, title, DOI, and arXiv ID. Any `INDEX.md` in a directory above the papers yields `shelf` records. Full-text search scans, page by page, the PDF text that `memo-cross papers --update` extracts into the source's `"pages"` directory (by default under `~/.local/state/memo-cross/`).
+- A `bookshelf` source is a library with one directory per paper, each holding an `ABSTRACT.md`. Each paper becomes a `paper` record with the ID `shelf:<directory name>`. If `CATALOG.tsv` exists at the root, only the papers it lists become records: its first column gives each paper's directory path relative to the root, and its row supplies the record's first author, year, title, DOI, and arXiv ID. Any `INDEX.md` in a directory above the papers yields `shelf` records. Full-text search scans, page by page, the PDF text that `research-mem papers --update` extracts into the source's `"pages"` directory (by default under `~/.local/state/research-mem/`).
 - A `harness` source reads a fixed directory layout:
   - `desk/projects.tsv`: the project map (English columns `project`, `aliases`, `track`, `domain`, and optional `description`).
   - `AGENTS.md` and `ORIGINS.md`: the always-on rules and their origins (kind `origin`).
@@ -41,7 +41,7 @@ In these Markdown files, a `##` section longer than 8,000 characters yields one 
 
 ### Visibility and ranking
 
-Every agent running memo-cross has the same access to records. Paths or globs in `exclude_paths` hide files from the hooks and all commands, including `read` by ID.
+Every agent running research-mem has the same access to records. Paths or globs in `exclude_paths` hide files from the hooks and all commands, including `read` by ID.
 
 Search ranks records by the share of query words they contain, not by date: in research, a result from months ago can still decide today's choice, so a record keeps its place until a newer decision replaces or corrects it.
 
@@ -55,7 +55,7 @@ In JSON output, decision records include a `by` field set to `user` or `agent`.
 
 ## Project file updates
 
-`memo-cross record decide|keywords|reject|retract|done|log|incident|attempt|index|archive` writes entries in the formats memo-cross reads:
+`research-mem record decide|keywords|reject|retract|done|log|incident|attempt|index|archive` writes entries in the formats research-mem reads:
 
 - `decide` appends `D<n> YYYY-MM-DD · text · "words"` under `## Decisions` (or the topic's `##` heading) in `DECISIONS.md`, using the next number after the largest `D<n>` in the project's decision and log files.
   - Pass `--by agent` to write `(agent's choice)` instead of a quotation. For a user decision, supply the user's words, with or without `--by user`.
@@ -66,9 +66,9 @@ In JSON output, decision records include a `by` field set to `user` or `agent`.
 - `log` appends `## YYYY-MM-DD title` to `LOG.md`, ending with a `session:` line that names the client session when known.
 - `incident` appends `## YYYY-MM-DD incident: title` to `LOG.md` with `Problem:`, `Impact:`, `Cause:`, and `Fix:` lines. Pass `--affects "search method: result"` (or `--affects none "reason"`) to add an `Affects:` line. For a slip noticed and fixed at once with no effect outside the session, `record incident --minor PROJECT "title"` writes a single heading line `## YYYY-MM-DD incident (minor): title`, which the `Affects:` check and the incident review skip.
 - `done` moves a numbered item verbatim from `## To-do` into `## YYYY-MM-DD Done: To-do <n>` at the top of `LOG.md`.
-- `archive` keeps the track short without losing text. Every item in `## State` or `## To-do` longer than one sentence is cut to its first sentence plus a mark such as `[A7]`, and its lines move verbatim to the end of `ARCHIVE.md` under `## A7 YYYY-MM-DD State`. `memo-cross read petase-path:A7` returns the full text, and `search` finds it. Single-sentence items stay as they are, and a line under `## State` explains how to read the marks. If a cut item grows again, it moves again under the next number. With `"record": {"archive": true}` in the config, every `record` write does this to the project it writes to.
+- `archive` keeps the track short without losing text. Every item in `## State` or `## To-do` longer than one sentence is cut to its first sentence plus a mark such as `[A7]`, and its lines move verbatim to the end of `ARCHIVE.md` under `## A7 YYYY-MM-DD State`. `research-mem read petase-path:A7` returns the full text, and `search` finds it. Single-sentence items stay as they are, and a line under `## State` explains how to read the marks. If a cut item grows again, it moves again under the next number. With `"record": {"archive": true}` in the config, every `record` write does this to the project it writes to.
 
-After any write, if the track exceeds 8 KB, dated state lines older than 14 days that no open to-do refers to move to `LOG.md`, oldest first. `memo-cross rotate` moves earlier months of `LOG.md` to `log/YYYY-MM.md`.
+After any write, if the track exceeds 8 KB, dated state lines older than 14 days that no open to-do refers to move to `LOG.md`, oldest first. `research-mem rotate` moves earlier months of `LOG.md` to `log/YYYY-MM.md`.
 
 Several agents can write at the same time. Each write holds a POSIX lock on `<project>/.record.lock` (the lock the harness's own `record` tool takes), re-reads each file just before replacing it, writes it to a temporary file, and renames it into place. If a file changed after it was read, the write starts over once; if it changes again, the write is refused. `record` never writes to files hidden by `exclude_paths` or by the harness.
 
@@ -109,19 +109,19 @@ sources: ["petase-path:D12"]
 Without the frozen atoms, the edge of the cluster model drifts along the IRC.
 ```
 
-To correct a store record, write a new one with `supersedes`. You can keep the store in a Git repository or on a shared file system. memo-cross writes each file under a temporary name, flushes it to disk, and then links it into place, so a record is never half-written or overwritten. Appends to `reviews.md` hold a lock, so concurrent appends cannot mix text within a line.
+To correct a store record, write a new one with `supersedes`. You can keep the store in a Git repository or on a shared file system. research-mem writes each file under a temporary name, flushes it to disk, and then links it into place, so a record is never half-written or overwritten. Appends to `reviews.md` hold a lock, so concurrent appends cannot mix text within a line.
 
 ## Rule approval
 
-An agent can propose a rule with `memo-cross note rule "…"`. It stays a `candidate`, hidden from `recall`, until you set its status and scope with `memo-cross review`:
+An agent can propose a rule with `research-mem note rule "…"`. It stays a `candidate`, hidden from `recall`, until you set its status and scope with `research-mem review`:
 
 ```bash
-memo-cross read shared:r-20261127-1a2b3c
-memo-cross review shared:r-20261127-1a2b3c trial  --scope project:petase-path --note "try on the current TS search"
-memo-cross review shared:r-20261127-1a2b3c active --scope global              --note "held on two projects"
-memo-cross review shared:r-20261127-1a2b3c retired --note "the job script does this now"
+research-mem read shared:r-20261127-1a2b3c
+research-mem review shared:r-20261127-1a2b3c trial  --scope project:petase-path --note "try on the current TS search"
+research-mem review shared:r-20261127-1a2b3c active --scope global              --note "held on two projects"
+research-mem review shared:r-20261127-1a2b3c retired --note "the job script does this now"
 ```
 
-Each line in `<store>/reviews.md` records a review and the record's revision at the time. If the title or body changes afterward, the record becomes `needs-review` and `memo-cross check` lists it. Superseding a reviewed record leaves the older record's status unchanged; review it again to retire it.
+Each line in `<store>/reviews.md` records a review and the record's revision at the time. If the title or body changes afterward, the record becomes `needs-review` and `research-mem check` lists it. Superseding a reviewed record leaves the older record's status unchanged; review it again to retire it.
 
-`memo-cross review` does not check who runs it, so an agent with shell access can run it; the skill tells agents to leave reviews to the owner. Rules read from source files need no review.
+`research-mem review` does not check who runs it, so an agent with shell access can run it; the skill tells agents to leave reviews to the owner. Rules read from source files need no review.

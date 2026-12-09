@@ -13,9 +13,9 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import harness_copy
-from memo_cross import hook
-from memo_cross.cli import main
-from memo_cross.core import Memory
+from research_mem import hook
+from research_mem.cli import main
+from research_mem.core import Memory
 
 
 def write(path, text, mode="w"):
@@ -27,7 +27,7 @@ def write(path, text, mode="w"):
 class HookTest(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="memocross_w_")
+        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
         self.alpha = os.path.join(self.root, "projects", "alpha")
         self.beta = os.path.join(self.root, "projects", "beta")
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
@@ -54,7 +54,7 @@ class HookTest(unittest.TestCase):
 
     # --- projects ----------------------------------------------------------------------------------------
     def head(self, path):
-        return "memo-cross：project %s の状態（%s）" % (os.path.basename(path), os.path.join(path, "AGENTS.md"))
+        return "research-mem：project %s の状態（%s）" % (os.path.basename(path), os.path.join(path, "AGENTS.md"))
 
     @unittest.skipUnless(hook.fcntl, "requires POSIX flock")
     def test_contended_state_renders_from_snapshot_without_saving(self):
@@ -161,7 +161,7 @@ class HookTest(unittest.TestCase):
         with mock.patch.dict(hook.TOTAL, {"codex": 400}), redirect_stdout(io.StringIO()) as buf:
             self.assertEqual(hook.dry_run("codex", self.cfg, "alpha qsub", self.work), 0)
         text = buf.getvalue()
-        self.assertIn("memo-cross：省いた状態（track を参照）：" + os.path.join(self.alpha, "AGENTS.md"), text)
+        self.assertIn("research-mem：省いた状態（track を参照）：" + os.path.join(self.alpha, "AGENTS.md"), text)
         self.assertIn("## 字数で省いた項目", text)
         self.assertFalse(os.path.exists(self.cfg["state_dir"]))
 
@@ -270,7 +270,7 @@ class HookTest(unittest.TestCase):
     def test_brief(self):
         self.moved_rules()
         b = self.hk().brief(os.path.join(self.alpha, "runs"))
-        self.assertTrue(b.startswith("memo-cross：alpha の決定の引き方と制約"))
+        self.assertTrue(b.startswith("research-mem：alpha の決定の引き方と制約"))
         self.assertIn("S1 Use an angle restraint", b)
         self.assertIn("有効な決定 2 件", b)
         self.assertIn("### alpha から", b)

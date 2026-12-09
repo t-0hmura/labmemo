@@ -7,18 +7,18 @@
 **1. インストール。** [uv](https://docs.astral.sh/uv/)は、コマンドを専用の環境にインストールし、対応するPythonが無ければ取得します。
 
 ```bash
-uv tool install git+https://github.com/t-0hmura/memo-cross
-memo-cross init                      # ~/.config/memo-cross/config.json を書く
+uv tool install git+https://github.com/t-0hmura/research-mem
+research-mem init                      # ~/.config/research-mem/config.json を書く
 ```
 
-uvを使わない場合は、リポジトリをcloneし、memo-crossを仮想環境にインストールします。
+uvを使わない場合は、リポジトリをcloneし、research-memを仮想環境にインストールします。
 
 ```bash
-git clone https://github.com/t-0hmura/memo-cross && cd memo-cross
-python3 -m venv "$HOME/.venvs/memo-cross"
-"$HOME/.venvs/memo-cross/bin/python" -m pip install .
-source "$HOME/.venvs/memo-cross/bin/activate"
-memo-cross init
+git clone https://github.com/t-0hmura/research-mem && cd research-mem
+python3 -m venv "$HOME/.venvs/research-mem"
+"$HOME/.venvs/research-mem/bin/python" -m pip install .
+source "$HOME/.venvs/research-mem/bin/activate"
+research-mem init
 ```
 
 **2. 見本のプロジェクト。** プロジェクトは、`AGENTS.md`・`DECISIONS.md`・`LOG.md` の3つのMarkdownファイルを持つディレクトリです。`AGENTS.md` はプロジェクトのtrackで、目的、現状、今後の作業、守るべき制約を記載します。
@@ -44,12 +44,12 @@ printf '# petase-path — 決定\n\n## 決定\n' > DECISIONS.md
 printf '# petase-path — LOG\n' > LOG.md
 ```
 
-プロジェクトを `config.json` に登録し、設定を確認します。次のコマンドは、`memo-cross init` が作成したファイルを置き換えます。`"language": "ja"` を指定すると、見出しと出力が日本語になります。
+プロジェクトを `config.json` に登録し、設定を確認します。次のコマンドは、`research-mem init` が作成したファイルを置き換えます。`"language": "ja"` を指定すると、見出しと出力が日本語になります。
 
 ```bash
-cat > ~/.config/memo-cross/config.json <<'EOF'
+cat > ~/.config/research-mem/config.json <<'EOF'
 {
-  "store": "~/.memo-cross",
+  "store": "~/.research-mem",
   "language": "ja",
   "record": {"confirm_similar": true},
   "sources": [
@@ -57,25 +57,25 @@ cat > ~/.config/memo-cross/config.json <<'EOF'
   ]
 }
 EOF
-memo-cross check
+research-mem check
 ```
 
 ```text
-設定 ~/.config/memo-cross/config.json：project 1 件、記録 4 件
+設定 ~/.config/research-mem/config.json：project 1 件、記録 4 件
 問題なし
 ```
 
-既存のディレクトリは、`memo-cross add DIR` を1回実行すれば登録できます。このコマンドは、`sources` に1行を追加し、`DECISIONS.md` と `LOG.md` が無ければ見出しだけのファイルを作成します。
+既存のディレクトリは、`research-mem add DIR` を1回実行すれば登録できます。このコマンドは、`sources` に1行を追加し、`DECISIONS.md` と `LOG.md` が無ければ見出しだけのファイルを作成します。
 
 **3. エージェントに渡る内容の確認。** `--dry-run` を指定すると、clientを使わずに、hookがpromptに追加する内容を表示します。
 
 ```bash
-memo-cross hook claude --dry-run --prompt "petase-path の TS 探索を続けよう。" --cwd ~
+research-mem hook claude --dry-run --prompt "petase-path の TS 探索を続けよう。" --cwd ~
 ```
 
 ```text
 ## UserPromptSubmit（402 字、上限 9500）
-memo-cross：project petase-path の状態（~/work/petase-path/AGENTS.md） · 更新 2026-12-05
+research-mem：project petase-path の状態（~/work/petase-path/AGENTS.md） · 更新 2026-12-05
 記録と file・code、決定、制約の食い違いは報告が必要
 # petase-path — PETase の反応経路
 
@@ -87,8 +87,8 @@ PETase の反応経路を MLIP で求め（TS・IRC）、障壁を DFT の一点
 **4. 最初の決定。** プロジェクト名の次の引数に決定、その次にユーザーの言葉を指定し、記録した決定を検索します。
 
 ```bash
-memo-cross record decide petase-path "障壁は ωB97M-V/def2-TZVPD の一点計算で出す" "障壁は ωB97M-V/def2-TZVPD の一点計算で出して。"
-memo-cross search "def2-TZVPD"
+research-mem record decide petase-path "障壁は ωB97M-V/def2-TZVPD の一点計算で出す" "障壁は ωB97M-V/def2-TZVPD の一点計算で出して。"
+research-mem search "def2-TZVPD"
 ```
 
 ```text
@@ -105,14 +105,14 @@ petase-path:D1  [decision/active] 決定
 **5. エージェントの接続。** 1つ目のコマンドは変更内容を表示します。`--apply` を付けると、hookとskillをインストールします。Codexとagyでは、`claude` をそれぞれ `codex`、`agy` に置き換えます。
 
 ```bash
-memo-cross setup claude
-memo-cross setup claude --apply
+research-mem setup claude
+research-mem setup claude --apply
 ```
 
 この手順の代わりに、プラグインをインストールすることもできます。プラグインには同じhookとskillが含まれます。次のコマンドはClaude Code 2.1.275以降向けです。それより前の版とCodexのコマンドは[setup.ja.md](setup.ja.md#プラグイン)に記載しています。
 
 ```text
-/plugin install memo-cross --marketplace t-0hmura/memo-cross
+/plugin install research-mem --marketplace t-0hmura/research-mem
 ```
 
 clientを再起動します。以後は、promptにプロジェクト名を含めて、いつもどおり作業します。何かを決めると、エージェントが記録します。

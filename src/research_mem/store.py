@@ -1,4 +1,4 @@
-"""The memo-cross store: one Markdown file per record, plus the owner's review ledger.
+"""The research-mem store: one Markdown file per record, plus the owner's review ledger.
 
 A record file ``<store>/<project or _shared>/<id with : as _>.md`` looks like::
 
@@ -19,7 +19,7 @@ Front matter values are plain one-line text; only ``sources`` is JSON.
 Records are written once: a correction is a new record whose ``supersedes`` names the old one.
 
 Reviews (``reviews.md`` next to the records) are written only by the owner's command line
-(``memo-cross review``), never through the hook or the other commands an agent runs, so an agent cannot approve its own proposals.
+(``research-mem review``), never through the hook or the other commands an agent runs, so an agent cannot approve its own proposals.
 """
 
 import datetime
@@ -330,6 +330,6 @@ class Store:
             raise StoreError(tx("scope must be project, project:<name>, domain:<name> or global"))
         note = " ".join((note or "").split()) or "-"
         line = "- %s %s %s %s %s · %s\n" % (rid, state, scope, rev, today or datetime.date.today().isoformat(), note)
-        locked_append(self.reviews_path(), line, tx("# memo-cross reviews\n\nWritten by `memo-cross review`. One line per "
+        locked_append(self.reviews_path(), line, tx("# research-mem reviews\n\nWritten by `research-mem review`. One line per "
                       "decision: id, state, scope, revision, date · note.\n\n"))
         return line.strip()

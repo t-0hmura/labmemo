@@ -11,10 +11,10 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from memo_cross import checks, nightly, refs, store, writer
-from memo_cross.cli import main
-from memo_cross.core import Memory
-from memo_cross.writer import WriteError, Writer
+from research_mem import checks, nightly, refs, store, writer
+from research_mem.cli import main
+from research_mem.core import Memory
+from research_mem.writer import WriteError, Writer
 
 FILES = {
     "en": {"DECISIONS.md": "# p decisions\n\n## Decisions\nD1 2026-01-01 · use A · \"A\"\nD2 2026-01-02 · replaces D1: use B · \"B\"\n"
@@ -28,7 +28,7 @@ FILES = {
 
 class Upkeep(unittest.TestCase):
     def make(self, lang):
-        tmp = tempfile.mkdtemp(prefix="memocross_u_")
+        tmp = tempfile.mkdtemp(prefix="researchmem_u_")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         d = os.path.join(tmp, "p")
         os.makedirs(os.path.join(d, "log"))
