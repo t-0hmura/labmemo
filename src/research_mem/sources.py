@@ -214,16 +214,25 @@ def attempt(title):
 
 RULE_LINE = re.compile(r"(?m)^\s*(?:- )?(?:Rule|指示)\s*[:：]\s*(.+?)\s*$")
 ON_LINE = re.compile(r"(?m)^\s*(?:- )?(?:On|対象)\s*[:：]\s*(.+?)\s*$")
+ERROR_LINE = re.compile(r"(?m)^\s*(?:- )?(?:Error|エラー文)\s*[:：]\s*(.+?)\s*$")
+SIGNATURE_MIN = 8                 # characters an error excerpt needs to call its rule up
+
+
+def signature(text):
+    """An error text as it is compared: lower case, white space collapsed."""
+    return re.sub(r"\s+", " ", (text or "").lower()).strip()
 
 
 def incident_rule(text):
-    """(rule, [absolute targets]) of an incident's body: its Rule and On lines (指示・対象); ("", []) without them."""
+    """(rule, [absolute targets], [error signatures]) of an incident's body: its Rule, On and Error lines (指示・対象・
+    エラー文); ("", [], []) without a rule."""
     rule, on = RULE_LINE.search(text or ""), ON_LINE.search(text or "")
     if not rule:
-        return "", []
+        return "", [], []
     targets = [os.path.realpath(os.path.expanduser(p)) for p in paths_in(on.group(1) if on else "")
                if p.startswith(("/", "~"))]
-    return rule.group(1), list(dict.fromkeys(targets))
+    errors = [s for s in (signature(e) for e in ERROR_LINE.findall(text)) if len(s) >= SIGNATURE_MIN]
+    return rule.group(1), list(dict.fromkeys(targets)), list(dict.fromkeys(errors))
 
 
 def paths_in(text):

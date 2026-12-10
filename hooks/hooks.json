@@ -29,7 +29,7 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/research-mem\" hook claude"
           }
         ],
-        "matcher": "Bash|Read|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch"
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch"
       }
     ],
     "PostToolUse": [
@@ -41,6 +41,17 @@
           }
         ],
         "matcher": "AskUserQuestion"
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/research-mem\" hook claude"
+          }
+        ],
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch"
       }
     ],
     "PreCompact": [

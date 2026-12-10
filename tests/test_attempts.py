@@ -298,6 +298,32 @@ class AttemptsTest(unittest.TestCase):
         rc, out = self.cli("precheck", "--json", self.script)
         self.assertEqual(sum(r["kind"] == "rule" for r in json.loads(out)[self.script]), 8)
 
+    def failed(self, error, session="f1", interrupt=False, **tool_input):
+        h = {"hook_event_name": "PostToolUseFailure", "session_id": session, "cwd": self.work, "tool_name": "Bash",
+             "tool_input": tool_input, "error": error, "is_interrupt": interrupt}
+        out = hook.Hook(self.memory(), "claude").run(h)
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    def test_a_failed_call_gets_the_rules_its_error_or_its_paths_call_up_once_per_context(self):
+        Writer(self.memory()).incident("alpha", "権限の誤り", ["問題：x"], "none", "x", session="", rule="共有の dir には書かない。",
+                                       on="none", errors=["Permission  Denied"])
+        self.incident("IRC の walltime", "この script を流す前に walltime を 2 倍にする。", [self.script])
+        self.index()
+        text = self.failed("Exit code 1\nbash: /srv/out: permission denied", command="touch /srv/out")
+        self.assertIn("この失敗に合う指示", text)
+        self.assertIn("- 共有の dir には書かない。（permission denied · alpha:log:", text)
+        self.assertNotIn("walltime", text)
+        self.assertEqual(self.failed("permission denied", command="touch /srv/out"), "")          # once per context
+        self.assertEqual(self.failed("permission denied", session="f2", interrupt=True), "")
+        self.assertIn("walltime を 2 倍", self.tool("Bash", session="f3", command="qsub " + self.script))
+        self.assertIn("walltime を 2 倍", self.failed("Exit code 1\nqsub: walltime exceeded", session="f3",
+                                                      command="qsub " + self.script))      # once more after the call
+        self.assertIn("walltime を 2 倍", self.failed("Exit code 2\n%s: line 3: syntax error" % self.script, session="f4",
+                                                      command="make"))                    # a path the error names
+        hook.Hook(self.memory(), "claude").run({"hook_event_name": "SessionStart", "session_id": "f1",
+                                                "cwd": self.work, "source": "compact"})
+        self.assertIn("共有の dir には書かない", self.failed("Permission denied", command="touch /srv/out"))
+
     def test_record_incident_takes_the_rule_and_the_targets_on_the_command_line(self):
         rc = cli.main(["--config", self.cfg_path, "record", "incident", "alpha", "引数の誤り", "問題：x",
                        "--rule", "この script の引数を確かめる。", "--on", self.script, "--on", os.path.dirname(self.script),
@@ -307,7 +333,8 @@ class AttemptsTest(unittest.TestCase):
             log = f.read()
         self.assertIn("- 指示：この script の引数を確かめる。\n- 対象：%s、%s\n" % (self.script, os.path.dirname(self.script)), log)
         for args in (["--affects", "none", "x"], ["--rule", "r", "--affects", "none", "x"],
-                     ["--on", "none", "--affects", "none", "x"]):
+                     ["--on", "none", "--affects", "none", "x"],
+                     ["--rule", "r", "--on", "none", "--error", "short", "--affects", "none", "x"]):
             with self.subTest(args=args):
                 self.assertEqual(cli.main(["--config", self.cfg_path, "record", "incident", "alpha", "題", "行"] + args), 2)
 

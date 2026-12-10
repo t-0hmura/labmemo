@@ -88,7 +88,9 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(mcp.read_text(encoding="utf-8"), mcp_original)                    # is named, not touched
         data = json.loads(settings.read_text(encoding="utf-8"))
         self.assertEqual(data["hooks"]["PreToolUse"][0], USER_HOOK)
-        self.assertEqual(set(data["hooks"]), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"})
+        self.assertEqual(set(data["hooks"]), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+                                              "PostToolUseFailure", "PreCompact", "Stop"})
+        self.assertEqual(data["hooks"]["PostToolUseFailure"][0]["matcher"], data["hooks"]["PreToolUse"][-1]["matcher"])
         self.assertNotIn("AskUserQuestion", data["hooks"]["PreToolUse"][1]["matcher"])   # a question is seen after it
         self.assertEqual(data["hooks"]["PostToolUse"][0]["matcher"], "AskUserQuestion")
         self.assertEqual(settings.with_suffix(".json.bak").read_text(encoding="utf-8"), original)

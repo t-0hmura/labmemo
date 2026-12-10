@@ -626,10 +626,11 @@ class Memory:
         return self.record(a.get("project", ""), a["kind"], a.get("title", ""), a.get("body", ""), a.get("conditions", ""),
                            a.get("sources"), a.get("supersedes", ""), a.get("key", ""), words=a.get("words", ""),
                            topic=a.get("topic"), replaces=a.get("replaces"), corrects=a.get("corrects"), ids=a.get("ids"),
-                           number=a.get("number"), affects=a.get("affects", ""), rule=a.get("rule", ""), on=a.get("on"))
+                           number=a.get("number"), affects=a.get("affects", ""), rule=a.get("rule", ""), on=a.get("on"),
+                           errors=a.get("errors") or ())
 
     def write_file(self, project, kind, title="", body="", words="", topic=None, replaces=None, corrects=None, ids=None,
-                   number=None, affects="", session=None, rule="", on=None):
+                   number=None, affects="", session=None, rule="", on=None, errors=()):
         """Write into a project's own files as the harness's bin/record does (writer.Writer): under the lock that
         bin/record and the LOG rotation also take, re-reading each file just before replacing it."""
         from . import writer
@@ -651,7 +652,7 @@ class Memory:
             else:
                 m = re.match(r"none(?:\s*[:：]\s*|\s*$)", affects.strip())      # "none: why"; "none found…" is a result
                 res = w.incident(project, title, _lines(body), "none" if m else affects,
-                                 affects.strip()[m.end():].strip() if m else None, session=session, rule=rule, on=on)
+                                 affects.strip()[m.end():].strip() if m else None, session=session, rule=rule, on=on, errors=errors)
         except writer.WriteError as e:
             raise MemoryError_(str(e))
         out = {"path": res.get("path"), "written": res.get("written", []), "created": True}

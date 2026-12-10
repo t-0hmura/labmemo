@@ -659,6 +659,7 @@ def on_event(hk, ev, h, st):
         refs.clear()
         st.pop("fails", None)                               # a new context has not seen the past-failure lines
         st.pop("rules", None)                               # nor the incidents' rules
+        st.pop("rules_err", None)
         ss.clear()                                          # the rules come again with the next tool call that hits
         st["due"] = []                                      # their scene, not all at once with the first tool call
         st.setdefault("when", {}).clear()
@@ -1308,6 +1309,44 @@ def rule_block(hk, h, st, name, t, cmd, room):
     if more:
         lines.append(lex.rule_more % (more, shlex.quote(first)))
     return "\n".join(lines)
+
+
+FAIL_RULES = 4                    # rules after a failed tool call
+ERROR_MAX = 4000                  # characters of a failed call's error that are read
+
+
+def on_failure(hk, h, st):
+    """PostToolUseFailure: the rules of past incidents whose error excerpt is in the error, then those for the paths
+    the error names and the call's own files and directories. A rule shown before the call can come once more here;
+    each once per context, at most FAIL_RULES."""
+    from . import hook as H
+    if h.get("is_interrupt"):
+        return ""
+    err = str(h.get("error") or "")[:ERROR_MAX]
+    t = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
+    name, cmd = str(h.get("tool_name") or ""), t.get("command", t.get("cmd"))
+    cmd = " ".join(map(str, cmd)) if isinstance(cmd, list) else cmd if isinstance(cmd, str) else ""
+    cwd = t.get("workdir") if isinstance(t.get("workdir"), str) and t["workdir"] else h.get("cwd") or ""
+    named = [p for p in (absolute_path(x, cwd) for x in sources.paths_in(err)) if p and os.path.exists(p)]
+    paths = list(dict.fromkeys(named + call_paths(name, t, cmd, cwd) + read_paths(name, t, cmd, cwd)))
+    if not hk.m.projects:
+        hk.m._load_hidden()
+        hk.m.projects = hk.m._projects()
+    ix = index(hk)
+    sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
+    seen = sub.setdefault("rules_err", {})
+    rows = [r for r in ix.rules_for_error(err) + ix.rules_at(paths, shared_dirs(hk)) if r[2] not in seen]
+    lex, lines = hk.lex, [hk.lex.rule_fail_head]
+    for rule, where, rid, *_ in rows:
+        if rid in seen or len(lines) > FAIL_RULES:
+            continue
+        lines.append(lex.rule_line % (rule, H.show_path(where) if where.startswith("/") else where, rid))
+        seen[rid] = H.now()
+        hk.dirty = True
+    if len(lines) == 1:
+        return ""
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": "\n".join(lines)}},
+                      ensure_ascii=False)
 
 
 def shared_picks(hk, task, text, names=()):

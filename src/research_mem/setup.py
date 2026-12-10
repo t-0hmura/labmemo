@@ -19,7 +19,7 @@ from .core import expand
 NAME = "research-mem"
 WHEEL_SKILL = "share/research-mem/skill/research-mem/SKILL.md"
 SESSION_MATCHER = "startup|clear|compact|resume"
-CLAUDE_TOOLS = "Bash|Read|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch"
+CLAUDE_TOOLS = "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch"
 # tokens: Codex replaces a hook's context over about 2,500 tokens with a preview unless the handler raises the limit
 CODEX_CONTEXT_LIMIT, CODEX_CONTEXT_EVENTS = 8000, ("SessionStart", "UserPromptSubmit")
 
@@ -78,7 +78,7 @@ def _json_object(raw, path):
 
 def _hooks(path, original, client, command):
     """The hook entries of a client: the session's start, each prompt, the tool calls (with the question and web tools
-    for Claude Code, whose answers are also kept), the compaction and the stop. An entry of an earlier setup with
+    for Claude Code, whose answers are also kept), a failed tool call (Claude Code), the compaction and the stop. An entry of an earlier setup with
     another matcher is updated in place. Codex handlers that add context get additionalContextLimit."""
     data = _json_object(original, path)
     hooks = data.setdefault("hooks", {})
@@ -87,7 +87,7 @@ def _hooks(path, original, client, command):
     events = {"SessionStart": SESSION_MATCHER, "UserPromptSubmit": "",
               "PreToolUse": "Bash|exec_command|apply_patch" if client == "codex" else CLAUDE_TOOLS}
     if client == "claude":
-        events.update(PostToolUse="AskUserQuestion", PreCompact="", Stop="")
+        events.update(PostToolUse="AskUserQuestion", PostToolUseFailure=CLAUDE_TOOLS, PreCompact="", Stop="")
     changed = False
     for event, matcher in events.items():
         groups = hooks.setdefault(event, [])

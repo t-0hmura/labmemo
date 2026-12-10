@@ -607,14 +607,14 @@ class Hook:
             return json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False) if reason else ""
         if ev == "PreCompact":
             return self.precompact(h)
-        if ev not in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"):
+        if ev not in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"):
             return ""
         self.in_run = True
         self.want_refresh = selector.index(self).stale()
         st, path = self.load(h)
         try:
             out = (self.on_tool(h, st) if ev == "PreToolUse" else selector.on_post(self, h, st) if ev == "PostToolUse"
-                   else self.event(ev, h, st))
+                   else selector.on_failure(self, h, st) if ev == "PostToolUseFailure" else self.event(ev, h, st))
         finally:
             self.save(st, path)
         self.log(ev, h.get("session_id"))

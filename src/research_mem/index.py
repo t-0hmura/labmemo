@@ -25,7 +25,7 @@ from . import sources
 from .core import expand
 from .text import normalize, units
 
-VERSION = 11
+VERSION = 12
 CHECK_EVERY = 120                 # seconds between the source checks a hook asks for
 BULLET = re.compile(r"^\s*(?:[-*] |\d+\. |S\d+\s)")
 HEADING = re.compile(r"^(#{1,4})\s+(.*)$")
@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS rule(path TEXT, id TEXT, project TEXT, date TEXT, rul
     src TEXT, lbl TEXT);
 CREATE INDEX IF NOT EXISTS rule_path ON rule(path);
 CREATE INDEX IF NOT EXISTS rule_src ON rule(src, lbl);
+CREATE TABLE IF NOT EXISTS sig(sig TEXT, id TEXT, project TEXT, date TEXT, rule TEXT, file TEXT, line INTEGER,
+    src TEXT, lbl TEXT);
+CREATE INDEX IF NOT EXISTS sig_src ON sig(src, lbl);
 """
 REC_FIELDS = "id, kind, project, status, date, title, text, path, line, scope, decision_by"
 LIVE = ("active", "trial")      # the statuses a record is used in (trial: a reviewed rule on trial)
@@ -246,9 +249,26 @@ class RefIndex:
             if files:
                 out.append(dict(r, fail=what, files=list(dict.fromkeys(files))))
             if r["kind"] == "incident":
-                rule, on = sources.incident_rule(r["text"])
-                if rule and on:
-                    out.append(dict(r, rule=rule, on=on))
+                rule, on, errors = sources.incident_rule(r["text"])
+                if rule and (on or errors):
+                    out.append(dict(r, rule=rule, on=on, errors=errors))
+        return out
+
+    def rules_for_error(self, text):
+        """[(rule, error excerpt, id, project, date, file, line)] of the incidents whose recorded error excerpt is in
+        ``text`` (compared in lower case with white space collapsed), newest first, each once."""
+        if not self.open() or not text:
+            return []
+        have = sources.signature(text)
+        try:
+            rows = self.db.execute("SELECT rule, sig, id, project, date, file, line FROM sig").fetchall()
+        except sqlite3.Error:
+            return []
+        seen, out = set(), []
+        for row in sorted(rows, key=lambda x: (x[4], x[2]), reverse=True):
+            if row[1] in have and row[2] not in seen:
+                seen.add(row[2])
+                out.append(row)
         return out
 
     def rules_at(self, paths, stop=()):
@@ -481,7 +501,7 @@ class RefIndex:
         try:
             stamp = "%d %s" % (VERSION, self.v.cache_key)
             if force or self.meta("version") != stamp:
-                for t in ("src", "rec", "term", "name", "fail", "rule"):
+                for t in ("src", "rec", "term", "name", "fail", "rule", "sig"):
                     db.execute("DELETE FROM " + t)
                 db.execute("INSERT OR REPLACE INTO meta VALUES('version', ?)", (stamp,))
             have = {(p, l): s for p, l, s in db.execute("SELECT path, label, sig FROM src")}
@@ -517,6 +537,7 @@ class RefIndex:
         db.execute("DELETE FROM name WHERE path=? AND lbl=?", (path, label))
         db.execute("DELETE FROM fail WHERE src=? AND lbl=?", (path, label))
         db.execute("DELETE FROM rule WHERE src=? AND lbl=?", (path, label))
+        db.execute("DELETE FROM sig WHERE src=? AND lbl=?", (path, label))
 
     def _add(self, path, label, recs, names):
         db = self.db
@@ -527,6 +548,9 @@ class RefIndex:
                 db.executemany("INSERT INTO rule VALUES(?,?,?,?,?,?,?,?,?)",
                                [(p, r["id"], r["project"], r.get("date") or "", r["rule"], r["source"]["path"],
                                  r["source"]["line"], path, label) for p in r["on"]])
+                db.executemany("INSERT INTO sig VALUES(?,?,?,?,?,?,?,?,?)",
+                               [(s, r["id"], r["project"], r.get("date") or "", r["rule"], r["source"]["path"],
+                                 r["source"]["line"], path, label) for s in r["errors"]])
                 continue
             if "fail" in r:                                 # a failure on files: its own table, not a search record
                 db.executemany("INSERT INTO fail VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",

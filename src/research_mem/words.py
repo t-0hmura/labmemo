@@ -81,6 +81,7 @@ _VALUES = {
     'incident_on_line': ('On: %s', '対象：%s'),
     'incident_on_none': ('none', 'なし'),
     'incident_on_sep': (', ', '、'),
+    'incident_error_line': ('Error: %s', 'エラー文：%s'),
     'decision_body_format': ('%s: %s', '%s：%s'),
     'record_affects_description': (
         "incident: where else it may matter, as 'how you searched: what you found', or 'none: why'",
@@ -105,8 +106,8 @@ _VALUES = {
     # Record and log rotation messages and formats.
     'related_head': ('Active decisions of other projects on the same subject (matched by words):', 'ほかの project の同じ主題の決定（有効な行。語の一致で選んだ候補）：'),
     'rotate_note': ('Earlier months are in ', '前の月の記録は '),
-    'incident_usage': ('Usage: record incident <project> "title" "line" ["line" ...] --rule "what an agent must always do there" --on PATH [--on PATH ...] --affects "search method: result" (the rule is one sentence an agent opening the file or directory must follow; use --on none when no file or directory is concerned, and --affects none "reason" when there is nothing to search)',
-        '使い方: record incident <project> "題" "行" ["行" ...] --rule "指示" --on PATH [--on PATH ...] --affects "検索の方法：結果"（指示は、対象の file・dir を開く agent が必ず守ることを 1 文で書く。対象は誤りを繰り返しうる file・dir の path で、無い場合は --on none。影響先は agent が rg などで範囲を選んで検索し、方法と結果を「：」でつないで記載。例 "rg \'古い宛先\' を各 project の track と skill で検索：3 file、すべて修正"。検索先が無い場合のみ --affects none "理由"）'),
+    'incident_usage': ('Usage: record incident <project> "title" "line" ["line" ...] --rule "what an agent must always do there" --on PATH [--on PATH ...] [--error "part of the error output"] --affects "search method: result" (the rule is one sentence an agent opening the file or directory must follow, shown also after a failed tool call whose error has the --error text (8 characters or more); use --on none when no file or directory is concerned, and --affects none "reason" when there is nothing to search)',
+        '使い方: record incident <project> "題" "行" ["行" ...] --rule "指示" --on PATH [--on PATH ...] [--error "エラー文の一部"] --affects "検索の方法：結果"（指示は、対象の file・dir を開く agent が必ず守ることを 1 文で書く。--error の文（8 字以上）を含むエラーで道具が失敗した直後にも出す。対象は誤りを繰り返しうる file・dir の path で、無い場合は --on none。影響先は agent が rg などで範囲を選んで検索し、方法と結果を「：」でつないで記載。例 "rg \'古い宛先\' を各 project の track と skill で検索：3 file、すべて修正"。検索先が無い場合のみ --affects none "理由"）'),
     'lock_no_posix': ('Stopped without writing because this OS has no POSIX file locks: %s', 'この OS では POSIX の lock が無いので、書かずに止めた: %s'),
     'lock_open_failed': ('Could not open the lock file. Stopped without writing: %s (%s)', 'lock の file を開けないので、書かずに止めた: %s（%s）'),
     'lock_failed': ('Could not acquire the lock. Stopped without writing: %s (%s)', 'lock を取れないので、書かずに止めた: %s（%s）'),
@@ -215,6 +216,8 @@ _VALUES = {
         'research-mem：この file・dir での指示（過去の incident から）'),
     'rule_line': ('- %s (%s · %s)', '- %s（%s · %s）'),
     'rule_more': ('- %d more: research-mem precheck %s', '- ほか %d 件：research-mem precheck %s'),
+    'rule_fail_head': ('research-mem: rules that match this failure (from past incidents)',
+        'research-mem：この失敗に合う指示（過去の incident から）'),
     # Phrases by which an agent states an error of its own (the Stop hook asks for an incident record); matched in lower case.
     'self_errors': (("i was wrong", "i made a mistake", "i made an error", "my mistake", "my error", "was incorrect", "i guessed",
                      "i did not record", "i didn't record", "i have not recorded", "i corrected"),
