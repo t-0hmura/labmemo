@@ -199,9 +199,9 @@ clone したリポジトリで、設定した petase-path プロジェクトの�
 research-mem hook codex --dry-run --prompt 'Check the IRC jobs of petase-path' --cwd "$PWD" --tool-command 'sbatch irc_ts1.sh'
 ```
 
-### エージェントへの指示
+### system prompt への追加
 
-どの方法で接続した場合も、エージェントが毎回の session で research-mem を使うよう、エージェントの全体の指示のファイル（Claude Code は `~/.claude/CLAUDE.md`、Codex は `~/.codex/AGENTS.md`、agy は `~/.gemini/config/AGENTS.md`）に次の文を書き込んでください。書き込みはエージェントに頼めます。
+エージェントが毎回の session で research-mem を使うように、system prompt（Claude Code は `~/.claude/CLAUDE.md`、Codex は `~/.codex/AGENTS.md`、agy は `~/.gemini/config/AGENTS.md`）に次の文を追加してください。
 
 ```markdown
 ## research-mem

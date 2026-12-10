@@ -199,9 +199,9 @@ From the cloned repository, preview the hook output for a prompt that names the 
 research-mem hook codex --dry-run --prompt 'Check the IRC jobs of petase-path' --cwd "$PWD" --tool-command 'sbatch irc_ts1.sh'
 ```
 
-### Instructions for the agent
+### System prompt addition
 
-Whichever way you connect the client, add the following to the agent's global instructions so that it uses research-mem in every session: `~/.claude/CLAUDE.md` for Claude Code, `~/.codex/AGENTS.md` for Codex and `~/.gemini/config/AGENTS.md` for agy. You can ask the agent to add it.
+To have the agent use research-mem in every session, add the following to its system prompt (`~/.claude/CLAUDE.md` for Claude Code, `~/.codex/AGENTS.md` for Codex, `~/.gemini/config/AGENTS.md` for agy).
 
 ```markdown
 ## research-mem
