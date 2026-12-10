@@ -21,6 +21,7 @@ import argparse
 import contextlib
 import datetime
 import errno
+import glob
 import os
 import re
 import sys
@@ -48,7 +49,7 @@ RECORD_FILES = ("AGENTS.md", "DECISIONS.md", "LOG.md", "ARCHIVE.md", "log")
 RELATED_TOP, RELATED_MAX = 3, 450
 RELATED_HEAD = JA.related_head
 ROTATE_DATE = re.compile(r"^## (\d{4}-\d{2}-\d{2})")
-ACTIONS = ("decide", "keywords", "retract", "done", "reject", "log", "incident", "attempt", "index", "archive")
+ACTIONS = ("decide", "keywords", "retract", "done", "reject", "log", "incident", "rule", "attempt", "index", "archive")
 COMMANDS = ("record", "rotate")
 TMP_SUFFIX = ".research-mem-tmp"
 INCIDENT_USAGE = JA.incident_usage
@@ -1114,14 +1115,7 @@ class Writer:
         call the rule up after a failed tool call, and where else it may matter."""
         v = self.v
         lines = [lines] if isinstance(lines, str) else list(lines or [])
-        rule = one_line(rule or "")
-        on = [on] if isinstance(on, str) else [x.strip() for x in on or [] if x and x.strip()]
-        if not rule or not on or ("none" in on and len(on) > 1) or any("\n" in x for x in on):
-            raise WriteError(v.incident_usage)
-        on = [] if on == ["none"] else list(dict.fromkeys(os.path.abspath(os.path.expanduser(x)) for x in on))
-        errors = [one_line(e) for e in ([errors] if isinstance(errors, str) else errors or [])]
-        if any(len(sources.signature(e)) < sources.SIGNATURE_MIN for e in errors):
-            raise WriteError(v.incident_usage)
+        rule_lines = self._rule_lines(rule, on, errors, v.incident_usage)
         affects = (affects or "").strip()
         if affects == "none":
             if not (affects_none_reason or "").strip():
@@ -1136,9 +1130,49 @@ class Writer:
         title = one_line(title)
         if not re.match(r"incident\b", title, re.I):
             title = v.incident_prefix + title
-        rule_lines = [v.incident_rule_line % rule, v.incident_on_line % (v.incident_on_sep.join(on) or v.incident_on_none)]
-        rule_lines += [v.incident_error_line % e for e in dict.fromkeys(errors)]
         return self.log(project, title, v.incident_lines(lines) + rule_lines + [line], session=session)
+
+    def _rule_lines(self, rule, on, errors, usage):
+        """The Rule, On and Error lines of an incident: one rule, its files or directories (absolute; ["none"] for
+        none) and error excerpts of SIGNATURE_MIN characters or more."""
+        v = self.v
+        rule = one_line(rule or "")
+        on = [on] if isinstance(on, str) else [x.strip() for x in on or [] if x and x.strip()]
+        if not rule or not on or ("none" in on and len(on) > 1) or any("\n" in x for x in on):
+            raise WriteError(usage)
+        on = [] if on == ["none"] else list(dict.fromkeys(os.path.abspath(os.path.expanduser(x)) for x in on))
+        errors = [one_line(e) for e in ([errors] if isinstance(errors, str) else errors or [])]
+        if any(len(sources.signature(e)) < sources.SIGNATURE_MIN for e in errors):
+            raise WriteError(usage)
+        return ([v.incident_rule_line % rule, v.incident_on_line % (v.incident_on_sep.join(on) or v.incident_on_none)]
+                + [v.incident_error_line % e for e in dict.fromkeys(errors)])
+
+    def incident_rule(self, project, rid, rule, on, errors=()):
+        """Give an incident already in LOG.md or log/YYYY-MM.md its rule, targets and error excerpts: its Rule, On and
+        Error lines are replaced by the new ones, placed before its Affects line (or at the end of its body)."""
+        v = self.v
+        new = ["- " + x for x in self._rule_lines(rule, on, errors, v.rule_usage)]
+        name, d = self.project_dir(project)
+        old = re.compile(r"^\s*- (?:Rule|On|Error|指示|対象|エラー文)\s*[:：]")
+        stop = re.compile(r"^\s*- (?:%s|%s|session)\b" % (re.escape(v.affects_label), "Affects|影響先"))
+
+        def fn():
+            rd = self._records(d)
+            for path in [os.path.join(rd, "LOG.md")] + sorted(glob.glob(os.path.join(rd, "log", "[0-9]" * 4 + "-[0-9][0-9].md"))):
+                r = next((x for x in sources.log(name, path) if x["id"] == rid and x["kind"] == "incident"), None)
+                if r is None:
+                    continue
+                seen = read(path)
+                ls = seen.split("\n")
+                start, end = r["source"]["line"], r["source"]["end_line"]          # 1-based, the heading and the last line
+                body = [x for x in ls[start:end] if not old.match(x)]
+                at = next((i for i, x in enumerate(body) if stop.match(x)), len(body))
+                ls[start:end] = body[:at] + new + body[at:]
+                replace_all([(path, seen, "\n".join(ls))])
+                return {"path": path, "written": new, "messages": [v.rule_written % (rid, path, "\n".join(new))]}
+            raise WriteError(v.rule_not_found % (rid, name))
+
+        return self._run(d, fn)
 
     def done(self, project, number, session=None):
         v = self.v
@@ -1495,6 +1529,25 @@ def run(memory, a):
             if len(pos) != 2 or any(x.startswith("--") for x in pos):
                 raise WriteError(v.incident_minor_usage)
             res = w.incident_minor(pos[0], pos[1])
+        elif act == "rule":
+            pos, rule, on, errors, i = [], None, [], [], 0
+            while i < len(args):
+                if args[i] in ("--rule", "--on", "--error") and i + 1 < len(args) and args[i + 1].strip():
+                    if args[i] == "--rule":
+                        if rule is not None:
+                            raise WriteError(v.rule_usage)
+                        rule = args[i + 1]
+                    else:
+                        (on if args[i] == "--on" else errors).append(args[i + 1].strip())
+                    i += 2
+                elif args[i].startswith("--"):
+                    raise WriteError(v.rule_usage)
+                else:
+                    pos.append(args[i])
+                    i += 1
+            if len(pos) != 2 or rule is None or not on:
+                raise WriteError(v.rule_usage)
+            res = w.incident_rule(pos[0], pos[1], rule, on, errors)
         elif act == "incident":
             pj, title, lines, affects, reason, rule, on, errors = parse_incident(args, v)
             res = w.incident(pj, title, lines, affects, reason, rule=rule, on=on, errors=errors)

@@ -339,5 +339,32 @@ class AttemptsTest(unittest.TestCase):
                 self.assertEqual(cli.main(["--config", self.cfg_path, "record", "incident", "alpha", "題", "行"] + args), 2)
 
 
+    def test_record_rule_gives_an_incident_already_recorded_its_rule_in_place(self):
+        log = os.path.join(self.alpha, "LOG.md")
+        with open(log, encoding="utf-8") as f:
+            seen = f.read()
+        k = seen.index("\n## ") + 1
+        old = ("## 2026-01-20 incident：古い失敗\n- 問題：x\n- 指示：前の指示\n- 対象：none\n- 影響先：none（誤記）\n"
+               "- session：a\n\n")
+        write(log, seen[:k] + old + seen[k:])
+        m = self.memory()
+        m.refresh()
+        rid = next(r["id"] for r in m.records.values() if r["title"].endswith("古い失敗"))
+        rc, out = self.cli("record", "rule", "alpha", rid, "--rule", "流す前に walltime を確かめる。", "--on", self.script,
+                           "--error", "walltime exceeded")
+        self.assertEqual(rc, 0, out)
+        with open(log, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("## 2026-01-20 incident：古い失敗\n- 問題：x\n- 指示：流す前に walltime を確かめる。\n- 対象：%s\n"
+                      "- エラー文：walltime exceeded\n- 影響先：none（誤記）\n- session：a\n" % self.script, text)
+        self.assertNotIn("前の指示", text)
+        self.assertEqual(text[:k] + text[text.index("\n## ", k) + 1:], seen)          # the other entries stay
+        self.index()
+        self.assertIn("流す前に walltime を確かめる。", self.tool("Read", file_path=self.script))
+        for args in (["alpha", rid, "--on", self.script], ["alpha", rid, "--rule", "r"], ["alpha", "--rule", "r", "--on", "x"],
+                     ["alpha", "alpha:log:2026-01-01:000000", "--rule", "r", "--on", "x"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.cli("record", "rule", *args)[0], 2)
+
 if __name__ == "__main__":
     unittest.main()

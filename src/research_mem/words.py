@@ -82,6 +82,10 @@ _VALUES = {
     'incident_on_none': ('none', 'なし'),
     'incident_on_sep': (', ', '、'),
     'incident_error_line': ('Error: %s', 'エラー文：%s'),
+    'rule_usage': ('Usage: record rule <project> <incident id> --rule "what an agent must always do there" --on PATH [--on PATH ...] [--error "part of the error output"] (gives an incident already recorded its rule; its Rule, On and Error lines are replaced)',
+        '使い方: record rule <project> <incident の id> --rule "指示" --on PATH [--on PATH ...] [--error "エラー文の一部"]（記録済みの incident に指示を足す。既にある指示・対象・エラー文の行は置き換える）'),
+    'rule_not_found': ('No incident %s in the LOG files of project %s', 'incident %s は project %s の LOG に無い'),
+    'rule_written': ('Wrote the rule of %s in %s:\n%s', '%s の指示を %s に記載：\n%s'),
     'decision_body_format': ('%s: %s', '%s：%s'),
     'record_affects_description': (
         "incident: where else it may matter, as 'how you searched: what you found', or 'none: why'",
