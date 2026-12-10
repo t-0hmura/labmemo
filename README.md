@@ -6,7 +6,16 @@ English | [日本語](https://github.com/t-0hmura/research-mem/blob/main/README.
 
 **research-mem** lets **AI agents** record **decisions, rules and know-how** and recall them **across research projects**. An agent working on one project can look up what was previously decided, tried or read in another.
 
-Records stay in each project's Markdown files (`AGENTS.md`, `DECISIONS.md` and `LOG.md`) and are indexed alongside shared rules, skills and a bookshelf of papers. research-mem provides a CLI, a skill, and hooks for Claude Code, Codex and agy. It runs on Python 3.11 or later using only the standard library.
+For running research projects autonomously, research-mem provides:
+
+- Project records: the state, next steps and constraints (`AGENTS.md`), decisions with the user's words (`DECISIONS.md`), and the history of the work and its failures (`LOG.md`), indexed as they are in Markdown
+- Shared rules and skills: rules for all projects or for one field, and work procedures; right before a tool call, a hook shows only those that apply to it
+- Rules from past failures: the rule recorded with a past incident, shown when the agent opens the file or directory it names and right after a tool call fails
+- Bookshelf: papers, literature and other documents, stored with a summary and notes on how they bear on each project
+- Knowledge: findings and notes shared across projects
+- Recall: at the start of work and after a compaction, a hook adds the project's state and the user's own words to the session
+
+research-mem provides a CLI, a skill, and hooks for Claude Code, Codex and agy. It runs on Python 3.11 or later using only the standard library.
 
 <img src="https://raw.githubusercontent.com/t-0hmura/research-mem/main/docs/figures/overview.svg" alt="You prompt the agent, and the agent asks you questions. A: the agent records decisions, rejections, log entries and incidents with research-mem record, and know-how and rule proposals with research-mem note. AGENTS.md holds project state, to-dos and constraints; DECISIONS.md holds decisions (with your exact words) and rejections; LOG.md holds the work log, incidents and finished to-dos; and the store holds know-how, rule proposals and notes. Every project has its own set of these files. A cross-project index combines them with shared resources: global or domain rules, skills with procedures, a bookshelf of papers and PDFs, and knowledge files with facts and notes. B: during a session, the hooks add project state at project start, one-line references when a record is mentioned, task rules before a tool call, and the state, rules and your verbatim prompts again after compaction. The agent runs recall, search and read for the rest." width="830">
 
