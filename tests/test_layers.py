@@ -759,6 +759,79 @@ class LayersTest(unittest.TestCase):
         self.run_hook("SessionStart", source="resume", cfg=cfg)
         self.assertFalse(refused(call("Write", file_path="/w/README.md")))           # a resumed context keeps it
 
+    def test_a_skill_attached_again_whole_after_a_compaction_keeps_its_step(self):
+        write(os.path.join(self.root, "skills", "smallsk", "SKILL.md"), "---\nname: smallsk\ndescription: Small.\n---\n# small\n")
+        write(os.path.join(self.root, "skills", "bigsk", "SKILL.md"),
+              "---\nname: bigsk\ndescription: Big.\n---\n# big\n" + "x" * 20000 + "\n")
+        cfg = self.deliver((r"1: ^Write .*README", ""))
+        cfg["scenes"][0]["step"] = r"stop:^Skill (smallsk|bigsk)\b"
+        self.index(cfg).refresh()
+        refused = lambda out: bool(out) and json.loads(out)["hookSpecificOutput"].get("permissionDecision") == "deny"
+        for skill, kept in (("smallsk", True), ("bigsk", False)):
+            with self.subTest(skill=skill):
+                call = lambda name, **t: self.run_hook("PreToolUse", cfg=cfg, tool_name=name, tool_input=t, cwd=self.beta,
+                                                       session_id=skill)
+                self.assertFalse(refused(call("Skill", skill=skill)))
+                self.assertFalse(refused(call("Write", file_path="/w/README.md")))
+                self.run_hook("SessionStart", source="compact", cfg=cfg, session_id=skill)
+                self.assertEqual(refused(call("Write", file_path="/w/README.md")), not kept)   # attached again whole
+                self.run_hook("SessionStart", source="clear", cfg=cfg, session_id=skill)
+                self.assertTrue(refused(call("Write", file_path="/w/README.md")))            # a cleared context
+
+    def test_a_compaction_gives_back_this_parts_statements_the_open_turns_and_the_latest_answers(self):
+        rows = [{"t": "2026-01-01T00:00:00", "kind": "user", "text": "古い発言"},
+                {"t": "2026-01-01T00:00:03", "kind": "answer", "q": "水は？", "text": "5 Å"},
+                {"t": "2026-01-01T00:00:04", "kind": "answer", "q": "水は？", "text": "6 Å"},
+                {"t": "2026-01-01T00:00:05", "kind": "end"},
+                {"t": "2026-01-03T00:00:00", "kind": "user", "text": "今の発言"}]
+        path = ledger.path_of(self.hk().state_path({"session_id": "s1"}))
+        write(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+        write(self.hk().state_path({"session_id": "s1"}), json.dumps({"since": "2026-01-02T00:00:00"}))
+        out = self.run_hook("SessionStart", source="compact")
+        self.assertIn("今の発言", out)
+        self.assertNotIn("古い発言", out)                                       # answered before the last compaction
+        self.assertIn("質問「水は？」への答え：6 Å", out)
+        self.assertNotIn("5 Å", out)                                            # the question was asked again
+        self.assertIn("（前の区間の発言と置き換わった答え 2 件は %s）" % path, out)
+        self.assertIn("要約にある承認・答えは、ここの発言・答えか記録した決定に原文がある物だけを根拠にし", out)
+        entries = [{"t": "1", "kind": "user", "text": "a"}, {"t": "3", "kind": "user", "text": "open"},
+                   {"t": "5", "kind": "user", "text": "new"}]
+        self.assertEqual([r["text"] for r in selector.current_statements(entries, "4", "2")], ["open", "new"])
+        self.assertEqual([r["text"] for r in selector.current_statements(entries, "4", "")], ["a", "open", "new"])
+        self.assertEqual([r["text"] for r in selector.current_statements(entries, "", "2")], ["a", "open", "new"])
+        self.run_hook("Stop", session_id="s1")
+        self.assertGreater(ledger.last_end(path), "2026-01-01T00:00:05")         # a turn's end is noted
+
+    def transcript(self, *parts):
+        """A Claude Code transcript: tool calls with given troubles, split by compactions."""
+        path, lines = os.path.join(self.work, "t-%d.jsonl" % len(os.listdir(self.work))), []
+        use = lambda cmd="ls": {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash",
+                                                                                "input": {"command": cmd}}]}}
+        err = lambda text: {"type": "user", "message": {"content": [{"type": "tool_result", "is_error": True,
+                                                                       "content": text}]}}
+        for i, (calls, hooks, refusals, incidents) in enumerate(parts):
+            if i:
+                lines.append({"type": "system", "subtype": "compact_boundary"})
+            lines += [use() for _ in range(calls - incidents)] + [use("research-mem record incident alpha t l")] * incidents
+            lines += [err("PreToolUse:Bash hook error: x")] * hooks + [err("The user doesn't want to proceed with this")] * refusals
+        lines.append(dict(use(), isSidechain=True))
+        write(path, "".join(json.dumps(r) + "\n" for r in lines))
+        return path
+
+    def test_troubles_since_the_last_compaction_or_a_break_suggest_a_handover_and_a_clear(self):
+        path = self.transcript((40, 1, 0, 0), (40, 3, 1, 2))
+        out = self.prompt("alpha の続き", transcript_path=path)
+        self.assertIn("直前の圧縮からの guard の停止・拒否・incident は session 全体の 1.7 倍（道具 40 回で 6 件）", out)
+        self.assertNotIn("guard の停止・拒否", self.prompt("次へ", transcript_path=path))          # once in each part
+        calm = self.transcript((40, 1, 0, 0), (40, 1, 0, 0))
+        self.assertNotIn("guard の停止・拒否", self.prompt("alpha の続き", transcript_path=calm, session_id="calm"))
+        out = self.prompt("ありがとう、ここまでで", transcript_path=calm, session_id="calm")
+        self.assertIn("作業の区切り（この session は圧縮 1 回）", out)
+        self.assertNotIn("作業の区切り", self.prompt("ありがとう", transcript_path=calm, session_id="calm"))
+        fresh = self.transcript((40, 5, 0, 0))
+        self.assertNotIn("作業の区切り", self.prompt("ありがとう", transcript_path=fresh, session_id="fresh"))   # no compaction
+        self.assertEqual(selector.trouble({"transcript_path": fresh}, {})["all"], [40, 5])
+
     def test_a_relative_path_meets_the_exclusions_written_for_absolute_paths(self):
         dated = os.path.join(self.beta, "20261208_work")
         os.makedirs(dated, exist_ok=True)

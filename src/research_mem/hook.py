@@ -604,6 +604,8 @@ class Hook:
         ev = h.get("hook_event_name") or ""
         if ev == "Stop":
             reason = self.stop(h)
+            if not reason and not h.get("agent_id") and not is_worker() and self.opts.get("ledger") is not False:
+                ledger.end(ledger.path_of(self.state_path(h)), now())     # the statements before it were answered
             return json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False) if reason else ""
         if ev == "PreCompact":
             return self.precompact(h)

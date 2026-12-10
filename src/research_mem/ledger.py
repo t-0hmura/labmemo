@@ -121,6 +121,37 @@ def add(path, kind, text, stamp, question=""):
         return False
 
 
+def end(path, stamp):
+    """Note the end of a turn (the client's Stop): the statements before it were answered."""
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (json.dumps({"t": stamp, "kind": "end"}) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def last_end(path):
+    """The time of the last turn's end noted in a statements file ('' when none)."""
+    last = ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"end"' in line:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(r, dict) and r.get("kind") == "end":
+                        last = max(last, str(r.get("t") or ""))
+    except OSError:
+        pass
+    return last
+
+
 def rows(path):
     out = []
     try:

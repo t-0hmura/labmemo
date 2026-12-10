@@ -32,7 +32,8 @@ HANDED = 600                      # seconds a request handed back may take to co
 DEFAULTS = {"state_max": 6000, "state_entries": 2, "rule_max": 4000, "ref_lines": 5, "ref_max": 600,
             "ledger_max": 4000, "ask_work": 0.4, "enter_named": 2,
             "recall_lines": 8, "recall_min": 0.2, "recall_skill_min": 0.33, "keyword_hits": 1,
-            "literature_words": LITERATURE_WORDS, "op_max": 400, "compact_state_max": 1500}
+            "literature_words": LITERATURE_WORDS, "op_max": 400, "compact_state_max": 1500,
+            "clear_ratio": 1.5, "clear_calls": 30, "clear_events": 3}
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 ASK_TOOLS = {"AskUserQuestion", "request_user_input"}
 FETCH_TOOLS = {"WebSearch", "WebFetch"}
@@ -474,12 +475,44 @@ def mark_steps(hk, sub, text):
             hk.dirty = True
 
 
+SKILL_WHOLE, SKILLS_KEPT = 5000, 25000   # tokens of one skill and of all skills Claude Code attaches again after a compaction
+
+
+def reattached(hk, st):
+    """The skills Claude Code attaches again after a compaction whole: those called in this context, newest first, whose
+    SKILL.md (about a token per 3 bytes) fits the client's limit for one skill and, with the newer ones, for all."""
+    files = {r.get("title"): (r.get("source") or {}).get("path") or r.get("path") for r in index(hk).of_kind("skill")}
+    out, used = set(), 0
+    for name, _ in sorted((st.get("skill_calls") or {}).items(), key=lambda x: x[1], reverse=True):
+        try:
+            tokens = os.path.getsize(files.get(name) or "") // 3
+        except OSError:
+            continue
+        used += tokens
+        if used > SKILLS_KEPT:
+            break
+        if tokens <= SKILL_WHOLE:
+            out.add(name)
+    return out
+
+
 def step_event(hk, ev, h, st):
-    """A new or compacted context has taken no step yet (a resumed one keeps its steps); a prompt that starts a skill
-    with /name is the step `Skill name`."""
-    if ev == "SessionStart" and str(h.get("source") or "") != "resume":
-        if st.pop("steps", None) is not None:
+    """A new or compacted context has taken no step yet (a resumed one keeps its steps), except that after a
+    compaction Claude Code attaches again the skills called before it, so a step that is one of those skills, attached
+    whole, stays taken; a prompt that starts a skill with /name is the step `Skill name`."""
+    src = str(h.get("source") or "")
+    if ev == "SessionStart" and src != "resume":
+        steps = st.pop("steps", None)
+        if steps is not None:
             hk.dirty = True
+        if src == "compact" and steps and hk.tool == "claude":
+            names = reattached(hk, st)
+            keep = {s_key: steps[s_key] for s in step_rows(hk) for s_key in [step_key(s)]
+                    if s_key in steps and any(s["_step"].search("Skill " + n) for n in names)}
+            if keep:
+                st["steps"] = keep
+        if src != "compact":
+            st.pop("skill_calls", None)
     elif ev == "UserPromptSubmit" and step_rows(hk):
         m = SLASH.match(str(h.get("prompt") or ""))
         if m:
@@ -709,6 +742,7 @@ def on_event(hk, ev, h, st):
                 if t not in named:
                     shown.setdefault(t, H.fsig(t))
         if task and not worker:
+            had_work = bool(work)
             entering = [t for t in named[:cfg(hk, "enter_named")] if hk.by_track(t)] if not work else []
             entering += [t for t in named if t not in work and t not in entering and hk.by_track(t)
                          and moves_to(hk, hk.by_track(t), task)]
@@ -720,6 +754,10 @@ def on_event(hk, ev, h, st):
                 states = sorted((t for t in work if hk.by_track(t)), key=lambda t: work[t], reverse=True)
             if hk.opts.get("ledger") is not False and not prompt.startswith("/") and hk.trace is None:   # not in a dry run
                 ledger.add(ledger.path_of(hk.state_path(h)), "user", prompt, stamp)
+            if not h.get("agent_id") and hk.trace is None:
+                note = clear_note(hk, h, st, task, bool(entering) and had_work)
+                if note:
+                    tail.append(note)
     lead_ = [hk.lead] if hk.lead else []
     room = budget - sum(len(b) + 2 for b in tail)
     blocks, left, state_room = [], [], min(cfg(hk, "state_max"), room)
@@ -770,8 +808,12 @@ def statements(hk, h, st):
     chosen = []
     if hk.opts.get("ledger") is not False:
         path = ledger.path_of(hk.state_path(h))
-        chosen, left = ledger.pick(ledger.rows(path), st.get("since", ""), cfg(hk, "ledger_max") - len(lex.layer_ledger_head) - 80,
-                                   lambda r: len(r["text"]) + 16 + (len(lex.layer_ledger_answer) + len(r.get("q", "")) if r.get("kind") == "answer" else 0))
+        entries = ledger.rows(path)
+        keep = current_statements(entries, st.get("since", ""), ledger.last_end(path))
+        chosen, _ = ledger.pick(keep, st.get("since", ""), cfg(hk, "ledger_max") - len(lex.layer_ledger_head)
+                                - len(lex.layer_ledger_check) - 80,
+                                lambda r: len(r["text"]) + 16 + (len(lex.layer_ledger_answer) + len(r.get("q", "")) if r.get("kind") == "answer" else 0))
+        left = len(entries) - len(chosen)
     if chosen:
         lines = [lex.layer_ledger_head]
         for r in chosen:
@@ -779,6 +821,7 @@ def statements(hk, h, st):
             lines.append("[%s] %s" % (ledger.local(r.get("t", "")), text))
         if left:
             lines.append(lex.layer_ledger_more % (left, path))
+        lines.append(lex.layer_ledger_check)
         out.append("\n".join(lines))
     ids, per = [], {}
     for rid in ledger.recorded(hk.state_path(h)):           # only the decisions this session recorded itself
@@ -788,6 +831,123 @@ def statements(hk, h, st):
     if ids:
         out.append(lex.layer_recorded % lex.hook_list_sep.join(ids))
     return out
+
+
+TROUBLE_HOOK = re.compile(r"hook error|hook blocking|research-mem[：:] ?停止|research-mem: stopped|run-hook guard")
+TROUBLE_REJECT = "The user doesn't want to proceed"
+INCIDENT_CMD = re.compile(r"(?<![\w-])record[ \t]+incident\b")
+SCAN_MAX = 8 << 20                # bytes of a transcript read at one prompt
+
+
+def _text_of(c):
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return " ".join(_text_of(x.get("text") if isinstance(x, dict) else x) for x in c)
+    return ""
+
+
+def trouble(h, st):
+    """The session's tool calls and troubles (guard stops, refusals, incident records), in all and since its last
+    compaction, read from the Claude Code transcript where the previous prompt left off."""
+    tx = st.setdefault("tx", {"off": 0, "k": 0, "seg": [0, 0], "all": [0, 0]})
+    path = str(h.get("transcript_path") or "")
+    try:
+        size = os.path.getsize(path)
+        if size < tx["off"]:
+            tx.update(off=0, k=0, seg=[0, 0], all=[0, 0])
+        with open(path, "rb") as f:
+            f.seek(tx["off"])
+            data = f.read(SCAN_MAX)
+    except OSError:
+        return tx
+    data = data[:data.rfind(b"\n") + 1]
+    tx["off"] += len(data)
+    for line in data.splitlines():
+        if not (b"tool_use" in line or b"is_error" in line or b"compact_boundary" in line):
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(r, dict) or r.get("isSidechain"):
+            continue
+        if r.get("type") == "system" and r.get("subtype") == "compact_boundary":
+            tx["k"] += 1
+            tx["seg"] = [0, 0]
+            continue
+        content = (r.get("message") or {}).get("content") if isinstance(r.get("message"), dict) else None
+        for c in content if isinstance(content, list) else []:
+            if not isinstance(c, dict):
+                continue
+            calls = n = 0
+            if r.get("type") == "assistant" and c.get("type") == "tool_use":
+                calls = 1
+                cmd = (c.get("input") or {}).get("command") if isinstance(c.get("input"), dict) else ""
+                n = int(bool(isinstance(cmd, str) and INCIDENT_CMD.search(cmd)))
+            elif r.get("type") == "user" and c.get("type") == "tool_result" and c.get("is_error"):
+                text = _text_of(c.get("content"))
+                n = int(TROUBLE_REJECT in text or bool(TROUBLE_HOOK.search(text)))
+            for part in (tx["seg"], tx["all"]):
+                part[0] += calls
+                part[1] += n
+    return tx
+
+
+def handover(hk, st):
+    """Whether the track of the project in work has been written since the last compaction (its handover)."""
+    from . import hook as H
+    work = st.get("work") or {}
+    t = max((x for x in work if hk.by_track(x)), key=lambda x: work[x], default="")
+    if not t:
+        return ""
+    path = t.split("#")[0]
+    try:
+        changed = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(os.path.getmtime(path)))
+    except OSError:
+        return ""
+    if changed > (st.get("since") or ""):
+        return hk.lex.clear_handover_done % (H.show_path(path), ledger.local(changed))
+    return hk.lex.clear_handover_due % H.show_path(path)
+
+
+def clear_note(hk, h, st, task, switched):
+    """After a compaction, once in each part of the session between compactions: a suggestion to hand over and clear
+    when the part's troubles come `clear_ratio` times as often as in the whole session (with at least `clear_calls`
+    tool calls and `clear_events` troubles in it), or at a break in the work (words of the user's that close it, or a
+    move to another project)."""
+    if hk.tool != "claude":
+        return ""
+    tx = trouble(h, st)
+    hk.dirty = True
+    if tx["k"] < 1:
+        return ""
+    (calls, n), (all_calls, all_n) = tx["seg"], tx["all"]
+    if (tx.get("warned") != tx["k"] and calls >= cfg(hk, "clear_calls") and n >= cfg(hk, "clear_events") and all_n
+            and n / calls >= cfg(hk, "clear_ratio") * all_n / all_calls):
+        tx["warned"] = tx["k"]
+        return hk.lex.clear_trouble % (n / calls / (all_n / all_calls), calls, n, handover(hk, st))
+    if tx.get("broke") != tx["k"] and (switched or re.search(hk.lex.clear_break_words, task or "")):
+        tx["broke"] = tx["k"]
+        return hk.lex.clear_break % (tx["k"], handover(hk, st))
+    return ""
+
+
+def current_statements(entries, since, turn_end):
+    """The statements to give back after a compaction: the user's words since the previous compaction and those of
+    the turn not yet ended, and every answer to a question (the latest one when a question was asked again)."""
+    latest = {}
+    for i, r in enumerate(entries):
+        if r.get("kind") == "answer":
+            latest[r.get("q", "") or i] = i
+    keep = []
+    for i, r in enumerate(entries):
+        if r.get("kind") == "answer":
+            if latest.get(r.get("q", "") or i) == i:
+                keep.append(r)
+        elif not since or r.get("t", "") > since or (turn_end and r.get("t", "") > turn_end) or not turn_end:
+            keep.append(r)
+    return keep
 
 
 def goes_on(hk, work, t, stamp, since):
@@ -829,6 +989,9 @@ def on_tool(hk, h, st):
         back = hand_back(hk, h, st)
         if back:
             return back
+    if name == "Skill" and isinstance(t.get("skill"), str) and not h.get("agent_id"):   # attached again after a compaction
+        st.setdefault("skill_calls", {})[t["skill"]] = H.now()
+        hk.dirty = True
     project_cmd = project_command(t.get("command"))
     texts = hk.scene_texts(h, st, min(H.TOOL_MAX[hk.tool], cfg(hk, "rule_max")), project_cmd)
     if name not in FETCH_TOOLS and name != "Agent":     # past incidents' rules and failures of the files of this call
