@@ -141,9 +141,9 @@ class RefsTest(unittest.TestCase):
         know = [x for x in rows if x.startswith("- 知識 ")]
         self.assertEqual(know, ["- 知識 %s · MD の時間刻みや出力の間隔を決めるとき · 別名：MDTool, md-tool, エムディーツール"
                                 % os.path.join(self.root, "knowledge", "tools", "mdtool.md")])
-        self.assertIn("- 文献の棚 enzymes：酵素の速度論（%s）" % os.path.join(self.root, "bookshelf", "enzymes", "INDEX.md"), rows)
+        self.assertIn("- 本棚 enzymes：酵素の速度論（%s）" % os.path.join(self.root, "bookshelf", "enzymes", "INDEX.md"), rows)
         self.assertEqual(refs.map_rows(self.m, ["md-tool の設定"]), know)
-        self.assertEqual([x[:15] for x in refs.map_rows(self.m, ["al", "enzymes"])], ["- project alpha", "- 文献の棚 enzymes："])
+        self.assertEqual([x[:15] for x in refs.map_rows(self.m, ["al", "enzymes"])], ["- project alpha", "- 本棚 enzymes：酵素"])
         self.assertEqual(refs.map_rows(self.m, ["nothing"]), [])
 
     def test_decisions(self):
@@ -230,7 +230,7 @@ class RefsTest(unittest.TestCase):
         for argv, code, want in ((["refs", "mdtool"], 0, "\t" + os.path.join(self.root, "knowledge", "tools", "mdtool.md")),
                                  (["refs", "--used-in", "Smith_2020_rates"], 0, "## 引用している記録"),
                                  (["refs", "--edges", "--used-in", "Smith_2020_rates"], 0, "\tused-in\t"),
-                                 (["map", "enzymes"], 0, "- 文献の棚 enzymes："),
+                                 (["map", "enzymes"], 0, "- 本棚 enzymes："),
                                  (["decisions", "alpha"], 0, "research-mem decisions alpha: 2 件、offset=0"),
                                  (["history", "alpha", "D3"], 0, "2026-01-08\tsupersedes\talpha:D3 -> alpha:D1"),
                                  (["history", "alpha", "3"], 2, ""),

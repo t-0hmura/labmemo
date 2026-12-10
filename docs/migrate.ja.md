@@ -132,7 +132,7 @@ research-mem は、プロジェクトの root にある日付付きの作業デ�
 {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"}
 ```
 
-**論文の棚。** `bookshelf` source は、論文ごとに 1 つのディレクトリがあり、その中に `ABSTRACT.md` が置かれている構成を前提とします。最初の見出しが題になり、`- 著者:` や `- 年:` の行の値が、一覧の著者と年になります。
+**本棚。** `bookshelf` source は、論文ごとに 1 つのディレクトリがあり、その中に `ABSTRACT.md` が置かれている構成を前提とします。最初の見出しが題になり、`- 著者:` や `- 年:` の行の値が、一覧の著者と年になります。
 
 ```markdown
 # MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields
@@ -149,7 +149,7 @@ MACE は、高次の多体 message を使う等変な message passing neural net
 {"type": "bookshelf", "root": "~/papers"}
 ```
 
-`research-mem shelf catalog` は、棚の root に `CATALOG.tsv` を作成します。このファイルが作成されると、そこに載っている論文のみが記録の対象となるため、論文を追加した際はもう一度実行してください。`research-mem nightly` も同じ処理を実行します。`research-mem check --records` は、論文より上の各ディレクトリに、中身を一覧にした `INDEX.md` を求めます。`research-mem papers --update` は、全文検索のために PDF の本文を抽出します。この機能には `pypdf` が必要です。
+`research-mem shelf catalog` は、本棚の root に `CATALOG.tsv` を作成します。このファイルが作成されると、そこに載っている論文のみが記録の対象となるため、論文を追加した際はもう一度実行してください。`research-mem nightly` も同じ処理を実行します。`research-mem check --records` は、論文より上の各ディレクトリに、中身を一覧にした `INDEX.md` を求めます。`research-mem papers --update` は、全文検索のために PDF の本文を抽出します。この機能には `pypdf` が必要です。
 
 ## 結果の確認
 
@@ -183,7 +183,7 @@ PET の断片が結合した PETase の MD を流す。
 | 場所 | research-mem が書き込んだ物 | 復元方法 |
 |---|---|---|
 | プロジェクト | `record` が `DECISIONS.md`、`LOG.md`、`AGENTS.md` に追加した行、`log/` 配下のファイル、空の `.record.lock` | 通常の Markdown のため、残しても問題ありません。前のファイルに戻す場合は、バージョン管理を使います。 |
-| 棚 | `CATALOG.tsv` | 削除します。 |
+| 本棚 | `CATALOG.tsv` | 削除します。 |
 | client | `~/.claude/settings.json` の hook 項目。Codex では `~/.codex/hooks.json` の項目と `~/.codex/config.toml` の `hooks = true`。`skills/research-mem` の skill | `research-mem setup` は、既存の設定ファイルと同じディレクトリに `.bak` の写しを保存しています。その写しを戻すか、コマンドが `research_mem hook` を実行する項目を削除します。skill のディレクトリも削除します。 |
 | 設定 | `~/.config/research-mem/config.json` | 削除します。 |
 | store | `~/.research-mem`。`research-mem note` で記録したノウハウとメモが入っています | メモが必要なら残し、不要なら削除します。 |

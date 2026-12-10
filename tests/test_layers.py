@@ -516,8 +516,8 @@ class LayersTest(unittest.TestCase):
         self.prompt("alpha の結果を見て")
         out = self.prompt("md tool の設定と Lee 2021 barriers の論文、あと 10.1000/EXAMPLE.1 を見て")
         self.assertIn("- 知識 mdtool.md", out)
-        self.assertIn("- 棚にある論文 Lee_2021_barriers", out)
-        self.assertIn("- 棚にある論文 Smith_2020_rates", out)
+        self.assertIn("- 本棚にある論文 Lee_2021_barriers", out)
+        self.assertIn("- 本棚にある論文 Smith_2020_rates", out)
         self.assertEqual(self.prompt("MDTool はどう？"), "")        # in this context already
         self.assertEqual(key("Mace polar"), key("MACE-POLAR"))
         self.assertEqual([n["label"] for _, n in self.index().names_in("arXiv:2101.00001v2 を読む")], ["Lee_2021_barriers"])
@@ -531,8 +531,8 @@ class LayersTest(unittest.TestCase):
         )):
             with self.subTest(word=word):
                 out = self.prompt(f"{names} {word}", cfg=cfg, session_id=f"lit-{i}")
-                self.assertEqual("- 棚にある論文 Lee_2021_barriers" in out, show_literature)
-                self.assertEqual("- 文献の棚 enzymes" in out, show_literature)
+                self.assertEqual("- 本棚にある論文 Lee_2021_barriers" in out, show_literature)
+                self.assertEqual("- 本棚 enzymes" in out, show_literature)
                 self.assertIn("- skill jobs", out)
                 self.assertIn("- 知識 mdtool.md", out)
 
@@ -540,14 +540,14 @@ class LayersTest(unittest.TestCase):
         cfg = dict(self.cfg, hook={"layers": {"literature_words": []}})
         doi = self.prompt("10.1000/EXAMPLE.1", cfg=cfg)
         arxiv = self.prompt("2101.00001v2", cfg=cfg)
-        self.assertIn("- 棚にある論文 Smith_2020_rates", doi)
-        self.assertIn("- 棚にある論文 Lee_2021_barriers", arxiv)
+        self.assertIn("- 本棚にある論文 Smith_2020_rates", doi)
+        self.assertIn("- 本棚にある論文 Lee_2021_barriers", arxiv)
 
     def test_prompt_literature_words_can_be_replaced(self):
         cfg = dict(self.cfg, hook={"layers": {"literature_words": ["publication"]}})
         self.assertEqual(self.prompt("Lee_2021_barriers paper 論文", cfg=cfg), "")
         out = self.prompt("Lee_2021_barriers publication", cfg=cfg)
-        self.assertIn("- 棚にある論文 Lee_2021_barriers", out)
+        self.assertIn("- 本棚にある論文 Lee_2021_barriers", out)
 
     def test_a_name_inside_a_longer_name_is_left_out(self):
         write(os.path.join(self.root, "skills", "jobs-array", "SKILL.md"),
@@ -580,7 +580,7 @@ class LayersTest(unittest.TestCase):
             "- project beta": os.path.join(self.beta, "AGENTS.md"),
             "- 知識 mdtool.md": os.path.join(self.root, "knowledge", "tools", "mdtool.md"),
             "- skill jobs": os.path.join(self.root, "skills", "jobs", "SKILL.md"),
-            "- 棚にある論文 Lee_2021_barriers": os.path.join(
+            "- 本棚にある論文 Lee_2021_barriers": os.path.join(
                 self.root, "bookshelf", "enzymes", "kinetics", "Lee_2021_barriers", "ABSTRACT.md"),
         }
         stamp = datetime.datetime(2025, 8, 6, 12).timestamp()
@@ -1058,7 +1058,7 @@ class LayersTest(unittest.TestCase):
 
     def test_fetch_names_what_the_shelf_has(self):
         out = self.tool("WebSearch", query="Lee 2021 barriers umbrella sampling")
-        self.assertIn("棚・知識に既存", out["additionalContext"])
+        self.assertIn("本棚・知識に既存", out["additionalContext"])
         self.assertIn("Lee_2021_barriers", out["additionalContext"])
         self.assertEqual(self.tool("WebSearch", query="Lee 2021 barriers pdf"), {})
         out = self.tool("Bash", command="cd /tmp/Smith_2020_rates && curl -LO https://doi.org/10.1000/example.1")

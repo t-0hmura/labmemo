@@ -26,13 +26,13 @@
 ### ほかの source
 
 - `markdown` source は、root の下にある、隠しディレクトリの外にあるすべての `.md` ファイルから、`##` 節ごとに 1 件の記録を作成します。
-- `bookshelf` source は、論文ごとに 1 つのディレクトリを設け、それぞれに `ABSTRACT.md` を置いた文献の棚です。各論文は種類 `paper`、ID `shelf:<directory name>` の記録になります。root に `CATALOG.tsv` がある場合は、そこに記載された論文のみが記録になります。その 1 列目には論文ディレクトリを root からの相対パスで記載し、各論文の記録には同じ行の筆頭著者・年・題・DOI・arXiv ID が入ります。論文ディレクトリより上位にある各 `INDEX.md` は、種類 `shelf` の記録になります。論文の全文検索では、`research-mem papers --update` が source の `"pages"` ディレクトリ（既定は `~/.local/state/research-mem/` の下）に抽出した PDF 本文を頁ごとに検索します。
+- `bookshelf` source は、論文ごとに 1 つのディレクトリを設け、それぞれに `ABSTRACT.md` を置いた本棚です。各論文は種類 `paper`、ID `shelf:<directory name>` の記録になります。root に `CATALOG.tsv` がある場合は、そこに記載された論文のみが記録になります。その 1 列目には論文ディレクトリを root からの相対パスで記載し、各論文の記録には同じ行の筆頭著者・年・題・DOI・arXiv ID が入ります。論文ディレクトリより上位にある各 `INDEX.md` は、種類 `shelf` の記録になります。論文の全文検索では、`research-mem papers --update` が source の `"pages"` ディレクトリ（既定は `~/.local/state/research-mem/` の下）に抽出した PDF 本文を頁ごとに検索します。
 - `harness` source は、所定の配置にある次のファイルを読み込みます。
   - `desk/projects.tsv`：プロジェクトの地図（英語の列 `project`・`aliases`・`track`・`domain` と、省略可能な `description`）。
   - `AGENTS.md` と `ORIGINS.md`：常時の規則とその由来（種類 `origin`）。
   - `RESEARCH.md` と `skills/` 以下の Markdown：研究分野の共通規則（分野が `research` のプロジェクトに適用）と skill。`RESEARCH.md` と各 skill の `Required rules` 節にある箇条書きは、項目ごとに 1 つの規則になります。
   - `knowledge/*/*.md` と `knowledge/*/INDEX.md`：知識ファイルと、各一覧の行。
-  - `bookshelf/`：文献の棚（抽出した頁の本文は `state/bookshelf_text/`）。
+  - `bookshelf/`：本棚（抽出した頁の本文は `state/bookshelf_text/`）。
   - `scenes.tsv`：hook が読み込むファイル（英語の列 `scene`・`source`・`prompt words`・`command`・`path`・`project`）。
 
 これらの Markdown では、8,000 字を超える `##` 節を、`###` 見出しで区切った部分ごとに 1 件の記録にします。

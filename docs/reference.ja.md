@@ -4,7 +4,7 @@
 
 ## hook
 
-<img src="figures/session-hooks.ja.svg" alt="chat の画面で表した 1 つの session。プロジェクト名が出た prompt にはその状態を、別のプロジェクトに触れたり論文について尋ねたりする prompt には 1 行の参照を、棚にある論文の web 検索には棚の写しを加え、通常の prompt には何も加えない。sbatch のコマンドには場面の規則を加える。tool の呼び出しが拒否された turn は 1 回差し戻し、incident の記録を求める。圧縮の後には、状態、ユーザーの発言、session で記録した決定を戻す。" width="830">
+<img src="figures/session-hooks.ja.svg" alt="chat の画面で表した 1 つの session。プロジェクト名が出た prompt にはその状態を、別のプロジェクトに触れたり論文について尋ねたりする prompt には 1 行の参照を、本棚にある論文の web 検索には本棚の写しを加え、通常の prompt には何も加えない。sbatch のコマンドには場面の規則を加える。tool の呼び出しが拒否された turn は 1 回差し戻し、incident の記録を求める。圧縮の後には、状態、ユーザーの発言、session で記録した決定を戻す。" width="830">
 
 hook は、エージェントが tool を呼ばなくても、会話に context を追加します。各 block は `research-mem：` で始まります。通常の prompt には何も追加しません。hook は、名前を参照の索引（`index_dir` の SQLite ファイル）から引きます。索引は、記録が変わると `research-mem` のコマンドと、hook が切り離して起動する子 process が再構築します。
 
@@ -19,7 +19,7 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
   - 後の呼び出し：その後も、場面の `operation` に一致する呼び出しのたびに、規則を短縮版で再度出力します。短縮版は 1 規則 1 行で、指示だけを示します（「起きたこと → 対処」の形の incident の行は矢印の後だけを示し、日付を含む括弧は除きます）。1 回の呼び出しで出力する短縮版は、合わせて `op_max` 字（既定は 400 字）までです。
   - きっかけと subagent：prompt が場面の `prompt` に一致したときは、次の tool の呼び出しの直前に規則を出力します。新しい subagent への依頼（Claude Code の `Agent`。context を共有する fork は除く）が場面に該当したときは、規則を示して依頼を 1 回だけ差し戻すので、エージェントは該当する内容を依頼文に書いて出し直します。shell の呼び出しでプロジェクト名を照合するときは、実行名の `research-mem` を除き、引数はそのまま使います。
 - **参照**：prompt が別のプロジェクト、知識のファイル、skill、決定の番号（`D12`、`petase-path:D12`）に触れると、読む場所のパスを付けて 1 件 1 行で出力します（5 行・600 字まで）。決定には記録の日付を表示します。ファイルには、最終更新日が分かり、選ばれた参照とともに上限に収まる場合に日付を付けます。
-  - 論文と棚：論文や文献の棚の参照は、prompt に「論文」や `paper` などの語、DOI、arXiv ID のいずれかが含まれるときに出力します。論文は記録の名前、題の固有の語、DOI、arXiv ID で特定します。web の検索・取得やダウンロードのコマンドが棚にある論文を指すときも、実行の前に同じ行を出力します。
+  - 論文と本棚：論文や本棚の参照は、prompt に「論文」や `paper` などの語、DOI、arXiv ID のいずれかが含まれるときに出力します。論文は記録の名前、題の固有の語、DOI、arXiv ID で特定します。web の検索・取得やダウンロードのコマンドが本棚にある論文を指すときも、実行の前に同じ行を出力します。
   - キーワードの表：キーワードの表（設定の `"keywords"`）がある場合、prompt や subagent への依頼に記録のキーワードが含まれるときも、その記録の行を出力します。表は 1 記録 1 行とし、記録の ID（`petase-path:D12`、`skill:sbatch`、または `research-mem search` が表示する ID）、tab、コンマ区切りのキーワードを書きます。`project:petase-md` の行があると、hook はそのプロジェクトを指す 1 行の参照を出力し、そのプロジェクトを作業中にはしません。プロジェクトの決定と制約は、そのプロジェクトが作業中のときだけ出力します。記録はキーワード 1 つで出力されます。`hook.layers` の `keyword_hits` に数を指定すると、その数のキーワードが出たときだけ出力します（記録の種類ごとに指定する場合は `{"skill": 1, "project": 1, "*": 2}`）。新しい決定の行は `record decide … --keywords "a, b"` で追加できます（そのプロジェクトの行がある表、無ければ最初の表に入ります）。
 - **過去の失敗**：tool の呼び出しで変更するファイルや実行するスクリプトに、失敗・一部成功の試行や incident の記録がある場合、ファイルごとに件数と最新の 1 件を 1 行で出力します（会話ごとに 1 回）。research-mem 自身を実行する呼び出しでは、その実行ファイルと引数についてはこの行を出力しません。全件はエージェントが `research-mem precheck FILE` で読みます。
 - **発言**：既定では、prompt と質問への答えを session の状態ファイルと同じディレクトリのファイル（`<state_dir>/hook/<session>.ledger.jsonl`。本人だけが読めます）に原文のまま控えます（1 件 4,000 字まで）。compaction の後に古い順で出力し（4,000 字まで。入りきらないときは新しい発言を優先します）、その session で記録した決定の ID も示します。`"hook": {"ledger": false}` で発言の保存と再表示を停止します。`research-mem statements` は発言の控えの件数・容量・日付を表示し、`--delete` を付けると最終更新から 30 日を超えたファイルを削除します。Claude Code では、compaction の前に、常時の規則の Compact Instructions を要約の指示に追加します。
@@ -84,7 +84,7 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 | `read ID… [--history] [--json]` | 各記録の現在の本文をファイルから読み直して、その revision とともに出力する。`--history` を付けると、この記録が置き換えた記録と、この記録を置き換えた記録も出力する。 |
 | `refs TARGET`、`refs --check`、`refs --cites FILE [--edges]`、`refs --used-in PAPER [--edges]`、`map [words]`、`decisions PROJECT [--offset N]` | 参照、地図の行、有効な決定の一覧を出力する。 |
 | `history PROJECT D<n>`、`related DIR` | ある決定の前後の置き換え・訂正・撤回のつながりを示す。stdin の文と同じ主題の、ほかのプロジェクトの有効な決定（`record` が決定の後に示すもの）を示す。 |
-| `papers words…`、`papers --update`、`sessions [-q TEXT] [--codex]`、`shelf catalog`、`shelf check INBOX` | 論文の全文検索、PDF の本文の抽出、過去の session の検索、棚の `CATALOG.tsv` の作成、新しい PDF と棚の照合。 |
+| `papers words…`、`papers --update`、`sessions [-q TEXT] [--codex]`、`shelf catalog`、`shelf check INBOX` | 論文の全文検索、PDF の本文の抽出、過去の session の検索、本棚の `CATALOG.tsv` の作成、新しい PDF と本棚の照合。 |
 | `precheck FILE… [--json]` | ファイルごとに、試行の記録とそのファイルを挙げた incident を新しい順に出力する。 |
 
 検索では、漢字やカタカナの連なりを 1 文字ずつずらした 2 文字の組に分け、ASCII の語は語全体で照合します。メモ（種類 `note` の記録。日付付きディレクトリの記録など）は数が多く本文も長いため、点数に 0.7 を掛けます。置き換え済み・撤回・保管の記録は、`-s` でその状態を指定したときだけ表示されます。
@@ -101,7 +101,7 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 
 | コマンド | 説明 |
 |---|---|
-| `nightly [--no-rotate] [--no-catalog] [--out FILE]` | 毎日の点検を 1 回で実行する。各 `LOG.md` から今月より前の月の項目を移し、各棚の `CATALOG.tsv` を書き出す。あわせて、後の決定が本文で置き換え・訂正したのに `DECISIONS.md` に残る決定の行、置き換え済みの決定への参照、壊れた参照、記録の形式の問題、incident の総ざらいの期限を報告する。語の重なりから、同じ主題の有効な決定の組、似た incident のまとまり、複数のプロジェクトに共通する決定・制約（共通の規則の候補）も示し、`research-mem reconcile` を既定の引数で実行した場合の候補件数も示す。報告は `<state_dir>/nightly.txt`（`--out` を指定するとそのファイル）にも書き出す。題が `incident review` の LOG の項目（`research-mem record log PROJECT "incident review" …`）が総ざらいの記録になる。 |
+| `nightly [--no-rotate] [--no-catalog] [--out FILE]` | 毎日の点検を 1 回で実行する。各 `LOG.md` から今月より前の月の項目を移し、各本棚の `CATALOG.tsv` を書き出す。あわせて、後の決定が本文で置き換え・訂正したのに `DECISIONS.md` に残る決定の行、置き換え済みの決定への参照、壊れた参照、記録の形式の問題、incident の総ざらいの期限を報告する。語の重なりから、同じ主題の有効な決定の組、似た incident のまとまり、複数のプロジェクトに共通する決定・制約（共通の規則の候補）も示し、`research-mem reconcile` を既定の引数で実行した場合の候補件数も示す。報告は `<state_dir>/nightly.txt`（`--out` を指定するとそのファイル）にも書き出す。題が `incident review` の LOG の項目（`research-mem record log PROJECT "incident review" …`）が総ざらいの記録になる。 |
 | `reconcile [PROJECT] [--limit N] [--json]` | 今も有効な記録のうち、元のファイルと照合する候補を、記録を変更せずに一覧にする。`PROJECT` を省略すると、設定済みの全プロジェクトが対象。対象は有効な決定、制約、track の現状と今後の作業の項目で、LOG、日付ディレクトリの記録、置き換え済みの決定は経緯として対象から外す。存在しないパスを指す記録、指しているファイル（設定済みのプロジェクトまたはホーム内）が記録日より後に更新された記録、記録日から 180 日を超えた有効な決定を示す。この順に優先し、条件が同じ場合は日付の古い順に、既定で 20 件まで表示する。各行に ID・日付・理由・記録のファイルと行番号を示す。原文の番号が無い現状・今後の作業は、ID で該当する節を開ける。`--json` では同じ項目を持つオブジェクトの一覧を返す。 |
 | `statements [--older-than DAYS] [--delete]` | 発言の控えの件数・合計バイト数・最古と最新の更新日・`DAYS` 日より古いファイルの件数を表示する（既定は 30 日）。`--delete` を付けると hook の状態ディレクトリにある該当ファイルを削除し、`--older-than 0 --delete` を指定すると、そこにある発言の控えをすべて削除する。 |
 | `visualize [-p PROJECT] [-o FILE] [--open]` | 記録の 3 画面（全プロジェクトの一覧、プロジェクトの時系列、プロジェクト間の参照と記録が挙げたファイルの地図）を、オフラインで開ける 1 つの HTML ファイルに書き出す。`-p` を付けると、そのプロジェクトだけを載せて時系列から開く。既定のファイルは `<state_dir>/visualize.html`。 |
