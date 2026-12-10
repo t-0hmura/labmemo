@@ -292,7 +292,7 @@ class HookTest(unittest.TestCase):
     # --- configuration and failure ---------------------------------------------------------------------------
     def test_config_scenes_and_core_rules(self):
         rules = os.path.join(self.work, "rules.md")
-        write(rules, "# Deploy\n\n## 必ず守る\n- Purge the CDN cache after a deploy.\n\n## Compact Instructions\n- keep ids\n")
+        write(rules, "# Deploy\n\n## 必須\n- Purge the CDN cache after a deploy.\n\n## Compact Instructions\n- keep ids\n")
         cfg = dict(self.cfg, sources=[{"type": "project", "name": "web", "root": self.beta}], core_rules=rules,
                    scenes=[{"name": "deploy", "prompt": "deploy", "command": "make deploy", "rules": rules}])
         self.assertEqual(self.run_hook("UserPromptSubmit", cfg=cfg, prompt="deploy the docs"), "")   # the next call has them

@@ -4,7 +4,7 @@ description: Submitting jobs.
 ---
 # jobs
 
-## 必ず守る（場面：ジョブ）
+## 必須（場面：ジョブ）
 - Never delete a job you did not submit.
 
 ## 投入

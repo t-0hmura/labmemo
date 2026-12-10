@@ -488,7 +488,7 @@ class LayersTest(unittest.TestCase):
 
     def test_the_state_at_a_write_stays_within_the_total_with_the_rules(self):
         write(os.path.join(self.root, "skills", "jobs", "SKILL.md"), "\n".join(
-            ["---", "name: jobs", "description: Submitting jobs.", "---", "# jobs", "", "## 必ず守る（場面：ジョブ）"]
+            ["---", "name: jobs", "description: Submitting jobs.", "---", "# jobs", "", "## 必須（場面：ジョブ）"]
             + ["- rule %d %s" % (i, "x" * 180) for i in range(19)]) + "\n")
         track = os.path.join(self.alpha, "AGENTS.md")
         with open(track, encoding="utf-8") as f:
@@ -663,7 +663,7 @@ class LayersTest(unittest.TestCase):
         """A config with the scene 渡す (three rules: an incident, a rule with sentences before its arrow, a plain rule)
         in the rows given [(operation, path globs)], and the layer settings given."""
         rules = os.path.join(self.root, "skills", "deliver", "SKILL.md")
-        write(rules, "# deliver\n\n## 必ず守る\n"
+        write(rules, "# deliver\n\n## 必須\n"
                      "- README を確かめずに渡した（2026-11-01 alpha：誤記が残った）→ 渡す前に `check.py scan` を流す（2026-11-01「必ず流して」）。\n"
                      "- 図は 1 枚ずつ開く。開かずに渡すと崩れが残る → 開いてから渡す。\n"
                      "- 公開は非公開のリンクで行う。\n")
@@ -679,7 +679,7 @@ class LayersTest(unittest.TestCase):
     def test_an_operation_gets_the_instructions_of_its_rules_each_time(self):
         cfg = self.deliver((r"^Write .*\.html$|^mcp__claude-artifacts__publish_", "*.html"))
         hk = self.hk(cfg=cfg)
-        short = "research-mem：場面「渡す」の規則の指示（全文は %s の「必ず守る」）\n" % hk.scenes[-1]["file"] + \
+        short = "research-mem：場面「渡す」の規則の指示（全文は %s の「必須」）\n" % hk.scenes[-1]["file"] + \
                 "渡す:1 渡す前に `check.py scan` を流す。\n渡す:2 図は 1 枚ずつ開く。開かずに渡すと崩れが残る → 開いてから渡す。\n" \
                 "渡す:3 公開は非公開のリンクで行う。"
         first = self.call(cfg, "Write", file_path="/w/a.html", content="x")
@@ -722,13 +722,13 @@ class LayersTest(unittest.TestCase):
     def test_the_short_forms_of_one_call_share_op_max(self):
         cfg = self.deliver((r"^Write ", ""), op_max=80)
         twin = os.path.join(self.root, "skills", "twin", "SKILL.md")
-        write(twin, "# twin\n\n## 必ず守る\n- Keep the twin short.\n")
+        write(twin, "# twin\n\n## 必須\n- Keep the twin short.\n")
         cfg["scenes"].append({"name": "双子", "operation": "^Write ", "projects": "*", "rules": twin})
         self.call(cfg, "Write", file_path="/w/a.md")
         out = self.call(cfg, "Write", file_path="/w/b.md")
         self.assertIn("渡す:3 公開は非公開のリンクで行う。", out)               # the first is whole beyond op_max
         self.assertNotIn("Keep the twin short.", out)
-        self.assertTrue(out.endswith("research-mem：省いた場面の規則（必要時に参照）：双子:1（%s の「必ず守る」 を参照）" % twin), out)
+        self.assertTrue(out.endswith("research-mem：省いた場面の規則（必要時に参照）：双子:1（%s の「必須」 を参照）" % twin), out)
         roomy = dict(cfg, hook={"layers": {"op_max": 1000}})
         self.assertIn("双子:1 Keep the twin short.", self.call(roomy, "Write", file_path="/w/c.md"))
         plain = dict(cfg, hook={})                              # the default, 400
@@ -797,7 +797,7 @@ class LayersTest(unittest.TestCase):
         scenes = []
         for name, tag, cmd in (("大3", "three", r"sbatch|srun"), ("大1", "one", r"qsub"), ("大2", "two", r"qsub|sbatch|srun")):
             rules = os.path.join(self.root, "skills", "big" + tag, "SKILL.md")
-            write(rules, "\n".join(["---", "name: big" + tag, "description: Big.", "---", "# big", "", "## 必ず守る（場面：%s）" % name]
+            write(rules, "\n".join(["---", "name: big" + tag, "description: Big.", "---", "# big", "", "## 必須（場面：%s）" % name]
                                    + ["- rule-%s %d %s" % (tag, i, "x" * 160) for i in range(15)]) + "\n")
             scenes.append({"name": name, "command": cmd, "projects": "*", "rules": rules})
         cfg = dict(self.cfg, scenes=scenes)
@@ -825,7 +825,7 @@ class LayersTest(unittest.TestCase):
         self.assertTrue(out["permissionDecisionReason"].startswith(self.hk().lex.layer_request))
         self.assertIn("Never delete a job you did not submit.", out["permissionDecisionReason"])
         self.assertEqual(self.tool("Agent", cwd=self.beta, **ask), {})                           # issued again: it goes through
-        write(os.path.join(self.root, "skills", "notes", "SKILL.md"), "# notes\n\n## 必ず守る\n- Keep the notes short.\n")
+        write(os.path.join(self.root, "skills", "notes", "SKILL.md"), "# notes\n\n## 必須\n- Keep the notes short.\n")
         write(os.path.join(self.root, "scenes.tsv"), "ノート\tノート|メモ\t\t\t*\tskills/notes/SKILL.md\n", "a")
         first = self.run_hook("PreToolUse", tool_name="Agent", tool_input=ask, cwd=self.beta, session_id="twice")
         self.assertIn('"deny"', first)

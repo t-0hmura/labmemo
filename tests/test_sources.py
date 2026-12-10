@@ -70,7 +70,7 @@ class HarnessLayout(unittest.TestCase):
 
     def test_shared_rules_skills_and_knowledge(self):
         rs = sources.harness_shared(self.root)
-        must = [r for r in rs if r["kind"] == "rule" and r["title"].startswith("必ず守る")]
+        must = [r for r in rs if r["kind"] == "rule" and r["title"].startswith("必須")]
         self.assertEqual(sorted(r["scope"] for r in must), ["domain:研究", "domain:研究", "global"])
         self.assertTrue(any(r["id"].startswith("global:knowledge:tools/mdtool") for r in rs))
         self.assertTrue(any(r["id"] == "global:rules:原則" for r in rs))
@@ -79,7 +79,7 @@ class HarnessLayout(unittest.TestCase):
     def test_a_long_section_is_also_cut_at_its_subsections(self):
         path = Path(self.root, "long.md")
         filler = "word " * 1700                             # about 8,500 characters
-        path.write_text("# Long\n\n## The author\nOpening.\n\n### README\nOne screen.\n%s\n\n### 必ず守る\n- A rule.\n\n"
+        path.write_text("# Long\n\n## The author\nOpening.\n\n### README\nOne screen.\n%s\n\n### 必須\n- A rule.\n\n"
                         "## Short\nKept whole.\n### Inside\nStays in Short.\n" % filler, encoding="utf-8")
         rs = {r["id"]: r for r in sources.markdown_sections(str(path), "global", "knowledge", "k", skip_must=True)}
         self.assertEqual(sorted(rs), ["k:README", "k:Short", "k:The-author"])

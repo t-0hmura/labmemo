@@ -89,7 +89,7 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 | 試行 | `試行（失敗\|一部成功\|成功）：FILE：試したこと` |
 | `ARCHIVE.md` の原文を指す印 | `〔A7〕` |
 | harness の地図の列 | `別名`・`分野`・`中身` |
-| skill と場面の `Required rules` の見出し | `必ず守る` |
+| skill と場面の `Required rules` の見出し | `必須` |
 
 ## store
 

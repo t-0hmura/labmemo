@@ -89,7 +89,7 @@ Set `"language": "ja"` to use Japanese syntax and messages:
 | Attempt | `試行（失敗\|一部成功\|成功）：FILE：試したこと` |
 | Mark that points to the full text in `ARCHIVE.md` | `〔A7〕` |
 | Harness map columns | `別名`, `分野`, `中身` |
-| `Required rules` heading in skills and scenes | `必ず守る` |
+| `Required rules` heading in skills and scenes | `必須` |
 
 ## Store
 

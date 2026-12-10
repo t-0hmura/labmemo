@@ -27,7 +27,7 @@ class AgyHookTest(unittest.TestCase):
         rules = os.path.join(self.root, "skills", "deliver", "SKILL.md")
         os.makedirs(os.path.dirname(rules), exist_ok=True)
         with open(rules, "w", encoding="utf-8") as f:
-            f.write("# deliver\n\n## 必ず守る\n- 渡す前に `check.py scan` を流す。\n")
+            f.write("# deliver\n\n## 必須\n- 渡す前に `check.py scan` を流す。\n")
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
                     "index_dir": os.path.join(self.work, "index"), "language": "ja",
                     "sources": [{"type": "harness", "home": self.root}],
