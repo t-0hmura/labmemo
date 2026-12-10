@@ -126,6 +126,8 @@ JA = {
     'config %s: %d projects, %d records': '設定 %s：project %d 件、記録 %d 件',
     'problem: ': '問題：',
     'no problems': '問題なし',
+    'the config has no project: add one with `research-mem init <dir>`':
+        '設定に project がありません。`research-mem init <dir>` で登録してください',
     'research-mem: %s is not a record of the store (only store records are reviewed)': 'research-mem：%s は store 以外の記録（review の対象は store の記録のみ）',
     'research-mem: unknown domain %r (known: %s)': 'research-mem：未知の分野 %r（既知の分野：%s）',
     'hits@%d %d/%d, false alarms %d/%d': 'hits@%d %d/%d、誤検出 %d/%d',

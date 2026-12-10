@@ -178,6 +178,8 @@ def cmd_check(m, a):
     for rid in m.store.reviews():
         if rid not in m.records:
             problems.append(tx("reviews.md: %s is not a known record") % rid)
+    if not m.projects:            # an empty config is a problem, not a clean run
+        problems.insert(0, tx("the config has no project: add one with `research-mem init <dir>`"))
     out = {"config": m.config_path, "projects": len(m.projects), "records": len(m.records),
            "by_project_and_kind": {"%s/%s" % k: v for k, v in sorted(by.items())}, "problems": problems}
     if a.json:
