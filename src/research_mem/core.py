@@ -4,7 +4,6 @@ Files are re-read when their size, mtime, ctime or inode changes. The disk cache
 parsed records from large files and search term counts keyed by the exact text they were computed from.
 """
 
-from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import hashlib
 import json
@@ -169,6 +168,7 @@ class Memory:
     def _dated(self, root):
         """The README and report files of a project's dated directories. Each directory is listed again only when it
         or one of its report directories changed (listing hundreds of directories on a network file system is slow)."""
+        from concurrent.futures import ThreadPoolExecutor   # imported here: it costs ~0.3 s and only this method needs it
         out = []
         with ThreadPoolExecutor(max_workers=8) as pool:
             for dd in sources.dated_dirs(root):
