@@ -1,6 +1,6 @@
 {
   "name": "research-mem",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "description": "Lets AI coding agents recall the decisions, rules and know-how that your projects keep in Markdown, and look them up across projects.",
   "author": {
     "name": "Takuto Ohmura"
