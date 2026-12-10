@@ -55,7 +55,7 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 
 ## プロジェクトのファイルへの書き込み
 
-`research-mem record decide|keywords|reject|retract|done|log|incident|attempt|index|archive` は、research-mem が読み込む書式で行を追加します。
+`research-mem record decide|keywords|reject|retract|done|log|incident|rule|attempt|index|archive` は、research-mem が読み込む書式で行を追加します。
 
 - `decide` は、`DECISIONS.md` の `## Decisions` または話題の `##` 見出しの下に、`D<n> YYYY-MM-DD · text · "words"` の形で決定を追加します。番号は、プロジェクトの決定と log のファイルにある最大の `D<n>` に続く番号です。
   - `--by agent` を指定すると、引用の位置に `(agent's choice)`（日本語では `（agent が選択）`）が入ります。ユーザーの決定にはユーザーの言葉を指定します。`--by user` は省略できます。
@@ -64,7 +64,8 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
   - `"record": {"confirm_similar": true}` の設定では、新しい決定の語を半分以上含む有効な決定がプロジェクト内にある場合、`record decide` はその決定を示して停止します。`--replaces`・`--corrects`・`--beside D<n>`（並べて残す）のいずれかを指定して記録し直します。
 - `reject` は、`DECISIONS.md` の `## Rejected` の下に、`× YYYY-MM-DD · proposal · reason` の形で却下を追加します。
 - `log` は、`LOG.md` に `## YYYY-MM-DD title` の項目を追加します。client の session が分かれば、末尾にその session を示す `session:` 行が付きます。
-- `incident` は、`LOG.md` の `## YYYY-MM-DD incident: title` の下に、`Problem:`・`Impact:`・`Cause:`・`Fix:` の見出しを付けた行を書きます。`--affects "search method: result"`（または `--affects none "reason"`）を指定すると `Affects:` 行を書き込みます。その場で気づいて修正し、session の外に影響がない誤りの記録は、見出し 1 行のみにできます。`record incident --minor PROJECT "title"` は `## YYYY-MM-DD incident (minor): title` を書き込み、`Affects:` の検査と incident の総点検ではこの行を数えません。
+- `incident` は、`LOG.md` の `## YYYY-MM-DD incident: title` の下に、`Problem:`・`Impact:`・`Cause:`・`Fix:` の見出しを付けた行を書きます。続けて `Rule:`（`--rule` の文。対象でエージェントが必ず守る 1 文）、`On:`（`--on` の path。同じ失敗が起こりうるファイル・ディレクトリ、無ければ `none`）、`--error` ごとに `Error:`（エラー出力の一部。8 字以上）を書きます。`--affects "search method: result"`（または `--affects none "reason"`）を指定すると `Affects:` 行を書き込みます。その場で気づいて修正し、session の外に影響がない誤りの記録は、見出し 1 行のみにできます。`record incident --minor PROJECT "title"` は `## YYYY-MM-DD incident (minor): title` を書き込み、`Affects:` の検査と incident の総点検ではこの行を数えません。
+- `rule` は、`LOG.md` か `log/YYYY-MM.md` にある記録済みの incident に `Rule:`・`On:`・`Error:` の行を付けます。前からある行は置き換えます。
 - `done` は `## To-do` の番号つきの項目を、原文のまま `LOG.md` 先頭の `## YYYY-MM-DD Done: To-do <n>` へ移します。
 - `archive` は、文を失わずに track を短く保ちます。`## State` と `## To-do` の項目のうち 1 文より長いものを、先頭の 1 文と `[A7]` のような印に短縮し、元の行をそのまま `ARCHIVE.md` 末尾の `## A7 YYYY-MM-DD State` へ移します。原文は `research-mem read petase-path:A7` で読めるほか、`search` でも見つかります。1 文の項目はそのまま残り、印の読み方を示す 1 行が `## State` の下に置かれます。短縮した項目に文を追加すると、次の番号で再度移します。設定に `"record": {"archive": true}` を指定すると、`record` で書き込むたびに、対象プロジェクトでこの処理を実行します。
 
@@ -84,7 +85,7 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 | 保留の項目の印、題 | `〔保留〕`・`【題】` |
 | 却下の見出し | `## 却下` |
 | `log/decisions_replaced.md` の見出し | `## YYYY-MM-DD D<n> で置き換え`・`## YYYY-MM-DD D<n> で訂正`・`## YYYY-MM-DD 撤回：理由` |
-| incident の欄 | `問題：`・`影響：`・`原因：`・`対処：`・`影響先：`（`--affects` には `"検索の方法：結果"` を指定） |
+| incident の欄 | `問題：`・`影響：`・`原因：`・`対処：`・`指示：`・`対象：`・`エラー文：`・`影響先：`（`--affects` には `"検索の方法：結果"` を指定） |
 | 軽微な incident | `## YYYY-MM-DD incident（軽微）：題` |
 | 試行 | `試行（失敗\|一部成功\|成功）：FILE：試したこと` |
 | `ARCHIVE.md` の原文を指す印 | `〔A7〕` |

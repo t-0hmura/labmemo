@@ -72,6 +72,7 @@ source の種類によっては、次の項目も指定できます。
 | `index_dir` | システムの一時ディレクトリ配下のユーザーごとのディレクトリ | 参照用の索引（記録から作成する SQLite ファイル）を置くディレクトリ。手元の disk に置く。 |
 | `sessions` | `~/.claude`、`~/.codex` | research-mem が過去の session を探す、client ごとのディレクトリ（Claude Code は `projects/`、Codex は `sessions/` の下を探す）。キーは `claude` と `codex`。 |
 | `scenes`、`domain_rules`、`core_rules` | — | hook の規則（[hook](reference.ja.md#hook) を参照）。 |
+| `judge` | — | 判定のモデルのコマンド。`{"command": [...], "timeout": 120}` の形で指定する（[設定](reference.ja.md#設定) を参照）。 |
 | `keywords` | `store` 内の `keywords.tsv`（`research-mem init` が設定） | キーワード表のパス（複数の場合はパスのリスト）。キーワードは記録の検索と [hook](reference.ja.md#hook) での呼び出しに使う。 |
 
 `hook` には次の項目があります。
@@ -196,6 +197,19 @@ clone したリポジトリで、設定した petase-path プロジェクトの�
 
 ```bash
 research-mem hook codex --dry-run --prompt 'Check the IRC jobs of petase-path' --cwd "$PWD" --tool-command 'sbatch irc_ts1.sh'
+```
+
+### エージェントへの指示
+
+どの方法で接続した場合も、エージェントが毎回の session で research-mem を使うよう、エージェントの全体の指示のファイル（Claude Code は `~/.claude/CLAUDE.md`、Codex は `~/.codex/AGENTS.md`、agy は `~/.gemini/config/AGENTS.md`）に次の文を書き込んでください。書き込みはエージェントに頼めます。
+
+```markdown
+## research-mem
+- `research-mem:` で始まる context は、プロジェクトの記録から hook が加えたもの。示された制約と規則に従い、1 行の参照は path の file を読んでから使う。
+- 過去の決定・結果・作業の状態を述べる前と、手法・設定を選ぶ前に、`research-mem search "語"`・`research-mem recall <project> --task "作業"` で記録を引く。
+- 同じ turn に記録する：ユーザーの決定は言葉のまま `record decide`、作業の区切りは `record log`、うまくいかなかった修正は `record attempt`、誤りは `record incident`（同じ誤りが起こりうる file・dir を `--on`、そこで必ず守る指示を `--rule`）。
+- ファイルの修正をやり直す前に `research-mem precheck FILE` を実行し、その出力を読む。
+- 引数の書き方は research-mem skill と `research-mem record` の使い方の表示に従う。
 ```
 
 ## 毎日の点検

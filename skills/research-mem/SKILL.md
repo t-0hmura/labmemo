@@ -20,7 +20,9 @@ Each block starts with `research-mem:` and comes from the records, never from th
 | Project state | When the session enters a project, after a compaction, after a resume if the track changed, and when the user asks what was decided before | Follow the constraints. The purpose, the open work and the newest status entries tell you where the work stands; the rest of the track is in the file. After a compaction the block is short: the constraints that concern what the user said come in full, the others as their ID and first words. Read the track for the rest. |
 | Scene rules | In full right before the first tool call that the rules apply to, then one line per rule, with only its instruction, before each later call of the same kind | Follow them in this call and in later calls of that kind. The full text is in the named file. |
 | References | When a prompt or a tool input names another project, a paper on the shelf, a knowledge file, a skill or a decision number | Treat each line as a pointer, and read the file at its path before you rely on the record. |
-| Past failures of a file | Once per conversation, right before a call writes or runs a file with failed or partial attempts or incidents on record | Read them with `research-mem precheck FILE` before you try the same fix again. |
+| Past failures of a file | Once per conversation, right before a call writes or runs a file with failed or partial attempts on record | Read them with `research-mem precheck FILE` before you try the same fix again. |
+| Rules from incidents | Once per context, right before a call reads, writes or runs a file or directory that a recorded incident's rule is for, and right after a call fails with a recorded error or on such a path | Follow the rule in this call and later ones. `research-mem precheck PATH` lists all rules for a path. |
+| Handover | After a compaction, when troubles come more often than in the whole session, or at a break in the work | Write the handover into the track's state and the dated directory's README, then suggest to the user to clear and go on in a new session. |
 | What the user said before the compaction | After a compaction | These are the user's own words. They take precedence over the compaction summary where the two differ. |
 
 An ordinary prompt gets no block. A project that the user only mentions appears as a one-line reference; read its track when the work needs it.
@@ -52,7 +54,7 @@ research-mem record decide petase-path "Use ωB97M-V/def2-TZVPD for the barrier"
 research-mem record reject petase-path "Cut the cluster from the crystal" "the MD snapshot is closer to the solution"
 research-mem record done petase-path 2
 research-mem record log petase-path "Submitted the IRC jobs" "One job per TS candidate, with the frozen-atom list."
-research-mem record incident petase-path "Tried to delete a petase-md trajectory" "Problem: …" "Impact: …" "Cause: …" "Fix: …" --affects "ls -l runs/: no other link to petase-md"
+research-mem record incident petase-path "Tried to delete a petase-md trajectory" "Problem: …" "Impact: …" "Cause: …" "Fix: …" --rule "Before deleting a file in runs/, check with ls -l that it is not a link into petase-md." --on runs/ --affects "ls -l runs/: no other link to petase-md"
 research-mem record attempt petase-path runs/irc_ts1.sh "Raised maxcycles to 200" failed
 research-mem note knowhow "Pass the frozen-atom list to the IRC" --project petase-path --body "…" --conditions "cluster models only"
 ```
@@ -63,6 +65,7 @@ research-mem note knowhow "Pass the frozen-atom list to the IRC" --project petas
 - If you find a record only after trying other terms, add the terms you tried first with `research-mem record keywords ID "word, word"`.
 - When bringing in an existing project, add alternative search terms to frequently used records.
 - Attach words for a topic inside a project (a tool, sub-repository or method name) to the project itself with `research-mem record keywords project:NAME "word, word"`, not as a project alias.
+- Give each incident `--rule` (one sentence an agent working on the target must always follow) and `--on` (the files or directories where the mistake could happen again, or `--on none`). When a tool failed, add `--error "…"` with part of its error output (eight characters or more), so that the rule also comes right after the same error.
 - After a fix attempt on a file fails or only partly works, record it in the same turn with `record attempt` (use `worked` when a fix succeeds).
 - Propose a rule for all projects with `research-mem note rule "…"`. It stays a candidate until the owner reviews it with `research-mem review`. Do not run `research-mem review` yourself. Tell the user which rule you proposed and what it would change.
 - If `record` refuses a write, fix the request as the message says. Do not edit the decision or log files by hand instead.

@@ -55,7 +55,7 @@ In JSON output, decision records include a `by` field set to `user` or `agent`.
 
 ## Project file updates
 
-`research-mem record decide|keywords|reject|retract|done|log|incident|attempt|index|archive` writes entries in the formats research-mem reads:
+`research-mem record decide|keywords|reject|retract|done|log|incident|rule|attempt|index|archive` writes entries in the formats research-mem reads:
 
 - `decide` appends `D<n> YYYY-MM-DD · text · "words"` under `## Decisions` (or the topic's `##` heading) in `DECISIONS.md`, using the next number after the largest `D<n>` in the project's decision and log files.
   - Pass `--by agent` to write `(agent's choice)` instead of a quotation. For a user decision, supply the user's words, with or without `--by user`.
@@ -64,7 +64,8 @@ In JSON output, decision records include a `by` field set to `user` or `agent`.
   - With `"record": {"confirm_similar": true}`, `record decide` stops and lists any active decision in the project that shares at least half of the new decision's words. Re-run with `--replaces` or `--corrects`, or with `--beside D<n>` to keep both in force.
 - `reject` appends `× YYYY-MM-DD · proposal · reason` under `## Rejected` in `DECISIONS.md`.
 - `log` appends `## YYYY-MM-DD title` to `LOG.md`, ending with a `session:` line that names the client session when known.
-- `incident` appends `## YYYY-MM-DD incident: title` to `LOG.md` with `Problem:`, `Impact:`, `Cause:`, and `Fix:` lines. Pass `--affects "search method: result"` (or `--affects none "reason"`) to add an `Affects:` line. For a slip noticed and fixed at once with no effect outside the session, `record incident --minor PROJECT "title"` writes a single heading line `## YYYY-MM-DD incident (minor): title`, which the `Affects:` check and the incident review skip.
+- `incident` appends `## YYYY-MM-DD incident: title` to `LOG.md` with `Problem:`, `Impact:`, `Cause:`, and `Fix:` lines, then `Rule:` (from `--rule`, one sentence an agent must follow at the target), `On:` (from `--on`, the files or directories where the same mistake could happen again, or `none`) and one `Error:` line for each `--error` (an excerpt of the error output, eight characters or more). Pass `--affects "search method: result"` (or `--affects none "reason"`) to add an `Affects:` line. For a slip noticed and fixed at once with no effect outside the session, `record incident --minor PROJECT "title"` writes a single heading line `## YYYY-MM-DD incident (minor): title`, which the `Affects:` check and the incident review skip.
+- `rule` gives an incident already in `LOG.md` or `log/YYYY-MM.md` its `Rule:`, `On:` and `Error:` lines, replacing those it had.
 - `done` moves a numbered item verbatim from `## To-do` into `## YYYY-MM-DD Done: To-do <n>` at the top of `LOG.md`.
 - `archive` keeps the track short without losing text. Every item in `## State` or `## To-do` longer than one sentence is cut to its first sentence plus a mark such as `[A7]`, and its lines move verbatim to the end of `ARCHIVE.md` under `## A7 YYYY-MM-DD State`. `research-mem read petase-path:A7` returns the full text, and `search` finds it. Single-sentence items stay as they are, and a line under `## State` explains how to read the marks. If a cut item grows again, it moves again under the next number. With `"record": {"archive": true}` in the config, every `record` write does this to the project it writes to.
 
@@ -84,7 +85,7 @@ Set `"language": "ja"` to use Japanese syntax and messages:
 | Pending prefix, title | `〔保留〕`, `【題】` |
 | Rejections heading | `## 却下` |
 | `log/decisions_replaced.md` headings | `## YYYY-MM-DD D<n> で置き換え`, `## YYYY-MM-DD D<n> で訂正`, `## YYYY-MM-DD 撤回：理由` |
-| Incident fields | `問題：`, `影響：`, `原因：`, `対処：`, `影響先：` (pass `"検索の方法：結果"` to `--affects`) |
+| Incident fields | `問題：`, `影響：`, `原因：`, `対処：`, `指示：`, `対象：`, `エラー文：`, `影響先：` (pass `"検索の方法：結果"` to `--affects`) |
 | Minor incident | `## YYYY-MM-DD incident（軽微）：題` |
 | Attempt | `試行（失敗\|一部成功\|成功）：FILE：試したこと` |
 | Mark that points to the full text in `ARCHIVE.md` | `〔A7〕` |

@@ -72,6 +72,7 @@ Relative paths in the config are resolved against the config file's directory. O
 | `index_dir` | Per-user directory under the system's temporary directory | Directory for the reference index, a SQLite file built from the records. Keep it on a local disk. |
 | `sessions` | `~/.claude`, `~/.codex` | Client directories searched for past sessions (`projects/` for Claude Code, `sessions/` for Codex), keyed by `claude` and `codex`. |
 | `scenes`, `domain_rules`, `core_rules` | — | Rules for the hooks (see [Hooks](reference.md#hooks)). |
+| `judge` | — | Command of the judging model, as `{"command": [...], "timeout": 120}` (see [Configuration](reference.md#configuration)). |
 | `keywords` | `keywords.tsv` in `store` (set by `research-mem init`) | Path (or list of paths) of the keywords table. Keywords help search find records and hooks call them up (see [Hooks](reference.md#hooks)). |
 
 `hook` takes these options:
@@ -196,6 +197,19 @@ From the cloned repository, preview the hook output for a prompt that names the 
 
 ```bash
 research-mem hook codex --dry-run --prompt 'Check the IRC jobs of petase-path' --cwd "$PWD" --tool-command 'sbatch irc_ts1.sh'
+```
+
+### Instructions for the agent
+
+Whichever way you connect the client, add the following to the agent's global instructions so that it uses research-mem in every session: `~/.claude/CLAUDE.md` for Claude Code, `~/.codex/AGENTS.md` for Codex and `~/.gemini/config/AGENTS.md` for agy. You can ask the agent to add it.
+
+```markdown
+## research-mem
+- Context that starts with `research-mem:` comes from the project records. Follow the constraints and rules it shows, and read the file at a one-line reference's path before relying on it.
+- Before stating a past decision, result or the state of the work, and before choosing a method or setting, look it up with `research-mem search "words"` or `research-mem recall PROJECT --task "task"`.
+- Record in the same turn: the user's decisions in their words with `record decide`, a finished piece of work with `record log`, a fix that did not work with `record attempt`, and a mistake with `record incident` (`--on` the files or directories where it could happen again, `--rule` what to always do there).
+- Before trying a fix on a file again, run `research-mem precheck FILE` and read its output.
+- For the arguments, follow the research-mem skill and the usage that `research-mem record` prints.
 ```
 
 ## Daily upkeep
