@@ -15,6 +15,9 @@ The report goes to stdout and to <state_dir>/nightly.txt.
   shared across projects  current decisions and constraints that could become a shared rule
   reconcile        number of records in the default reconciliation worklist
   shelf catalog    each shelf's CATALOG.tsv written again
+  approved cases   approved incident rules that no longer reach their targets (judge.py)
+  stale records    decisions and incident rules on files gone or changed by 3 or more commits since (judge.py)
+  rule drafts, relations, incident groups  the lightweight model's proposals, when the config sets "judge"
 """
 
 import datetime
@@ -81,6 +84,13 @@ def nightly(m, rotate=True, catalog=True, today=None):
     if catalog:
         step("shelf catalog", lambda: [fulltext.catalog(m, s["root"]) for s in fulltext.shelves(m)
                                        if os.path.isdir(s["root"])])
+    from . import judge
+    step("approved cases", lambda: judge.approved_cases(m))
+    step("stale records", lambda: judge.stale_records(m))
+    if judge.configured(m):                         # the model's proposals: numbered for `research-mem judge approve`
+        step("rule drafts", lambda: judge.draft_rules(m))
+        step("relations", lambda: judge.relations(m))
+        step("incident groups", lambda: judge.incident_groups(m))
     return out
 
 
@@ -165,14 +175,24 @@ def _candidate_row(v, labels, shared, index, action):
     return v.nightly_candidate % (v.list_separator.join(labels), v.list_separator.join(words), action)
 
 
-def same_subject_decisions(m):
+def _subject_pairs(m):
     v = m.words
     records = sorted(_active_decisions(m), key=lambda r: r["id"])
     index = _Overlap(_content(r, v) for r in records)
     pairs = ((-round(score, 6), i, j, shared) for i in range(len(records))
              for score, j, shared in index.matches(i, SUBJECT_MIN, identical_limit=CANDIDATE_LIMIT))
     for _, i, j, shared in heapq.nsmallest(CANDIDATE_LIMIT, pairs, key=lambda row: row[:3]):
-        pair = (records[i], records[j])
+        yield (records[i], records[j]), shared, index
+
+
+def subject_pairs(m):
+    """The pairs of current decisions on the same subject (the candidates of same_subject_decisions)."""
+    return [pair for pair, _, _ in _subject_pairs(m)]
+
+
+def same_subject_decisions(m):
+    v = m.words
+    for pair, shared, index in _subject_pairs(m):
         command = "`research-mem read %s`" % " ".join(shlex.quote(r["id"]) for r in pair)
         yield _candidate_row(v, [_decision_label(r, v) for r in pair], shared, index, command)
 
@@ -202,7 +222,7 @@ def _groups(index, floor, projects=None):
             yield sorted(group), shared
 
 
-def similar_incidents(m):
+def _incident_groups(m):
     m.refresh()  # Rotation may have moved incidents to a monthly log and changed source lines.
     v = m.words
     prefix = re.compile(r"^(?:" + v.incident_name_pattern + r")(?:\s*\([^)]*\)|（[^）]*）)?\s*[:：]?\s*", re.I)
@@ -216,7 +236,18 @@ def similar_incidents(m):
             texts.append("\n".join([prefix.sub("", r["title"]), *cause.findall(r["text"])]))
     index = _Overlap(texts)
     for group, shared in itertools.islice(_groups(index, INCIDENT_MIN), CANDIDATE_LIMIT):
-        labels = ["%s %s (%s)" % (records[i]["date"], records[i]["title"], _location(records[i])) for i in group]
+        yield [records[i] for i in group], shared, index
+
+
+def incident_record_groups(m):
+    """The groups of similar incidents (the candidates of similar_incidents), as lists of records."""
+    return [group for group, _, _ in _incident_groups(m)]
+
+
+def similar_incidents(m):
+    v = m.words
+    for group, shared, index in _incident_groups(m):
+        labels = ["%s %s (%s)" % (r["date"], r["title"], _location(r)) for r in group]
         yield _candidate_row(v, labels, shared, index, v.nightly_incident_action)
 
 

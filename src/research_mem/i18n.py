@@ -268,4 +268,14 @@ JA = {
     'shared across projects': 'project をまたぐ共有',
     'reconcile': '照合',
     'shelf catalog': '棚の CATALOG',
+    'approved cases': '承認した指示の回帰',
+    'stale records': '古くなった可能性のある記録',
+    'rule drafts': '指示の下書き',
+    'relations': '決定の関係',
+    'incident groups': 'incident の束ね',
+    'drafts and checks by a lightweight model (rule drafts, approval, approved cases, stale records)':
+        '軽量モデルによる下書きと確認（指示の下書き、承認、承認した指示の回帰、古い記録）',
+    'the proposal to approve': '承認する提案の番号',
+    'the rule as edited by the person approving': '承認する人が直した指示',
+    'a target as edited by the person approving': '承認する人が直した対象',
 }

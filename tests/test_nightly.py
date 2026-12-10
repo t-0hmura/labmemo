@@ -17,7 +17,8 @@ from research_mem import checks, nightly, refs
 from research_mem.core import Memory
 
 STEPS = ["log months", "obsolete", "replaced lines", "references", "record form", "incident review",
-         "same-subject decisions", "similar incidents", "shared across projects", "reconcile", "shelf catalog"]
+         "same-subject decisions", "similar incidents", "shared across projects", "reconcile", "shelf catalog",
+         "approved cases", "stale records"]
 
 
 class NightlyTest(unittest.TestCase):
@@ -143,7 +144,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
     def test_options_and_a_failing_step(self):
         with mock.patch.object(refs, "check", side_effect=OSError("disk")):
             sections = nightly.nightly(self.m, rotate=False, catalog=False)
-        self.assertEqual([s[0] for s in sections], STEPS[1:-1])
+        self.assertEqual([s[0] for s in sections], STEPS[1:-3] + STEPS[-2:])
         self.assertEqual(dict((s[0], s[2]) for s in sections)["references"], "OSError: disk")
         self.assertTrue(dict((s[0], s[1]) for s in sections)["obsolete"])  # the other steps still ran
 

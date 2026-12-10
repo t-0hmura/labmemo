@@ -298,8 +298,8 @@ def cmd_eval(m, a):
 
 def _modules():
     """The modules that add subcommands of their own (each has COMMANDS, register(subparsers) and run(memory, args))."""
-    from . import fulltext, hook, nightly, refs, visualize, writer
-    return [writer, hook, refs, fulltext, nightly, visualize]
+    from . import fulltext, hook, judge, nightly, refs, visualize, writer
+    return [writer, hook, refs, fulltext, nightly, judge, visualize]
 
 
 def _language(argv):
