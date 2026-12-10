@@ -4,7 +4,7 @@
 
 English | [日本語](https://github.com/t-0hmura/research-mem/blob/main/README.ja.md)
 
-**research-mem** lets **AI agents** record **decisions, rules and know-how** and recall them **across projects**. An agent working on one project can look up what was decided, tried or read in another.
+**research-mem** lets **AI agents** record **decisions, rules and know-how** and recall them **across research projects**. An agent working on one project can look up what was previously decided, tried or read in another.
 
 Records stay in each project's Markdown files (`AGENTS.md`, `DECISIONS.md` and `LOG.md`) and are indexed alongside shared rules, skills and a bookshelf of papers. research-mem provides a CLI, a skill, and hooks for Claude Code, Codex and agy. It runs on Python 3.11 or later using only the standard library.
 
