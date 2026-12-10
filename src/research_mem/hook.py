@@ -532,8 +532,9 @@ class Hook:
             if not line or used + len(line) + 2 <= room or not given:
                 break
             take[vs.index(given[-1])] = False
-        texts = [v[2] for v in given] + ([line] if line and len(line) + 2 <= room else [])
-        return texts, given, missed
+        printed = bool(line) and used + len(line) + 2 <= room
+        texts = [v[2] for v in given] + ([line] if printed else [])
+        return texts, given, (missed if printed else [v for v in missed if v[0]["name"] in quiet])
 
     def seen(self, prompt):
         """The scenes whose block a prompt already carries (a worker's request with a brief's scene blocks)."""

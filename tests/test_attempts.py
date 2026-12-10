@@ -111,6 +111,18 @@ class AttemptsTest(unittest.TestCase):
         self.assertIn(self.script, self.tool("Bash", session="s2", command="qsub run_irc.sh",
                                              cwd=os.path.dirname(self.script)))                # a command runs it
 
+    def test_the_failure_line_comes_again_after_a_compaction_or_a_new_record(self):
+        self.attempt(self.script, "maxcycles を 200 にした", "failed")
+        self.index()
+        self.assertIn("失敗 1", self.tool("Edit", file_path=self.script))
+        self.assertNotIn(self.script, self.tool("Edit", file_path=self.script))                # shown in this context
+        hook.Hook(self.memory(), "claude").run({"hook_event_name": "SessionStart", "session_id": "s1",
+                                                "cwd": self.work, "source": "compact"})
+        self.assertIn("失敗 1", self.tool("Edit", file_path=self.script))                       # a new context
+        self.attempt(self.script, "trust radius を半分にした", "failed")
+        self.index()
+        self.assertIn("失敗 2", self.tool("Edit", file_path=self.script))                       # what it says changed
+
     def test_the_hook_checks_written_files_and_executed_scripts(self):
         write(os.path.join(self.alpha, "LOG.md"), "\n## 2026-01-12 incident：IRC が回らなかった\n"
               "- 問題：20261101_trial/run_irc.sh の walltime が短かった。\n", "a")

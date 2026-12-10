@@ -72,7 +72,6 @@ VALUE_OPTIONS = {
     "bsub": "-J -P -q -n -o -oo -e -eo -W -M -R -m -cwd -env",
 }
 FAIL_WHAT = 60                    # characters of what was tried, in a failure line
-RECORD_CMD = re.compile(r"(?<![\w-])record[ \t]+(?:decide|reject)[ \t]+([\w.\-]+)")
 ID_REF = re.compile(r"(?<![A-Za-z0-9_/.\-])([DS])(\d{1,4})(?![A-Za-z0-9_])")    # D12 and petase-path:D12
 CLAUDE_OWN = ("CLAUDE.md", os.path.join(".claude", "CLAUDE.md"), "CLAUDE.local.md")   # where these exist, Claude Code reads them, not AGENTS.md
 SAID_MAX = 2000                   # characters of the user's statements the short state ranks the constraints against
@@ -658,6 +657,7 @@ def on_event(hk, ev, h, st):
         for k in ("index", "rows", "skills"):
             st.pop(k, None)
         refs.clear()
+        st.pop("fails", None)                               # a new context has not seen the past-failure lines
         ss.clear()                                          # the rules come again with the next tool call that hits
         st["due"] = []                                      # their scene, not all at once with the first tool call
         st.setdefault("when", {}).clear()
@@ -665,7 +665,7 @@ def on_event(hk, ev, h, st):
         if src in ("startup", "clear") or not src:          # a fresh context
             shown.clear()
             work.clear()
-            for k in ("since", "agents", "rec0", "wrote"):
+            for k in ("since", "agents", "wrote"):
                 st.pop(k, None)
             if hk.opts.get("startup_track") and here and not worker:
                 work[here[0]] = stamp
@@ -778,10 +778,11 @@ def statements(hk, h, st):
         if left:
             lines.append(lex.layer_ledger_more % (left, path))
         out.append("\n".join(lines))
-    ids = []
-    for name, n0 in sorted((st.get("rec0") or {}).items()):
-        top = index(hk).max_decision(name)
-        ids += ["%s:D%d" % (name, i) for i in range(n0 + 1, top + 1)][-12:]
+    ids, per = [], {}
+    for rid in ledger.recorded(hk.state_path(h)):           # only the decisions this session recorded itself
+        per.setdefault(rid.rpartition(":")[0], []).append(rid)
+    for name in sorted(per):
+        ids += per[name][-12:]
     if ids:
         out.append(lex.layer_recorded % lex.hook_list_sep.join(ids))
     return out
@@ -874,12 +875,6 @@ def on_tool(hk, h, st):
                 if p and (tr in at or any(re.search(RUNS_IN % re.escape(r), project_cmd)
                                           for r in {p["root"], os.path.realpath(p["root"])})):
                     goes_on(hk, work, tr, stamp, since)
-        m = RECORD_CMD.search(project_cmd) if project_cmd else None
-        if m:                                               # the decisions this session records are not referred back to it
-            pn = next((p["name"] for p in hk.table if p["rx"].fullmatch(m.group(1))), None)
-            if pn and pn not in st.setdefault("rec0", {}):
-                st["rec0"][pn] = index(hk).max_decision(pn)
-                hk.dirty = True
     text = ""
     if name in FETCH_TOOLS:
         text = " ".join(str(t.get(k) or "") for k in ("query", "url", "prompt"))
@@ -1190,7 +1185,7 @@ def fail_block(hk, h, st, name, t, cmd, room):
     seen, ix = sub.setdefault("fails", {}), index(hk)
     lines, used = [lex.fail_head], len(lex.fail_head)
     for p in paths:
-        if p in seen or len(lines) > cfg(hk, "ref_lines"):
+        if len(lines) > cfg(hk, "ref_lines"):
             continue
         rows = [r for r in ix.failures(p) if r[1] == "incident" or r[2] in ("failed", "partial")]
         if not rows:
@@ -1199,13 +1194,16 @@ def fail_block(hk, h, st, name, t, cmd, room):
             ("failed", sum(r[2] == "failed" for r in rows)), ("partial", sum(r[2] == "partial" for r in rows)),
             ("incident", sum(r[1] == "incident" for r in rows))) if n)
         _, _, _, date, what, rid, _, _ = rows[0]
+        sig = "%s|%s" % (rid, counts)
+        if seen.get(p) == sig:                              # shown in this context and unchanged since
+            continue
         what = what if len(what) <= FAIL_WHAT else what[:FAIL_WHAT] + "…"
         line = lex.fail_line % (H.show_path(p), counts, date, what, rid)
         if used + len(line) + 1 > room:
             break
         lines.append(line)
         used += len(line) + 1
-        seen[p] = H.now()
+        seen[p] = sig
         hk.dirty = True
     return "\n".join(lines) if len(lines) > 1 else ""
 

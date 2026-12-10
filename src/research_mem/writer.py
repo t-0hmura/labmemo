@@ -34,7 +34,7 @@ except ImportError:                                  # not POSIX: writing projec
     fcntl = None
 
 from .i18n import tx
-from . import sources
+from . import ledger, sources
 from .text import normalize
 from .words import JA
 
@@ -881,6 +881,7 @@ class Writer:
             if moved:
                 msgs.append(v.decision_archived % (os.path.join(self._records(d), "log", "decisions_replaced.md"), "\n".join(moved)))
             out["wrote"] = body
+            ledger.note_recorded(self.m, "%s:D%d" % (name, n))
             return {"path": path, "written": [new], "shown": shown, "messages": msgs, "moved": moved, "id": "%s:D%d" % (name, n)}
 
         res = self._run(d, fn, partners=True)

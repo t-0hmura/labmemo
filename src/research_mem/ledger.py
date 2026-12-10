@@ -6,6 +6,7 @@ appends each prompt and each answer to a question here, and gives the newest one
 
 import json
 import os
+import re
 import stat
 import sys
 import time
@@ -22,6 +23,38 @@ def directory(m, opts):
 
 def path_of(state_path):
     return (state_path[:-5] if state_path.endswith(".json") else state_path) + SUFFIX
+
+
+RECORDED = ".recorded"
+
+
+def session_id():
+    """The id of the client session this process runs in ('' when the client does not say)."""
+    return os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or ""
+
+
+def note_recorded(m, rid):
+    """Note a decision id the current session recorded, beside the session's state file (nothing outside a session)."""
+    sid = session_id()
+    if not sid:
+        return
+    d = directory(m, m.config.get("hook") or {})
+    try:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        with open(os.path.join(d, re.sub(r"[^\w.-]", "_", sid)[:120] + RECORDED), "a", encoding="utf-8") as f:
+            f.write(rid + "\n")
+    except OSError:
+        pass
+
+
+def recorded(state_path):
+    """The decision ids the session of ``state_path`` recorded, in order, each once."""
+    path = (state_path[:-5] if state_path.endswith(".json") else state_path) + RECORDED
+    try:
+        with open(path, encoding="utf-8") as f:
+            return list(dict.fromkeys(x.strip() for x in f if x.strip()))
+    except OSError:
+        return []
 
 
 def manage(m, days, delete):

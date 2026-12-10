@@ -815,6 +815,17 @@ class LayersTest(unittest.TestCase):
         self.assertIn("rule-two 14", third)
         self.assertEqual(call("qsub d.pbs; sbatch e.sh"), "")
 
+    def test_a_scene_is_counted_as_named_only_when_its_closing_line_was_printed(self):
+        rules = os.path.join(self.root, "skills", "bigfour", "SKILL.md")
+        write(rules, "\n".join(["---", "name: bigfour", "description: Big.", "---", "# big", "", "## 必須（場面：大4）"]
+                               + ["- rule-four %d %s" % (i, "x" * 160) for i in range(15)]) + "\n")
+        hk = self.hk(cfg=dict(self.cfg, scenes=[{"name": "大4", "command": "qsub", "projects": "*", "rules": rules}]))
+        items = [(s, "command") for s in hk.scenes if s["name"] == "大4"]
+        self.assertEqual(hk.pack(items, 5), ([], [], []))                      # not even the closing line fits
+        texts, given, missed = hk.pack(items, 400)
+        self.assertEqual((len(texts), given, [v[0]["name"] for v in missed]), (1, [], ["大4"]))
+        self.assertIn("大4", texts[0])
+
     def test_a_tool_description_does_not_match_a_scene(self):
         self.assertEqual(self.tool("Bash", command="ls out", description="ジョブの出力を一覧する", cwd=self.beta), {})
 
@@ -931,8 +942,6 @@ class LayersTest(unittest.TestCase):
                 h = {"tool_name": "Bash", "cwd": self.beta, "tool_input": {"command": cmd}}
                 selector.on_tool(hk, h, st)
                 self.assertEqual(hk.trace["Matched projects"], {"alpha", "beta"} if names_alpha else {"beta"})
-                if "record decide other" in cmd:
-                    self.assertEqual(set(st["rec0"]), {"beta"})
 
     def test_a_console_script_after_a_newline_is_not_a_project_operand(self):
         cfg = dict(self.cfg, projects={"alpha": {"aliases": [CONSOLE_SCRIPT]}})
@@ -945,7 +954,6 @@ class LayersTest(unittest.TestCase):
             h = {"tool_name": "Bash", "cwd": self.beta, "tool_input": {"command": command}}
             selector.on_tool(hk, h, st)
             self.assertEqual(st["work"][track], previous)
-            self.assertNotIn("alpha", st.get("rec0", {}))
         h["tool_input"]["command"] = f"cd {self.alpha} && research-mem search x"
         selector.on_tool(hk, h, st)
         self.assertGreater(st["work"][track], previous)
@@ -1039,13 +1047,18 @@ class LayersTest(unittest.TestCase):
                                    "options": [{"label": "within 5 Å", "description": ""}]}]), {})
 
     def test_the_decisions_a_session_records_come_back_after_a_compaction(self):
+        from research_mem.writer import Writer
         self.prompt("alpha の結果を見て")
-        self.tool("Bash", command="research-mem record decide alpha 'x' 'y'")                   # the session starts to record
-        write(os.path.join(self.alpha, "DECISIONS.md"), "D5 2026-01-10 · The cluster keeps the waters · 「同じ」\n", "a")
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "other", "CODEX_THREAD_ID": ""}):
+            other = Writer(Memory(self.cfg, "test"), related=False).decide("alpha", "Keep the waters", "同じ", topic="計算")["id"]
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s1", "CODEX_THREAD_ID": ""}):
+            mine = Writer(Memory(self.cfg, "test"), related=False).decide("alpha", "Cut at 5 Å", "5 Å で", topic="計算")["id"]
         self.index().refresh()
         out = self.run_hook("SessionStart", source="compact")
         self.assertIn("この session で記録した決定：", out)
-        self.assertIn("alpha:D5", out.split("この session で記録した決定：")[1])
+        listed = out.split("この session で記録した決定：")[1]
+        self.assertIn(mine, listed)
+        self.assertNotIn(other, listed)                                         # another session's decision
 
     # --- the session's statements ------------------------------------------------------------------------------
     def test_statements_and_answers_come_back_after_a_compaction(self):
