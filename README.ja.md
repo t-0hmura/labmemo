@@ -1,4 +1,4 @@
-# research-mem — AIエージェントのための、プロジェクトをまたぐ共有メモリ
+# research-mem — AIエージェントのための、研究プロジェクトをまたぐ共有メモリ
 
 [![License](https://img.shields.io/github/license/t-0hmura/research-mem)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/research-mem)](https://github.com/t-0hmura/research-mem/releases/latest)
 

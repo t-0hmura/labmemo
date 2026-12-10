@@ -1,4 +1,4 @@
-# research-mem — Shared memory for AI agents across projects
+# research-mem — Shared memory for AI agents across research projects
 
 [![License](https://img.shields.io/github/license/t-0hmura/research-mem)](https://github.com/t-0hmura/research-mem/blob/main/LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/research-mem)](https://github.com/t-0hmura/research-mem/releases/latest)
 
