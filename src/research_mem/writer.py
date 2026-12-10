@@ -585,12 +585,20 @@ def _session_line(session, v):
 
 
 def parse_incident(args, v=JA):
-    """Incident CLI arguments with a search description or a reason to omit it.
-    -> (project, title, lines, affects, reason)."""
-    pos, found, reason, i = [], None, None, 0
+    """Incident CLI arguments with a search description or a reason to omit it, the rule (--rule) and the files or
+    directories it is for (--on, repeated; --on none for none). -> (project, title, lines, affects, reason, rule, on)."""
+    pos, found, reason, rule, on, i = [], None, None, None, [], 0
     while i < len(args):
         arg = args[i]
-        if arg == "--affects":
+        if arg in ("--rule", "--on"):
+            if i + 1 >= len(args) or not args[i + 1].strip() or (arg == "--rule" and rule is not None):
+                raise WriteError(v.incident_usage)
+            if arg == "--rule":
+                rule = args[i + 1]
+            else:
+                on.append(args[i + 1].strip())
+            i += 2
+        elif arg == "--affects":
             if found is not None or reason is not None or i + 1 >= len(args) or not args[i + 1].strip():
                 raise WriteError(v.incident_usage)
             value, i = args[i + 1].strip(), i + 2
@@ -607,9 +615,9 @@ def parse_incident(args, v=JA):
         else:
             pos.append(arg)
             i += 1
-    if len(pos) < 3 or not all(x.strip() for x in pos) or (reason is None and found is None):
+    if len(pos) < 3 or not all(x.strip() for x in pos) or (reason is None and found is None) or rule is None or not on:
         raise WriteError(v.incident_usage)
-    return pos[0], pos[1], pos[2:], ("none" if reason is not None else found), reason
+    return pos[0], pos[1], pos[2:], ("none" if reason is not None else found), reason, rule, on
 
 
 class Writer:
@@ -1097,9 +1105,16 @@ class Writer:
         return self._entry(project, v.attempt_title % (v.attempt_outcomes[outcome], path, what), [],
                            _session_line(session, v))
 
-    def incident(self, project, title, lines, affects, affects_none_reason=None, session=None):
+    def incident(self, project, title, lines, affects, affects_none_reason=None, session=None, rule=None, on=None):
+        """An incident in LOG.md: the lines, the rule an agent must follow at the files or directories ``on`` (absolute,
+        or relative to the working directory; ["none"] when no path is concerned) and where else it may matter."""
         v = self.v
         lines = [lines] if isinstance(lines, str) else list(lines or [])
+        rule = one_line(rule or "")
+        on = [on] if isinstance(on, str) else [x.strip() for x in on or [] if x and x.strip()]
+        if not rule or not on or ("none" in on and len(on) > 1) or any("\n" in x for x in on):
+            raise WriteError(v.incident_usage)
+        on = [] if on == ["none"] else list(dict.fromkeys(os.path.abspath(os.path.expanduser(x)) for x in on))
         affects = (affects or "").strip()
         if affects == "none":
             if not (affects_none_reason or "").strip():
@@ -1114,7 +1129,8 @@ class Writer:
         title = one_line(title)
         if not re.match(r"incident\b", title, re.I):
             title = v.incident_prefix + title
-        return self.log(project, title, v.incident_lines(lines) + [line], session=session)
+        rule_lines = [v.incident_rule_line % rule, v.incident_on_line % (v.incident_on_sep.join(on) or v.incident_on_none)]
+        return self.log(project, title, v.incident_lines(lines) + rule_lines + [line], session=session)
 
     def done(self, project, number, session=None):
         v = self.v
@@ -1472,8 +1488,8 @@ def run(memory, a):
                 raise WriteError(v.incident_minor_usage)
             res = w.incident_minor(pos[0], pos[1])
         elif act == "incident":
-            pj, title, lines, affects, reason = parse_incident(args, v)
-            res = w.incident(pj, title, lines, affects, reason)
+            pj, title, lines, affects, reason, rule, on = parse_incident(args, v)
+            res = w.incident(pj, title, lines, affects, reason, rule=rule, on=on)
         else:
             pos = [x for x in args if x not in ("--dry-run", "--move-replaced")]
             if len(pos) != 1 or any(x.startswith("--") for x in pos):

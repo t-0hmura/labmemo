@@ -124,11 +124,10 @@ class AttemptsTest(unittest.TestCase):
         self.assertIn("失敗 2", self.tool("Edit", file_path=self.script))                       # what it says changed
 
     def test_the_hook_checks_written_files_and_executed_scripts(self):
-        write(os.path.join(self.alpha, "LOG.md"), "\n## 2026-01-12 incident：IRC が回らなかった\n"
-              "- 問題：20261101_trial/run_irc.sh の walltime が短かった。\n", "a")
+        self.attempt(self.script, "walltime が短かった", "failed")
         self.index()
         cwd = os.path.dirname(self.script)
-        line = "- " + self.script + "：incident 1"
+        line = "- " + self.script + "：失敗 1"
         commands = ("grep -n x run_irc.sh", "ls -l run_irc.sh", "tail run_irc.sh", "cat run_irc.sh",
                     "sed -n '1p' run_irc.sh", "git log -- run_irc.sh", "cat <run_irc.sh",
                     "cp run_irc.sh other.sh", "mv run_irc.sh other.sh", "ln -s run_irc.sh other.sh",
@@ -157,11 +156,11 @@ class AttemptsTest(unittest.TestCase):
     def test_a_research_mem_call_gets_no_failure_line_of_its_own(self):
         console = os.path.join(self.alpha, "bin", CONSOLE_SCRIPT)
         write(console, "#!/bin/sh\n")
-        write(os.path.join(self.alpha, "LOG.md"), "\n## 2026-01-12 incident：the tool's own upkeep went wrong\n"
-              "- 問題：%s と 20261101_trial/run_irc.sh\n" % console, "a")
+        self.attempt(console, "the tool's own upkeep", "failed")
+        self.attempt(self.script, "the tool's own upkeep", "failed")
         self.index()
         cwd = os.path.dirname(self.script)
-        script, tool = "- " + self.script + "：incident 1", "- " + console + "："
+        script, tool = "- " + self.script + "：失敗 1", "- " + console + "："
         self.assertIn(tool, self.tool("Edit", session="edit", file_path=console))      # a write to it still counts
         for i, command in enumerate((
                 "research-mem record --help", console + " record --help", "env LANG=C %s record --help" % console,
@@ -237,6 +236,80 @@ class AttemptsTest(unittest.TestCase):
         self.assertIn("none.sh：失敗・incident の記録なし", out)
         rc, out = self.cli("search", "maxcycles", "-k", "attempt", "--json")
         self.assertEqual([r["kind"] for r in json.loads(out)["results"]], ["attempt"])
+
+
+    # --- the rules of past incidents --------------------------------------------------------------------
+    def incident(self, title, rule, on):
+        return Writer(self.memory()).incident("alpha", title, ["問題：x"], "none", "検索の要らない誤記", session="",
+                                             rule=rule, on=on)
+
+    def test_a_rule_comes_with_a_read_write_or_run_of_its_target_once_per_context(self):
+        self.incident("IRC の walltime", "この script を流す前に walltime を 2 倍にする。", [self.script])
+        self.index()
+        cwd = os.path.dirname(os.path.dirname(self.script))
+        calls = (("Read", {"file_path": self.script}), ("Edit", {"file_path": self.script}),
+                 ("Bash", {"command": "cat 20261101_trial/run_irc.sh"}), ("Bash", {"command": "qsub 20261101_trial/run_irc.sh"}),
+                 ("Grep", {"pattern": "x", "path": self.script}), ("exec_command", {"cmd": "cat 20261101_trial/run_irc.sh"}))
+        for i, (name, data) in enumerate(calls):
+            with self.subTest(name=name, data=data):
+                text = self.tool(name, session="r%d" % i, cwd=cwd, **data)
+                self.assertIn("この file・dir での指示", text)
+                self.assertIn("- この script を流す前に walltime を 2 倍にする。（%s · alpha:log:" % self.script, text)
+                self.assertNotIn("incident 1", text)                       # the rule, not a failure count
+                self.assertNotIn("walltime を 2 倍", self.tool(name, session="r%d" % i, cwd=cwd, **data))   # once
+        hook.Hook(self.memory(), "claude").run({"hook_event_name": "SessionStart", "session_id": "r0",
+                                                "cwd": cwd, "source": "compact"})
+        self.assertIn("walltime を 2 倍", self.tool("Read", session="r0", cwd=cwd, file_path=self.script))
+
+    def test_a_directory_rule_reaches_below_and_a_dated_directory_gathers_its_files_rules(self):
+        trial = os.path.dirname(self.script)
+        other = os.path.join(trial, "other.py")
+        write(other, "x\n")
+        self.incident("dir の README", "この dir の README を書く前に track を読む。", [trial])
+        self.incident("script の引数", "この script の引数は必ず絶対 path で渡す。", [self.script])
+        self.index()
+        text = self.tool("Read", session="d1", cwd=self.work, file_path=other)
+        self.assertIn("track を読む", text)                                # the directory above it
+        self.assertIn("絶対 path で渡す", text)                             # another file of the same dated directory
+        text = self.tool("Bash", session="d2", cwd=trial, command="ls")
+        self.assertIn("track を読む", text)                                # the working directory
+        self.assertIn("絶対 path で渡す", text)
+
+    def test_a_rule_for_a_directory_of_several_projects_stays_there_and_one_without_a_rule_is_not_shown(self):
+        projects = os.path.dirname(self.alpha)
+        self.incident("全体の grep", "この dir を . から再帰で grep しない。", [projects])
+        write(os.path.join(self.alpha, "LOG.md"), "\n## 2026-01-12 incident：指示の無い記録\n- 問題：%s\n" % self.script, "a")
+        self.index()
+        text = self.tool("Read", session="s1", cwd=self.work, file_path=self.script)
+        self.assertNotIn("再帰で grep", text)                               # not below a directory of several projects
+        self.assertNotIn("指示の無い記録", text)
+        self.assertNotIn("incident 1", text)
+        self.assertIn("再帰で grep", self.tool("Bash", session="s2", cwd=projects, command="grep -rn x ."))
+
+    def test_rules_that_do_not_fit_are_counted_with_the_command_that_lists_them(self):
+        for i in range(8):
+            self.incident("規則 %d" % i, "この script では手順 %d を守る。" % i, [self.script])
+        self.index()
+        text = self.tool("Read", cwd=self.work, file_path=self.script)
+        self.assertEqual(text.count("を守る。"), 5)
+        self.assertIn("- ほか 3 件：research-mem precheck %s" % self.script, text)
+        rc, out = self.cli("precheck", self.script)
+        self.assertEqual(out.count("指示：この script では手順"), 8)
+        rc, out = self.cli("precheck", "--json", self.script)
+        self.assertEqual(sum(r["kind"] == "rule" for r in json.loads(out)[self.script]), 8)
+
+    def test_record_incident_takes_the_rule_and_the_targets_on_the_command_line(self):
+        rc = cli.main(["--config", self.cfg_path, "record", "incident", "alpha", "引数の誤り", "問題：x",
+                       "--rule", "この script の引数を確かめる。", "--on", self.script, "--on", os.path.dirname(self.script),
+                       "--affects", "none", "検索の要らない誤記"])
+        self.assertEqual(rc, 0)
+        with open(os.path.join(self.alpha, "LOG.md"), encoding="utf-8") as f:
+            log = f.read()
+        self.assertIn("- 指示：この script の引数を確かめる。\n- 対象：%s、%s\n" % (self.script, os.path.dirname(self.script)), log)
+        for args in (["--affects", "none", "x"], ["--rule", "r", "--affects", "none", "x"],
+                     ["--on", "none", "--affects", "none", "x"]):
+            with self.subTest(args=args):
+                self.assertEqual(cli.main(["--config", self.cfg_path, "record", "incident", "alpha", "題", "行"] + args), 2)
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ class RecordFiles(unittest.TestCase):
     def test_log_and_incident(self):
         self.call({"project": "alpha", "kind": "log", "title": "試験を流した", "body": "- 3 件が通った\n- 1 件を直した"})
         out = self.call({"project": "alpha", "kind": "incident", "title": "取り違え", "body": "問題：x\n対処：y",
-                         "affects": "none: 他に使っていない"})["structuredContent"]
+                         "affects": "none: 他に使っていない", "rule": "取り違えない", "on": ["none"]})["structuredContent"]
         log = self.text("LOG.md")
         self.assertIn("試験を流した", log)
         self.assertIn("- 3 件が通った", log)

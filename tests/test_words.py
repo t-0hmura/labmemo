@@ -108,12 +108,16 @@ class EnglishRecords(unittest.TestCase):
     def test_log_and_incident_round_trip(self):
         self.writer.log("atlas", "Verified backup", ["Backup can be restored."], session="test")
         self.writer.incident("atlas", "Missing file", ["Problem: A file was missing.", "Impact: The backup stalled.",
-                             "Cause: The path changed.", "Fix: Restored the path."], "Checked staging: same issue")
-        self.writer.incident("atlas", "Local failure", ["Problem: Local file was unreadable."], "none", "Local only")
+                             "Cause: The path changed.", "Fix: Restored the path."], "Checked staging: same issue",
+                             rule="Check the backup path before a run.", on=["/srv/backup", "/srv/backup.conf"])
+        self.writer.incident("atlas", "Local failure", ["Problem: Local file was unreadable."], "none", "Local only",
+                             rule="Read the file before using it.", on="none")
         log = self.read_file("LOG.md")
         self.assertIn("## 2026-11-28 Verified backup\n- Backup can be restored.\n- session: test\n", log)
         self.assertIn("- Affects: Checked staging: same issue\n", log)
         self.assertIn("- Affects: none (Local only)\n", log)
+        self.assertIn("- Rule: Check the backup path before a run.\n- On: /srv/backup, /srv/backup.conf\n", log)
+        self.assertIn("- Rule: Read the file before using it.\n- On: none\n", log)
         self.m.refresh()
         titles = {r["title"]: r["kind"] for r in self.m.records.values() if r["kind"] in ("log", "incident")}
         self.assertEqual(titles["Verified backup"], "log")
@@ -236,8 +240,9 @@ class EnglishRecords(unittest.TestCase):
                         .replace("<!-- End of index -->", "<!-- End summary -->"), encoding="utf-8")
         w.reject("atlas", "Drop backups", "They are required")
         self.assertIn("<!-- Start summary -->\n- Decisions: D4 (1)", self.read_file("DECISIONS.md"))
-        w.incident("atlas", "Missing file", ["Fix: Recovered the file."], "none", "Local only")
-        self.assertIn("- Resolution: Recovered the file.\n- Follow-up: none (Local only)", self.read_file("LOG.md"))
+        w.incident("atlas", "Missing file", ["Fix: Recovered the file."], "none", "Local only", rule="Check it.", on="none")
+        self.assertIn("- Resolution: Recovered the file.\n- Rule: Check it.\n- On: none\n- Follow-up: none (Local only)",
+                      self.read_file("LOG.md"))
         issues = checks.records(memory, datetime.date(2026, 11, 28))
         self.assertFalse(any("has no Affects line" in line and line.endswith(":3") for line in issues))
 

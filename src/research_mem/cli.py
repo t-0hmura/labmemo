@@ -219,23 +219,30 @@ def cmd_review(m, a):
 
 
 def cmd_precheck(m, a):
-    """Each file's recorded attempts and the incidents that name it, newest first (a file with none says so)."""
+    """Each path's recorded attempts and the incidents that name it, and the rules of the incidents for it (or a
+    directory above it), newest first (a path with none says so)."""
+    from . import hook, selector
     from .index import RefIndex
     ix = RefIndex(m)
     ix.refresh()
-    v, out = m.words, {}
+    v, out, rules = m.words, {}, {}
+    stop = selector.shared_dirs(hook.Hook(m, "claude"))
     for path in a.paths:
         full = os.path.abspath(os.path.expanduser(path))
         out[full] = [{"project": p, "kind": k, "outcome": o, "date": d, "what": w, "id": i, "source": "%s:%d" % (f, n)}
                      for p, k, o, d, w, i, f, n in ix.failures(full)]
+        rules[full] = [{"project": p, "kind": "rule", "date": d, "rule": r, "on": t, "id": i, "source": "%s:%d" % (f, n)}
+                       for r, t, i, p, d, f, n in ix.rules_at([full], stop)]
     if a.json:
-        print(json.dumps(out, ensure_ascii=False, indent=1))
+        print(json.dumps({k: rules[k] + out[k] for k in out}, ensure_ascii=False, indent=1))
         return 0
     for full, rows in out.items():
-        if not rows:
+        if not rows and not rules[full]:
             print(v.precheck_none % full)
             continue
         print(full)
+        for r in rules[full]:
+            print(v.precheck_rule % (r["date"], r["rule"], r["id"]))
         for r in rows:
             what = v.attempt_outcomes[r["outcome"]] if r["kind"] == "attempt" else "incident"
             print(v.precheck_line % (r["date"], what, r["what"], r["id"]))

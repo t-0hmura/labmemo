@@ -658,6 +658,7 @@ def on_event(hk, ev, h, st):
             st.pop(k, None)
         refs.clear()
         st.pop("fails", None)                               # a new context has not seen the past-failure lines
+        st.pop("rules", None)                               # nor the incidents' rules
         ss.clear()                                          # the rules come again with the next tool call that hits
         st["due"] = []                                      # their scene, not all at once with the first tool call
         st.setdefault("when", {}).clear()
@@ -818,7 +819,7 @@ def on_tool(hk, h, st):
     from . import hook as H
     lex = hk.lex
     t = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
-    name, cmd = str(h.get("tool_name") or ""), t.get("command")
+    name, cmd = str(h.get("tool_name") or ""), t.get("command", t.get("cmd"))
     cmd = " ".join(map(str, cmd)) if isinstance(cmd, list) else cmd if isinstance(cmd, str) else ""
     main = not h.get("agent_id") and not H.is_worker()
     if name in ASK_TOOLS:
@@ -829,11 +830,12 @@ def on_tool(hk, h, st):
             return back
     project_cmd = project_command(t.get("command"))
     texts = hk.scene_texts(h, st, min(H.TOOL_MAX[hk.tool], cfg(hk, "rule_max")), project_cmd)
-    if name not in FETCH_TOOLS and name != "Agent":     # past failures of the files this call writes or runs
-        room = H.TOTAL[hk.tool] - 200 - sum(len(x) + 2 for x in texts)
-        block = fail_block(hk, h, st, name, t, cmd, min(cfg(hk, "ref_max"), max(0, room)))
-        if block:
-            texts.append(block)
+    if name not in FETCH_TOOLS and name != "Agent":     # past incidents' rules and failures of the files of this call
+        for make, cap in ((rule_block, "rule_max"), (fail_block, "ref_max")):
+            room = H.TOTAL[hk.tool] - 200 - sum(len(x) + 2 for x in texts)
+            block = make(hk, h, st, name, t, cmd, min(cfg(hk, cap), max(0, room)))
+            if block:
+                texts.append(block)
     paths = [t[k] for k in ("file_path", "notebook_path", "path") if isinstance(t.get(k), str)]
     if main:
         work, shown, stamp = st.setdefault("work", {}), st.setdefault("shown", {}), H.now()
@@ -1172,7 +1174,7 @@ def call_paths(name, t, cmd, cwd):
 
 
 def fail_block(hk, h, st, name, t, cmd, room):
-    """One line per file of this call with failed or partial attempts or incidents on record, once per context."""
+    """One line per file of this call with failed or partial attempts on record, once per context."""
     from . import hook as H
     lex = hk.lex
     cwd = t.get("workdir") if isinstance(t.get("workdir"), str) and t["workdir"] else h.get("cwd") or ""
@@ -1187,7 +1189,7 @@ def fail_block(hk, h, st, name, t, cmd, room):
     for p in paths:
         if len(lines) > cfg(hk, "ref_lines"):
             continue
-        rows = [r for r in ix.failures(p) if r[1] == "incident" or r[2] in ("failed", "partial")]
+        rows = [r for r in ix.failures(p) if r[1] == "attempt" and r[2] in ("failed", "partial")]
         if not rows:
             continue
         counts = lex.fail_join.join(lex.fail_counts[k] % n for k, n in (
@@ -1206,6 +1208,106 @@ def fail_block(hk, h, st, name, t, cmd, room):
         seen[p] = sig
         hk.dirty = True
     return "\n".join(lines) if len(lines) > 1 else ""
+
+
+READ_KEYS = ("file_path", "notebook_path", "path")
+GLOB_CHARS = re.compile(r"[*?\[{$`]")
+
+
+def read_paths(name, t, cmd, cwd):
+    """The absolute paths of the existing files and directories a tool call names: a tool's path arguments, and the
+    words of a shell command that are paths (an option's value too). research-mem's own calls are left out."""
+    found = []
+    if cmd:
+        argv = t.get("command")
+        shell = (shlex.join(map(str, argv)) if isinstance(argv, list) else cmd).replace("\\\n", "")
+        words, dirs = [], []
+        for kind, word, _, _, redirect in shell_parts(shell):
+            if kind == "word":
+                if redirect in ("", "<"):
+                    words.append(word)
+                continue
+            if kind == "heredoc":
+                continue
+            if words and not runs_console_script(words):
+                for w in words:
+                    w = w.split("=", 1)[1] if w.startswith("-") and "=" in w else w
+                    if w and not w.startswith("-") and not GLOB_CHARS.search(w) and ("/" in w or w in (".", "..") or
+                                                                                    os.path.exists(os.path.join(cwd or "", w))):
+                        found.append((w, cwd))
+            if len(words) == 2 and words[0] == "cd" and word in (";", "\n", "&&"):
+                new = absolute_path(words[1], cwd)
+                if os.path.isdir(new):
+                    cwd = new
+            if word == "(":
+                dirs.append(cwd)
+            elif word == ")" and dirs:
+                cwd = dirs.pop()
+            words = []
+    else:
+        found = [(t[k], cwd) for k in READ_KEYS if isinstance(t.get(k), str) and t[k]]
+        pattern = t.get("pattern") if name == "Glob" and isinstance(t.get("pattern"), str) else ""
+        if pattern.startswith("/"):
+            found.append((re.split(r"/[^/]*[*?\[{]", pattern, 1)[0] or "/", cwd))
+    out = []
+    for path, base in found:
+        p = absolute_path(path, base)
+        if p and p not in out and not p.startswith(("/dev/", "/proc/")) and os.path.exists(p):
+            out.append(p)
+            if len(out) == 40:
+                break
+    return out
+
+
+def shared_dirs(hk):
+    """The directories that hold two or more projects (a rule for one of them is not a rule for all below it)."""
+    if getattr(hk, "_shared_dirs", None) is None:
+        seen, out = set(), set()
+        for p in (hk.m.projects or {}).values():
+            d = os.path.dirname(os.path.realpath(p["root"]))
+            while True:
+                (out if d in seen else seen).add(d)
+                if os.path.dirname(d) == d:
+                    break
+                d = os.path.dirname(d)
+        hk._shared_dirs = out | {os.path.realpath(os.path.expanduser("~")), "/"}
+    return hk._shared_dirs
+
+
+def rule_block(hk, h, st, name, t, cmd, room):
+    """The rules of past incidents for the files and directories this call reads, writes or runs and its working
+    directory, newest first, each once per context; what does not fit is counted with the command that lists it."""
+    from . import hook as H
+    lex = hk.lex
+    cwd = t.get("workdir") if isinstance(t.get("workdir"), str) and t["workdir"] else h.get("cwd") or ""
+    if name == "apply_patch" and isinstance(h.get("tool_input"), str):
+        t = {"patch": h["tool_input"]}
+    paths = list(dict.fromkeys(call_paths(name, t, cmd, cwd) + read_paths(name, t, cmd, cwd) + ([cwd] if cwd else [])))
+    if not paths:
+        return ""
+    sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
+    seen = sub.setdefault("rules", {})
+    if not hk.m.projects:
+        hk.m._load_hidden()
+        hk.m.projects = hk.m._projects()
+    rows = [r for r in index(hk).rules_at(paths, shared_dirs(hk)) if r[2] not in seen]
+    if not rows:
+        return ""
+    lines, used, more, first = [lex.rule_head], len(lex.rule_head), 0, ""
+    for rule, target, rid, *_ in rows:
+        line = lex.rule_line % (rule, H.show_path(target), rid)
+        if more or len(lines) > cfg(hk, "ref_lines") or used + len(line) + 1 > room - 80:
+            more, first = more + 1, first or target
+            continue
+        lines.append(line)
+        used += len(line) + 1
+        seen[rid] = H.now()
+        hk.dirty = True
+    if len(lines) == 1:
+        return ""
+    if more:
+        lines.append(lex.rule_more % (more, shlex.quote(first)))
+    return "\n".join(lines)
 
 
 def shared_picks(hk, task, text, names=()):

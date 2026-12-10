@@ -25,11 +25,12 @@ from . import sources
 from .core import expand
 from .text import normalize, units
 
-VERSION = 10
+VERSION = 11
 CHECK_EVERY = 120                 # seconds between the source checks a hook asks for
 BULLET = re.compile(r"^\s*(?:[-*] |\d+\. |S\d+\s)")
 HEADING = re.compile(r"^(#{1,4})\s+(.*)$")
 TITLE_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-/+][A-Za-z0-9]+)*")
+DATED_DIR = re.compile(r"^\d{8}(?:_|$)")       # a dated work directory: 20261210_name
 AUTHOR_YEAR = re.compile(r"^[^_]+(?:_et_al|_and_[^_]+)?_\d{4}[a-z]?_(.+)$")
 WEAK = "paper?"                   # the kind of a paper's name that counts only with the first author in the text
 KEYWORD = "keyword"               # the kind of a keyword from the keywords table: it calls a record up, it is not its name
@@ -52,6 +53,10 @@ CREATE TABLE IF NOT EXISTS fail(path TEXT, tail TEXT, id TEXT, project TEXT, kin
     title TEXT, file TEXT, line INTEGER, src TEXT, lbl TEXT);
 CREATE INDEX IF NOT EXISTS fail_path ON fail(path);
 CREATE INDEX IF NOT EXISTS fail_src ON fail(src, lbl);
+CREATE TABLE IF NOT EXISTS rule(path TEXT, id TEXT, project TEXT, date TEXT, rule TEXT, file TEXT, line INTEGER,
+    src TEXT, lbl TEXT);
+CREATE INDEX IF NOT EXISTS rule_path ON rule(path);
+CREATE INDEX IF NOT EXISTS rule_src ON rule(src, lbl);
 """
 REC_FIELDS = "id, kind, project, status, date, title, text, path, line, scope, decision_by"
 LIVE = ("active", "trial")      # the statuses a record is used in (trial: a reviewed rule on trial)
@@ -240,6 +245,44 @@ class RefIndex:
                     files.append(("", f.lstrip("./")))
             if files:
                 out.append(dict(r, fail=what, files=list(dict.fromkeys(files))))
+            if r["kind"] == "incident":
+                rule, on = sources.incident_rule(r["text"])
+                if rule and on:
+                    out.append(dict(r, rule=rule, on=on))
+        return out
+
+    def rules_at(self, paths, stop=()):
+        """[(rule, target, id, project, date, file, line)] of the incidents whose rule is for one of ``paths``, newest
+        first, each once: a target that is the path itself or a directory above it (not above a directory in ``stop``,
+        such as one that holds several projects), and, inside a dated directory (YYYYMMDD_...), any target in it."""
+        if not self.open() or not paths:
+            return []
+        keys, dated = [], []
+        for path in paths:
+            p = os.path.realpath(os.path.expanduser(path))
+            keys.append(p)
+            d = p
+            while d not in stop and os.path.dirname(d) != d:
+                if DATED_DIR.match(os.path.basename(d)) and d not in dated:
+                    dated.append(d)
+                d = os.path.dirname(d)
+                if d in stop:
+                    break
+                keys.append(d)
+        keys = list(dict.fromkeys(keys))
+        try:
+            rows = self.db.execute("SELECT rule, path, id, project, date, file, line FROM rule WHERE path IN (%s)"
+                                   % ",".join("?" * len(keys)), keys).fetchall()
+            for d in dated:
+                rows += self.db.execute("SELECT rule, path, id, project, date, file, line FROM rule "
+                                        "WHERE substr(path, 1, ?) = ?", (len(d) + 1, d + "/")).fetchall()
+        except sqlite3.Error:
+            return []
+        seen, out = set(), []
+        for row in sorted(rows, key=lambda x: (x[4], x[2]), reverse=True):
+            if row[2] not in seen:
+                seen.add(row[2])
+                out.append(row)
         return out
 
     def failures(self, path):
@@ -438,7 +481,7 @@ class RefIndex:
         try:
             stamp = "%d %s" % (VERSION, self.v.cache_key)
             if force or self.meta("version") != stamp:
-                for t in ("src", "rec", "term", "name", "fail"):
+                for t in ("src", "rec", "term", "name", "fail", "rule"):
                     db.execute("DELETE FROM " + t)
                 db.execute("INSERT OR REPLACE INTO meta VALUES('version', ?)", (stamp,))
             have = {(p, l): s for p, l, s in db.execute("SELECT path, label, sig FROM src")}
@@ -473,11 +516,17 @@ class RefIndex:
         db.execute("DELETE FROM rec WHERE src=? AND label=?", (path, label))
         db.execute("DELETE FROM name WHERE path=? AND lbl=?", (path, label))
         db.execute("DELETE FROM fail WHERE src=? AND lbl=?", (path, label))
+        db.execute("DELETE FROM rule WHERE src=? AND lbl=?", (path, label))
 
     def _add(self, path, label, recs, names):
         db = self.db
         for r in recs:
             if "problem" in r:
+                continue
+            if "rule" in r:                                 # an incident's rule for its files and directories
+                db.executemany("INSERT INTO rule VALUES(?,?,?,?,?,?,?,?,?)",
+                               [(p, r["id"], r["project"], r.get("date") or "", r["rule"], r["source"]["path"],
+                                 r["source"]["line"], path, label) for p in r["on"]])
                 continue
             if "fail" in r:                                 # a failure on files: its own table, not a search record
                 db.executemany("INSERT INTO fail VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",

@@ -239,13 +239,26 @@ class Formats(Base):
         r = self.w.log("plain", "長い", ["行%d" % i for i in range(6)], session="")
         self.assertIn("目安", r["warnings"][0])
         self.assertNotIn("session", "\n".join(r["written"]))
-        self.w.incident("plain", "壊した", ["問題：x"], "rg 'x' を検索：0 file", session="")
-        self.assertIn("## %s incident：壊した\n- 問題：x\n- 影響先：rg 'x' を検索：0 file\n" % today(), self.text("plain", "LOG.md"))
-        self.w.incident("plain", "incident 二つ目", ["問題：y"], "none", "検索の要らない誤記", session="")
-        self.assertIn("## %s incident 二つ目\n- 問題：y\n- 影響先 なし（検索の要らない誤記）\n" % today(), self.text("plain", "LOG.md"))
+        self.w.incident("plain", "壊した", ["問題：x"], "rg 'x' を検索：0 file", session="", rule="x を確かめる",
+                        on=["/srv/a", "/srv/b/c.sh", "/srv/a"])
+        self.assertIn("## %s incident：壊した\n- 問題：x\n- 指示：x を確かめる\n- 対象：/srv/a、/srv/b/c.sh\n"
+                      "- 影響先：rg 'x' を検索：0 file\n" % today(), self.text("plain", "LOG.md"))
+        self.w.incident("plain", "incident 二つ目", ["問題：y"], "none", "検索の要らない誤記", session="", rule="y を読む", on="none")
+        self.assertIn("## %s incident 二つ目\n- 問題：y\n- 指示：y を読む\n- 対象：なし\n- 影響先 なし（検索の要らない誤記）\n"
+                      % today(), self.text("plain", "LOG.md"))
         for affects, reason in (("", None), ("none", None), ("方法だけ", None), ("：", None)):
             with self.assertRaises(WriteError):
-                self.w.incident("plain", "t", ["l"], affects, reason)
+                self.w.incident("plain", "t", ["l"], affects, reason, rule="r", on="none")
+        for rule, on in (("", "none"), ("r", None), ("r", []), ("r", ["none", "/srv/a"])):
+            with self.subTest(rule=rule, on=on), self.assertRaises(WriteError):     # the rule and the targets are required
+                self.w.incident("plain", "t", ["l"], "none", "x", rule=rule, on=on)
+        cwd = os.getcwd()
+        try:
+            os.chdir(self.tmp)
+            self.w.incident("plain", "相対", ["問題：z"], "none", "x", session="", rule="z", on=["plain/run.sh"])
+        finally:
+            os.chdir(cwd)
+        self.assertIn("- 対象：%s\n" % os.path.join(os.path.realpath(self.tmp), "plain", "run.sh"), self.text("plain", "LOG.md"))
 
     def test_done_moves_the_item_verbatim(self):
         r = self.w.done("plain", 1)

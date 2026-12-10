@@ -71,9 +71,10 @@ class Writes(Base):
         self.assertTrue(lines[-1].startswith("- D32 "), lines[-1])
 
     def test_affects_starting_with_none_but_holding_a_result(self):
-        self.m.record("a", "incident", "slip", "what happened", affects="none found by rg：0 hits")
+        self.m.record("a", "incident", "slip", "what happened", affects="none found by rg：0 hits", rule="r", on="none")
         self.assertIn("- 影響先：none found by rg：0 hits", text(os.path.join(self.d, "LOG.md")))
-        self.m.record("a", "incident", "slip 2", "what happened", affects="none: nothing else uses it")
+        self.m.record("a", "incident", "slip 2", "what happened", affects="none: nothing else uses it", rule="r",
+                      on="none")
         self.assertIn("- 影響先 なし（nothing else uses it）", text(os.path.join(self.d, "LOG.md")))
 
     def test_a_retried_move_does_not_copy_the_history_twice(self):

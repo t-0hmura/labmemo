@@ -212,6 +212,20 @@ def attempt(title):
     return (OUTCOMES[m.group(1)], m.group(2), m.group(3)) if m else None
 
 
+RULE_LINE = re.compile(r"(?m)^\s*(?:- )?(?:Rule|指示)\s*[:：]\s*(.+?)\s*$")
+ON_LINE = re.compile(r"(?m)^\s*(?:- )?(?:On|対象)\s*[:：]\s*(.+?)\s*$")
+
+
+def incident_rule(text):
+    """(rule, [absolute targets]) of an incident's body: its Rule and On lines (指示・対象); ("", []) without them."""
+    rule, on = RULE_LINE.search(text or ""), ON_LINE.search(text or "")
+    if not rule:
+        return "", []
+    targets = [os.path.realpath(os.path.expanduser(p)) for p in paths_in(on.group(1) if on else "")
+               if p.startswith(("/", "~"))]
+    return rule.group(1), list(dict.fromkeys(targets))
+
+
 def paths_in(text):
     """The file paths a text names, in order, once each, without a trailing full stop or colon."""
     out = []
