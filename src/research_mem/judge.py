@@ -19,8 +19,6 @@ approves (`research-mem judge approve N`), and relations between records are lis
 import datetime
 import json
 import os
-import shlex
-import subprocess
 import sys
 
 from .i18n import tx
@@ -59,6 +57,9 @@ def ask(m, prompt):
     cmd = cfg.get("command")
     if not cmd:
         return None
+    import shlex
+    import subprocess
+
     cmd = shlex.split(cmd) if isinstance(cmd, str) else [str(x) for x in cmd]
     try:
         p = subprocess.run(cmd, input=prompt, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -204,6 +205,8 @@ How does B relate to A? Answer with one JSON object and nothing else:
 def relations(m):
     """Report lines for the pairs of same-subject decisions whose relation is not 'unrelated' (a missing or
     invalid answer is 'uncertain' and authorizes nothing)."""
+    import shlex
+
     from .nightly import subject_pairs
     v = m.words
     lines = []
@@ -337,6 +340,8 @@ def _repo_of(path, cache):
 
 def _commit_days(repo, since):
     """{absolute file path: [commit days]} of the repository's commits since a day."""
+    import subprocess
+
     try:
         out = subprocess.run(["git", "-C", repo, "log", "--since=%s" % since, "--format=\x01%cs", "--name-only"],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True,

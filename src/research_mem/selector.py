@@ -19,11 +19,9 @@ import fnmatch
 import json
 import os
 import re
-import shlex
 import time
 
 from . import CONSOLE_SCRIPT, ledger, sources
-from .index import ARXIV, CHANGE, DOI, LIVE, RefIndex, lead
 from .text import Index, normalize
 from .i18n import tx
 from .words import LITERATURE_WORDS
@@ -88,6 +86,8 @@ def cfg(hk, k):
 def index(hk):
     ix = getattr(hk, "_ix", None)
     if ix is None:
+        from .index import RefIndex
+
         ix = hk._ix = RefIndex(hk.m)
     return ix
 
@@ -370,6 +370,8 @@ def moves_to(hk, p, text):
 # --- references ----------------------------------------------------------------------------------------
 
 def decision_title(lex, text):
+    from .index import CHANGE, lead
+
     m = re.match(lex.decision_title_pattern, CHANGE.sub("", text or ""))
     return m.group(1) if m else lead(text or "")
 
@@ -377,6 +379,8 @@ def decision_title(lex, text):
 def record_ref(hk, r):
     """The one line of an index record."""
     from . import hook as H
+    from .index import LIVE, lead
+
     lex = hk.lex
     kind = getattr(lex, "layer_kind_" + r["kind"], r["kind"])
     label = r["id"]
@@ -396,6 +400,8 @@ def record_ref(hk, r):
 
 def literature_prompt(hk, text):
     """Whether the prompt includes a literature term or a bibliographic identifier."""
+    from .index import ARXIV, DOI
+
     text = normalize(text)
     if DOI.search(text) or ARXIV.search(text):
         return True
@@ -427,6 +433,8 @@ def keyword_refs(hk, text, work=()):
     from . import hook as H
     if not text or not hk.m.config.get("keywords"):
         return []
+    from .index import LIVE
+
     lex, ix, out = hk.lex, index(hk), []
     names = {p["name"] for p in map(hk.by_track, work) if p}
     need = cfg(hk, "keyword_hits")
@@ -610,6 +618,8 @@ def project_ref(hk, t):
     lex, p = hk.lex, hk.by_track(t)
     what, path = p["what"], t.split("#")[0]
     if not what:
+        from .index import lead
+
         try:
             body = H.section(H.track_body(t, lex), re.escape(lex.track_purpose_prefix)).splitlines()[1:]
             what = lead(next((l for l in body if l.strip()), ""), 60)
@@ -1158,6 +1168,8 @@ def absolute_path(path, cwd):
 
 def shell_parts(cmd, start=0):
     """Yield each word, separator or heredoc body with its source span and preceding redirect."""
+    import shlex
+
     here = []
     redirect, pos = "", start
     while token := SHELL_PART.search(cmd, pos):
@@ -1230,7 +1242,12 @@ def runs_console_script(words):
 
 def project_command(command):
     """The shell text used to match project names, with the console script's executions blanked out."""
-    cmd = shlex.join(map(str, command)) if isinstance(command, list) else command if isinstance(command, str) else ""
+    if isinstance(command, list):
+        import shlex
+
+        cmd = shlex.join(map(str, command))
+    else:
+        cmd = command if isinstance(command, str) else ""
     if not cmd or (CONSOLE_SCRIPT not in cmd and not any(ch in cmd for ch in ("'", '"', "\\"))):
         return cmd
     cmd = cmd.replace("\\\n", "")
@@ -1243,6 +1260,8 @@ def project_command(command):
 def absolute_command(cmd, cwd):
     """The command with its relative file operands (redirect targets and what shell_targets finds) written as absolute
     paths, each resolved in the directory where it is used (a literal `cd` moves it). The rest of the text is kept."""
+    import shlex
+
     cmd = cmd.replace("\\\n", "")
     words, spans, dirs, subst = [], [], [], []
     for kind, word, first, last, redirect in shell_parts(cmd):
@@ -1317,6 +1336,8 @@ def call_paths(name, t, cmd, cwd):
         patch = next((t[k] for k in ("patch", "command", "input") if isinstance(t.get(k), str)), "")
         paths = ((p, cwd) for p in PATCH_FILE.findall(patch))
     elif cmd:
+        import shlex
+
         argv = t.get("command")
         shell = shlex.join(map(str, argv)) if isinstance(argv, list) else cmd
         paths = ((p, base) for p, base in shell_file_paths(shell, cwd) if "$" not in p and "`" not in p)
@@ -1383,6 +1404,8 @@ def read_paths(name, t, cmd, cwd):
     words of a shell command that are paths (an option's value too). research-mem's own calls are left out."""
     found = []
     if cmd:
+        import shlex
+
         argv = t.get("command")
         shell = (shlex.join(map(str, argv)) if isinstance(argv, list) else cmd).replace("\\\n", "")
         words, dirs = [], []
@@ -1470,6 +1493,8 @@ def rule_block(hk, h, st, name, t, cmd, room):
     if len(lines) == 1:
         return ""
     if more:
+        import shlex
+
         lines.append(lex.rule_more % (more, shlex.quote(first)))
     return "\n".join(lines)
 
