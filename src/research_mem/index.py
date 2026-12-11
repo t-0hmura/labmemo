@@ -20,6 +20,7 @@ import sqlite3
 import tempfile
 import time
 import unicodedata
+import weakref
 
 from . import sources
 from .core import expand
@@ -127,11 +128,21 @@ def lead(text, width=30):
     return cut if len(cut) <= width + 10 else cut[:width] + "…"
 
 
+_OPENED = weakref.WeakSet()         # the indexes of this process, so that a run closes the ones it opened
+
+
+def close_opened():
+    """Close the index connections of this process. A command ends here, so that none is left to the interpreter."""
+    for ix in list(_OPENED):
+        ix.close()
+
+
 class RefIndex:
     def __init__(self, m, path=None):
         self.m, self.v = m, m.words
         self.path = path or index_path(m)
         self.db = None
+        _OPENED.add(self)
 
     # --- the file ------------------------------------------------------------------------------------
     def open(self, create=False):
@@ -181,6 +192,9 @@ class RefIndex:
                 os.unlink(self.path + suffix)
             except OSError:
                 pass
+
+    def __del__(self):
+        self.close()                    # a connection left to the interpreter is reported as an unclosed database
 
     def close(self):
         if self.db is not None:

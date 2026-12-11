@@ -75,7 +75,7 @@ class Concurrency(unittest.TestCase):
         self.run_all(_review, lambda k: (store, rid, k))
         with open(os.path.join(store, "reviews.md"), encoding="utf-8") as f:
             text = f.read()
-        self.assertEqual(text.count("# research-mem の review"), 1)
+        self.assertEqual(text.count("# research-mem"), 1)       # one header, in the language of the process that wrote it
         self.assertEqual(len([l for l in text.split("\n") if REVIEW_LINE.match(l)]), N * EACH)
 
 

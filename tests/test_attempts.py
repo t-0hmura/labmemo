@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import unittest
 
-from helpers import harness_copy
+from helpers import harness_copy, workdir
 from research_mem import CONSOLE_SCRIPT, cli, hook, sources
 from research_mem.core import Memory
 from research_mem.index import RefIndex
@@ -24,7 +24,7 @@ def write(path, text, mode="w"):
 class AttemptsTest(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
+        self.work = workdir("researchmem_w_")
         self.alpha = os.path.join(self.root, "projects", "alpha")
         self.script = os.path.join(self.alpha, "20261101_trial", "run_irc.sh")
         write(self.script, "#!/bin/sh\n")

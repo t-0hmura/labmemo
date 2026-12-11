@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from helpers import harness_copy
+from helpers import harness_copy, workdir
 from research_mem import cli, judge, nightly
 from research_mem.core import Memory
 from research_mem.writer import Writer
@@ -37,7 +37,7 @@ def write(path, text, mode="w"):
 class JudgeTest(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="researchmem_j_")
+        self.work = workdir("researchmem_j_")
         self.alpha = os.path.join(self.root, "projects", "alpha")
         self.script = os.path.join(self.alpha, "20261101_trial", "run_irc.sh")
         write(self.script, "#!/bin/sh\n")

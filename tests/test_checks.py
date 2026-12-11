@@ -12,7 +12,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from helpers import harness_copy
+from helpers import harness_copy, workdir
 from research_mem import checks, hook
 from research_mem.cli import main
 from research_mem.core import Memory
@@ -145,7 +145,7 @@ class ProjectLayoutChecks(unittest.TestCase):
 class Checks(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
+        self.work = workdir("researchmem_w_")
         self.alpha = os.path.join(self.root, "projects", "alpha")
         self.today = checks.jst_today()
         with open(os.path.join(self.root, "AGENTS.md"), "a", encoding="utf-8") as f:

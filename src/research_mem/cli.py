@@ -453,6 +453,15 @@ def main(argv=None):
     except (OSError, ValueError) as e:
         print(tx("research-mem: %s") % e, file=sys.stderr)
         return 2
+    try:
+        return _run(m, a, modules)
+    finally:
+        from .index import close_opened
+        close_opened()
+
+
+def _run(m, a, modules):
+    """The commands that read the records, with the memory they share."""
     for mod in modules:
         if a.cmd in mod.COMMANDS:
             return mod.run(m, a)

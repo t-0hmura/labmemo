@@ -1435,7 +1435,7 @@ def read_paths(name, t, cmd, cwd):
         found = [(t[k], cwd) for k in READ_KEYS if isinstance(t.get(k), str) and t[k]]
         pattern = t.get("pattern") if name == "Glob" and isinstance(t.get("pattern"), str) else ""
         if pattern.startswith("/"):
-            found.append((re.split(r"/[^/]*[*?\[{]", pattern, 1)[0] or "/", cwd))
+            found.append((re.split(r"/[^/]*[*?\[{]", pattern, maxsplit=1)[0] or "/", cwd))
     out = []
     for path, base in found:
         p = absolute_path(path, base)

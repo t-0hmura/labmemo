@@ -301,7 +301,7 @@ def project_records(project, root, v=JA, records=None):
 
 def _slug(head, width=48):
     """A short id part from a heading: the text before its first parenthesis, with runs of non-word characters as -."""
-    head = re.split(r"[（(]", head, 1)[0]
+    head = re.split(r"[（(]", head, maxsplit=1)[0]
     return re.sub(r"\W+", "-", head).strip("-")[:width] or "section"
 
 

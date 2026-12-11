@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from helpers import harness_copy
+from helpers import harness_copy, workdir
 from research_mem import CONSOLE_SCRIPT, hook, ledger, selector
 from research_mem.core import Memory
 from research_mem.index import RefIndex, key, lead
@@ -24,7 +24,7 @@ def write(path, text, mode="w"):
 class LayersTest(unittest.TestCase):
     def setUp(self):
         self.root = harness_copy()
-        self.work = tempfile.mkdtemp(prefix="researchmem_w_")
+        self.work = workdir("researchmem_w_")
         self.alpha = os.path.join(self.root, "projects", "alpha")
         self.beta = os.path.join(self.root, "projects", "beta")
         self.cfg = {"store": os.path.join(self.work, "store"), "state_dir": os.path.join(self.work, "state"),
