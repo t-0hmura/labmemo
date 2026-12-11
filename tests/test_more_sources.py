@@ -161,14 +161,14 @@ class MoreSources(unittest.TestCase):
         fresh = Memory(self.cfg, "test")
         with patch.object(core, "term_counts", wraps=core.term_counts) as count:
             fresh.refresh(search=True)
-            count.assert_not_called()
             self.assertEqual(fresh.search(query, projects=["alpha"]), before)
+            count.assert_not_called()                 # the term counts of the records come from their own file
             with open(os.path.join(self.alpha, "DECISIONS.md"), "a", encoding="utf-8") as f:
                 f.write("\n## New decisions\nD4 2026-01-10 · Use distinctive fallback vocabulary\n")
             count.reset_mock()
             fresh.refresh(search=True)
+            after = fresh.search(query, projects=["alpha"])
             count.assert_called_once()
-        after = fresh.search(query, projects=["alpha"])
         self.assertEqual(after["results"][0]["id"], "alpha:D4")
         self.assertEqual(after, Memory(self.cfg, "test", state_dir=os.path.join(self.work, "cold")).search(
             query, projects=["alpha"]))
@@ -179,7 +179,7 @@ class MoreSources(unittest.TestCase):
         with open(cache, encoding="utf-8") as f:
             data = json.load(f)
         data["version"][0] = 2
-        del data["terms"], data["unicode"]
+        del data["unicode"]
         os.replace(cache, legacy)
         with open(legacy, "w", encoding="utf-8") as f:
             json.dump(data, f)

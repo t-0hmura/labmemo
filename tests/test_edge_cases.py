@@ -119,15 +119,17 @@ class Hiding(Base):
         rep = os.path.join(self.d, "20261101_x", "report.html")
         put(rep, "<html><body><h2>Secret</h2><p>SECRET-TOKEN-42 lives here</p></body></html>")
         original = Memory(dict(self.cfg), None)
-        original.refresh()
-        cache = original._cache_file()
-        self.assertIn("SECRET-TOKEN-42", text(cache))
-        self.assertIn("secret-token-42", text(cache))
+        self.assertTrue(original.search("SECRET-TOKEN-42")["results"])
+        kept = (original._cache_file(), original._terms_file())
+        self.assertIn("SECRET-TOKEN-42", text(kept[0]))
+        self.assertIn("secret-token-42", text(kept[1]))
         m = Memory(dict(self.cfg, exclude_paths=[rep]), None)
         m.refresh()
         self.assertFalse(m.search("SECRET-TOKEN-42")["results"])
-        self.assertNotIn("SECRET-TOKEN-42", text(cache))
-        self.assertNotIn("secret-token-42", text(cache))
+        for path in kept:
+            kept_text = text(path) if os.path.exists(path) else ""
+            self.assertNotIn("SECRET-TOKEN-42", kept_text)
+            self.assertNotIn("secret-token-42", kept_text)
 
     def test_shelf_symlink_to_a_hidden_file(self):
         secret = os.path.join(self.t, "private")

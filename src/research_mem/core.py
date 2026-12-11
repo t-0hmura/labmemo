@@ -25,7 +25,7 @@ SHARED_KINDS = ("rule", "knowledge", "skill")
 # kinds that `record` writes into a project's own files (DECISIONS.md, LOG.md, the track), as the harness's bin/record
 FILE_KINDS = ("decision", "rejection", "retraction", "done", "log", "incident")
 KIND_WEIGHT = {"note": 0.7}         # search score factor by kind: work notes are many and would crowd out decisions
-CACHE_VERSION, BIG = 3, 1 << 18     # files of 256 KB or more, and HTML files, keep their parsed records on disk
+CACHE_VERSION, BIG = 4, 1 << 18     # files of 256 KB or more, and HTML files, keep their parsed records on disk
 ACTIVE = ("active",)
 
 
@@ -79,12 +79,13 @@ class Memory:
         self.hidden_files, self.hidden_roots, self._hidden_lists = set(), set(), []
         self._cache = {}             # (path, reader label) -> (stat, [records])
         self._dirs = {}              # dated directory -> (mtimes, files, report dirs)
-        self._terms = {}             # text digest -> {search unit: count}
+        self._terms = None           # text digest -> {search unit: count}; read from its own file by a search
+        self._terms_stale = False    # a hidden file's words leave the term counts as well
         self._disk_loaded, self._disk_dirty = False, False
         self._lock = threading.Lock()
         self.problems = []           # what check reports: unreadable store files, duplicate ids, forks...
         self.records, self.projects = {}, {}
-        self.index = None
+        self._index, self._index_of = None, None
         self._stamp = None
 
     # --- loading ------------------------------------------------------------------------------------
@@ -194,6 +195,9 @@ class Memory:
     def _cache_file(self):
         return os.path.join(self.state_dir, "cache-v%d.json" % CACHE_VERSION)
 
+    def _terms_file(self):
+        return os.path.join(self.state_dir, "terms-v%d.json" % CACHE_VERSION)
+
     def _load_disk(self):
         self._disk_loaded = True
         try:
@@ -216,24 +220,53 @@ class Memory:
             for k, (st, rs) in data.get("files", {}).items():
                 path, label = k.split("\t", 1)
                 self._cache.setdefault((path, label), (tuple(st), rs))
-            terms = data.get("terms")
-            if version == current and data.get("unicode") == unicodedata.unidata_version and isinstance(terms, dict):
-                self._terms = terms
             if legacy:
                 self._disk_dirty = True       # publish the imported data under the new name on refresh
         except (OSError, ValueError, TypeError, AttributeError):
             pass                                    # no cache, or an unreadable one: parse the files
 
+    def _load_terms(self):
+        """The term counts of the records, kept in their own file: only a search reads them."""
+        if self._terms is not None:
+            return self._terms
+        self._terms = {}
+        try:
+            with open(self._terms_file(), encoding="utf-8") as f:
+                data = json.load(f)
+            if (data.get("version") == [CACHE_VERSION, __version__, self.words.cache_key]
+                    and data.get("unicode") == unicodedata.unidata_version and isinstance(data.get("terms"), dict)):
+                self._terms = data["terms"]
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass                                    # no term counts, or unreadable ones: count the words again
+        return self._terms
+
+    def _save_terms(self):
+        self._write_json(self._terms_file(), {"version": [CACHE_VERSION, __version__, self.words.cache_key],
+                                              "unicode": unicodedata.unidata_version, "terms": self._terms})
+
     def _save_disk(self, files):
-        """Keep directory listings, parsed large files and term counts for the visible records."""
+        """Keep the directory listings and the parsed large files of the visible records."""
         self._disk_dirty = False
         keep = {}
         for path, label in files:
             c = self._cache.get((path, label))
             if c and (c[0][1] >= BIG or path.lower().endswith(".html")) and not self._excluded(path):
                 keep["%s\t%s" % (path, label)] = c
-        data = {"version": [CACHE_VERSION, __version__, self.words.cache_key], "dirs": self._dirs, "files": keep,
-                "unicode": unicodedata.unidata_version, "terms": self._terms}
+        self._write_json(self._cache_file(), {"version": [CACHE_VERSION, __version__, self.words.cache_key],
+                                              "dirs": self._dirs, "files": keep,
+                                              "unicode": unicodedata.unidata_version})
+        stale = [self._terms_file()] if self._terms_stale else []
+        self._terms, self._terms_stale = (None, False) if stale else (self._terms, False)
+        for old in ("%s-v%d.json" % (n, v) for n in ("cache", "terms") for v in range(2, CACHE_VERSION)):
+            stale.append(os.path.join(self.state_dir, old))   # an unversioned cache.json stays: another version writes it
+        for old in stale:
+            try:
+                os.unlink(old)
+            except OSError:
+                pass                                # an earlier version's cache is of no use once this one is written
+
+    def _write_json(self, path, data):
+        """Write one file of the cache, or leave the file as it is: the cache is optional."""
         tmp = None
         try:
             os.makedirs(self.state_dir, exist_ok=True)
@@ -241,10 +274,10 @@ class Memory:
                                              encoding="utf-8", delete=False) as f:
                 tmp = f.name
                 f.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
-            os.replace(tmp, self._cache_file())
+            os.replace(tmp, path)
             tmp = None
         except (OSError, TypeError, ValueError):
-            pass                                    # the cache is optional
+            pass
         finally:
             if tmp is not None:
                 try:
@@ -309,13 +342,13 @@ class Memory:
         stamp += [self._stat(p) for p in self._hidden_lists]
         keyword_paths = self.keyword_paths() if search else []
         index_stamp = (stamp, [self._stat(p) for p in keyword_paths])
-        if index_stamp == self._stamp and self.index is not None:
+        if index_stamp == self._stamp and self._index_of is not None:
             return False
         recs, problems, visible = {}, [], []
         for (path, label, reader), st in zip(files, stamp):
             if st[1] is None or self._excluded(path):
                 if self._cache.pop((path, label), None) is not None and st[1] is not None:
-                    self._disk_dirty = True          # a hidden file's text must not stay in the cache
+                    self._disk_dirty = self._terms_stale = True   # a hidden file's text must not stay in the cache
                 continue
             visible.append((path, label))
             cached = self._cache.get((path, label))
@@ -339,11 +372,19 @@ class Memory:
         self._apply_store_links(recs)
         self.records = recs
         aliases = self._search_aliases(recs, keyword_paths) if keyword_paths else None
-        self.index = self._build_index(recs, aliases)
+        self._index, self._index_of = None, (recs, aliases)   # the search index is built when a search asks for it
         self._stamp = index_stamp
         if self._disk_dirty:
             self._save_disk(visible)
         return True
+
+    @property
+    def index(self):
+        """The search index of the records that were read last, built when a search first asks for it."""
+        if self._index is None:
+            recs, aliases = self._index_of or (self.records, None)
+            self._index = self._build_index(recs, aliases)
+        return self._index
 
     def _search_aliases(self, recs, paths):
         """Read the keywords for search, including short aliases that do not trigger hooks."""
@@ -358,12 +399,13 @@ class Memory:
         return aliases
 
     def _build_index(self, recs, aliases=None):
-        index, terms = Index(), {}
+        index, terms, counted = Index(), {}, False
+        known = self._load_terms()
         aliases = aliases or {}
         for rid, r in recs.items():
             text = "%s\n%s\n%s\n%s" % (r["title"], r["title"], r.get("conditions", ""), r["text"])
             key = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-            counts = terms.get(key, self._terms.get(key))
+            counts = terms.get(key, known.get(key))
             extra = term_counts("\n".join(aliases[rid].values())) if rid in aliases else None
             if isinstance(counts, dict):
                 try:
@@ -375,10 +417,10 @@ class Memory:
                     continue
             counts = terms[key] = term_counts(text)
             index.add_counts(rid, merge_term_counts(counts, extra) if extra else counts)
-            self._disk_dirty = True
-        if len(terms) != len(self._terms):
-            self._disk_dirty = True                   # removed records' terms leave the disk cache
+            counted = True
         self._terms = terms
+        if counted or len(terms) != len(known):        # removed records' term counts leave the file too
+            self._save_terms()
         return index
 
     @staticmethod
