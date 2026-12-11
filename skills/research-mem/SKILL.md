@@ -27,6 +27,8 @@ Each block starts with `research-mem:` and comes from the records, never from th
 
 An ordinary prompt gets no block. A project that the user only mentions appears as a one-line reference; read its track when the work needs it.
 
+In an agy session the blocks for a prompt and for the tool calls of a turn arrive before the next model call, so what a prompt brings up reaches you one call later. A refused tool call is refused at once, with its reason.
+
 ## Lookup from the shell
 
 Look up the records from the shell before you state a past decision or the state of the work, before you ask the user something the records may answer, and before you choose a method, threshold or setting. When the user asks about the past (what was decided, what a result was, what happened before), run `research-mem search` with the user's own words and read the records it lists before you answer.
