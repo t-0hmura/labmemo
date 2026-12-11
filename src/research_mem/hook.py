@@ -158,7 +158,7 @@ def track_body(t, lex=JA):
 
 def parts(s, lex=JA):
     """[(section, is KEEP)]: s split before its # and ## headings, in the file's order."""
-    keep = "|".join(map(re.escape, (lex.track_constraints, lex.moved_rules_heading)))
+    keep = "|".join(map(re.escape, (lex.track_constraints_prefix, lex.moved_rules_heading)))
     return [(p, bool(re.match(r"##? .*(%s)" % keep, p))) for p in re.split(r"\n(?=##? )", s)]
 
 
@@ -167,7 +167,8 @@ def cut(s, path, budget, lex=JA, list_omitted=False):
     sections, then whole sections from the top, then whole lines of the next one, with a pointer where it breaks off."""
     if len(s) <= budget:
         return s, True
-    if section(s, "|".join(map(re.escape, (lex.track_constraints, lex.track_todo, lex.track_state, lex.track_purpose_prefix)))):
+    if section(s, "|".join(map(re.escape, (lex.track_constraints_prefix, lex.track_todo, lex.track_state,
+                                            lex.track_purpose_prefix)))):
         return priority_cut(s, path, budget, lex, list_omitted), False
     note, ps, take = _word(lex, "MORE") % path, parts(s, lex), {}
     room = budget - len(note)
@@ -803,7 +804,8 @@ class Hook:
             body = track_body(p["track"], lex)
         except OSError:
             return []
-        out = [(l, p["track"].split("#")[0]) for l in section(body, re.escape(lex.track_constraints)).splitlines()[1:] if l.strip()]
+        out = [(l, p["track"].split("#")[0])
+               for l in section(body, re.escape(lex.track_constraints_prefix)).splitlines()[1:] if l.strip()]
         if f:
             sub = ""
             for l in section(current(read(f), f, lex), re.escape(lex.moved_rules_heading)).splitlines()[1:]:

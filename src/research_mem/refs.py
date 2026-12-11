@@ -609,7 +609,7 @@ def _track_notes(p, text, v):
             continue
         if not l.strip() or l.startswith("#"):
             continue
-        if v.track_constraints in sec:
+        if v.track_constraints_prefix in sec:
             if not SLINE.match(l):
                 out.append((p, n, l, v.track_constraints))
         elif v.track_todo in sec:

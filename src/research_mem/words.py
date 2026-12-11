@@ -22,6 +22,7 @@ _VALUES = {
     'track_state': ('State', '現状'),
     'track_todo': ('To-do', '今後の作業'),
     'track_constraints': ('Constraints', '本 project 固有の制約'),
+    'track_constraints_prefix': ('Constraints', '制約'),
     'decision_heading': ('Decisions', '決定'),
     'log_title': ('Log', 'LOG'),
     'track_archive_title': ('# %s — Archive (the full text of track items, verbatim)\n', '# %s — ARCHIVE（track の項目の原文）\n'),
@@ -661,7 +662,7 @@ def load_words(config):
     for key in ("quote_open", "quote_close"):
         if len(values[key]) != 1:
             raise ValueError("words.%s must be one character" % key)
-    for key in ("index_start", "index_end", "track_purpose"):
+    for key in ("index_start", "index_end", "track_purpose", "track_constraints"):
         derived = key + "_prefix"
         if key in overrides and derived not in overrides:
             values[derived] = values[key]

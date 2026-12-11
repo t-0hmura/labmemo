@@ -169,7 +169,7 @@ def track(project, path, v=JA, lines=None):
         return []
     out = []
     for head, start, end, body in sections(lines):
-        if head.startswith(v.track_constraints):
+        if v.track_constraints_prefix in head:
             other, last = [], None
             for j, line in enumerate(body, start + 1):
                 m = S_LINE.match(line.strip())

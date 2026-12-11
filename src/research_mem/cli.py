@@ -54,6 +54,7 @@ def cmd_init(a):
             kept.remove("sources")
         if source not in cfg["sources"]:
             cfg["sources"].append(source)
+    set_language(a.language)                  # from here on, the language of the config being written
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)

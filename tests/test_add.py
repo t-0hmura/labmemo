@@ -93,7 +93,7 @@ class AddTest(unittest.TestCase):
         self.assertEqual(self.config.read_text(encoding="utf-8"), original)
         code, out, err = self.cli("init", "--force", "--language", "ja")
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("kept config keys sources, exclude_paths, sessions", out)
+        self.assertIn("引き継いだ設定項目 sources, exclude_paths, sessions", out)   # in the language just chosen
         cfg = json.loads(self.config.read_text(encoding="utf-8"))
         self.assertEqual(cfg["language"], "ja")
         for key in ("sources", "exclude_paths", "sessions"):

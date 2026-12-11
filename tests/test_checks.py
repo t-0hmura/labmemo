@@ -13,7 +13,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from helpers import harness_copy
-from research_mem import checks
+from research_mem import checks, hook
 from research_mem.cli import main
 from research_mem.core import Memory
 from research_mem.writer import Writer
@@ -115,6 +115,19 @@ class ProjectLayoutChecks(unittest.TestCase):
         self.assertEqual(status, 1)
         line = text.splitlines().index(note) + 1
         self.assertIn(f"{track}:{line}\t形に合わない行（本 project 固有の制約）\t{note}", problems)
+
+    def test_a_plain_constraints_heading_reaches_the_hook_and_the_records(self):
+        harness = harness_copy()
+        self.addCleanup(shutil.rmtree, harness, True)
+        track = Path(harness) / "projects" / "alpha" / "AGENTS.md"
+        track.write_text(track.read_text(encoding="utf-8").replace("## 本 project 固有の制約", "## 制約", 1),
+                         encoding="utf-8")
+        self.config.update(language="ja", sources=[{"type": "harness", "home": harness}])
+        memory = Memory(self.config, str(self.config_path))
+        out = hook.Hook(memory, "claude").event("UserPromptSubmit", {"prompt": "alpha の続き", "cwd": harness}, {})
+        self.assertIn("## 制約\nS1 Use an angle restraint", out)
+        memory.refresh()
+        self.assertIn("alpha:S1", memory.records)
 
     def test_configured_headings_numbered_constraints_and_hidden_files(self):
         self.config.update(words={"decision_heading": "Choices", "track_constraints": "Ground rules"},
