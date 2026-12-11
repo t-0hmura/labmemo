@@ -75,8 +75,8 @@ JA = {
     'open the written file in a web browser': '書き出した file を web browser で表示',
     'research-mem: wrote %s (%d projects)': 'research-mem：%s を作成（project %d 件）',
     'the daily upkeep checks in one command (report in <state_dir>/nightly.txt)': '毎日の点検を 1 つの command で実行（報告は <state_dir>/nightly.txt）',
-    'move the earlier months out of LOG.md and write the shelves\' CATALOG.tsv (without it, nothing is written)':
-        'LOG.md から前の月を移し、本棚の CATALOG.tsv を書き直す（指定しなければ何も書き込まない）',
+    'move the earlier months out of LOG.md and write the shelves\' CATALOG.tsv (without it, no record is changed)':
+        'LOG.md から前の月を移し、本棚の CATALOG.tsv を書き直す（指定しなければ記録は変更しない）',
     'do not move earlier months out of LOG.md': 'LOG.md の前の月の移動を省略',
     "do not write the shelves' CATALOG.tsv": '本棚の CATALOG.tsv の書き出しを省略',
     'the report file (default <state_dir>/nightly.txt)': '報告の file（既定は <state_dir>/nightly.txt）',

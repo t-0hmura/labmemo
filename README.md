@@ -15,7 +15,7 @@ For running research projects autonomously, research-mem provides:
 - Knowledge: findings and notes shared across projects
 - Recall: at the start of work and after a compaction, a hook adds the project's state and the user's own words to the session
 
-research-mem provides a CLI, a skill, and hooks for Claude Code, Codex and agy. It runs on Python 3.11 or later using only the standard library.
+research-mem provides a CLI, a skill, and hooks for Claude Code, Codex and agy. It runs on Python 3.11 or later on Linux or macOS, using only the standard library.
 
 <img src="https://raw.githubusercontent.com/t-0hmura/research-mem/main/docs/figures/overview.svg" alt="You prompt the agent, and the agent asks you questions. A: the agent records decisions, rejections, log entries and incidents with research-mem record, and know-how and rule proposals with research-mem note. AGENTS.md holds project state, to-dos and constraints; DECISIONS.md holds decisions (with your exact words) and rejections; LOG.md holds the work log, incidents and finished to-dos; and the store holds know-how, rule proposals and notes. Every project has its own set of these files. A cross-project index combines them with shared resources: global or domain rules, skills with procedures, a bookshelf of papers and PDFs, and knowledge files with facts and notes. B: during a session, the hooks add project state at project start, one-line references when a record is mentioned, task rules before a tool call, and the state, rules and your verbatim prompts again after compaction. The agent runs recall, search and read for the rest." width="830">
 

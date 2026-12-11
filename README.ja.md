@@ -15,7 +15,7 @@
 - 知識：プロジェクトをまたぐ知見とメモ
 - 想起：作業の開始時と圧縮の後に、プロジェクトの状態とユーザーの発言の原文をhookがセッションに追加
 
-Claude Code・Codex・agyのhook、コマンド、skillからなり、Python 3.11以降の標準ライブラリだけで動作します。
+Claude Code・Codex・agyのhook、コマンド、skillからなり、LinuxとmacOSのPython 3.11以降で、標準ライブラリだけで動作します。
 
 <img src="docs/figures/overview.ja.svg" alt="ユーザーがエージェントに指示し、エージェントはユーザーに質問する。A：エージェントは research-mem record で決定・却下・LOG項目・incidentを、research-mem note でノウハウと規則の案を記録する。AGENTS.md には現状・今後の作業・制約、DECISIONS.md には決定・ユーザーの言葉・却下した案、LOG.md には作業の経緯・incident・完了した作業、store にはノウハウ・規則の案・メモが入る。これらのファイルはプロジェクトごとにある。プロジェクト横断の索引は、これらのファイルと、プロジェクト共通の規則（全体・分野別）・skill（作業の手順）・bookshelf（論文とPDF）・知識（知見とメモ）から作る。B：1つのsessionで、hookは作業開始時にプロジェクトの状態、記録への言及時に1件1行の参照、道具を使う直前に作業の規則を加える。圧縮後には、想起済みの状態・規則とユーザーの発言の原文を再び加える。残りは、エージェントが recall、search、read で調べる。" width="830">
 

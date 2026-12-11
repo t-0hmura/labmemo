@@ -1,6 +1,6 @@
 """`research-mem nightly`: the upkeep checks to run once a day (for example from cron), in one command.
 
-It reports and changes nothing. With `--apply` it also moves earlier months of each project's LOG.md to
+It reports, and changes no record. With `--apply` it also moves earlier months of each project's LOG.md to
 log/YYYY-MM.md (as `research-mem rotate`) and rewrites each shelf's CATALOG.tsv (as `research-mem shelf catalog`);
 either of those two can be turned off. The report goes to stdout and to <state_dir>/nightly.txt.
 
@@ -320,7 +320,7 @@ def _write(path, text):
 def register(sub):
     s = sub.add_parser("nightly", help=tx("the daily upkeep checks in one command (report in <state_dir>/nightly.txt)"))
     s.add_argument("--apply", action="store_true",
-                   help=tx("move the earlier months out of LOG.md and write the shelves' CATALOG.tsv (without it, nothing is written)"))
+                   help=tx("move the earlier months out of LOG.md and write the shelves' CATALOG.tsv (without it, no record is changed)"))
     s.add_argument("--no-rotate", action="store_true", help=tx("do not move earlier months out of LOG.md"))
     s.add_argument("--no-catalog", action="store_true", help=tx("do not write the shelves' CATALOG.tsv"))
     s.add_argument("--out", help=tx("the report file (default <state_dir>/nightly.txt)"))

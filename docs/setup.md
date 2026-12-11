@@ -2,7 +2,7 @@
 
 English | [日本語](setup.ja.md)
 
-research-mem requires Python 3.11 or later on a POSIX system (such as Linux) and uses only the standard library at runtime. Extracting text from PDF papers for full-text search (`research-mem papers --update`) also requires `pypdf` (`pip install pypdf`).
+research-mem requires Python 3.11 or later on Linux or macOS and uses only the standard library at runtime. Extracting text from PDF papers for full-text search (`research-mem papers --update`) also requires `pypdf`: install it with the package as `pip install "research-mem[pdf]"`, or on its own with `pip install pypdf`. A shelf's catalogue and `shelf check` read titles and DOIs out of the PDFs themselves, and use PyMuPDF for that where it is installed.
 
 ## Installation
 

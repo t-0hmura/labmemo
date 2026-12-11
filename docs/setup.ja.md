@@ -2,7 +2,7 @@
 
 [English](setup.md) | 日本語
 
-research-mem には、Linux などの POSIX システムと Python 3.11 以降が必要です。実行時は標準ライブラリのみを使用します。全文検索用に PDF 論文から本文を抽出する（`research-mem papers --update`）には、`pypdf`（`pip install pypdf`）も必要です。
+research-mem には、Linux か macOS と Python 3.11 以降が必要です。実行時は標準ライブラリのみを使用します。全文検索用に PDF 論文から本文を抽出する（`research-mem papers --update`）には、`pypdf` も必要です。本体と一緒に入れる場合は `pip install "research-mem[pdf]"`、単独で入れる場合は `pip install pypdf` を実行します。本棚の目録と `shelf check` は PDF 本体から題と DOI を読み取り、PyMuPDF が入っている環境ではそちらを使います。
 
 ## インストール
 
