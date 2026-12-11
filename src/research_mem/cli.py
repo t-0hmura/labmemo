@@ -362,9 +362,11 @@ def main(argv=None):
     s = sub.add_parser("check", help=tx("counts and problems (missing roots, broken links, records to review again)"))
     s.add_argument("--json", action="store_true")
     s.add_argument("--records", action="store_true", help=load_words({"language": language}).check_records_help)
-    s = sub.add_parser("statements", help=tx("list or delete the hook's saved statements"))
+    s = sub.add_parser("statements", help=tx("list, archive or delete the hook's saved statements"))
     s.add_argument("--older-than", type=int, metavar="DAYS", default=30, help=tx("file age in days (default 30; 0 selects all)"))
-    s.add_argument("--delete", action="store_true", help=tx("remove the selected statement files"))
+    action = s.add_mutually_exclusive_group()
+    action.add_argument("--archive", action="store_true", help=tx("archive the selected statement files"))
+    action.add_argument("--delete", action="store_true", help=tx("remove the selected statement files"))
     s = sub.add_parser("reconcile", help=tx("list project records to check against their sources"))
     s.add_argument("project", nargs="?", help=tx("project to check (default: all configured projects)"))
     s.add_argument("--limit", type=int, help=tx("maximum records to list"))
@@ -455,7 +457,7 @@ def main(argv=None):
             return cmd_check(m, a)
         elif a.cmd == "statements":
             from . import ledger
-            return ledger.manage(m, a.older_than, a.delete)
+            return ledger.manage(m, a.older_than, a.delete, archive=a.archive)
         elif a.cmd == "reconcile":
             from . import checks
             limit = checks.RECONCILE_LIMIT if a.limit is None else a.limit

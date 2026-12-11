@@ -1134,6 +1134,50 @@ class LayersTest(unittest.TestCase):
         self.assertNotIn(other, listed)                                         # another session's decision
 
     # --- the session's statements ------------------------------------------------------------------------------
+    def test_ledger_redacts_secret_shapes(self):
+        tokens = [
+            "sk-" + "Synthetic0" * 3,
+            "ghp_" + "S0" * 18,
+            "github_pat_" + "Synthetic_0" * 3,
+            "AKIA" + "0123456789ABCDEF",
+            "xoxb-12345678-12345678-" + "Synthetic0" * 3,
+        ]
+        ordinary = [
+            "通常の日本語と ordinary English prose.",
+            "Open the files /work/" + tokens[0] + "/notes and " + tokens[1] + ".txt.",
+            "Read doi:10.1234/" + tokens[2] + " for details.",
+            "PATH_TOKEN=/work/notes.txt and TEST_API_KEY=10.1234/example",
+        ]
+        secrets = [
+            ("Tokens: " + ", ".join(tokens) + ".", "Tokens: " + ", ".join(["[REDACTED]"] * 5) + "."),
+            ("Authorization: Bearer firstPart.second-part.third_part", "Authorization: Bearer [REDACTED]"),
+            ("SERVICE_API_KEY='sample-key'", "SERVICE_API_KEY='[REDACTED]'"),
+            ('SERVICE_TOKEN="sample_token"', 'SERVICE_TOKEN="[REDACTED]"'),
+            ("SERVICE_SECRET=sample_secret", "SERVICE_SECRET=[REDACTED]"),
+            ("-----BEGIN RSA PRIVATE KEY-----\nsynthetic-key-material\n-----END RSA PRIVATE KEY-----",
+             "-----BEGIN RSA PRIVATE KEY-----\n[REDACTED]\n-----END RSA PRIVATE KEY-----"),
+        ]
+        statement = "\n".join(ordinary + [raw for raw, _ in secrets] + ["後続の文。 End of statement."])
+        expected = "\n".join(ordinary + [masked for _, masked in secrets] + ["後続の文。 End of statement."])
+        path = os.path.join(self.work, "fixture.ledger.jsonl")
+        self.assertTrue(ledger.add(path, "user", statement, "now", question="Question about " + tokens[0]))
+        self.assertEqual(ledger.rows(path)[0]["text"], expected)
+        self.assertEqual(ledger.rows(path)[0]["q"], "Question about [REDACTED]")
+
+    def test_hook_applies_ledger_redaction_settings(self):
+        token = "sk-" + "Synthetic0" * 3
+        custom = dict(self.cfg, ledger={"redact_patterns": [r"demo:(?P<secret>[\w-]+)"]})
+        off = dict(self.cfg, ledger={"redact": False})
+        self.run_hook("UserPromptSubmit", cfg=custom, prompt="Keep demo:private-value " + token)
+        self.run_hook("PostToolUse", cfg=custom, tool_name="AskUserQuestion",
+                      tool_response={"answers": {"Question demo:private-value": "Answer " + token}})
+        self.run_hook("UserPromptSubmit", cfg=off, prompt="Keep " + token)
+        path = os.path.join(self.cfg["state_dir"], "hook", "s1.ledger.jsonl")
+        rows = ledger.rows(path)
+        self.assertEqual([row["text"] for row in rows],
+                         ["Keep demo:[REDACTED] [REDACTED]", "Answer [REDACTED]", "Keep " + token])
+        self.assertEqual(rows[1]["q"], "Question demo:[REDACTED]")
+
     def test_statements_and_answers_come_back_after_a_compaction(self):
         self.prompt("alpha の結果を見て")
         self.prompt("原子の構成と並び順は全候補でそろっている前提で")
@@ -1223,6 +1267,24 @@ class LayersTest(unittest.TestCase):
         self.assertEqual(self.cli("statements", "--older-than", "0", "--delete", cfg=cfg),
                          (0, "Statement files deleted: 1.\n", ""))
         self.assertFalse(os.path.exists(state_path))
+
+    def test_statements_archives_only_ledgers_and_rejects_delete(self):
+        state_dir = self.cfg["state_dir"]
+        active = os.path.join(state_dir, "hook", "fixture.ledger.jsonl")
+        cache = os.path.join(state_dir, "sessions", "claude", "fixture.json")
+        write(active, "ledger contents")
+        write(cache, "cached text")
+        with self.assertRaises(SystemExit) as error:
+            self.cli("statements", "--archive", "--delete")
+        self.assertEqual(error.exception.code, 2)
+        self.assertTrue(os.path.isfile(active))
+        self.assertEqual(self.cli("statements", "--older-than", "0", "--archive"),
+                         (0, "発言の控えを 1 件アーカイブに移動\n", ""))
+        archived = os.path.join(state_dir, "archive", "hook", "fixture.ledger.jsonl")
+        with open(archived, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "ledger contents")
+        self.assertFalse(os.path.exists(active))
+        self.assertTrue(os.path.isfile(cache))
 
     def test_statements_fit_the_cap_newest_first(self):
         path = os.path.join(self.work, "l.jsonl")

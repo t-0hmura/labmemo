@@ -1,4 +1,4 @@
-"""The session's statements: what the user said and answered, kept verbatim next to the hook's session state.
+"""The session's statements: what the user said and answered, kept next to the hook's session state.
 
 A compaction replaces the first part of a conversation with a summary, and the user's own words go with it. The hook
 appends each prompt and each answer to a question here, and gives the newest ones back after the compaction.
@@ -7,22 +7,111 @@ appends each prompt and each answer to a question here, and gives the newest one
 import json
 import os
 import re
+import shutil
 import stat
 import sys
+import tempfile
 import time
+from contextlib import suppress
+from contextvars import ContextVar
+from functools import lru_cache
 
 from .core import expand
+from .i18n import tx
+from .store import local_lock
 
 MAX_ENTRY = 4000              # characters kept of one statement
 SUFFIX = ".ledger.jsonl"
+REDACTED = "[REDACTED]"
+_TOKEN_START = r"(?<![\w./\\%-])"
+_TOKEN_END = r"(?![\w/\\%~+=-]|\.[\w/\\])"
+_VALUE = r"[A-Za-z0-9_~+%-]+(?:\.[A-Za-z0-9_~+%-]+){2}={0,2}|[A-Za-z0-9_~+%-]+={0,2}"
+_PEM_NEWLINE = r"(?:\r?\n|(?:\\r)?\\n)"
+SECRET_PATTERNS = (
+    re.compile(_TOKEN_START + r"sk-[A-Za-z0-9_-]{20,}" + _TOKEN_END),
+    re.compile(_TOKEN_START + r"ghp_[A-Za-z0-9]{20,}" + _TOKEN_END),
+    re.compile(_TOKEN_START + r"github_pat_[A-Za-z0-9_]{20,}" + _TOKEN_END),
+    re.compile(_TOKEN_START + r"AKIA[A-Z0-9]{16}" + _TOKEN_END),
+    re.compile(_TOKEN_START + r"xoxb-[0-9]+-[A-Za-z0-9-]{16,}" + _TOKEN_END),
+    re.compile(_TOKEN_START + r"(?i:Authorization:[ \t]*Bearer)[ \t]+"
+               r"(?P<secret>[A-Za-z0-9_~+%-]+(?:\.[A-Za-z0-9_~+%-]+)*={0,2})" + _TOKEN_END),
+    re.compile(_TOKEN_START + r"[A-Z_][A-Z0-9_]*_(?:API_KEY|TOKEN|SECRET)[ \t]*=[ \t]*"
+               r"(?P<quote>['\"]?)(?P<secret>" + _VALUE + r")(?P=quote)" + _TOKEN_END),
+    re.compile(r"-----BEGIN (?P<label>(?:[A-Z0-9]+ )*PRIVATE KEY)-----[ \t]*" + _PEM_NEWLINE +
+               r"(?P<secret>[\s\S]+?)(?=" + _PEM_NEWLINE + r"-----END (?P=label)-----)"),
+)
+_hook_policy = ContextVar("statement_hook_policy", default=None)
 
 
-def directory(m, opts):
+def _options(config):
+    opts = (config or {}).get("ledger")
+    return opts if isinstance(opts, dict) else {}
+
+
+@lru_cache(maxsize=16)
+def _extra_patterns(patterns):
+    return tuple(re.compile(pattern) for pattern in patterns)
+
+
+def redaction_patterns(config=None):
+    """The default and configured patterns, or an empty tuple when redaction is off."""
+    opts = _options(config)
+    if opts.get("redact") is False:
+        return ()
+    try:
+        patterns = opts.get("redact_patterns", [])
+        if not isinstance(patterns, list):
+            raise TypeError
+        return SECRET_PATTERNS + _extra_patterns(tuple(patterns))
+    except (re.error, TypeError) as e:
+        raise ValueError(tx("ledger.redact_patterns must be a list of valid regular expressions")) from e
+
+
+def redact(text, patterns=SECRET_PATTERNS):
+    """Replace matched credentials, preserving context around a named 'secret' group."""
+    for pattern in patterns:
+        if "secret" in pattern.groupindex:
+            text = pattern.sub(_redact_group, text)
+        else:
+            text = pattern.sub(lambda match: REDACTED if match.group() else "", text)
+    return text
+
+
+def _redact_group(match):
+    start, end = match.span("secret")
+    if start == end:
+        return match.group()
+    return match.string[match.start():start] + REDACTED + match.string[end:match.end()]
+
+
+def _directory(m, opts):
     return expand(opts["state_dir"], m.base) if opts.get("state_dir") else os.path.join(m.state_dir, "hook")
 
 
+def directory(m, opts):
+    """Resolve the hook directory and pass its settings to the next statement path."""
+    root = _directory(m, opts)
+    config = _options(m.config)
+    _hook_policy.set((root, config) if config else None)
+    return root
+
+
+class _StatementPath(str):
+    def __new__(cls, path, options):
+        value = super().__new__(cls, path)
+        value.options = options
+        return value
+
+
 def path_of(state_path):
-    return (state_path[:-5] if state_path.endswith(".json") else state_path) + SUFFIX
+    path = (state_path[:-5] if state_path.endswith(".json") else state_path) + SUFFIX
+    policy = _hook_policy.get()
+    if policy is not None:
+        _hook_policy.set(None)
+        root, options = policy
+        if os.path.dirname(state_path) == root:
+            return _StatementPath(path, options)
+    return path
 
 
 RECORDED = ".recorded"
@@ -38,7 +127,7 @@ def note_recorded(m, rid):
     sid = session_id()
     if not sid:
         return
-    d = directory(m, m.config.get("hook") or {})
+    d = _directory(m, m.config.get("hook") or {})
     try:
         os.makedirs(d, mode=0o700, exist_ok=True)
         with open(os.path.join(d, re.sub(r"[^\w.-]", "_", sid)[:120] + RECORDED), "a", encoding="utf-8") as f:
@@ -57,11 +146,77 @@ def recorded(state_path):
         return []
 
 
-def manage(m, days, delete):
-    """List or delete statement files by their last modification time."""
-    root = directory(m, m.config.get("hook") or {})
+def _version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _archive_file(source, info, root, *parts):
+    """Publish a complete copy before removing the source. Keep any existing archive entry."""
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    folder = root
+    for part in parts:
+        folder = os.path.join(folder, part)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+    target = os.path.join(folder, os.path.basename(source))
+    with local_lock(os.path.join(root, ".lock")):
+        if os.path.lexists(target):
+            return False
+        tmp = None
+        try:
+            version = _version(info)
+            with open(source, "rb") as contents:
+                if _version(os.fstat(contents.fileno())) != version:
+                    return False
+                with tempfile.NamedTemporaryFile(dir=folder, prefix=".archive-", delete=False) as copy:
+                    tmp = copy.name
+                    shutil.copyfileobj(contents, copy)
+                    copy.flush()
+                    os.utime(copy.fileno(), ns=(info.st_atime_ns, info.st_mtime_ns))
+                    os.fsync(copy.fileno())
+            if _version(os.lstat(source)) != version:
+                return False
+            os.replace(tmp, target)
+            tmp = None
+            if _version(os.lstat(source)) == version:
+                os.unlink(source)
+            return True
+        finally:
+            if tmp is not None:
+                os.unlink(tmp)
+
+
+def archive_expired(m):
+    """Archive ledgers and session caches older than ledger.keep_days. Return the number archived."""
+    days = _options(m.config).get("keep_days", 0)
+    if not days or days < 0:
+        return 0
+    cutoff = time.time() - days * 86400
+    root = os.path.join(m.state_dir, "archive")
+    sessions = os.path.join(m.state_dir, "sessions")
+    hook = _directory(m, m.config.get("hook") or {})
+    sources = (
+        (hook, SUFFIX, ("hook",)),
+        (sessions, ".json", ("sessions",)),
+        (os.path.join(sessions, "claude"), ".json", ("sessions", "claude")),
+        (os.path.join(sessions, "codex"), ".json", ("sessions", "codex")),
+    )
+    archived = 0
+    for folder, suffix, parts in sources:
+        with suppress(FileNotFoundError), os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.endswith(suffix):
+                    with suppress(FileNotFoundError):
+                        info = entry.stat(follow_symlinks=False)
+                        if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
+                            archived += _archive_file(entry.path, info, root, *parts)
+    return archived
+
+
+def manage(m, days, delete, archive=False):
+    """List, delete or archive statement files by their last modification time."""
+    root = _directory(m, m.config.get("hook") or {})
     v, now = m.words, time.time()
-    count = size = old = deleted = 0
+    count = size = old = deleted = archived = 0
     oldest, newest = float("inf"), float("-inf")
     failed = False
     try:
@@ -82,6 +237,8 @@ def manage(m, days, delete):
                         if delete:
                             os.unlink(entry.path)
                             deleted += 1
+                        elif archive:
+                            archived += _archive_file(entry.path, info, os.path.join(m.state_dir, "archive"), "hook")
                 except FileNotFoundError:                 # another process removed this ledger
                     continue
                 except OSError as e:
@@ -94,6 +251,8 @@ def manage(m, days, delete):
         failed = True
     if delete:
         print(v.statements_deleted % deleted)
+    elif archive:
+        print(tx("Statement files archived: %d.") % archived)
     else:
         first = time.strftime("%Y-%m-%d", time.localtime(oldest)) if count else "-"
         last = time.strftime("%Y-%m-%d", time.localtime(newest)) if count else "-"
@@ -101,14 +260,22 @@ def manage(m, days, delete):
     return int(failed)
 
 
-def add(path, kind, text, stamp, question=""):
+def add(path, kind, text, stamp, question="", *, config=None):
     """Append one statement (kind 'user' or 'answer'); a failure to write is ignored."""
     text = (text or "").strip()
     if not text:
         return False
+    if config is None and isinstance(path, _StatementPath):
+        config = {"ledger": path.options}
+    try:
+        patterns = redaction_patterns(config)
+    except ValueError as e:
+        print(tx("research-mem: %s") % e, file=sys.stderr)
+        return False
+    text = redact(text, patterns)
     row = {"t": stamp, "kind": kind, "text": text[:MAX_ENTRY] + ("…" if len(text) > MAX_ENTRY else "")}
     if question:
-        row["q"] = " ".join(question.split())[:300]
+        row["q"] = " ".join(redact(question, patterns).split())[:300]
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)

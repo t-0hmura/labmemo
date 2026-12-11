@@ -31,7 +31,7 @@ import time
 import unicodedata
 
 from .i18n import tx
-from . import sources
+from . import ledger, sources
 from .core import expand
 from .words import JA
 
@@ -43,7 +43,7 @@ ARXIV_Q = re.compile(r"(?i)^(?:arxiv:|https?://arxiv\.org/(?:abs|pdf)/)?(\d{4}\.
 DOI = re.compile(r"10\.\d{4,9}/[^\s\"<>\[\]{}|`*，、。（）]+", re.I)   # Stop at Markdown delimiters or full-width punctuation.
 ARXIV = re.compile(r"(?:arxiv[^0-9\n]{0,12}|eprint\s*=\s*[{\"])(\d{4}\.\d{4,5})(?!\d)", re.I)
 YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
-SESSION_CACHE = 2
+SESSION_CACHE = 3
 
 
 class FulltextError(Exception):
@@ -566,7 +566,7 @@ def _session_files(m, codex):
     return out
 
 
-def _parse_session(path, codex, start=0, cwd="", texts=None):
+def _parse_session(path, codex, start=0, cwd="", texts=None, *, patterns=ledger.SECRET_PATTERNS):
     """(cwd, [user texts], end) of a log read from byte ``start`` (a line start) to its last complete line; ``end`` is
     where the next read starts (the logs only grow)."""
     records, wanted = (_codex_records, _codex_wanted) if codex else (_claude_records, _claude_wanted)
@@ -587,7 +587,7 @@ def _parse_session(path, codex, start=0, cwd="", texts=None):
                 cwd = cwd or c
                 text = (text or "").strip()
                 if text and not text.startswith(skip):
-                    texts.append(text)
+                    texts.append(ledger.redact(text, patterns))
     return cwd, texts, pos
 
 
@@ -597,16 +597,16 @@ def _session_cache_path(m, path, codex):
 
 
 def _tail(path, end, n=64):
-    """The n bytes before ``end`` (hex), to tell an appended log from a rewritten one."""
+    """Hash the n bytes before ``end`` to detect a rewrite without storing raw log text."""
     try:
         with open(path, "rb") as f:
             f.seek(max(0, end - n))
-            return f.read(min(n, end)).hex()
+            return hashlib.sha256(f.read(min(n, end))).hexdigest()
     except OSError:
         return None
 
 
-def _session_info(m, path, st, codex):
+def _session_info(m, path, st, codex, patterns, policy):
     """(cwd, texts) of a log. The cache file keeps what was read; a log that grew is read only from where the last
     read stopped (its inode and the bytes before that point unchanged), any other change reads it again."""
     cache = _session_cache_path(m, path, codex)
@@ -615,19 +615,21 @@ def _session_info(m, path, st, codex):
     try:
         with open(cache, encoding="utf-8") as f:
             c = json.load(f)
-        if not (isinstance(c, dict) and c.get("v") == SESSION_CACHE and c.get("path") == path):
+        if not (isinstance(c, dict) and c.get("v") == SESSION_CACHE and c.get("path") == path
+                and c.get("redaction") == policy):
             c = None
         elif c.get("stamp") == stamp:
             return c["cwd"], c["texts"]
     except (OSError, ValueError, KeyError):
         c = None
     if c and c.get("ino") == st.st_ino and 0 < c.get("end", 0) <= st.st_size and _tail(path, c["end"]) == c.get("tail"):
-        cwd, texts, end = _parse_session(path, codex, c["end"], c.get("cwd", ""), c.get("texts"))
+        cwd, texts, end = _parse_session(path, codex, c["end"], c.get("cwd", ""), c.get("texts"), patterns=patterns)
     else:
-        cwd, texts, end = _parse_session(path, codex)
+        cwd, texts, end = _parse_session(path, codex, patterns=patterns)
     try:
         _write_atomic(cache, json.dumps({"v": SESSION_CACHE, "path": path, "stamp": stamp, "ino": st.st_ino, "end": end,
-                                         "tail": _tail(path, end), "cwd": cwd, "texts": texts}, ensure_ascii=False))
+                                         "tail": _tail(path, end), "cwd": cwd, "texts": texts, "redaction": policy},
+                                        ensure_ascii=False))
     except OSError:
         pass                                   # the cache is optional
     return cwd, texts
@@ -646,6 +648,11 @@ def sessions(m, query=None, codex=False, limit=20, seconds=None, status=None):
     Sessions whose working directory or log the configuration hides are left out. With ``seconds``, the scan stops after
     that long (a first scan of a large Codex history reads gigabytes); ``status`` (a dict) then gets "complete",
     "scanned" and "logs" (the logs read so far are cached, so the next call goes further)."""
+    try:
+        patterns = ledger.redaction_patterns(m.config)
+    except ValueError as e:
+        raise FulltextError(str(e)) from e
+    policy = hashlib.sha256(json.dumps([(p.pattern, p.flags) for p in patterns]).encode()).hexdigest()
     hidden = _Hidden(m)
     limit = max(1, int(limit or 20))
     out = []
@@ -663,7 +670,7 @@ def sessions(m, query=None, codex=False, limit=20, seconds=None, status=None):
             status["scanned"] = scanned
         if hidden(path):
             continue
-        cwd, texts = _session_info(m, path, st, codex)
+        cwd, texts = _session_info(m, path, st, codex, patterns, policy)
         if not texts or (cwd and hidden.dir(cwd)):
             continue
         item = {"path": path, "time": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%m-%d %H:%M"),
