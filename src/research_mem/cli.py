@@ -33,12 +33,27 @@ def _new_config(store="~/.research-mem", language="en"):
 
 def cmd_init(a):
     path = expand(a.config or os.environ.get("RESEARCH_MEM_CONFIG") or DEFAULT_CONFIG)
-    if os.path.exists(path) and not a.force:
-        print(tx("research-mem: %s exists (use --force to overwrite)") % path, file=sys.stderr)
-        return 2
     cfg = _new_config(a.store, a.language)
+    kept = []
+    if os.path.exists(path):
+        if not a.force:
+            print(tx("research-mem: %s exists (use --force to overwrite)") % path, file=sys.stderr)
+            return 2
+        try:
+            previous, _ = load_config(path)
+        except (OSError, ValueError):
+            previous = {}  # --force also replaces an unreadable or invalid config
+        for key in ("sources", "exclude_paths", "sessions"):
+            if key in previous:
+                cfg[key] = previous[key]
+                kept.append(key)
     if a.harness:
-        cfg["sources"].append({"type": "harness", "home": a.harness})
+        source = {"type": "harness", "home": a.harness}
+        if not isinstance(cfg["sources"], list):
+            cfg["sources"] = []
+            kept.remove("sources")
+        if source not in cfg["sources"]:
+            cfg["sources"].append(source)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -46,6 +61,8 @@ def cmd_init(a):
     store = expand(a.store, os.path.dirname(path))
     os.makedirs(store, exist_ok=True)
     print(tx("research-mem: wrote %s (store %s)") % (path, store))
+    if kept:
+        print(tx("research-mem: kept config keys %s") % ", ".join(kept))
     return 0
 
 
@@ -98,8 +115,7 @@ def _with_source(text, cfg, entry):
 
 
 def cmd_add(a):
-    """Register a directory as a project: one line in the config's "sources", and DECISIONS.md and LOG.md with
-    their headings when they are missing.  Files that are already there stay as they are."""
+    """Register a project and create any missing AGENTS.md, DECISIONS.md and LOG.md files."""
     import re
     try:
         cfg, path = load_config(a.config)
@@ -153,8 +169,21 @@ def cmd_add(a):
         with open(f, "x", encoding="utf-8") as w:
             w.write(body)
         print(tx("research-mem: wrote %s") % f)
-    if not os.path.lexists(os.path.join(root, "AGENTS.md")):
-        print(tx("research-mem: %s has no AGENTS.md; a project's purpose, state and constraints are read from it (docs/records.md)") % root)
+    track = os.path.join(root, "AGENTS.md")
+    try:
+        with open(track, "x", encoding="utf-8") as w:
+            w.write("# %s\n" % name)
+            for heading, placeholder in (
+                (v.track_purpose, tx("Describe the project's goal and conclusions.")),
+                (v.track_state, tx("Summarize the current state of the project.")),
+                (v.track_todo, tx("List the next steps.")),
+                (v.track_constraints, tx("List project-specific constraints using S1, S2, and so on.")),
+            ):
+                w.write("\n## %s\n\n%s\n" % (heading, placeholder))
+    except FileExistsError:
+        pass
+    else:
+        print(tx("research-mem: wrote %s") % track)
     return 0
 
 
@@ -327,7 +356,8 @@ def main(argv=None):
     s.add_argument("--store", default="~/.research-mem", help=tx("where new records go (default ~/.research-mem)"))
     s.add_argument("--harness", help=tx("read an existing harness (its desk/projects.tsv, tracks, decisions, logs)"))
     s.add_argument("--language", choices=("en", "ja"), default="en", help=tx("the language of the records, the output and the help (default en)"))
-    s.add_argument("--force", action="store_true")
+    s.add_argument("--force", action="store_true",
+                   help=tx("overwrite the config and keep sources, exclude_paths and sessions"))
     s = sub.add_parser("search", help=tx("search records"))
     s.add_argument("query")
     s.add_argument("-p", "--project", action="append", dest="projects")
