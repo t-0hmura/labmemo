@@ -9,14 +9,16 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
+from unittest import mock
 
-from research_mem import fulltext
+from research_mem import fulltext, ledger
 from research_mem.core import Memory
 
 HARNESS_BIN = os.environ.get("MEMOTREE_HARNESS_BIN", "")
@@ -438,6 +440,74 @@ class Sessions(unittest.TestCase):
         with open(p, "a", encoding="utf-8") as f:
             f.write(json.dumps(self.user("追記した語"), ensure_ascii=False) + "\n")
         self.assertEqual([os.path.basename(r["path"]) for r in fulltext.sessions(self.m, "追記した語")], ["aaaa.jsonl"])
+
+    def test_session_cache_redaction_and_policy_changes(self):
+        token = "sk-" + "Synthetic0" * 3
+        prompt = "普通の文 demo:private-value " + token
+        path = os.path.join(self.claude, "projects", "-proj", "redact.jsonl")
+        self.log(path, [self.user(prompt)])
+        cache = fulltext._session_cache_path(self.m, path, False)
+        off = Memory(dict(self.cfg, ledger={"redact": False}), "test")
+        self.assertEqual(fulltext.sessions(off)[0]["first_prompt"], prompt)
+        self.assertEqual(json.loads(read(cache))["texts"], [prompt])
+        custom = Memory(dict(self.cfg, ledger={"redact_patterns": [r"demo:(?P<secret>[\w-]+)"]}), "test")
+        expected = "普通の文 demo:[REDACTED] [REDACTED]"
+        self.assertEqual(fulltext.sessions(custom)[0]["first_prompt"], expected)
+        cached = json.loads(read(cache))
+        self.assertEqual(cached["texts"], [expected])
+        self.assertNotIn(token.encode().hex(), cached["tail"])
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(self.user("Follow-up " + token)) + "\n")
+        self.assertEqual(fulltext.sessions(custom, "Follow-up")[0]["matches"], ["Follow-up [REDACTED]"])
+        self.assertEqual(json.loads(read(cache))["texts"], [expected, "Follow-up [REDACTED]"])
+        self.assertEqual(fulltext.sessions(self.m)[0]["first_prompt"], "普通の文 demo:private-value [REDACTED]")
+
+    def test_archive_expired_preserves_files_and_skips_fresh_and_archived(self):
+        path = os.path.join(self.claude, "projects", "-proj", "archived.jsonl")
+        self.log(path, [self.user("past session")])
+        fulltext.sessions(self.m)
+        cache = fulltext._session_cache_path(self.m, path, False)
+        cached = read(cache)
+        active = os.path.join(self.m.state_dir, "hook", "expired.ledger.jsonl")
+        fresh = os.path.join(self.m.state_dir, "hook", "fresh.ledger.jsonl")
+        write(active, "past statement\n")
+        write(fresh, "fresh statement\n")
+        stamp = time.time() - 91 * 86400
+        for original in (active, cache):
+            os.utime(original, (stamp, stamp))
+        mtimes = {original: os.stat(original).st_mtime_ns for original in (active, cache)}
+        self.assertEqual(ledger.archive_expired(self.m), 0)
+        off = Memory(dict(self.cfg, ledger={"keep_days": 0}), "test")
+        self.assertEqual(ledger.archive_expired(off), 0)
+        enabled = Memory(dict(self.cfg, ledger={"keep_days": 90}), "test")
+        self.assertEqual(ledger.archive_expired(enabled), 2)
+        archive = os.path.join(self.m.state_dir, "archive")
+        for before, expected in ((active, "past statement\n"), (cache, cached)):
+            after = os.path.join(archive, os.path.relpath(before, self.m.state_dir))
+            self.assertFalse(os.path.exists(before))
+            self.assertEqual(read(after), expected)
+            self.assertEqual(os.stat(after).st_mtime_ns, mtimes[before])
+        for root, _, _ in os.walk(archive):
+            self.assertEqual(stat.S_IMODE(os.stat(root).st_mode), 0o700)
+        self.assertEqual(read(fresh), "fresh statement\n")
+        self.assertEqual(ledger.archive_expired(enabled), 0)
+        write(active, "different contents\n")
+        os.utime(active, (stamp, stamp))
+        self.assertEqual(ledger.archive_expired(enabled), 0)
+        self.assertEqual(read(active), "different contents\n")
+        self.assertEqual(read(os.path.join(archive, "hook", os.path.basename(active))), "past statement\n")
+
+    def test_archive_failed_publish_keeps_source_and_cleans_staging_file(self):
+        path = os.path.join(self.m.state_dir, "hook", "expired.ledger.jsonl")
+        write(path, "the original bytes")
+        stamp = time.time() - 2 * 86400
+        os.utime(path, (stamp, stamp))
+        enabled = Memory(dict(self.cfg, ledger={"keep_days": 1}), "test")
+        with mock.patch.object(ledger.os, "replace", side_effect=PermissionError("fixture failure")):
+            with self.assertRaises(PermissionError):
+                ledger.archive_expired(enabled)
+        self.assertEqual(read(path), "the original bytes")
+        self.assertEqual(os.listdir(os.path.join(self.m.state_dir, "archive", "hook")), [])
 
     def test_grown_and_rewritten_logs(self):
         p = os.path.join(self.claude, "projects", "-proj", "dddd.jsonl")
