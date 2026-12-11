@@ -2,7 +2,7 @@
 
 Japanese has no spaces, so a query such as 「角度拘束」 is matched through its bigrams
 (角度, 度拘, 拘束). ASCII words are matched whole (``qsub``, ``D12``, ``deploy``).
-Single kanji are left out (too common to say anything).
+A single kanji is a term of its own, used when a query has no longer one.
 """
 
 from collections import Counter, defaultdict
@@ -34,7 +34,8 @@ def _bigrams(run):
 def units(s):
     """The search units of a text, in order, with repeats.
 
-    ASCII words whole; bigrams inside runs of kanji and inside runs of katakana. Hiragana (particles and
+    ASCII words whole; bigrams inside runs of kanji and inside runs of katakana, and a run of one or two
+    characters as it stands, so that a one-character term such as 「層」 can be searched. Hiragana (particles and
     inflections) is used only when a text has nothing else, so 「文献の番号」 gives 文献 and 番号 but not 献の or の番.
     """
     s = normalize(s)
@@ -42,11 +43,10 @@ def units(s):
     out = [w for w in ascii_word.findall(s) if w not in _STOP]
     for pattern in (kanji, katakana):
         for run in pattern.findall(s):
-            size = len(run)
-            if size > 2:
+            if len(run) > 2:
                 out.extend(_bigrams(run))
-            elif size == 2 or pattern is katakana:
-                out.append(run)
+            else:
+                out.append(run)                 # a run of one or two characters is a unit of its own
     if not out:
         for run in kana.findall(s):
             out.extend(_bigrams(run) if len(run) > 1 else [run])
@@ -164,7 +164,7 @@ class Index:
         self.add_counts(key, term_counts(text))
 
     def add_counts(self, key, counts):
-        self.lengths[key] = sum(counts.values()) or 1
+        self.lengths[key] = sum(c for u, c in counts.items() if len(u) > 1) or 1
         self.docs[key] = counts
         for u in counts:
             self.postings[u].add(key)
@@ -181,14 +181,15 @@ class Index:
         avg = sum(self.lengths.values()) / n
         cut = max(5, self.common * n)
         weights = {}
-        for u in q:
+        words = [u for u in q if len(u) > 1] or q   # a single character carries a query of its own, not one with words
+        for u in words:
             df = len(self.postings.get(u, ()))
             if 0 < df <= cut:
                 weights[u] = math.log(1 + (n - df + 0.5) / (df + 0.5))
         if not weights:                 # every unit is common (a small store, or the store's main subject): use them all
             weights = {u: math.log(1 + (n - df + 0.5) / (df + 0.5))
-                       for u in q for df in [len(self.postings.get(u, ()))] if df}
-        need = 1 if len(q) == 1 or len(weights) == 1 else min(min_units, len(weights))
+                       for u in words for df in [len(self.postings.get(u, ()))] if df}
+        need = 1 if len(words) == 1 or len(weights) == 1 else min(min_units, len(weights))
         scores = {}
         for u, w in weights.items():
             for key in self.postings.get(u, ()):

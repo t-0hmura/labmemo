@@ -17,6 +17,8 @@
 
 Claude Code・Codex・agyのhook、コマンド、skillからなり、LinuxとmacOSのPython 3.11以降で、標準ライブラリだけで動作します。
 
+設定と出力に出る語が 2 つあります。プロジェクトの*track*はその`AGENTS.md`、*harness*は複数のプロジェクトを既に束ねている作業環境です。既存の作業環境を引き継ぐ手順は[docs/migrate.ja.md](docs/migrate.ja.md)にあります。
+
 <img src="docs/figures/overview.ja.svg" alt="ユーザーがエージェントに指示し、エージェントはユーザーに質問する。A：エージェントは research-mem record で決定・却下・LOG項目・incidentを、research-mem note でノウハウと規則の案を記録する。AGENTS.md には現状・今後の作業・制約、DECISIONS.md には決定・ユーザーの言葉・却下した案、LOG.md には作業の経緯・incident・完了した作業、store にはノウハウ・規則の案・メモが入る。これらのファイルはプロジェクトごとにある。プロジェクト横断の索引は、これらのファイルと、プロジェクト共通の規則（全体・分野別）・skill（作業の手順）・bookshelf（論文とPDF）・知識（知見とメモ）から作る。B：1つのsessionで、hookは作業開始時にプロジェクトの状態、記録への言及時に1件1行の参照、道具を使う直前に作業の規則を加える。圧縮後には、想起済みの状態・規則とユーザーの発言の原文を再び加える。残りは、エージェントが recall、search、read で調べる。" width="830">
 
 
@@ -51,7 +53,12 @@ mlip-bench D1 ~/work/mlip-bench/DECISIONS.md:4 参照の計算の水準は ωB97
 
 ## インストール方法
 
-AIエージェントに「https://github.com/t-0hmura/research-mem をインストールして」と指示してください。[docs/setup.ja.md](docs/setup.ja.md)の手順に従って、hookとskillをclientに接続します。PyPIからは `pip install research-mem` でインストールできます。
+```bash
+uv tool install research-mem        # pipx install research-mem、pip install research-mem でも入る
+research-mem init --language ja
+```
+
+続いて、hookとskillをclientに接続します。[docs/quickstart.ja.md](docs/quickstart.ja.md)が6手順で案内し、[docs/setup.ja.md](docs/setup.ja.md)にプラグインと手動の手順があります。AIエージェントに「https://github.com/t-0hmura/research-mem をインストールして」と指示する方法でも入ります。
 
 
 ## 使い方

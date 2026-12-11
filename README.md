@@ -17,6 +17,8 @@ For running research projects autonomously, research-mem provides:
 
 research-mem provides a CLI, a skill, and hooks for Claude Code, Codex and agy. It runs on Python 3.11 or later on Linux or macOS, using only the standard library.
 
+Two words from the configuration and the output: a project's *track* is its `AGENTS.md`, and a *harness* is an existing workspace that already holds many projects. [docs/migrate.md](https://github.com/t-0hmura/research-mem/blob/main/docs/migrate.md) is how you take one over.
+
 <img src="https://raw.githubusercontent.com/t-0hmura/research-mem/main/docs/figures/overview.svg" alt="You prompt the agent, and the agent asks you questions. A: the agent records decisions, rejections, log entries and incidents with research-mem record, and know-how and rule proposals with research-mem note. AGENTS.md holds project state, to-dos and constraints; DECISIONS.md holds decisions (with your exact words) and rejections; LOG.md holds the work log, incidents and finished to-dos; and the store holds know-how, rule proposals and notes. Every project has its own set of these files. A cross-project index combines them with shared resources: global or domain rules, skills with procedures, a bookshelf of papers and PDFs, and knowledge files with facts and notes. B: during a session, the hooks add project state at project start, one-line references when a record is mentioned, task rules before a tool call, and the state, rules and your verbatim prompts again after compaction. The agent runs recall, search and read for the rest." width="830">
 
 
@@ -51,7 +53,12 @@ mlip-bench D1 ~/work/mlip-bench/DECISIONS.md:4 Use ωB97M-V/def2-TZVPD for the r
 
 ## Installation
 
-Ask your AI agent to "install https://github.com/t-0hmura/research-mem", or install it from PyPI (`pip install research-mem`). See [docs/setup.md](https://github.com/t-0hmura/research-mem/blob/main/docs/setup.md) for the steps to connect the hooks and skill to your client.
+```bash
+uv tool install research-mem        # or pipx install research-mem, or pip install research-mem
+research-mem init
+```
+
+Then connect the hooks and the skill to your client: [docs/quickstart.md](https://github.com/t-0hmura/research-mem/blob/main/docs/quickstart.md) does it in six steps, and [docs/setup.md](https://github.com/t-0hmura/research-mem/blob/main/docs/setup.md) has the plugin and the manual route. You can also ask your AI agent to "install https://github.com/t-0hmura/research-mem".
 
 
 ## Usage

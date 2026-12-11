@@ -169,3 +169,30 @@ class CommonWords(unittest.TestCase):
         hits = idx.search("rollback")
         self.assertEqual(sorted(k for _, k, _ in hits), ["r%d" % i for i in range(6)])
         self.assertEqual(idx.search("nothing"), [])
+
+
+class OneCharacterTerms(unittest.TestCase):
+    """A one-character kanji is a term of its own, used when the query has no longer one."""
+
+    def index(self):
+        from research_mem.text import Index
+        idx = Index()
+        idx.add("a", "層の数を増やした実験の記録")
+        idx.add("b", "鍵の受け渡しを手で行った")
+        idx.add("c", "実験の記録をまとめた報告")
+        return idx
+
+    def test_a_one_character_query_finds_the_record(self):
+        idx = self.index()
+        self.assertEqual([k for _, k, _ in idx.search("層")], ["a"])
+        self.assertEqual([k for _, k, _ in idx.search("鍵")], ["b"])
+
+    def test_a_one_character_unit_does_not_move_a_query_of_words(self):
+        idx = self.index()
+        with_one = [(s, k) for s, k, _ in idx.search("実験の記録")]
+        self.assertEqual([k for _, k in with_one], ["a", "c"])
+        idx.docs["a"].pop("層", None)        # the same query against an index without the one-character unit
+        idx.docs["b"].pop("鍵", None)
+        idx.add_counts("a", idx.docs["a"])
+        idx.add_counts("b", idx.docs["b"])
+        self.assertEqual([(s, k) for s, k, _ in idx.search("実験の記録")], with_one)

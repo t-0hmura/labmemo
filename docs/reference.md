@@ -45,7 +45,7 @@ Hooks inject context into the conversation without a tool call. Each injected bl
 
 ### Scenes and shared rules
 
-A scene pairs its triggers with a file whose `Required rules` section holds its rules. A `harness` source takes its scenes from `scenes.tsv`. You can define additional scenes in the config:
+A scene pairs its triggers with a file whose `Required rules` section holds its rules (`必須` with `"language": "ja"`). A `harness` source takes its scenes from `scenes.tsv`. You can define additional scenes in the config:
 
 ```json
 "scenes": [{"name": "sbatch", "prompt": "sbatch|submit", "command": "sbatch", "paths": ["*.slurm"],
@@ -70,6 +70,8 @@ To give a worker agent the project's context, pass its request on stdin to `rese
 
 <img src="figures/agent-commands.svg" alt="Commands run by the agent: research-mem search and recall look up records; research-mem record decide, incident and done write decisions with the user's words, the agent's own choices, incidents and finished to-dos into the project's files; research-mem reconcile lists records to check against the files; and research-mem note rule proposes a shared rule, which the user approves with research-mem review." width="830">
 
+Seven commands are for you: `init`, `add`, `setup` and `check` to set the tool up, `review` and `judge approve` to accept what an agent proposes, and `nightly` for the daily upkeep. The agent runs the rest through its skill — mainly `recall`, `search`, `read`, `precheck` and `record` — and you can run any of them yourself.
+
 ### Setup and projects
 
 | Command | Description |
@@ -91,7 +93,7 @@ To give a worker agent the project's context, pass its request on stdin to `rese
 | `papers words…`, `papers --update`, `sessions [-q TEXT] [--codex]`, `shelf catalog`, `shelf check INBOX` | Full-text search of papers, PDF text extraction, search of past sessions, writing the shelf's `CATALOG.tsv`, and a check of new PDFs against the shelf. |
 | `precheck FILE… [--json]` | Prints, for each file, its recorded attempts, the incidents that name it and the rules for it or a directory above it, newest first. |
 
-Search splits runs of kanji or katakana into overlapping two-character pieces and matches whole ASCII words. The scores of notes (records of kind `note`, such as those from dated directories) are multiplied by 0.7, because notes are numerous and long. Superseded, retracted and retired records appear only when you name their status with `-s`.
+Search splits runs of kanji or katakana into overlapping two-character pieces, keeps a one-character run as it stands, and matches whole ASCII words. A one-character piece carries a query only when the query has nothing longer, so 「層」 finds its records without ruling a query of words. The scores of notes (records of kind `note`, such as those from dated directories) are multiplied by 0.7, because notes are numerous and long. Superseded, retracted and retired records appear only when you name their status with `-s`.
 
 ### Recording and review
 

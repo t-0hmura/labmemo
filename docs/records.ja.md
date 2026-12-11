@@ -2,7 +2,7 @@
 
 [English](records.md) | 日本語
 
-記録の正本は手元の Markdown ファイルのままです。research-mem はファイルにない情報を持ちません。要求のたびに変更されたファイルを読み直します。cache と hook の参照に使う索引（SQLite ファイル）は、ファイルから作り直せます。大きなファイル（HTML の報告など）は、読み取った本文を `~/.local/state/research-mem/` に cache し、使用前に元のファイルの大きさと更新時刻を確認します。
+記録の正本は手元の Markdown ファイル（プロジェクトの 3 つのファイルと、後述する store のファイル）のままです。research-mem はそれ以外を持たず、cache と hook の参照に使う索引はファイルから作り直します。見出しとその下の文章はそのまま読みますが、以下に挙げる構造化された行には書式があり、決定の `D<n>` と incident の項目は `record` が書き、制約の `S<n>` は track に自分で書きます。`research-mem check --records` は、参照先の無い LOG への参照や、見直しの済んでいない incident などを報告します。要求のたびに変更されたファイルを読み直します。cache と hook の参照に使う索引（SQLite ファイル）は、ファイルから作り直せます。大きなファイル（HTML の報告など）は、読み取った本文を `~/.local/state/research-mem/` に cache し、使用前に元のファイルの大きさと更新時刻を確認します。
 
 <img src="figures/files-index.ja.svg" alt="1 つのプロジェクトにある 3 つのファイル。AGENTS.md には目的、現状、今後の作業、制約がある。DECISIONS.md には決定が 1 件 1 行（ID、日付、決定、ユーザーの言葉）で並び、却下もある。LOG.md には日付つきの項目が並ぶ。その下に索引がある。表 rec は記録 1 件につき 1 行、term は各記録の語、name は文中に現れうる名前、src は読み込んだファイル。session の控えには、ユーザーの prompt と回答が残る。" width="830">
 

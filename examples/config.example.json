@@ -1,11 +1,27 @@
 {
   "store": "~/.research-mem",
+  "language": "en",
+  "keywords": "~/.research-mem/keywords.tsv",
   "record": {"confirm_similar": true},
   "sources": [
-    {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path", "TS search"], "domains": ["research"]},
-    {"type": "project", "name": "petase-md", "root": "~/work/petase-md", "domains": ["research"]},
-    {"type": "project", "name": "mlip-bench", "root": "~/work/mlip-bench", "domains": ["research"]},
-    {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"}
+    {"type": "project", "name": "search-api", "root": "~/work/search-api", "aliases": ["the search service"], "domains": ["service"]},
+    {"type": "project", "name": "docs-site", "root": "~/work/docs-site", "domains": ["service"]},
+    {"type": "project", "name": "data-pipeline", "root": "~/work/data-pipeline", "domains": ["service"]},
+    {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"},
+    {"type": "bookshelf", "root": "~/papers"}
   ],
-  "exclude_paths": ["~/work/petase-md/private"]
+  "exclude_paths": ["~/work/data-pipeline/private"],
+  "core_rules": "~/notes/always.md",
+  "domain_rules": {"service": "~/notes/service-rules.md"},
+  "scenes": [
+    {"name": "migration", "prompt": "migrat(e|ion)", "command": "alembic|migrate",
+     "paths": ["migrations/*.py", "*.sql"], "operation": "^(Bash|Edit|Write) .*(alembic|migrations/)",
+     "projects": "*", "rules": "~/work/search-api/RULES.md#Migrations"},
+    {"name": "release", "prompt": "release|publish", "command": "git tag|twine|npm publish",
+     "operation": "^Bash .*(git tag|twine upload|npm publish)", "step": "stop:each:\\bpytest\\b",
+     "projects": "domain=service", "rules": "~/work/search-api/RULES.md#Releases"}
+  ],
+  "judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120},
+  "hook": {"layers": {"keyword_hits": {"skill": 1, "project": 1, "*": 2}}},
+  "ledger": {"keep_days": 90}
 }

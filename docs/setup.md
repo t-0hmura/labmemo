@@ -9,23 +9,15 @@ research-mem requires Python 3.11 or later on Linux or macOS and uses only the s
 With [uv](https://docs.astral.sh/uv/), one command installs `research-mem` into an isolated environment. uv downloads a suitable Python if the system has none.
 
 ```bash
-uv tool install git+https://github.com/t-0hmura/research-mem
+uv tool install research-mem
 research-mem init                      # writes ~/.config/research-mem/config.json (or $RESEARCH_MEM_CONFIG)
 ```
 
-Run `uv tool upgrade research-mem` to update.
+`pipx install research-mem` and `pip install research-mem` install the same package; `uv tool upgrade research-mem` updates it. For the version in development, name the repository instead: `uv tool install git+https://github.com/t-0hmura/research-mem`.
 
-Without uv, clone the repository and install research-mem into a virtual environment:
+The hook entries written by `research-mem setup` carry the absolute path of the Python that runs them, so a client started from a desktop launcher or another terminal needs no virtual environment of its own and nothing on its `PATH`.
 
-```bash
-git clone https://github.com/t-0hmura/research-mem && cd research-mem
-python3 -m venv "$HOME/.venvs/research-mem"
-"$HOME/.venvs/research-mem/bin/python" -m pip install .
-source "$HOME/.venvs/research-mem/bin/activate"
-research-mem init
-```
-
-By default, pip downloads `setuptools>=77` from PyPI to build the package. For an offline installation, add `--no-build-isolation` to `pip install` if `setuptools>=77` is already installed in the virtual environment.
+Installing from a clone needs `setuptools>=77`, which pip downloads from PyPI unless the environment already has it, in which case `pip install --no-build-isolation .` works offline.
 
 Records and output are in English by default. To use Japanese, run `research-mem init --language ja`. An agent that installs research-mem for a user who writes in Japanese asks the user whether to use Japanese.
 

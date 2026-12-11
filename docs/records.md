@@ -2,7 +2,7 @@
 
 English | [日本語](records.ja.md)
 
-Your Markdown files remain the source of truth. research-mem stores nothing beyond what is in those files: on each request, it re-reads modified files, and its cache and the hooks' SQLite reference index can be rebuilt from them. Parsed text from large files (such as HTML reports) is cached under `~/.local/state/research-mem/` and reused only when the source file's size and modification time are unchanged.
+Your Markdown files remain the source of truth: the project's own files and the store's, below. research-mem keeps nothing else, and rebuilds its cache and the hooks' SQLite reference index from them; on each request it re-reads the files that changed. A heading and the prose under it are read as they stand, while the structured lines below follow a format: `record` writes a decision `D<n>` and an incident entry for you, and you write a constraint `S<n>` in the track yourself. `research-mem check --records` reports what it finds wrong in them, such as a log reference that leads nowhere or an incident whose review is missing. Parsed text from large files (such as HTML reports) is cached under `~/.local/state/research-mem/` and reused only when the source file's size and modification time are unchanged.
 
 <img src="figures/files-index.svg" alt="Project files and index layout. The three project files are AGENTS.md (purpose, state, to-dos, and constraints), DECISIONS.md (one line per decision with ID, date, decision, and the user's words, plus rejections), and LOG.md (dated entries). Below them is the index: tables rec (one row per record), term (words in each record), name (names a text can contain), and src (files read). A session ledger stores the user's prompts and answers." width="830">
 

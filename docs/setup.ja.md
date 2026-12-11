@@ -9,23 +9,15 @@ research-mem には、Linux か macOS と Python 3.11 以降が必要です。�
 [uv](https://docs.astral.sh/uv/) を使うと、1 つのコマンドで `research-mem` を専用環境にインストールできます。該当する Python がなければ uv が取得します。
 
 ```bash
-uv tool install git+https://github.com/t-0hmura/research-mem
+uv tool install research-mem
 research-mem init                      # ~/.config/research-mem/config.json（または $RESEARCH_MEM_CONFIG）を書く
 ```
 
-更新するには `uv tool upgrade research-mem` を実行します。
+`pipx install research-mem` と `pip install research-mem` でも同じものが入り、更新は `uv tool upgrade research-mem` です。開発中の版を入れるには、リポジトリを指定します（`uv tool install git+https://github.com/t-0hmura/research-mem`）。
 
-uv を使わない場合は、リポジトリを clone し、research-mem を仮想環境にインストールします。
+`research-mem setup` が書き込む hook の項目には、それを実行する Python の絶対パスが入ります。デスクトップのランチャーや別の端末から起動した client でも、仮想環境の有効化と `PATH` の設定は不要です。
 
-```bash
-git clone https://github.com/t-0hmura/research-mem && cd research-mem
-python3 -m venv "$HOME/.venvs/research-mem"
-"$HOME/.venvs/research-mem/bin/python" -m pip install .
-source "$HOME/.venvs/research-mem/bin/activate"
-research-mem init
-```
-
-既定では、pip は research-mem のビルドに必要な `setuptools>=77` を PyPI から取得します。オフライン環境で、同バージョン以降の setuptools が仮想環境にインストール済みの場合は、`pip install` に `--no-build-isolation` を指定します。
+clone からインストールする場合は `setuptools>=77` が必要です。環境に無ければ pip が PyPI から取得します。インストール済みの環境では `pip install --no-build-isolation .` でオフラインでも入ります。
 
 記録と出力は、既定では英語です。日本語にするには `research-mem init --language ja` を実行します。research-mem をインストールするエージェントは、ユーザーが日本語で書いていれば、日本語にするかをユーザーに確認します。
 
