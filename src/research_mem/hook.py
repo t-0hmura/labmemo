@@ -74,6 +74,7 @@ def _word(lex, name):
 
 
 LOGCOLS = ("time", "host", "tool", "event", "session", "scene", "ids", "chars", "how", "trigger")
+HEALTH_EVERY = 60                 # seconds between the records of a call that worked (an error is always recorded)
 DLINE = re.compile(r"^(- )?D(\d+) \d{4}-\d{2}-\d{2}\b")
 XLINE = re.compile(r"^(- )?× \d{4}-\d{2}-\d{2}\b")
 PROJECT_SEP = r"[ \t_-]+"
@@ -1312,15 +1313,57 @@ def _memory(memory_or_config):
     return Memory(config_path=memory_or_config)
 
 
+def health_path(m):
+    """Where the hook records that it ran: a hook never stops the client, so this is how a person sees it work."""
+    return os.path.join(ledger.directory(m, m.config.get("hook") or {}), "health.json")
+
+
+def health(m):
+    """What the hook last recorded ({} when it has not run or the record is unreadable)."""
+    try:
+        with open(health_path(m), encoding="utf-8") as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def note_health(m, tool, event, error=""):
+    """Record this call. A call that worked is recorded at most once every HEALTH_EVERY seconds."""
+    path = health_path(m)
+    if not error:
+        try:
+            if time.time() - os.stat(path).st_mtime < HEALTH_EVERY:
+                return
+        except OSError:
+            pass
+    got = health(m)
+    stamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    if error:
+        got.update(error_at=stamp, error=error[:500], error_event=event or "",
+                   errors=int(got.get("errors") or 0) + 1)
+    else:
+        got.update(ok_at=stamp, ok_event=event or "", tool=tool or "")
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".health.", dir=os.path.dirname(path))
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(got, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except (OSError, ValueError):
+        pass                                               # the record is a convenience, never a reason to stop
+
+
 def main(tool, config_path=None, stdin=None, stdout=None):
     """`research-mem hook claude|codex|agy`: the hook's JSON on stdin, the output on stdout; always 0."""
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout.buffer
-    hk = None
+    hk, event, failed = None, "", ""
     try:
         h = json.loads(stdin.read().decode("utf-8", "replace"))
         if not isinstance(h, dict):
             return 0
+        event = str(h.get("hook_event_name") or h.get("event") or "")[:40]
         hk = Hook(_memory(config_path), tool)
         if tool == "agy":
             from . import agy
@@ -1331,12 +1374,15 @@ def main(tool, config_path=None, stdin=None, stdout=None):
             stdout.write((out + "\n").encode("utf-8"))
             stdout.flush()
     except Exception as e:                                  # never break the prompt or the tool call
+        failed = "%r" % (e,)
         sys.stderr.write(tx("research-mem hook: ignored an internal error: %r\n") % (e,))
     if hk is not None:
         try:
             hk.flush_log(detach=stdout is sys.stdout.buffer)
         except Exception as e:
             sys.stderr.write(tx("research-mem hook: scene log ignored: %r\n") % (e,))
+        with suppress(Exception):
+            note_health(hk.m, tool, event, failed)
     return 0
 
 

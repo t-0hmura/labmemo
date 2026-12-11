@@ -163,7 +163,7 @@ def cmd_check(m, a):
 
     m.refresh()
     by = collections.Counter((r["project"] or r["scope"], r["kind"]) for r in m.records.values())
-    problems = checks.project_layout(m)
+    problems = checks.project_layout(m) + checks.hook_state(m)
     for rid, r in m.records.items():
         for key in ("replaced_by", "supersedes"):
             target = r.get("links", {}).get(key)
@@ -186,6 +186,7 @@ def cmd_check(m, a):
         print(json.dumps(out, ensure_ascii=False, indent=1))
     else:
         print(tx("config %s: %d projects, %d records") % (out["config"], out["projects"], out["records"]))
+        print(checks.hook_line(m))
         for line in problems:
             print(tx("problem: ") + line)
         if not problems:

@@ -17,6 +17,9 @@ classifiers = [
     "Operating System :: POSIX",
 ]
 
+[project.optional-dependencies]
+pdf = ["pypdf>=4.0"]                     # the page text of papers (`research-mem papers --update`)
+
 [project.urls]
 Repository = "https://github.com/t-0hmura/research-mem"
 Issues = "https://github.com/t-0hmura/research-mem/issues"

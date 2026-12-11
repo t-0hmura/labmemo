@@ -33,6 +33,7 @@ TITLE_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-/+][A-Za-z0-9]+)*")
 DATED_DIR = re.compile(r"^\d{8}(?:_|$)")       # a dated work directory: 20261210_name
 AUTHOR_YEAR = re.compile(r"^[^_]+(?:_et_al|_and_[^_]+)?_\d{4}[a-z]?_(.+)$")
 WEAK = "paper?"                   # the kind of a paper's name that counts only with the first author in the text
+DAMAGED = ("malformed", "not a database", "corrupt", "disk image", "encrypted")   # the index file itself is unusable
 KEYWORD = "keyword"               # the kind of a keyword from the keywords table: it calls a record up, it is not its name
 DOI = re.compile(r"\b10\.\d{4,9}/[^\s\"'<>）)」、。]+", re.I)
 ARXIV = re.compile(r"(?<![\d.])(\d{4}\.\d{4,5})(?:v\d+)?(?![\d.])")
@@ -92,6 +93,11 @@ def keyword_rows(lines):
             yield i, keyword_id(rid), keyword_words(text)
 
 
+def damaged(e):
+    """Whether a SQLite error says the file itself is unusable, rather than busy or in use."""
+    return any(s in str(e).lower() for s in DAMAGED)
+
+
 def index_path(m):
     """Where the index of this configuration lives: `index_dir` of the configuration, or a per-user directory under the
     system's temporary directory (local disk; the state directory can be on a network file system)."""
@@ -129,25 +135,52 @@ class RefIndex:
 
     # --- the file ------------------------------------------------------------------------------------
     def open(self, create=False):
-        """Connect; False when there is no usable index (a hook then works without references)."""
+        """Connect; False when there is no usable index (a hook then works without references).
+
+        A damaged file is removed and made again: the index holds nothing the records do not."""
         if self.db is not None:
             return True
         if not create and not os.path.isfile(self.path):
             return False
-        try:
-            os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
-            db = sqlite3.connect(self.path, timeout=1.0, isolation_level=None)
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA synchronous=OFF")
-            if create:
-                db.executescript(SCHEMA)
-            elif not db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
-                db.close()
+        for again in (True, False):
+            try:
+                db = self._connect(create)
+            except sqlite3.DatabaseError as e:
+                if not again or not damaged(e):
+                    return False
+                self._discard()
+                if not create:                          # the next refresh makes it; this call works without it
+                    return False
+                continue
+            except (sqlite3.Error, OSError):
                 return False
-        except (sqlite3.Error, OSError):
-            return False
-        self.db = db
-        return True
+            if db is None:
+                return False
+            self.db = db
+            return True
+        return False
+
+    def _connect(self, create):
+        """A connection to the index file, or None when it is not an index yet."""
+        os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
+        db = sqlite3.connect(self.path, timeout=1.0, isolation_level=None)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")         # WAL keeps this fast, and a crash leaves a readable file
+        if create:
+            db.executescript(SCHEMA)
+        elif not db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
+            db.close()
+            return None
+        return db
+
+    def _discard(self):
+        """Remove the index and its write-ahead files."""
+        self.close()
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.unlink(self.path + suffix)
+            except OSError:
+                pass
 
     def close(self):
         if self.db is not None:
@@ -490,7 +523,19 @@ class RefIndex:
     # --- refresh -------------------------------------------------------------------------------------
     def refresh(self, force=False):
         """Re-read the files that changed. Returns the number of files read, or None when the index is busy or cannot
-        be written (the old rows stay)."""
+        be written (the old rows stay). A damaged index is made again from the records."""
+        try:
+            return self._refresh(force)
+        except sqlite3.DatabaseError as e:
+            if not damaged(e):
+                return None
+            self._discard()
+            try:
+                return self._refresh(force)
+            except sqlite3.Error:
+                return None
+
+    def _refresh(self, force=False):
         if not self.open(create=True):
             return None
         db = self.db

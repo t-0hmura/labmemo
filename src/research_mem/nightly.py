@@ -1,8 +1,8 @@
 """`research-mem nightly`: the upkeep checks to run once a day (for example from cron), in one command.
 
-It reports and does not rewrite records. It moves earlier months of each project's LOG.md to log/YYYY-MM.md (as
-`research-mem rotate`), and rewrites each shelf's CATALOG.tsv (as `research-mem shelf catalog`). Either can be turned off.
-The report goes to stdout and to <state_dir>/nightly.txt.
+It reports and changes nothing. With `--apply` it also moves earlier months of each project's LOG.md to
+log/YYYY-MM.md (as `research-mem rotate`) and rewrites each shelf's CATALOG.tsv (as `research-mem shelf catalog`);
+either of those two can be turned off. The report goes to stdout and to <state_dir>/nightly.txt.
 
   log months       earlier months moved out of each LOG.md
   obsolete         lines of tracks, skills and rules that cite a replaced, corrected or retracted decision
@@ -49,12 +49,16 @@ COMMON_WORD_MIN_DOCS = 20
 CANDIDATE_LIMIT = 10
 
 
-def nightly(m, rotate=True, catalog=True, today=None):
-    """[(section, [lines], error or "")] in the order of the module's docstring."""
+def nightly(m, rotate=True, catalog=True, today=None, apply=False):
+    """[(section, [lines], error or "")] in the order of the module's docstring.
+
+    Without ``apply`` nothing is written: the two steps that change files report what they would do."""
     from . import checks, fulltext, writer
     m.refresh()
     today = today or checks.local_today(m)
     out = []
+    if not apply:
+        out.append(("read only", [m.words.nightly_read_only], ""))
 
     def step(name, fn):
         try:
@@ -65,7 +69,11 @@ def nightly(m, rotate=True, catalog=True, today=None):
     roots = sorted({os.path.realpath(p["records"]) for p in m.projects.values() if os.path.isdir(p["records"])})
     if rotate:
         logs = [os.path.join(r, "LOG.md") for r in roots]
-        step("log months", lambda: writer.Writer(m, related=False).rotate(logs)["messages"])
+        if apply:
+            step("log months", lambda: writer.Writer(m, related=False).rotate(logs)["messages"])
+        else:
+            month = ("%s" % (today or checks.local_today(m)))[:7]
+            step("log months", lambda: [l for p in logs for l in writer.rotate_pending(p, month, m.words)])
     step("obsolete", lambda: refs.obsolete(m))
     step("replaced lines", lambda: ["%s:%d\t%s -> D%s\tresearch-mem record index %s --move-replaced" % x for x in replaced(m)])
     step("references", lambda: refs.check(m))
@@ -82,8 +90,13 @@ def nightly(m, rotate=True, catalog=True, today=None):
     step("shared across projects", lambda: shared_across_projects(m))
     step("reconcile", lambda: [m.words.reconcile_nightly % len(checks.reconcile(m, today=today))])
     if catalog:
-        step("shelf catalog", lambda: [fulltext.catalog(m, s["root"]) for s in fulltext.shelves(m)
-                                       if os.path.isdir(s["root"])])
+        if apply:
+            step("shelf catalog", lambda: [fulltext.catalog(m, s["root"]) for s in fulltext.shelves(m)
+                                           if os.path.isdir(s["root"])])
+        else:
+            step("shelf catalog", lambda: [m.words.catalog_pending.format(root=s["root"])
+                                           for s in fulltext.shelves(m)
+                                           if os.path.isdir(s["root"]) and fulltext.catalog_differs(m, s["root"])])
     from . import judge
     step("approved cases", lambda: judge.approved_cases(m))
     step("stale records", lambda: judge.stale_records(m))
@@ -303,13 +316,15 @@ def _write(path, text):
 
 def register(sub):
     s = sub.add_parser("nightly", help=tx("the daily upkeep checks in one command (report in <state_dir>/nightly.txt)"))
+    s.add_argument("--apply", action="store_true",
+                   help=tx("move the earlier months out of LOG.md and write the shelves' CATALOG.tsv (without it, nothing is written)"))
     s.add_argument("--no-rotate", action="store_true", help=tx("do not move earlier months out of LOG.md"))
     s.add_argument("--no-catalog", action="store_true", help=tx("do not write the shelves' CATALOG.tsv"))
     s.add_argument("--out", help=tx("the report file (default <state_dir>/nightly.txt)"))
 
 
 def run(m, a):
-    sections = nightly(m, rotate=not a.no_rotate, catalog=not a.no_catalog)
+    sections = nightly(m, rotate=not a.no_rotate, catalog=not a.no_catalog, apply=a.apply)
     text = "\n".join(report(sections, datetime.datetime.now().astimezone().isoformat(timespec="seconds"))) + "\n"
     sys.stdout.write(text)
     _write(a.out or os.path.join(m.state_dir, "nightly.txt"), text)

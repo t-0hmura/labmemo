@@ -72,6 +72,8 @@ JA = {
     'open the written file in a web browser': '書き出した file を web browser で表示',
     'research-mem: wrote %s (%d projects)': 'research-mem：%s を作成（project %d 件）',
     'the daily upkeep checks in one command (report in <state_dir>/nightly.txt)': '毎日の点検を 1 つの command で実行（報告は <state_dir>/nightly.txt）',
+    'move the earlier months out of LOG.md and write the shelves\' CATALOG.tsv (without it, nothing is written)':
+        'LOG.md から前の月を移し、本棚の CATALOG.tsv を書き直す（指定しなければ何も書き込まない）',
     'do not move earlier months out of LOG.md': 'LOG.md の前の月の移動を省略',
     "do not write the shelves' CATALOG.tsv": '本棚の CATALOG.tsv の書き出しを省略',
     'the report file (default <state_dir>/nightly.txt)': '報告の file（既定は <state_dir>/nightly.txt）',
@@ -259,6 +261,13 @@ JA = {
     'research-mem hook: %s': 'research-mem hook：%s',
     'research-mem reconcile: %s': 'research-mem reconcile：%s',
     'research-mem setup: %s': 'research-mem setup：%s',
+    'the hook failed at %s (%s): %s': 'hook が %s（%s）で失敗：%s',
+    'hook: last ran %s (%s)': 'hook：最後の実行は %s（%s）',
+    'hook: no record yet (it is written the next time a client runs it)':
+        'hook：実行の記録なし（client が次に実行したときに書かれる）',
+    'the last hook that worked was %s, %d days ago: check that the client still runs it':
+        'hook が最後に動いたのは %s（%d 日前）。client が今も hook を実行しているか確認する',
+    'read only': '読み取りのみ',
     'log months': 'LOG の月',
     'obsolete': '古い記録',
     'replaced lines': '置き換え済みの行',

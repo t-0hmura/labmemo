@@ -539,6 +539,21 @@ def _rotate_move(path, month, v):
     return msgs, True
 
 
+def rotate_pending(path, month, v=JA):
+    """[message] naming the sections of earlier months in ``path``, without moving anything."""
+    if not os.path.isfile(path):
+        return []
+    try:
+        _, secs = _rotate_sections(_rotate_read(path).split("\n"))
+    except OSError as e:
+        return [v.rotate_error % (path, e)]
+    old = [d for d, _ in secs if d and d[:7] < month]
+    if not old:
+        return []
+    months = sorted({d[:7] for d in old}, reverse=True)
+    return [v.rotate_pending.format(path=path, n=len(old), months=v.list_separator.join(months))]
+
+
 def rotate_one(path, month, min_age, now=None, v=JA):
     now = now or time.time()
     if now - os.stat(path).st_mtime < min_age:

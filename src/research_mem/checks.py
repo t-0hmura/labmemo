@@ -198,6 +198,39 @@ def project_layout(m):
     return out
 
 
+HOOK_SILENT_DAYS = 14             # a hook that has not run for this long is reported
+
+
+def hook_line(m):
+    """One line on the hooks for the output of `research-mem check`: a hook never stops a client, so a person
+    cannot tell from the client whether it ran."""
+    from . import hook
+    got = hook.health(m)
+    if got.get("ok_at"):
+        return tx("hook: last ran %s (%s)") % (got["ok_at"], got.get("ok_event") or "?")
+    return tx("hook: no record yet (it is written the next time a client runs it)")
+
+
+def hook_state(m, now=None):
+    """What the hooks last recorded: [] when they are working. A hook never stops a client, so a person needs this."""
+    from . import hook
+    got, out = hook.health(m), []
+    stamp = got.get("ok_at") or ""
+    if got.get("error"):
+        out.append(tx("the hook failed at %s (%s): %s") % (got.get("error_at") or "?", got.get("error_event") or "?",
+                                                           got["error"]))
+    if not stamp:
+        return out
+    try:
+        last = datetime.datetime.fromisoformat(stamp)
+        days = ((now or datetime.datetime.now(last.tzinfo)) - last).days
+    except (TypeError, ValueError):
+        return out
+    if days >= HOOK_SILENT_DAYS:
+        out.append(tx("the last hook that worked was %s, %d days ago: check that the client still runs it") % (stamp, days))
+    return out
+
+
 def track_checks(m, path):
     v, out = m.words, []
     root = os.path.dirname(path)

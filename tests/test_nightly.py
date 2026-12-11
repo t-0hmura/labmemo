@@ -19,6 +19,7 @@ from research_mem.core import Memory
 STEPS = ["log months", "obsolete", "replaced lines", "references", "record form", "incident review",
          "same-subject decisions", "similar incidents", "shared across projects", "reconcile", "shelf catalog",
          "approved cases", "stale records"]
+READ_ONLY = ["read only"] + STEPS                   # the default run reports and writes nothing
 
 
 class NightlyTest(unittest.TestCase):
@@ -35,6 +36,16 @@ class NightlyTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
         shutil.rmtree(self.work, ignore_errors=True)
+
+    def snapshot(self):
+        """{path: bytes} of every file under the fixture, to show that a read-only run changes none of them."""
+        out = {}
+        for dirpath, _, names in os.walk(self.root):
+            for name in names:
+                f = os.path.join(dirpath, name)
+                with open(f, "rb") as fh:
+                    out[f] = fh.read()
+        return out
 
     def append(self, project, name, text):
         path = os.path.join(self.root, "projects", project, name)
@@ -123,7 +134,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
         with open(os.path.join(self.root, "projects", "beta", "DECISIONS.md"), "a", encoding="utf-8") as f:
             for number in range(2, 23):
                 f.write("D%d 2026-01-11 · Read the project's reference pages\n" % number)
-        sections = nightly.nightly(self.m, today=today)
+        sections = nightly.nightly(self.m, today=today, apply=True)
         self.assertEqual([s[0] for s in sections], STEPS)
         self.assertEqual([s[2] for s in sections], [""] * len(STEPS))
         obsolete = dict((s[0], s[1]) for s in sections)["obsolete"]
@@ -143,7 +154,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
 
     def test_options_and_a_failing_step(self):
         with mock.patch.object(refs, "check", side_effect=OSError("disk")):
-            sections = nightly.nightly(self.m, rotate=False, catalog=False)
+            sections = nightly.nightly(self.m, rotate=False, catalog=False, apply=True)
         self.assertEqual([s[0] for s in sections], STEPS[1:-3] + STEPS[-2:])
         self.assertEqual(dict((s[0], s[2]) for s in sections)["references"], "OSError: disk")
         self.assertTrue(dict((s[0], s[1]) for s in sections)["obsolete"])  # the other steps still ran
@@ -152,11 +163,36 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
         for project in ("alpha", "beta"):
             self.append(project, "DECISIONS.md", "D10 2026-12-05 · Verify checksums of archived trajectories\n")
         with mock.patch.object(nightly, "similar_incidents", side_effect=OSError("disk")):
-            sections = nightly.nightly(self.m, rotate=False, catalog=False)
+            sections = nightly.nightly(self.m, rotate=False, catalog=False, apply=True)
         result = {name: (rows, error) for name, rows, error in sections}
         self.assertEqual(result["similar incidents"], ([], "OSError: disk"))
         self.assertTrue(result["same-subject decisions"][0])
         self.assertTrue(result["shared across projects"][0])
+
+    def test_the_default_run_changes_no_file(self):
+        """Without --apply the two writing steps report what they would do."""
+        alpha = os.path.join(self.root, "projects", "alpha")
+        with open(os.path.join(alpha, "LOG.md"), "a", encoding="utf-8") as f:
+            f.write("\n## 2026-01-11 Earlier month\n- 2026-01-11: one line.\n")
+        before = self.snapshot()
+        sections = nightly.nightly(self.m, today=datetime.date(2026, 12, 5))
+        self.assertEqual([s[0] for s in sections], READ_ONLY)
+        self.assertEqual(before, self.snapshot())
+        rows = {name: lines for name, lines, _ in sections}
+        self.assertTrue(any("--apply" in line for line in rows["read only"]))
+        self.assertTrue(any("2026-01" in line and "LOG.md" in line for line in rows["log months"]), rows["log months"])
+        self.assertTrue(any("CATALOG.tsv" in line for line in rows["shelf catalog"]), rows["shelf catalog"])
+
+    def test_apply_moves_the_earlier_months(self):
+        alpha = os.path.join(self.root, "projects", "alpha")
+        with open(os.path.join(alpha, "LOG.md"), "a", encoding="utf-8") as f:
+            f.write("\n## 2026-01-11 Earlier month\n- 2026-01-11: one line.\n")
+        log = os.path.join(alpha, "LOG.md")
+        old = os.stat(log).st_mtime - 4000                 # the move waits for a file that just changed
+        os.utime(log, (old, old))
+        nightly.nightly(self.m, today=datetime.date(2026, 12, 5), apply=True)
+        self.assertTrue(os.path.isfile(os.path.join(alpha, "log", "2026-01.md")))
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "bookshelf", "CATALOG.tsv")))
 
     def test_cli_writes_the_report(self):
         p = argparse.ArgumentParser()

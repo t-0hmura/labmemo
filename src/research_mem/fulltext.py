@@ -914,22 +914,41 @@ def _records(root):
     return sorted(out)
 
 
-def catalog(m, root=None):
-    """Write <shelf>/CATALOG.tsv, including DOI-to-PDF matches, replacing it in one step.
-    Files the configuration hides are not read. Returns the path written."""
+def _catalog_root(m, root):
     if root is None:
         found = shelves(m)
         if not found:
             raise FulltextError(tx("no shelf of papers in the configuration"))
         root = found[0]["root"]
-    root = expand(root, m.base)
+    return expand(root, m.base)
+
+
+def catalog_text(m, root=None):
+    """(root, the text of <shelf>/CATALOG.tsv as it would be written now)."""
+    root = _catalog_root(m, root)
     hidden = _Hidden(m)
     rows = [[c.replace("\t", " ") for c in _catalog_row(root, r, hidden, m.words)] for r in _records(root)]
+    return root, "".join(["\t".join(_catalog_cols(m.words)) + "\n"] + ["\t".join(r) + "\n" for r in rows])
+
+
+def catalog_differs(m, root=None):
+    """Whether writing <shelf>/CATALOG.tsv now would change it."""
+    root, text = catalog_text(m, root)
+    try:
+        with open(os.path.join(root, "CATALOG.tsv"), encoding="utf-8") as f:
+            return f.read() != text
+    except OSError:
+        return True
+
+
+def catalog(m, root=None):
+    """Write <shelf>/CATALOG.tsv, including DOI-to-PDF matches, replacing it in one step.
+    Files the configuration hides are not read. Returns the path written."""
+    root, text = catalog_text(m, root)
     fd, tmp = tempfile.mkstemp(prefix=".CATALOG.", suffix=".tmp", dir=root)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write("\t".join(_catalog_cols(m.words)) + "\n")
-            f.writelines("\t".join(r) + "\n" for r in rows)
+            f.write(text)
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, 0o644)

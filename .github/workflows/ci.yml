@@ -1,0 +1,46 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run the tests
+        run: PYTHONPATH=src:tests python -m unittest discover -s tests
+      - name: Run the tests with the PDF backend
+        run: |
+          python -m pip install pypdf
+          PYTHONPATH=src:tests python -m unittest discover -s tests
+
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install the wheel and set a project up with it
+        run: |
+          python -m pip install build
+          python -m build --wheel
+          python -m pip install "$(ls dist/*.whl)"
+          research-mem --version
+          research-mem init
+          mkdir -p "$HOME/work/demo"
+          research-mem add "$HOME/work/demo"
+          research-mem check
+          research-mem setup claude          # the plan only: without --apply it changes nothing
+          test ! -e "$HOME/.claude/settings.json"
