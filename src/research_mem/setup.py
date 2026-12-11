@@ -1,14 +1,11 @@
 """Plan or install the user-level client integrations."""
 
 import argparse
-from importlib import metadata
 import json
 import os
 from pathlib import Path
 import re
-import shlex
 import stat
-import subprocess
 import sys
 import tempfile
 import tomllib
@@ -28,6 +25,8 @@ def _skill_source():
     source = Path(__file__).resolve().parents[2] / "skills" / NAME
     if (source / "SKILL.md").is_file():
         return source
+    from importlib import metadata
+
     dist = metadata.distribution(NAME)
     for entry in dist.files or []:
         if entry.as_posix().endswith(WHEEL_SKILL):
@@ -196,6 +195,8 @@ def _claude_registration(config_dir):
 
 
 def setup(client, apply=False, config=None):
+    import shlex
+
     config = config or os.environ.get("RESEARCH_MEM_CONFIG")
     prefix = ["--config", expand(config)] if config else []
     exe = sys.executable                      # the Python that runs setup has research-mem; clients may not have its PATH
@@ -251,6 +252,8 @@ def register(sub):
 
 
 def run(a):
+    import subprocess
+
     try:
         setup(a.client, a.apply, a.config)
     except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError) as e:

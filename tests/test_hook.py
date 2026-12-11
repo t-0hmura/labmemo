@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,17 @@ def write(path, text, mode="w"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, mode, encoding="utf-8") as f:
         f.write(text)
+
+
+class HookImportTest(unittest.TestCase):
+    def test_import_skips_modules_used_on_demand(self):
+        code = ("import sys\n"
+                "from research_mem import hook\n"
+                "print(sorted({'shlex', 'subprocess', 'importlib.metadata'} & sys.modules.keys()))")
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                                env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "[]")
 
 
 class HookTest(unittest.TestCase):

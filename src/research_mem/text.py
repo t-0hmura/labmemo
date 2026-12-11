@@ -6,15 +6,21 @@ Single kanji are left out (too common to say anything).
 """
 
 from collections import Counter, defaultdict
+from functools import lru_cache
 import math
 import re
 import unicodedata
 
-_ASCII = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*[A-Za-z0-9_]|[A-Za-z0-9_]")
-_KANJI = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff々〆ヶ]+")
-_KATAKANA = re.compile(r"[\u30a1-\u30fa\u30fc\u31f0-\u31ff]+")
-_KANA = re.compile(r"[\u3041-\u3096]+")
+_ASCII = r"[A-Za-z0-9_][A-Za-z0-9_.\-]*[A-Za-z0-9_]|[A-Za-z0-9_]"
+_KANJI = r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff々〆ヶ]+"
+_KATAKANA = r"[\u30a1-\u30fa\u30fc\u31f0-\u31ff]+"
+_KANA = r"[\u3041-\u3096]+"
 _STOP = {"the", "a", "an", "of", "to", "in", "and", "or", "is", "for", "on", "with", "it", "be", "as", "at", "by"}
+
+
+@lru_cache(maxsize=1)
+def _unit_patterns():
+    return tuple(re.compile(pattern) for pattern in (_ASCII, _KANJI, _KATAKANA, _KANA))
 
 
 def normalize(s):
@@ -32,26 +38,27 @@ def units(s):
     inflections) is used only when a text has nothing else, so 「文献の番号」 gives 文献 and 番号 but not 献の or の番.
     """
     s = normalize(s)
-    out = [w for w in _ASCII.findall(s) if w not in _STOP]
-    for pattern in (_KANJI, _KATAKANA):
+    ascii_word, kanji, katakana, kana = _unit_patterns()
+    out = [w for w in ascii_word.findall(s) if w not in _STOP]
+    for pattern in (kanji, katakana):
         for run in pattern.findall(s):
             size = len(run)
             if size > 2:
                 out.extend(_bigrams(run))
-            elif size == 2 or pattern is _KATAKANA:
+            elif size == 2 or pattern is katakana:
                 out.append(run)
     if not out:
-        for run in _KANA.findall(s):
+        for run in kana.findall(s):
             out.extend(_bigrams(run) if len(run) > 1 else [run])
-        out.extend(c for c in s if not c.isspace() and not c.isascii() and not _KANA.match(c))
+        out.extend(c for c in s if not c.isspace() and not c.isascii() and not kana.match(c))
     return out
 
 
-_SKILL_DOCUMENTS = tuple(re.compile(pattern, re.I | re.ASCII) for pattern in (
+_SKILL_DOCUMENTS = (
     r"論文|原稿|\b(?:papers?|manuscripts?)\b",
     r"要旨|\babstracts?\b",
-))
-_SKILL_TOPICS = tuple(re.compile(pattern, re.I | re.ASCII) for pattern in (
+)
+_SKILL_TOPICS = (
     r"文章|本文|執筆|書き直|\b(?:writing|drafting|prose)\b",
     r"スライド|\bslides?\b",
     r"ポスター|\bposters?\b",
@@ -60,9 +67,16 @@ _SKILL_TOPICS = tuple(re.compile(pattern, re.I | re.ASCII) for pattern in (
     r"図解|作図|機構図|図の|図を|図[1-9]|\b(?:diagrams?|figures?|workflows?)\b",
     r"レイアウト|見た目|余白|幅を(?:広|狭)|横に(?:広|ひろ)|\b(?:layouts?|typography)\b",
     r"\b(?:intro|introduction|objective)\b",
-))
+)
 _SKILL_STOP = {"skill", "skills", "use", "tool", "task", "file", "agent", "work", "model", "si",
                "使う", "作業", "必要", "確認", "説明", "最新", "記録", "コマ", "マン", "ンド"}
+
+
+@lru_cache(maxsize=1)
+def _skill_patterns():
+    documents = tuple(re.compile(pattern, re.I | re.ASCII) for pattern in _SKILL_DOCUMENTS)
+    topics = tuple(re.compile(pattern, re.I | re.ASCII) for pattern in _SKILL_TOPICS)
+    return documents, topics
 
 
 def rank_skills(task, records):
@@ -71,8 +85,9 @@ def rank_skills(task, records):
     terms = {u for u in units(query) if len(u) > 1 and not u[0].isdigit()} - _SKILL_STOP
     if not terms:
         return []
-    topics = {p for p in _SKILL_TOPICS if p.search(query)}
-    documents = {p for p in _SKILL_DOCUMENTS if p.search(query)}
+    document_patterns, topic_patterns = _skill_patterns()
+    topics = {p for p in topic_patterns if p.search(query)}
+    documents = {p for p in document_patterns if p.search(query)}
     index = Index(common=0.3)
     candidates = {}
     for r in records:
@@ -108,7 +123,8 @@ def term_counts(text):
 
 
 def _has_primary_terms(counts):
-    return any(u.isascii() or _KATAKANA.fullmatch(u) or (len(u) == 2 and _KANJI.fullmatch(u)) for u in counts)
+    _, kanji, katakana, _ = _unit_patterns()
+    return any(u.isascii() or katakana.fullmatch(u) or (len(u) == 2 and kanji.fullmatch(u)) for u in counts)
 
 
 def merge_term_counts(base, extra):
