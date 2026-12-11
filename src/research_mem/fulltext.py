@@ -32,6 +32,7 @@ import unicodedata
 
 from .i18n import tx
 from . import ledger, sources
+from .store import fcntl
 from .core import expand
 from .words import JA
 
@@ -421,7 +422,6 @@ def update_pages(m, workers=None):
         import pypdf
     except ImportError:
         raise FulltextError(tx("extracting page text needs pypdf: pip install pypdf"))
-    import fcntl
     hidden, out = _Hidden(m), []
     for shelf in shelves(m):
         t0 = time.time()
@@ -430,7 +430,8 @@ def update_pages(m, workers=None):
         os.makedirs(pages, exist_ok=True)
         with open(os.path.join(store, "update.lock"), "a") as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if fcntl:                                 # not POSIX: the update runs without the lock
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 raise FulltextError(tx("another update of %s is running") % store)
             old = ((_manifest(store) or {}).get("pdfs")) or {}

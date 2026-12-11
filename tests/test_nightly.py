@@ -18,8 +18,9 @@ from research_mem.core import Memory
 
 STEPS = ["log months", "obsolete", "replaced lines", "references", "record form", "incident review",
          "same-subject decisions", "similar incidents", "shared across projects", "reconcile", "shelf catalog",
-         "approved cases", "stale records"]
-READ_ONLY = ["read only"] + STEPS                   # the default run reports and writes nothing
+         "statements", "approved cases", "stale records"]
+READ_ONLY = ["read only"] + [s for s in STEPS if s != "statements"]   # the default run reports and writes nothing
+WITHOUT_FILES = [s for s in STEPS if s not in ("log months", "shelf catalog")]   # --no-rotate --no-catalog
 
 
 class NightlyTest(unittest.TestCase):
@@ -155,7 +156,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
     def test_options_and_a_failing_step(self):
         with mock.patch.object(refs, "check", side_effect=OSError("disk")):
             sections = nightly.nightly(self.m, rotate=False, catalog=False, apply=True)
-        self.assertEqual([s[0] for s in sections], STEPS[1:-3] + STEPS[-2:])
+        self.assertEqual([s[0] for s in sections], WITHOUT_FILES)
         self.assertEqual(dict((s[0], s[2]) for s in sections)["references"], "OSError: disk")
         self.assertTrue(dict((s[0], s[1]) for s in sections)["obsolete"])  # the other steps still ran
 

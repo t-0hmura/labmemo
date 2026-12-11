@@ -97,6 +97,9 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
             step("shelf catalog", lambda: [m.words.catalog_pending.format(root=s["root"])
                                            for s in fulltext.shelves(m)
                                            if os.path.isdir(s["root"]) and fulltext.catalog_differs(m, s["root"])])
+    if apply:                                       # the statements of past sessions, by ledger.keep_days
+        from . import ledger
+        step("statements", lambda: [m.words.statements_archived % n for n in [ledger.archive_expired(m)] if n])
     from . import judge
     step("approved cases", lambda: judge.approved_cases(m))
     step("stale records", lambda: judge.stale_records(m))

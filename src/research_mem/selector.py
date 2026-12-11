@@ -753,7 +753,7 @@ def on_event(hk, ev, h, st):
             if hk.recall.search(task):
                 states = sorted((t for t in work if hk.by_track(t)), key=lambda t: work[t], reverse=True)
             if hk.opts.get("ledger") is not False and not prompt.startswith("/") and hk.trace is None:   # not in a dry run
-                ledger.add(ledger.path_of(hk.state_path(h)), "user", prompt, stamp)
+                ledger.add(ledger.path_of(hk.state_path(h)), "user", prompt, stamp, config=hk.m.config)
             if not h.get("agent_id") and hk.trace is None:
                 note = clear_note(hk, h, st, task, bool(entering) and had_work)
                 if note:
@@ -1595,7 +1595,8 @@ def on_post(hk, h, st):
     answers = resp.get("answers") if isinstance(resp, dict) else None
     if isinstance(answers, dict):
         for q, a in answers.items():
-            ledger.add(path, "answer", a if isinstance(a, str) else json.dumps(a, ensure_ascii=False), stamp, question=str(q))
+            ledger.add(path, "answer", a if isinstance(a, str) else json.dumps(a, ensure_ascii=False), stamp,
+                       question=str(q), config=hk.m.config)
     elif isinstance(resp, str):
-        ledger.add(path, "answer", resp, stamp)
+        ledger.add(path, "answer", resp, stamp, config=hk.m.config)
     return ""

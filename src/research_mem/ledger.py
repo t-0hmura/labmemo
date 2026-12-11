@@ -13,7 +13,6 @@ import sys
 import tempfile
 import time
 from contextlib import suppress
-from contextvars import ContextVar
 from functools import lru_cache
 
 from .core import expand
@@ -40,8 +39,6 @@ SECRET_PATTERNS = (
     re.compile(r"-----BEGIN (?P<label>(?:[A-Z0-9]+ )*PRIVATE KEY)-----[ \t]*" + _PEM_NEWLINE +
                r"(?P<secret>[\s\S]+?)(?=" + _PEM_NEWLINE + r"-----END (?P=label)-----)"),
 )
-_hook_policy = ContextVar("statement_hook_policy", default=None)
-
 
 def _options(config):
     opts = (config or {}).get("ledger")
@@ -84,34 +81,12 @@ def _redact_group(match):
     return match.string[match.start():start] + REDACTED + match.string[end:match.end()]
 
 
-def _directory(m, opts):
+def directory(m, opts):
     return expand(opts["state_dir"], m.base) if opts.get("state_dir") else os.path.join(m.state_dir, "hook")
 
 
-def directory(m, opts):
-    """Resolve the hook directory and pass its settings to the next statement path."""
-    root = _directory(m, opts)
-    config = _options(m.config)
-    _hook_policy.set((root, config) if config else None)
-    return root
-
-
-class _StatementPath(str):
-    def __new__(cls, path, options):
-        value = super().__new__(cls, path)
-        value.options = options
-        return value
-
-
 def path_of(state_path):
-    path = (state_path[:-5] if state_path.endswith(".json") else state_path) + SUFFIX
-    policy = _hook_policy.get()
-    if policy is not None:
-        _hook_policy.set(None)
-        root, options = policy
-        if os.path.dirname(state_path) == root:
-            return _StatementPath(path, options)
-    return path
+    return (state_path[:-5] if state_path.endswith(".json") else state_path) + SUFFIX
 
 
 RECORDED = ".recorded"
@@ -127,7 +102,7 @@ def note_recorded(m, rid):
     sid = session_id()
     if not sid:
         return
-    d = _directory(m, m.config.get("hook") or {})
+    d = directory(m, m.config.get("hook") or {})
     try:
         os.makedirs(d, mode=0o700, exist_ok=True)
         with open(os.path.join(d, re.sub(r"[^\w.-]", "_", sid)[:120] + RECORDED), "a", encoding="utf-8") as f:
@@ -193,7 +168,7 @@ def archive_expired(m):
     cutoff = time.time() - days * 86400
     root = os.path.join(m.state_dir, "archive")
     sessions = os.path.join(m.state_dir, "sessions")
-    hook = _directory(m, m.config.get("hook") or {})
+    hook = directory(m, m.config.get("hook") or {})
     sources = (
         (hook, SUFFIX, ("hook",)),
         (sessions, ".json", ("sessions",)),
@@ -214,7 +189,7 @@ def archive_expired(m):
 
 def manage(m, days, delete, archive=False):
     """List, delete or archive statement files by their last modification time."""
-    root = _directory(m, m.config.get("hook") or {})
+    root = directory(m, m.config.get("hook") or {})
     v, now = m.words, time.time()
     count = size = old = deleted = archived = 0
     oldest, newest = float("inf"), float("-inf")
@@ -265,8 +240,6 @@ def add(path, kind, text, stamp, question="", *, config=None):
     text = (text or "").strip()
     if not text:
         return False
-    if config is None and isinstance(path, _StatementPath):
-        config = {"ledger": path.options}
     try:
         patterns = redaction_patterns(config)
     except ValueError as e:

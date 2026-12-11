@@ -152,6 +152,7 @@ _VALUES = {
         '%s：%d 節を %s へ移動'),
     'rotate_recent': ('%s changed within the last %d seconds. Deferred the move until the next run',
         '%s は直近 %d 秒以内に変更されたため、月の移動を次の晩に延期'),
+    'statements_archived': ('Moved %d statement files to the archive', '発言の控えを %d 件アーカイブへ移動'),
     'rotate_pending': ('{path}: {n} sections of {months} to move (run it with --apply)',
         '{path}：{months} の {n} 節が移動の対象（移動するには --apply）'),
     'catalog_pending': ('{root}: CATALOG.tsv to write again (run it with --apply)',

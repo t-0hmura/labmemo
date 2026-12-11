@@ -270,6 +270,7 @@ JA = {
         'hook：実行の記録なし（client が次に実行したときに書かれる）',
     'the last hook that worked was %s, %d days ago: check that the client still runs it':
         'hook が最後に動いたのは %s（%d 日前）。client が今も hook を実行しているか確認する',
+    'statements': '発言の控え',
     'read only': '読み取りのみ',
     'log months': 'LOG の月',
     'obsolete': '古い記録',
