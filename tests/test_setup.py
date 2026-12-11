@@ -43,6 +43,18 @@ class SetupTest(unittest.TestCase):
         path.write_text(raw, encoding="utf-8")
         return raw
 
+    def test_setup_preview_prints_apply_command_and_exits_zero(self):
+        self.config.write_text('{"language": "ja"}', encoding="utf-8")
+        before = self.snapshot()
+        for client in ("claude", "codex", "agy"):
+            with self.subTest(client=client):
+                self.assertEqual(self.run_cli(client).splitlines()[-1],
+                                 f"No changes applied. To apply them, run research-mem setup {client} --apply")
+                self.assertEqual(self.run_cli(client, "--config", str(self.config)).splitlines()[-1],
+                                 f"変更は未適用です。適用するには research-mem setup {client} --apply"
+                                 f" --config '{self.config}' を実行してください。")
+        self.assertEqual(self.snapshot(), before)
+
     def test_codex_plan_and_two_applies_keep_user_settings(self):
         hooks = self.codex / "hooks.json"
         hooks_original = self.seed(hooks)

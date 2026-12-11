@@ -15,7 +15,7 @@ A record file ``<store>/<project or _shared>/<id with : as _>.md`` looks like::
     ---
     Free Markdown text.
 
-Front matter values are plain one-line text; only ``sources`` is JSON.
+Front matter values are one-line text with optional surrounding quotes. Only ``sources`` is JSON.
 Records are written once: a correction is a new record whose ``supersedes`` names the old one.
 
 Reviews (``reviews.md`` next to the records) are written only by the owner's command line
@@ -52,8 +52,8 @@ class StoreError(Exception):
     pass
 
 
-def read_text(path):
-    with open(path, encoding="utf-8") as f:
+def read_text(path, *, newline=""):
+    with open(path, encoding="utf-8", newline=newline) as f:
         return f.read()
 
 
@@ -66,29 +66,37 @@ def file_name(rid):
 
 
 def parse(text):
-    """(front matter dict, body) of a record file. Raises StoreError for a file without front matter."""
+    """(front matter dict, body) of a record file, with newlines normalized to LF."""
+    text = text.replace("\r\n", "\n")
     if not text.startswith("---\n"):
         raise StoreError(tx("no front matter"))
     end = text.find("\n---\n", 4)
     if end < 0:
         raise StoreError(tx("front matter is not closed"))
     meta = {}
-    for line in text[4:end].split("\n"):
+    for number, line in enumerate(text[4:end].split("\n"), start=2):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         k, sep, v = line.partition(":")
         if not sep:
-            raise StoreError(tx("bad front matter line: %r") % line)
-        k, v = k.strip(), v.strip()
+            raise StoreError(tx("bad front matter line %d: %r") % (number, line))
+        k, v = k.strip(), v.strip(" \t")
+        if CONTROL.search(v):
+            raise StoreError(tx("front matter line %d: %s contains control characters") % (number, k))
+        v = v.strip()
+        if len(v) >= 2 and v[0] in "\"'" and v[0] == v[-1]:
+            v = v[1:-1]
         if k == "sources":
             try:
                 v = json.loads(v) if v else []
             except ValueError as e:
-                raise StoreError(tx("bad JSON for sources: %s") % e)
+                raise StoreError(tx("front matter line %d: bad JSON for sources: %s") % (number, e)) from e
             if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
-                raise StoreError(tx("sources must be a JSON list of strings"))
+                raise StoreError(tx("front matter line %d: sources must be a JSON list of strings") % number)
+            if any(CONTROL.search(x) for x in v):
+                raise StoreError(tx("front matter line %d: %s contains control characters") % (number, k))
         meta[k] = v
-    return meta, text[end + 5:]
+    return meta, text[end + 5:].replace("\r", "\n")
 
 
 def render(meta, body):
@@ -99,6 +107,8 @@ def render(meta, body):
             continue
         if k == "sources":
             v = json.dumps(v, ensure_ascii=False)
+        elif isinstance(v, str) and len(v) >= 2 and v[0] in "\"'" and v[0] == v[-1]:
+            v = '"' + v + '"'  # preserve a literal pair of quotes on readback
         lines.append("%s: %s" % (k, v))
     lines.append("---")
     return "\n".join(lines) + "\n" + body.rstrip("\n") + "\n"
@@ -312,7 +322,7 @@ class Store:
         """{record id: (state, scope, rev, date, note)} — the last review of each record wins."""
         out = {}
         try:
-            lines = read_text(self.reviews_path()).split("\n")
+            lines = read_text(self.reviews_path(), newline=None).split("\n")
         except (OSError, ValueError):
             return out
         for line in lines:

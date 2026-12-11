@@ -74,9 +74,9 @@ To give a worker agent the project's context, pass its request on stdin to `rese
 
 | Command | Description |
 |---|---|
-| `init [--store DIR] [--harness DIR] [--language en\|ja] [--force]` | Writes a config file that sets the store, adds an existing harness as a source, or chooses the language. `--force` overwrites an existing config. |
-| `add [DIR] [--name NAME] [--alias A]… [--domain D]…` | Registers a directory (default: the working directory) as a project. Adds one line to the config's `sources` and keeps the rest of the file as written; writes `DECISIONS.md` and `LOG.md` with their headings when they are missing. A directory that is already registered keeps its config line, and a name that another project uses changes nothing. |
-| `setup claude\|codex\|agy [--apply] [--config PATH]` | Previews or installs the user-level hooks and skill. |
+| `init [--store DIR] [--harness DIR] [--language en\|ja] [--force]` | Writes a config file. Options set the store and language and add an existing harness as a source. `--force` overwrites the config, carries over `sources`, `exclude_paths` and `sessions`, and lists the keys it kept. |
+| `add [DIR] [--name NAME] [--alias A]… [--domain D]…` | Registers a directory (default: the working directory) as a project. Adds one line to the config's `sources` and keeps the rest of the file as written. Creates any missing files among `AGENTS.md`, `DECISIONS.md` and `LOG.md`. `AGENTS.md` supplies the project state for `recall`. A directory that is already registered keeps its config line, and a name that another project uses changes nothing. |
+| `setup claude\|codex\|agy [--apply] [--config PATH]` | Previews changes to the user-level hooks and skill and prints the command to apply them. Add `--apply` to install them. |
 | `check [--records]` | Reports counts and problems. Flags a project with `AGENTS.md` alongside `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` when none imports `@AGENTS.md`, and tracks over Claude Code's guidance of 200 lines or Codex's default limit of 32 KiB for the full chain of instruction files. With `--records`, also flags references to line numbers in `LOG.md`, incidents of the past 14 days without an `Affects:` line, `DECISIONS.md` files over 16 KB with neither topics nor an index, broken references and references to replaced decisions. It also shows the hook's last recorded call, and reports a hook that failed or that has recorded nothing for 14 days. |
 
 ### Search and lookup

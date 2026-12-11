@@ -74,9 +74,9 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 
 | コマンド | 説明 |
 |---|---|
-| `init [--store DIR] [--harness DIR] [--language en\|ja] [--force]` | 設定ファイルを作成する。store と言語を指定でき、既存の harness を source に追加できる。既存の設定を上書きするには `--force` を付ける。 |
-| `add [DIR] [--name NAME] [--alias A]… [--domain D]…` | ディレクトリ（省略時は作業ディレクトリ）をプロジェクトとして登録する。設定の `sources` に 1 行を追加し、設定のほかの行は書かれたまま残す。`DECISIONS.md` と `LOG.md` が無ければ、見出しだけのファイルを作成する。登録済みのディレクトリでは設定を変更せず、ほかのプロジェクトが使っている名前では何も変更しない。 |
-| `setup claude\|codex\|agy [--apply] [--config PATH]` | ユーザー単位の hook と skill について、変更内容を表示するか、適用する。 |
+| `init [--store DIR] [--harness DIR] [--language en\|ja] [--force]` | 設定ファイルを作成する。store と言語を指定でき、既存の harness を source に追加できる。`--force` で設定を上書きすると、`sources`、`exclude_paths`、`sessions` を引き継ぎ、引き継いだ項目名を表示する。 |
+| `add [DIR] [--name NAME] [--alias A]… [--domain D]…` | ディレクトリ（省略時は作業ディレクトリ）をプロジェクトとして登録する。設定の `sources` に 1 行を追加し、設定のほかの行は書かれたまま残す。`AGENTS.md`、`DECISIONS.md`、`LOG.md` のうち、存在しないファイルを作成する。`recall` は `AGENTS.md` からプロジェクトの現状を読み込む。登録済みのディレクトリでは設定を変更せず、ほかのプロジェクトが使っている名前では何も変更しない。 |
+| `setup claude\|codex\|agy [--apply] [--config PATH]` | ユーザー単位の hook と skill の変更内容と、適用するコマンドを表示する。`--apply` を付けると導入する。 |
 | `check [--records]` | 件数と問題を報告する。`AGENTS.md` と `CLAUDE.md`・`.claude/CLAUDE.md`・`CLAUDE.local.md` のいずれかが併存し、どのファイルにも `@AGENTS.md` の取り込みが無いプロジェクトを報告する。Claude Code が推奨する 200 行か、Codex が読み込む指示ファイル全体の既定の上限 32 KiB を超えた track も報告する。`--records` を付けると、`LOG.md` の行番号への参照、過去 14 日の incident で `Affects:` の行が無いもの、16 KB を超え話題も索引も無い `DECISIONS.md`、壊れた参照、置き換え済みの決定への参照も示す。hook が最後に記録した呼び出しも表示し、hook の失敗と、14 日以上記録が無いことも報告する。 |
 
 ### 検索と参照

@@ -10,7 +10,7 @@ import unittest
 from helpers import harness_copy
 from research_mem import sources
 from research_mem.core import Memory, MemoryError_
-from research_mem.store import Store, StoreError
+from research_mem.store import Store, StoreError, parse, read_text
 
 
 
@@ -81,6 +81,56 @@ class Readers(Base):
 
 
 class StoreSafety(Base):
+    def test_front_matter_accepts_spaces_quotes_and_crlf(self):
+        for field, expected in (
+            (" \t title \t : \t A title \t ", {"title": "A title"}),
+            ("title: 'A title: with a colon'", {"title": "A title: with a colon"}),
+            ('title: "  padded inside the quotes  "', {"title": "  padded inside the quotes  "}),
+            ("title: '\"literal pair\"'", {"title": '"literal pair"'}),
+            ("title: 'unmatched\"", {"title": "'unmatched\""}),
+            ("sources: '[\"beta:D1\"]'", {"sources": ["beta:D1"]}),
+        ):
+            for newline in ("\n", "\r\n"):
+                with self.subTest(field=field, newline=newline):
+                    self.assertEqual(parse(newline.join(("---", field, "---", "Body", ""))),
+                                     (expected, "Body\n"))
+
+    def test_front_matter_errors_report_file_line_numbers(self):
+        path = os.path.join(self.work, "record.md")
+        for field in ("no colon", "title: embedded\ttab", "title: trailing NUL\x00", "title: \x0bstart",
+                      "title: 'quoted\x1fcontrol'", "title: contains\rkey: value", 'sources: ["escaped\\nnewline"]',
+                      "sources: malformed", "sources: [1]"):
+            with self.subTest(field=field):
+                with open(path, "w", encoding="utf-8", newline="") as file:
+                    file.write(f"---\r\n# comment\r\n\r\n{field}\r\n---\r\nBody\r\n")
+                with self.assertRaisesRegex(StoreError, r"4 行目"):
+                    parse(read_text(path))
+
+    def test_reformatted_store_record_round_trips(self):
+        store = self.m.store
+        args = ("beta", "note", "A title: with a colon", "Body")
+        options = {"conditions": "on GPU", "sources": ["beta:D1"], "key": "k-reformatted"}
+        rid, path, _ = store.write(*args, **options)
+        with open(path, encoding="utf-8") as file:
+            original = file.read()
+        _, front_matter, body = original.split("---\n", 2)
+        reformatted = []
+        for line in front_matter.splitlines():
+            key, _, value = line.partition(": ")
+            reformatted.append(f"  {key}  :  '{value}'  ")
+        with open(path, "w", encoding="utf-8", newline="\r\n") as file:
+            file.write("---\n" + "\n".join(reformatted) + "\n---\n" + body)
+        self.assertEqual(parse(read_text(path)), parse(original))
+        self.assertEqual(store.write(*args, **options), (rid, path, False))
+
+    def test_store_preserves_literal_quote_pairs_in_new_records(self):
+        store = self.m.store
+        title, key = '"A quoted title"', "'quoted key'"
+        rid, path, _ = store.write("beta", "note", title, "Body", key=key)
+        self.assertEqual(store.find_key("beta", key)[1]["title"], title)
+        self.assertEqual(store.find_key("beta", key)[1]["key"], key)
+        self.assertEqual(store.write("beta", "note", title, "Body", key=key), (rid, path, False))
+
     def test_control_characters_cannot_add_front_matter(self):
         for title in ("Push\rkind: knowledge", "x id: alpha:S1", "y\x00"):
             with self.assertRaises(MemoryError_):

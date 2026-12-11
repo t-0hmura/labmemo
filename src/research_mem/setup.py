@@ -230,6 +230,8 @@ def setup(client, apply=False, config=None):
     for path, original, updated, what in changes:
         print(tx("%s %s in %s") % (tx("Keep") if original == updated else tx("Set up"), what, path))
     if not apply:
+        apply_command = shlex.join([NAME, "setup", client, "--apply", *prefix])
+        print(tx("No changes applied. To apply them, run %s") % apply_command)
         return
     for path, original, updated, _ in changes:
         if original != updated:

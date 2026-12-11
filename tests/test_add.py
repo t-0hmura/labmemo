@@ -1,4 +1,4 @@
-"""`research-mem add`: a directory becomes a project with one line in the config and two files of headings."""
+"""Project registration and config initialization."""
 
 import io
 import json
@@ -52,6 +52,58 @@ class AddTest(unittest.TestCase):
         m = Memory(config_path=str(self.config))
         m.refresh()
         self.assertEqual(m.resolve("shop"), "shop")
+
+    def test_add_creates_track_that_recall_reads(self):
+        for language, headings, placeholder, wrote in (
+            ("en", ["Purpose", "State", "To-do", "Constraints"],
+             "Summarize the current state of the project.", "research-mem: wrote {}"),
+            ("ja", ["目的と結論", "現状", "今後の作業", "本 project 固有の制約"],
+             "プロジェクトの進捗を要約します。", "research-mem：{} を作成"),
+        ):
+            with self.subTest(language=language):
+                self.config = self.home / language / "config.json"
+                project = self.config.parent / "shop"
+                project.mkdir(parents=True)
+                track = project / "AGENTS.md"
+                self.write_config(json.dumps({"language": language, "records_dir": "records"}))
+                code, out, err = self.cli("add", str(project))
+                self.assertEqual(code, 0, err)
+                self.assertIn(wrote.format(track), out)
+                blocks = track.read_text(encoding="utf-8").strip().split("\n\n")
+                self.assertEqual(blocks[0], "# shop")
+                self.assertEqual(blocks[1::2], [f"## {heading}" for heading in headings])
+                self.assertEqual([len(block.splitlines()) for block in blocks[2::2]], [1] * 4)
+                code, out, err = self.cli("recall", "shop")
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn(f"## {headings[1]}\n{placeholder}", out)
+
+    def test_init_force_preserves_registered_sources_and_settings(self):
+        previous = {
+            "language": "en",
+            "sources": [{"type": "project", "name": name, "root": f"../work/{name}"}
+                        for name in ("shop", "site")],
+            "exclude_paths": ["../work/*/private"],
+            "sessions": {"claude": ["../sessions"]},
+        }
+        original = json.dumps(previous)
+        self.write_config(original)
+        code, _, err = self.cli("init", "--language", "ja")
+        self.assertEqual(code, 2)
+        self.assertIn("use --force", err)
+        self.assertEqual(self.config.read_text(encoding="utf-8"), original)
+        code, out, err = self.cli("init", "--force", "--language", "ja")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("kept config keys sources, exclude_paths, sessions", out)
+        cfg = json.loads(self.config.read_text(encoding="utf-8"))
+        self.assertEqual(cfg["language"], "ja")
+        for key in ("sources", "exclude_paths", "sessions"):
+            self.assertEqual(cfg[key], previous[key])
+
+    def test_init_force_replaces_invalid_json(self):
+        self.write_config("{")
+        code, _, err = self.cli("init", "--force")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["sources"], [])
 
     def test_init_configures_keywords_for_search_check_and_hooks(self):
         for language, store, word, help_line, added, unchanged, unknown, no_table in (
@@ -144,8 +196,7 @@ class AddTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual((self.repo / "DECISIONS.md").read_text(encoding="utf-8"), "my own notes\n")
         self.assertIn("kept %s" % (self.repo / "DECISIONS.md"), out)
-        self.assertIn("has no AGENTS.md", out)
-        self.assertFalse((self.repo / "AGENTS.md").exists())
+        self.assertIn("wrote %s" % (self.repo / "AGENTS.md"), out)
 
     def test_the_working_directory_and_a_name(self):
         self.addCleanup(os.chdir, os.getcwd())
