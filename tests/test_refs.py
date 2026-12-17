@@ -13,7 +13,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from helpers import harness_copy
-from research_mem import refs
+from research_mem import refs, sources
 from research_mem.core import Memory
 
 HARNESS_BIN = os.environ.get("MEMOTREE_HARNESS_BIN", "")     # a harness's bin/ to compare with (optional)
@@ -212,6 +212,56 @@ class RefsTest(unittest.TestCase):
         self.assertEqual(gone["edges"][0]["rel"], "retracts")
         with self.assertRaises(ValueError):
             refs.history(self.m, "alpha", "D99")
+
+    def test_monthly_decision_history(self):
+        path = os.path.join(self.alpha, "log", "2026-01.md")
+        write(path, "## 2026-01-07 D2 で訂正\nD5 2026-01-04 · old value\n"
+              "## 2026-01-06 D5 で置き換え\n- D6 2026-01-03 · first value\n"
+              "## 2026-01-05 撤回：不要\nD7 2026-01-02 · discarded\n"
+              "## 2026-01-04 notes\nD8 2026-01-01 · example\n"
+              "## 2026-01-03 D2 で確認\nD9 2026-01-01 · another example\n")
+        self.m.refresh()
+        chain = self.m.read(["alpha:D6"], history=True)["records"]
+        self.assertEqual([r["id"] for r in chain], ["alpha:D6"])
+        self.assertEqual([r["id"] for r in chain[0]["history"]["chain"]], ["alpha:D6", "alpha:D5", "alpha:D2"])
+        nodes = refs.history(self.m, "alpha", "D2")["nodes"]
+        self.assertEqual({r["id"]: r["source"] for r in nodes}["alpha:D5"], path + ":2")
+        self.assertEqual(self.m.records["alpha:D5"]["status"], "corrected")
+        self.assertEqual(self.m.records["alpha:D7"]["status"], "retracted")
+        self.assertEqual(self.m.read(["alpha:D8", "alpha:D9"])["records"], [])
+        self.assertEqual([r for r in self.m.records.values() if r["source"]["path"] == path and r["kind"] == "log"],
+                         sources.log("alpha", path))
+
+    def test_monthly_history_in_records_dir(self):
+        path = os.path.join(self.work, "alpha", "log", "2026-01.md")
+        write(path, "## 2026-01-07 replaced by D2\nD1 2026-01-01 · old value\n")
+        m = Memory(dict(self.cfg, records_dir=self.work, language="en"), "test").light()
+        m.refresh()
+        self.assertEqual(refs.history(m, "alpha", "D1")["nodes"][0]["source"], path + ":2")
+        self.assertEqual(m.records["alpha:D1"]["links"], {"replaced_by": "alpha:D2"})
+
+    def test_monthly_decisions_yield_to_both_decision_files(self):
+        path = os.path.join(self.alpha, "log", "2026-01.md")
+        write(path, "## 2026-01-07 D3 で訂正\nD1 2026-01-01 · copy\nD2 2026-01-01 · copy\nD5 2026-01-01 · original\n")
+        self.m.refresh()
+        self.assertFalse(any("duplicate id" in p for p in self.m.problems))
+        for group in (self.m.records.values(), sources.project_records("alpha", self.alpha)):
+            rows = [r for r in group if r["id"] in ("alpha:D1", "alpha:D2", "alpha:D5")]
+            self.assertEqual(sorted(os.path.basename(r["source"]["path"]) for r in rows),
+                             ["2026-01.md", "DECISIONS.md", "decisions_replaced.md"])
+
+    def test_monthly_mixed_archive_uses_the_marked_successor(self):
+        write(os.path.join(self.alpha, "DECISIONS.md"), "D8 2026-01-11 · D5 を訂正：new value · ok\n", "a")
+        path = os.path.join(self.alpha, "log", "2026-01.md")
+        write(path, "## 2026-01-18 DECISIONS.md から移した行（置き換え済み・済んだ一回きり）\n"
+              "- D5 2026-01-10 · old value\n  - 移した理由：置き換え済み（D8）\n"
+              "- D6 2026-01-10 · other note\n  - 移した理由：済んだ一回きり（D8）\n")
+        self.m.refresh()
+        result = self.m.read(["alpha:D5", "alpha:D6"], history=True)
+        self.assertEqual(result["missing"], ["alpha:D6"])
+        self.assertEqual(result["records"][0]["status"], "corrected")
+        self.assertEqual(refs.history(self.m, "alpha", "D5")["edges"],
+                         [{"date": "2026-01-11", "rel": "corrects", "from": "alpha:D8", "to": "alpha:D5"}])
 
     def test_related(self):
         head = "Related:"

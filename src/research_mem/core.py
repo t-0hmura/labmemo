@@ -128,8 +128,12 @@ class Memory:
                (os.path.join(rd, "ARCHIVE.md"), "archive:" + name, lambda f: sources.archive(name, f))]
         logdir = os.path.join(rd, "log")
         if os.path.isdir(logdir):
-            out += [(os.path.join(logdir, f), "log:" + name, lambda f: sources.log(name, f))
-                    for f in sorted(os.listdir(logdir)) if len(f) == 10 and f[:4].isdigit() and f.endswith(".md")]
+            for f in sorted(os.listdir(logdir)):
+                if re.fullmatch(r"[0-9]{4}-[0-9]{2}\.md", f):
+                    out.append((os.path.join(logdir, f), "log:monthly:" + name,
+                                lambda f: sources.log(name, f, monthly_words=self.words)))
+                elif len(f) == 10 and f[:4].isdigit() and f.endswith(".md"):
+                    out.append((os.path.join(logdir, f), "log:" + name, lambda f: sources.log(name, f)))
         if p.get("dated", True):
             out += [(f, "dated:" + name, lambda f: sources.dated_note(name, root, f)) for f in self._dated(root)]
         return out
@@ -359,6 +363,8 @@ class Memory:
                 self._cache[(path, label)] = (st, rs)
                 if st[1] >= BIG or path.lower().endswith(".html"):
                     self._disk_dirty = True
+            if label.startswith("log:monthly:"):
+                rs = sources.monthly_records(rs, recs, self.words)
             for r in rs:
                 if "problem" in r:
                     problems.append(r["problem"])
