@@ -930,15 +930,15 @@ def clear_note(hk, h, st, task, switched):
         return ""
     tx = trouble(h, st)
     hk.dirty = True
-    if tx["k"] < 1:
+    if tx["k"] < 1 or tx["k"] in (tx.get("warned"), tx.get("broke")):  # older sessions marked breaks separately
         return ""
     (calls, n), (all_calls, all_n) = tx["seg"], tx["all"]
-    if (tx.get("warned") != tx["k"] and calls >= cfg(hk, "clear_calls") and n >= cfg(hk, "clear_events") and all_n
+    if (calls >= cfg(hk, "clear_calls") and n >= cfg(hk, "clear_events") and all_n
             and n / calls >= cfg(hk, "clear_ratio") * all_n / all_calls):
         tx["warned"] = tx["k"]
         return hk.lex.clear_trouble % (n / calls / (all_n / all_calls), calls, n, handover(hk, st))
-    if tx.get("broke") != tx["k"] and (switched or re.search(hk.lex.clear_break_words, task or "")):
-        tx["broke"] = tx["k"]
+    if switched or re.search(hk.lex.clear_break_words, task or ""):
+        tx["warned"] = tx["k"]
         return hk.lex.clear_break % (tx["k"], handover(hk, st))
     return ""
 
@@ -1402,7 +1402,7 @@ def fail_block(hk, h, st, name, t, cmd, room):
             ("failed", sum(r[2] == "failed" for r in rows)), ("partial", sum(r[2] == "partial" for r in rows)),
             ("incident", sum(r[1] == "incident" for r in rows))) if n)
         _, _, _, date, what, rid, _, _ = rows[0]
-        sig = "%s|%s" % (rid, counts)
+        sig = "%s|%s|%s" % (rid, counts, sources.h6(what))
         if seen.get(p) == sig:                              # shown in this context and unchanged since
             continue
         what = what if len(what) <= FAIL_WHAT else what[:FAIL_WHAT] + "…"

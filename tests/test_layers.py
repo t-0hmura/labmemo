@@ -855,6 +855,17 @@ class LayersTest(unittest.TestCase):
         self.assertNotIn("作業の区切り", self.prompt("ありがとう", transcript_path=fresh, session_id="fresh"))   # no compaction
         self.assertEqual(selector.trouble({"transcript_path": fresh}, {})["all"], [40, 5])
 
+    def test_handover_triggers_share_one_warning_per_interval(self):
+        hk = self.hk()
+        for first_break in (False, True):
+            tx = {"k": 1, "seg": [40, 0 if first_break else 5], "all": [80, 5]}
+            with mock.patch.object(selector, "trouble", return_value=tx):
+                self.assertTrue(selector.clear_note(hk, {}, {}, "", first_break))
+                tx["seg"] = [40, 5]
+                self.assertFalse(selector.clear_note(hk, {}, {}, "", not first_break))
+                tx["k"] += 1
+                self.assertTrue(selector.clear_note(hk, {}, {}, "", False))
+
     def test_a_relative_path_meets_the_exclusions_written_for_absolute_paths(self):
         dated = os.path.join(self.beta, "20261208_work")
         os.makedirs(dated, exist_ok=True)

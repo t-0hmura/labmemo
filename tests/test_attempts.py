@@ -111,6 +111,16 @@ class AttemptsTest(unittest.TestCase):
         self.assertIn(self.script, self.tool("Bash", session="s2", command="qsub run_irc.sh",
                                              cwd=os.path.dirname(self.script)))                # a command runs it
 
+    def test_changed_attempt_text_renews_warning_with_same_id(self):
+        self.attempt(self.script, "original", "failed")
+        ix = self.index()
+        rid = ix.failures(self.script)[0][5]
+        self.assertIn("original", self.tool("Edit", file_path=self.script))
+        with ix.db:
+            ix.db.execute("UPDATE fail SET title=? WHERE id=?", ("corrected", rid))
+        self.assertIn("corrected", self.tool("Edit", file_path=self.script))
+        self.assertNotIn("corrected", self.tool("Edit", file_path=self.script))
+
     def test_the_failure_line_comes_again_after_a_compaction_or_a_new_record(self):
         self.attempt(self.script, "maxcycles を 200 にした", "failed")
         self.index()
