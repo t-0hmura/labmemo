@@ -69,7 +69,7 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 - `done` は `## To-do` の番号つきの項目を、原文のまま `LOG.md` 先頭の `## YYYY-MM-DD Done: To-do <n>` へ移します。
 - `archive` は、文を失わずに track を短く保ちます。`## State` と `## To-do` の項目のうち 1 文より長いものを、先頭の 1 文と `[A7]` のような印に短縮し、元の行をそのまま `ARCHIVE.md` 末尾の `## A7 YYYY-MM-DD State` へ移します。原文は `research-mem read petase-path:A7` で読めるほか、`search` でも見つかります。1 文の項目はそのまま残り、印の読み方を示す 1 行が `## State` の下に置かれます。短縮した項目に文を追加すると、次の番号で再度移します。設定に `"record": {"archive": true}` を指定すると、`record` で書き込むたびに、対象プロジェクトでこの処理を実行します。
 
-書き込み後に track が 8 KB を超えていれば、14 日より古い日付つきの現状行のうち、「今後の作業」の項目から参照されていないものを、古い順に `LOG.md` へ移します。`research-mem rotate` は `LOG.md` から前月以前の項目を `log/YYYY-MM.md` へ移します。
+書き込み後と `research-mem nightly --apply` の実行時に track が 8 KB を超えていれば、日付つきの現状行のうち「今後の作業」の項目から参照されていないものを、track が 8 KB を下回るまで古い順に `LOG.md` へ移します。新しい 3 行は残します。`research-mem rotate` は `LOG.md` から前月以前の項目を `log/YYYY-MM.md` へ移します。
 
 複数のエージェントが同時に書き込めます。書き込みのたびに `<project>/.record.lock`（harness 自身の `record` ツールが使う lock）で POSIX lock を取得し、置き換える直前に各ファイルを読み直します。そのうえで一時ファイルに書き込み、元のファイル名に付け替えます。読み込み後にファイルが変更されていた場合は書き込みを 1 回やり直し、再度変更されていれば書き込みを拒否します。`record` は、`exclude_paths` や harness によって隠されたファイルには書き込みません。
 
