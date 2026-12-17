@@ -601,8 +601,10 @@ def hand_back(hk, h, st):
     texts, given, missed = hk.pack([(s, "request") for s in new if s["name"] not in carried], room)
     if not texts:
         return ""
-    for s, why, v, ids in given + missed:
+    for s, why, v, ids in missed:
         shown[s["name"]] = {"sig": H.fsig(s["file"]), "when": stamp}
+    for s, why, v, ids in given:
+        shown[s["name"]] = {"sig": H.fsig(s["file"]), "when": stamp, "instructions": ids}
     hk.entries += [(s["name"], ids, len(v), "context", why) for s, why, v, ids in given]
     hk.entries += [(s["name"], ids, 0, "line", why) for s, why, v, ids in missed]
     sub["handed"] = time.time()
@@ -739,7 +741,12 @@ def on_event(hk, ev, h, st):
         first = st.setdefault("start", t0) == t0
         for k in hk.seen(prompt) if prompt else ():         # a worker's request already carries these rules
             s = next(x for x in hk.scenes if x["name"] == k)
-            ss[k] = {"sig": H.fsig(s["file"]), "when": stamp}
+            sig = H.fsig(s["file"])
+            if ss.get(k, {}).get("sig") != sig:
+                ss[k] = {"sig": sig, "when": stamp}
+            ids = re.findall(r"^(" + re.escape(k) + r":\d+) ", prompt, re.M)
+            if ids:
+                ss[k]["instructions"] = sorted(set(ss[k].get("instructions", ())) | set(ids))
         task = prompt.split(H.CTX_END, 1)[1] if worker and H.CTX_END in prompt else prompt
         if task and not worker:                             # a prompt in a scene's words: its rules are due with the next tool call
             due = st.setdefault("due", [])

@@ -480,30 +480,34 @@ class Hook:
         lex = self.lex
         return _word(lex, "POINTER") % (self.span(s["name"], len(ids), ids), self.where(s))
 
-    def short_view(self, s, numbers=None):
+    def short_view(self, s, numbers=None, skip=()):
         """(text, ids) of a scene's short form: one line that says where the full text is, then `<ID> <instruction>` for
         each rule numbered in numbers (all rules when None; a number no longer there is skipped)."""
         lex = self.lex
-        entries = [(i, l) for i, l in self.rule_entries(s) if numbers is None or i in numbers]
+        entries = [(i, l) for i, l in self.rule_entries(s)
+                   if (numbers is None or i in numbers) and "%s:%d" % (s["name"], i) not in skip]
         if not entries:
             return "", []
         ids = ["%s:%d" % (s["name"], i) for i, _ in entries]
         lines = ["%s %s" % (rid, rule_instruction(l, lex)) for rid, (_, l) in zip(ids, entries)]
         return _word(lex, "OHEAD") % (s["name"], self.where(s)) + "\n" + "\n".join(lines), ids
 
-    def short_forms(self, scenes, ops, room):
+    def short_forms(self, scenes, ops, room, shown):
         """The short forms of the scenes [scene] whose operation a tool call is, in order and each whole: together
         within op_max characters (the first one also beyond it), all within room. The others are named in one line."""
         lex, cap = self.lex, selector.cfg(self, "op_max")
         out, left, used, size = [], [], 0, 0
         for s in scenes:
-            v, ids = self.short_view(s, ops[s["name"]])
+            state = shown[s["name"]]
+            v, ids = self.short_view(s, ops[s["name"]], state.get("instructions", ()))
             if not v:
                 continue
             if used + len(v) + 2 <= room and (not out and not left or size + len(v) <= cap):
                 out.append(v)
                 used, size = used + len(v) + 2, size + len(v)
                 self.entries.append((s["name"], ids, len(v), "operation", "operation"))
+                state.setdefault("instructions", []).extend(ids)
+                self.dirty = True
             else:
                 left.append((s, ids))
         if left:
@@ -647,7 +651,7 @@ class Hook:
     def on_tool(self, h, st):
         """A tool call that hits a scene (command pattern, file glob or operation) gets its rules, once per context (a
         subagent's own), whole or named in one line within TOOL_MAX; a later call that is the scene's operation gets
-        the instruction parts of its rules (`short_forms`). An operation without the step its scene row enforces is
+        only instructions not yet shown (`short_forms`). An operation without the step its scene row enforces is
         refused (selector.step_gate)."""
         try:
             stop = selector.step_gate(self, h, st)
@@ -675,7 +679,7 @@ class Hook:
     def scene_texts(self, h, st, room, project_cmd=None, writes=None):
         """The rule texts of the scenes a tool call hits, within room characters: a scene's rules in short form (the
         instruction of each rule and where the full text is) the first time in a context, and after that, when the call
-        is the scene's operation, the short form of the operation's rules every time."""
+        is the scene's operation, only instructions missing from this context."""
         if not self.scenes:
             return []
         t = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
@@ -723,11 +727,11 @@ class Hook:
         texts, given, missed = self.pack([(s, why(s)) for s in new], room, quiet)
         fresh = {s["name"] for s in new}
         texts += self.short_forms([s for s in hits if s["name"] in ops and s["name"] not in fresh], ops,
-                                  room - sum(len(x) + 2 for x in texts))
+                                  room - sum(len(x) + 2 for x in texts), shown)
         named = [x for x in missed if x[0]["name"] not in quiet]
         stamp = now()
         for s, why, v, ids in given:
-            shown[s["name"]] = {"sig": fsig(s["file"]), "when": stamp}
+            shown[s["name"]] = {"sig": fsig(s["file"]), "when": stamp, "instructions": ids}
             self.entries.append((s["name"], ids, len(v), "context", why))
         self.entries += [(s["name"], ids, 0, "line", why) for s, why, v, ids in named]
         for s, why, v, ids in named:    # the line that names a scene's rules is given once; the rules themselves still
