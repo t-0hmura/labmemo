@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from research_mem import writer
+from research_mem import checks, writer
 from research_mem.cli import main
 from research_mem.core import Memory
 from research_mem.words import EN, JA
@@ -113,6 +113,72 @@ class ArchiveTest(unittest.TestCase):
                 code, out, err = self.cli("read", "shop:A1", *args)
                 self.assertEqual(code, 0, err)
                 self.assertTrue(body in out)
+
+    def test_oversize_track_uses_the_same_plan_for_nightly_preview_and_apply(self):
+        purpose = "Publish the atlas. " + "explanation " * 800 + "\n"
+        task = "17. Check D15 and S2.\n   " + "steps " * 1600 + "\n"
+        ref = "- Read the appendix. " + "details " * 1200 + "\n"
+        rules = "## Constraints\nS2 Always keep the raw input. Keep the quote too.\n"
+        oldest = "- 2025-01-01: Moved the shop.\n"
+        self.setup("## Purpose\n" + purpose + "## State\n" + oldest +
+                   "".join("- 2026-01-0%d: Work.\n" % i for i in range(1, 4)) +
+                   "## To-do\n" + task + rules + "## References\n" + ref)
+        before = self.text("AGENTS.md")
+        args = ("nightly", "--no-catalog", "--no-rotate")
+        rc, out, err = self.cli(*args)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("items to shorten 3", out)
+        self.assertNotIn("8 KB", out)
+        self.assertEqual(before, self.text("AGENTS.md"))
+        for name in ("ARCHIVE.md", "LOG.md"):
+            self.assertFalse((self.repo / name).exists())
+        rc, out, err = self.cli(*args, "--apply")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("items shortened 3", out)
+        after = self.text("AGENTS.md")
+        self.assertLessEqual(len(after.encode()), writer.TRACK_BYTES)
+        self.assertIn(oldest, self.text("LOG.md"))
+        self.assertNotIn(oldest, after)
+        self.assertIn(rules, after)
+        for item, prefix in ((purpose, "Publish the atlas."), (task, "17. Check D15 and S2."), (ref, "- Read the appendix.")):
+            mark = next(line.split()[-1] for line in after.splitlines() if line.startswith(prefix))
+            self.assertRegex(mark, r"^\[A\d+\]$")
+            rc, out, err = self.cli("read", "shop:" + mark[1:-1])
+            self.assertEqual(rc, 0, err)
+            self.assertIn(item.rstrip(), out)
+
+    def test_record_compacts_long_single_sentences_without_opt_in(self):
+        task = "42. Review D5 " + "word " * 1800 + "and decide.\n"
+        self.setup("## State\n## To-do\n" + task + "## Constraints\nS1 Keep.\n")
+        (self.repo / "LOG.md").write_text("# shop — Log\n", encoding="utf-8")
+        rc, out, err = self.cli("record", "log", "shop", "A note", "one line")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("items shortened 1", out)
+        self.assertIn("42. Review D5 ", self.text("AGENTS.md"))
+        self.assertIn("… [A1]", self.text("AGENTS.md"))
+        self.assertIn(task, self.text("ARCHIVE.md"))
+        self.assertLessEqual(len(self.text("AGENTS.md").encode()), writer.TRACK_BYTES)
+
+    def test_excluded_archive_does_not_swallow_the_size_warning(self):
+        self.setup("## Purpose\n" + "x" * 9000 + "\n## Constraints\nS1 Keep.\n")
+        cfg = json.loads(self.config.read_text(encoding="utf-8"))
+        cfg["exclude_paths"] = [str(self.repo / "ARCHIVE.md")]
+        w = writer.Writer(Memory(cfg))
+        before = self.text("AGENTS.md")
+        message, = w.prune_tracks()["messages"]
+        self.assertIn("%d bytes over the limit" % (len(before.encode()) - writer.TRACK_BYTES), message)
+        self.assertIn("Purpose", message)
+        self.assertEqual(before, self.text("AGENTS.md"))
+        self.assertFalse((self.repo / "ARCHIVE.md").exists())
+
+    def test_reconcile_still_checks_paths_in_shortened_paragraphs(self):
+        self.setup("## Purpose\nPublish the atlas. " + "data " * 2000 + "[source](missing.md)\n")
+        m = Memory(config_path=str(self.config))
+        writer.Writer(m).prune_tracks()
+        self.assertNotIn("missing.md", self.text("AGENTS.md"))
+        row, = checks.reconcile(m, "shop")
+        self.assertEqual(row["id"], "shop:A1")
+        self.assertIn("missing.md", row["reasons"][0])
 
     def test_the_full_text_is_read_and_found_by_its_number(self):
         self.cli("record", "archive", "shop")
