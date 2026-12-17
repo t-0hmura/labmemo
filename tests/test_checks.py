@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from helpers import harness_copy, workdir
 from research_mem import checks, hook
@@ -26,6 +27,7 @@ class ProjectLayoutChecks(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
+        self.enterContext(patch.dict(os.environ, HOME=str(self.root)))
         self.website = self.root / "website"
         self.thesis = self.root / "thesis"
         self.website.mkdir()
@@ -75,6 +77,26 @@ class ProjectLayoutChecks(unittest.TestCase):
                 self.assertIn("@AGENTS.md import", problems[0])
         claude.write_text("# Claude instructions\n@AGENTS.md\n", encoding="utf-8")
         self.assertEqual(self.check(), (0, []))
+
+    def test_codex_configured_byte_limit(self):
+        self.config["exclude_paths"] = ["thesis"]
+        (self.website / "DECISIONS.md").write_text("## Decisions\n", encoding="utf-8")
+        (self.website / "LOG.md").touch()
+        track = self.website / "AGENTS.md"
+        conf = self.root / ".codex" / "config.toml"
+        conf.parent.mkdir()
+        conf.write_text("project_doc_max_bytes = 65_536\n", encoding="utf-8")
+        track.write_bytes(b"x" * 65536)
+        self.assertEqual(self.check(), (0, []))
+        conf.write_text("project_doc_max_bytes = 30001\n", encoding="utf-8")
+        self.assertIn("30001", self.check()[1][0])
+        conf.write_text("[other]\nproject_doc_max_bytes = 65536\n", encoding="utf-8")
+        self.assertIn("32 KiB", self.check()[1][0])
+        conf.write_text("project_doc_max_bytes = invalid\n", encoding="utf-8")
+        status, problems = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("config.toml", problems[0])
+        self.assertNotIn("32 KiB", str(problems))
 
     def test_track_size_reports_each_client_limit_independently(self):
         self.config["exclude_paths"] = ["thesis"]
