@@ -318,19 +318,21 @@ class RefIndex:
                 out.append(row)
         return out
 
-    def rules_at(self, paths, stop=()):
+    def rules_at(self, paths, stop=(), *, siblings=True):
         """[(rule, target, id, project, date, file, line)] of the incidents whose rule is for one of ``paths``, newest
         first, each once: a target that is the path itself or a directory above it (not above a directory in ``stop``,
-        such as one that holds several projects), and, inside a dated directory (YYYYMMDD_...), any target in it."""
+        such as one that holds several projects). Explicit lookups also include dated-directory siblings."""
         if not self.open() or not paths:
             return []
-        keys, dated = [], []
+        keys, dated, exact = [], [], set()
         for path in paths:
             p = os.path.realpath(os.path.expanduser(path))
             keys.append(p)
+            if not siblings and not os.path.isdir(p):
+                exact.add(p)
             d = p
             while d not in stop and os.path.dirname(d) != d:
-                if DATED_DIR.match(os.path.basename(d)) and d not in dated:
+                if siblings and DATED_DIR.match(os.path.basename(d)) and d not in dated:
                     dated.append(d)
                 d = os.path.dirname(d)
                 if d in stop:
@@ -346,7 +348,7 @@ class RefIndex:
         except sqlite3.Error:
             return []
         seen, out = set(), []
-        for row in sorted(rows, key=lambda x: (x[4], x[2]), reverse=True):
+        for row in sorted(rows, key=lambda x: (x[1] in exact, x[4], x[2]), reverse=True):
             if row[2] not in seen:
                 seen.add(row[2])
                 out.append(row)
