@@ -825,6 +825,30 @@ class LayersTest(unittest.TestCase):
         self.run_hook("Stop", session_id="s1")
         self.assertGreater(ledger.last_end(path), "2026-01-01T00:00:05")         # a turn's end is noted
 
+    def test_codex_replays_only_unfinished_turns_and_latest_answers(self):
+        path = ledger.path_of(self.hk("codex").state_path({"session_id": "s1"}))
+        tr = os.path.join(self.work, "rollout.jsonl")
+        events = []
+        for turn, text, status in (("a", "answered before", "task_complete"),
+                                   ("b", "interrupted", "turn_aborted"),
+                                   ("c", "answered since", "task_complete"),
+                                   ("d", "still open", "")):
+            stamp = "2026-01-0%sT00:00:00" % ("abcd".index(turn) + 1)
+            ledger.add(path, "user", text, stamp)
+            item = {"type": "UserMessage", "content": [{"type": "text", "text": text}]}
+            events.append({"type": "item_completed", "turn_id": turn, "item": item})
+            if status:
+                events.append({"type": status, "turn_id": turn})
+        for answer in ("replaced", "latest"):
+            ledger.add(path, "answer", answer, stamp, question="which?")
+        write(tr, "".join(json.dumps({"type": "event_msg", "payload": e}) + "\n" for e in events))
+        write(self.hk("codex").state_path({"session_id": "s1"}), json.dumps({"since": "2026-01-02T12:00:00"}))
+        out = self.run_hook("SessionStart", tool="codex", source="compact", transcript_path=tr)
+        for text in ("answered before", "answered since", "replaced"):
+            self.assertNotIn(text, out)
+        for text in ("interrupted", "still open", "latest"):
+            self.assertIn(text, out)
+
     def transcript(self, *parts):
         """A Claude Code transcript: tool calls with given troubles, split by compactions."""
         path, lines = os.path.join(self.work, "t-%d.jsonl" % len(os.listdir(self.work))), []
