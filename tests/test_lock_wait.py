@@ -1,3 +1,4 @@
+import errno
 import os
 from pathlib import Path
 import subprocess
@@ -8,7 +9,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from research_mem import hook
+from research_mem import hook, store
 from research_mem.store import locked_append
 
 HOLD = """
@@ -29,6 +30,20 @@ time.sleep(30)
 
 
 class LockWait(unittest.TestCase):
+    def test_default_lock_wait_retries_nonblocking_and_times_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "data")
+            for operation, call in (("lockf", lambda: locked_append(path, "text")),
+                                    ("flock", lambda: store.local_lock(path))):
+                with (self.subTest(operation=operation),
+                      mock.patch.object(store.fcntl, operation, side_effect=BlockingIOError(errno.EAGAIN, "busy")) as lock,
+                      mock.patch.object(store.time, "monotonic", side_effect=[0, 0.01, 1000]),
+                      mock.patch.object(store.time, "sleep")):
+                    with self.assertRaises(TimeoutError):
+                        call()
+                    self.assertEqual(lock.call_count, 2)
+                    self.assertTrue(lock.call_args.args[1] & store.fcntl.LOCK_NB)
+
     def test_bounded_wait_gives_up_while_another_process_holds_the_lock(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "usage.jsonl")
