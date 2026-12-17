@@ -7,9 +7,9 @@ English | [日本語](reference.ja.md)
 - With a judging model configured, `judge rules` drafts rules from incidents. Use `record rule` to attach a rule to an existing incident.
 - Claude Code can show a matching rule immediately after a tool call fails. Run `research-mem setup claude --apply` again or update your [manual hooks](setup.md#manual-setup) to include `PostToolUseFailure`.
 - With `"write_project_files": false`, `record` now saves new decisions and incidents in the store. Existing records stay in place.
-- `check` reports a missing configuration file or a configuration with no projects. `nightly` requires `--apply` to modify records.
-- `search` reuses the parsed records and term counts of unchanged files instead of reading every source again. A short all-lowercase query word no longer matches an all-capital word (`scp` does not match `SCP`).
-- When a track exceeds its size limit after older state items move to the log, `record` and `nightly --apply` also archive long items of the other sections, keeping their first sentence and a reference. The constraints section is never shortened.
+- `check` reports a missing configuration file and a configuration with no projects as separate problems. `nightly` requires `--apply` to modify records.
+- `search` reuses the parsed records and term counts of unchanged files instead of reading every source again. A query word of one to four ASCII letters written all in lowercase no longer matches the same word in all capitals (`scp` does not match `SCP`).
+- When a track exceeds its size limit after older state items move to the log, `record` and `nightly --apply` also shorten long items in Purpose, State, To-do and References, keeping their first sentence and archive number. The constraints section is never shortened.
 
 ## Hooks
 
