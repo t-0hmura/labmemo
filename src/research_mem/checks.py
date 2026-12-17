@@ -8,6 +8,7 @@ import glob
 import os
 import re
 import stat
+import tomllib
 
 from . import sources, writer
 from .core import expand
@@ -161,10 +162,24 @@ def _shelves(m):
     return out
 
 
+def codex_limit():
+    try:
+        with open(os.path.expanduser("~/.codex/config.toml"), "rb") as f:
+            value = tomllib.load(f).get("project_doc_max_bytes", CODEX_PROJECT_DOC_MAX_BYTES)
+        return value if type(value) is int and value >= 0 else None
+    except FileNotFoundError:
+        return CODEX_PROJECT_DOC_MAX_BYTES
+    except (OSError, ValueError):
+        return None
+
+
 def project_layout(m):
     """Check the files and headings needed for a configured project."""
     v = m.words
     out = []
+    limit = codex_limit()
+    if limit is None:
+        out.append(v.track_codex_config)
     for name, project in sorted(m.projects.items()):
         root = project["root"]
         if not os.path.isdir(root):
@@ -178,7 +193,7 @@ def project_layout(m):
                 out.append(v.project_file_missing % path)
                 continue
             if filename == "AGENTS.md":
-                out.extend(track_checks(m, path))
+                out.extend(track_checks(m, path, limit))
             if filename != "DECISIONS.md":
                 continue
             try:
@@ -231,7 +246,7 @@ def hook_state(m, now=None):
     return out
 
 
-def track_checks(m, path):
+def track_checks(m, path, limit=...):
     v, out = m.words, []
     root = os.path.dirname(path)
     claude = [os.path.join(root, name) for name in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")]
@@ -246,8 +261,11 @@ def track_checks(m, path):
         return out + ["%s: %s" % (path, v.cannot_open)]
     if lines > CLAUDE_TRACK_MAX_LINES:
         out.append(v.track_claude_size % (path, lines, CLAUDE_TRACK_MAX_LINES))
-    if size > CODEX_PROJECT_DOC_MAX_BYTES:
-        out.append(v.track_codex_size % (path, size, CODEX_PROJECT_DOC_MAX_BYTES // 1024))
+    if limit is ...:
+        limit = codex_limit()
+    if limit is not None and size > limit:
+        unit = "%d KiB" % (limit // 1024) if limit % 1024 == 0 else v.track_bytes % limit
+        out.append(v.track_codex_size % (path, size, unit))
     return out
 
 
