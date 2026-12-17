@@ -1499,6 +1499,8 @@ def reads_only(name, t, cmd, cwd):
                 program, args = os.path.basename(words[head]), words[head + 1:]
                 if program not in READ_COMMANDS or program == "find" and FIND_ACTIONS & set(args):
                     return False
+                if program == "sort" and any(a == "-o" or a.startswith(("-o", "--output")) for a in args):
+                    return False
                 if program == "git":
                     i = 0
                     while i < len(args) and args[i].startswith("-"):

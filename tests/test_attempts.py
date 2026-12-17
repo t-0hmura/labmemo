@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from helpers import harness_copy, workdir
-from research_mem import CONSOLE_SCRIPT, cli, hook, sources
+from research_mem import CONSOLE_SCRIPT, cli, hook, selector, sources
 from research_mem.core import Memory
 from research_mem.index import RefIndex
 from research_mem.writer import Writer
@@ -254,6 +254,9 @@ class AttemptsTest(unittest.TestCase):
         for i, (name, data) in enumerate(reads):
             with self.subTest(name=name, data=data):
                 self.assertNotIn("walltime を 2 倍", self.tool(name, session="q%d" % i, cwd=cwd, **data))
+        for command in ("sort -o out.txt a.txt", "find . -name x -delete", "git checkout run_irc.sh", "python - <<'EOF'\nx\nEOF"):
+            with self.subTest(command=command):                            # these write or run
+                self.assertFalse(selector.reads_only("Bash", {"command": command}, command, cwd))
         calls = (("Edit", {"file_path": self.script}), ("Bash", {"command": "qsub 20261101_trial/run_irc.sh"}),
                  ("Bash", {"command": "sed -i s/1/2/ 20261101_trial/run_irc.sh"}),
                  ("exec_command", {"cmd": "bash 20261101_trial/run_irc.sh"}))
