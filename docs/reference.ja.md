@@ -91,7 +91,7 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 | `refs TARGET`、`refs --check`、`refs --cites FILE [--edges]`、`refs --used-in PAPER [--edges]`、`map [words]`、`decisions PROJECT [--offset N]` | 参照、地図の行、有効な決定の一覧を出力する。 |
 | `history PROJECT D<n>`、`related DIR` | ある決定の前後の置き換え・訂正・撤回のつながりを示す。stdin の文と同じ主題の、ほかのプロジェクトの有効な決定（`record` が決定の後に示すもの）を示す。 |
 | `papers words…`、`papers --update`、`sessions [-q TEXT] [--codex]`、`shelf catalog`、`shelf check INBOX` | 論文の全文検索、PDF の本文の抽出、過去の session の検索、本棚の `CATALOG.tsv` の作成、新しい PDF と本棚の照合。 |
-| `precheck FILE… [--json]` | ファイルごとに、試行の記録、そのファイルを挙げた incident、そのファイルか上のディレクトリへの指示を新しい順に出力する。索引か参照元のログを読めない場合はエラーで終了する。 |
+| `precheck FILE… [--json]` | ファイルごとに、そのファイルか上のディレクトリへの指示を先に、次に試行の記録とそのファイルを挙げた incident を、それぞれ新しい順に出力する。索引か参照元のログを読めない場合はエラーで終了する。 |
 
 検索では、漢字やカタカナの連なりを 1 文字ずつずらした 2 文字の組に分け、1 文字の連なりはそのまま単位にし、ASCII の語は語全体で照合します。1 文字の単位は、検索語にそれより長い単位が無いときだけ使うため、「層」だけでも記録が見つかり、語による検索の順位は変わりません。メモ（種類 `note` の記録。日付付きディレクトリの記録など）は数が多く本文も長いため、点数に 0.7 を掛けます。置き換え済み・撤回・保管の記録は、`-s` でその状態を指定したときだけ表示されます。
 
