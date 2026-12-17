@@ -54,7 +54,7 @@ source の種類によっては、次の項目も指定できます。
 |---|---|---|
 | `language` | `"en"` | 記録の書式、出力、通知、コマンドのヘルプに使う言語を指定する。日本語で記録する場合は `"ja"` を使う（`research-mem init --language ja` で設定される）。 |
 | `words` | `{}` | 選択した preset の語を 1 つずつ置き換える。 |
-| `write_project_files` | `true` | `false` の場合、`record decide` と `record incident` は新しい記録を [store](records.ja.md#プロジェクトのファイルへの書き込み) に保存する。`record` はプロジェクトの記録を編集する操作を拒否する。`note` は設定にかかわらず `knowhow`、`rule`、`note` を store に保存する。 |
+| `write_project_files` | `true` | `false` の場合、`record decide` と `record incident` は新しい記録を [store](records.ja.md#store) に保存する。`record` はプロジェクトの記録を編集する操作を拒否する。`note` は設定にかかわらず `knowhow`、`rule`、`note` を store に保存する。 |
 | `timezone` | システムの時間帯（`harness` source があれば `Asia/Tokyo`） | プロジェクトのファイルに記録する日付を決める時間帯。 |
 | `state_dir` | `$XDG_STATE_HOME/research-mem`（`~/.local/state/research-mem`） | cache と hook の状態を置くディレクトリ。 |
 | `records_dir` | 各プロジェクトの `root` | すべてのプロジェクトの記録をプロジェクト外にまとめて置くディレクトリ。プロジェクト `petase-path` の `DECISIONS.md`・`LOG.md`・`log/`・`ARCHIVE.md` を `<records_dir>/petase-path/` で読み書きする。`AGENTS.md` は client が読み込むため、プロジェクトの `root` に残る。このキーを設定するときは、既存のファイルをそこへ移動する。 |
@@ -185,7 +185,7 @@ mkdir -p ~/.gemini/config/skills && cp -r skills/research-mem ~/.gemini/config/s
 
 **Codex**（`~/.codex/hooks.json`）
 
-`~/.codex/config.toml` の `[features]` に `hooks = true` を設定します。`additionalContextLimit` を引き上げると、長いプロジェクト概要が途中で省略されるのを防げます。
+`~/.codex/config.toml` の `[features]` に `hooks = true` を設定します。下の例の `additionalContextLimit`（8000）で、長いプロジェクト概要が途中で省略されるのを防げます。
 
 ```json
 {"hooks": {

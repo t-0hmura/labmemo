@@ -55,7 +55,7 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 
 ## プロジェクトのファイルへの書き込み
 
-`"write_project_files": false` の場合、`record decide` と `record incident`（`--minor` を含む）は store に保存し、記録の ID とパスを表示します。記録は `search` と `read ID` で参照できます。`decisions` の一覧はプロジェクトのファイルにある決定だけを対象とします。`decide --topic`、`--replaces`、`--corrects` など、プロジェクトの記録を編集する操作は書き込み前に停止します。キーワードは引き続き設定した表に保存します。この設定は `record` に適用され、`add`、`rotate`、`nightly --apply` はプロジェクトのファイルを変更できます。
+`"write_project_files": false` の場合、`record decide` と `record incident`（`--minor` を含む）は store に保存し、記録の ID とパスを表示します。記録は `search` と `read ID` で参照できます。`decisions` の一覧はプロジェクトのファイルにある決定だけを対象とします。`decide --topic`、`--replaces`、`--corrects` など、プロジェクトの記録を編集する操作は書き込み前に停止します。`--keywords` のキーワードは、引き続き設定のキーワードの表に保存します。この設定は `record` に適用され、`add`、`rotate`、`nightly --apply` はプロジェクトのファイルを変更できます。
 
 既定では、`research-mem record decide|keywords|reject|retract|done|log|incident|rule|attempt|index|archive` は、research-mem が読み込む書式で行を追加します。
 
@@ -71,7 +71,7 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 - `done` は `## To-do` の番号つきの項目を、原文のまま `LOG.md` 先頭の `## YYYY-MM-DD Done: To-do <n>` へ移します。
 - `archive` は、文を失わずに track を短く保ちます。`## State` と `## To-do` の項目のうち 1 文より長いものを、先頭の 1 文（300 字を超える場合は 300 字の後に `…`）と `[A7]` のような印に短縮し、元の行をそのまま `ARCHIVE.md` 末尾の `## A7 YYYY-MM-DD State` へ移します。原文は `research-mem read petase-path:A7` で読めるほか、`search` でも見つかります。1 文の項目はそのまま残り、印の読み方を示す 1 行が `## State` の下に置かれます。短縮した項目に文を追加すると、次の番号で再度移します。設定に `"record": {"archive": true}` を指定すると、`keywords` 以外の `record` で書き込むたびに、対象プロジェクトでこの処理を実行します。
 
-`record` の書き込み後（`archive` と `keywords` を除く）と `research-mem nightly --apply` の実行時に track が 8 KB（8,192 バイト）を超えていれば、まず日付つきの現状行を古い順に `LOG.md` へ移します。最新の 3 件と「今後の作業」から参照されている項目は残します。参照とみなすのは、D・S の番号、パス、日付付きディレクトリ名、バッククォートで囲んだ名前の一致です。保管した原文の参照も含めます。
+`record` の書き込み後（`archive` と `keywords` を除く）と `research-mem nightly --apply` の実行時に track が 8 KB（8,192 バイト）を超えていれば、まず日付つきの現状行を、track が収まるか、移せる行が無くなるまで、古い順に `LOG.md` へ移します。最新の 3 件と「今後の作業」から参照されている項目は残します。参照とみなすのは、D・S の番号、パス、日付付きディレクトリ名、バッククォートで囲んだ名前の一致です。短縮した項目の、保管した原文に書かれた参照も含めます。
 
 移動後も上限を超える場合は、`record.archive` が無効でも「目的と結論」「現状」「今後の作業」「参照先」の項目を必要な分だけ短縮します。track には先頭の 1 文と原文の番号を残し、収まらなければ冒頭をさらに短くして `…` を付けます。原文は `ARCHIVE.md` に保管します。制約は全文を track に残します。それでも収まらない場合は、どちらのコマンドも超過分と大きい順に 3 節までのバイト数を示します。`research-mem nightly` を `--apply` なしで実行すると、変更内容を事前に確認できます。
 

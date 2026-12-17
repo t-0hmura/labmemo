@@ -54,7 +54,7 @@ Relative paths in the config are resolved against the config file's directory. O
 |---|---|---|
 | `language` | `"en"` | Language of the record syntax, output, messages and command help. Use `"ja"` for Japanese records (written by `research-mem init --language ja`). |
 | `words` | `{}` | Overrides individual vocabulary entries from the selected language preset. |
-| `write_project_files` | `true` | When `false`, `record decide` and `record incident` save new entries in the [store](records.md#project-file-updates). `record` refuses edits to project records. `note` always saves `knowhow`, `rule` and `note` in the store. |
+| `write_project_files` | `true` | When `false`, `record decide` and `record incident` save new entries in the [store](records.md#store). `record` refuses edits to project records. `note` always saves `knowhow`, `rule` and `note` in the store. |
 | `timezone` | System time zone (`Asia/Tokyo` with a `harness` source) | Time zone of the dates written into project files. |
 | `state_dir` | `$XDG_STATE_HOME/research-mem` (`~/.local/state/research-mem`) | Directory for the cache and hook state. |
 | `records_dir` | Each project's `root` | Directory that holds every project's records outside the projects. For `petase-path`, `DECISIONS.md`, `LOG.md`, `log/` and `ARCHIVE.md` are read from and written to `<records_dir>/petase-path/`. `AGENTS.md` stays in the project's `root`, where clients read it. Move the existing files there when you set this key. |
@@ -119,7 +119,7 @@ research-mem check
 research-mem search "a word from your own notes"
 ```
 
-`check` exits with status 1 if the configuration file is missing (`research-mem init`) or no project is registered (`research-mem add DIR`). Use `research-mem check --records` to check record formatting and references as well.
+`check` exits with status 1 if the configuration file is missing or no project is registered. Create the configuration file with `research-mem init` and register a project with `research-mem add DIR`. Use `research-mem check --records` to check record formatting and references as well.
 
 ## Agent connection
 
@@ -185,7 +185,7 @@ mkdir -p ~/.gemini/config/skills && cp -r skills/research-mem ~/.gemini/config/s
 
 **Codex** (`~/.codex/hooks.json`)
 
-Set `hooks = true` under `[features]` in `~/.codex/config.toml`. The higher `additionalContextLimit` keeps Codex from truncating long project summaries to a preview.
+Set `hooks = true` under `[features]` in `~/.codex/config.toml`. The `additionalContextLimit` of 8000 in the example below keeps Codex from truncating long project summaries to a preview.
 
 ```json
 {"hooks": {
