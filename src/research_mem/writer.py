@@ -1608,6 +1608,18 @@ def run(memory, a):
     except WriteError as e:
         sys.stderr.write("record: %s\n" % e)
         return 2
+    if act != "index" or "--dry-run" not in args:
+        # The next hook reads this index without checking the files. Include newly written keywords too.
+        from .index import RefIndex
+        ix = RefIndex(memory)
+        try:
+            refreshed = ix.refresh()
+        except Exception:  # the record itself is already on disk
+            refreshed = None
+        finally:
+            ix.close()
+        if refreshed is None:
+            res.setdefault("warnings", []).append(v.record_index_failed)
     _say(res.get("shown", []))
     _say(res.get("messages", []))
     _say(res.get("warnings", []), sys.stderr)
