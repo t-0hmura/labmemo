@@ -819,7 +819,11 @@ def statements(hk, h, st):
     if hk.opts.get("ledger") is not False:
         path = ledger.path_of(hk.state_path(h))
         entries = ledger.rows(path)
-        keep = current_statements(entries, st.get("since", ""), ledger.last_end(path))
+        if hk.tool == "codex" and h.get("transcript_path"):
+            pending = ledger.codex_pending(entries, h["transcript_path"], hk.m.config)
+            keep = current_statements(pending, "", "")
+        else:
+            keep = current_statements(entries, st.get("since", ""), ledger.last_end(path))
         chosen, _ = ledger.pick(keep, st.get("since", ""), cfg(hk, "ledger_max") - len(lex.layer_ledger_head)
                                 - len(lex.layer_ledger_check) - 80,
                                 lambda r: len(r["text"]) + 16 + (len(lex.layer_ledger_answer) + len(r.get("q", "")) if r.get("kind") == "answer" else 0))

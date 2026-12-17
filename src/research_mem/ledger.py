@@ -292,6 +292,41 @@ def last_end(path):
     return last
 
 
+def codex_pending(entries, transcript, config):
+    """Match ledger prompts to Codex turns. A later completion does not answer an interrupted turn."""
+    from collections import defaultdict, deque
+
+    turns, done = defaultdict(deque), set()
+    try:
+        patterns = redaction_patterns(config)
+        with open(transcript, "rb") as f:
+            for line in f:
+                if b"task_complete" not in line and b"UserMessage" not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict) or row.get("type") != "event_msg":
+                    continue
+                event = row.get("payload")
+                if not isinstance(event, dict) or not isinstance(event.get("turn_id"), str):
+                    continue
+                if event.get("type") == "task_complete":
+                    done.add(event["turn_id"])
+                item = event.get("item")
+                if not isinstance(item, dict) or item.get("type") != "UserMessage":
+                    continue
+                text = "".join(str(part.get("text", "")) for part in item.get("content") or []
+                               if isinstance(part, dict))
+                text = redact(text.strip(), patterns)
+                turns[text[:MAX_ENTRY] + ("…" if len(text) > MAX_ENTRY else "")].append(event["turn_id"])
+    except (OSError, ValueError):
+        return entries
+    return [r for r in entries if r.get("kind") == "answer" or not turns[r["text"]]
+            or turns[r["text"]].popleft() not in done]
+
+
 def rows(path):
     out = []
     try:
