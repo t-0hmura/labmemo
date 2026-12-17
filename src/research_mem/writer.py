@@ -370,21 +370,23 @@ def track_section(lines, heading, bounds=None):
 
 ITEM = re.compile(r"^(?:[-*] |\d+\. )")
 ARCHIVE_HEAD = re.compile(r"^## A(\d+)\b")
-SENTENCE_WIDTH = 120
+SENTENCE_WIDTH = 300
 
 
 def first_sentence(text, width=SENTENCE_WIDTH):
-    """The first sentence of an item's text: up to the first full stop outside brackets and quotes, cut at width."""
+    """Keep a single sentence intact. Limit the first sentence only when more text follows."""
     s = " ".join(text.split())
     depth = 0
-    for i, c in enumerate(s[:width]):
+    for i, c in enumerate(s):
         if c in "（(「『[〔":
             depth += 1
         elif c in "）)」』]〕":
             depth = max(0, depth - 1)
         elif depth == 0 and (c in "。！？" or (c in ".!?" and s[i + 1:i + 2] in ("", " ") and i >= 8)):
+            if i + 1 < len(s) and i + 1 > width:
+                return s[:width] + "…"
             return s[:i + 1]
-    return s if len(s) <= width else s[:width] + "…"
+    return s
 
 
 def track_items(lines, start, end):
@@ -411,7 +413,7 @@ def one_line_items(lines, spans, first, v=JA):
         body = " ".join(raw[len(lead):].split())
         body = mark.sub("", body) if b - a == 1 else body
         sentence = first_sentence(body)
-        if b - a == 1 and sentence == body:
+        if sentence == body:
             continue
         eol = "\r\n" if lines[b - 1].endswith("\r\n") else "\n"
         out += lines[at:a] + [lead + sentence + v.archive_mark % n + eol]
