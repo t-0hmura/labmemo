@@ -43,6 +43,28 @@ class ProjectLayoutChecks(unittest.TestCase):
             status = main(["--config", str(self.config_path), "check", "--json", *args])
         return status, json.loads(out.getvalue())["problems"]
 
+    def test_missing_config_reports_path_and_init_without_creating_it(self):
+        with patch.dict(os.environ, RESEARCH_MEM_CONFIG=str(self.config_path)):
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["check"]), 1)
+            self.assertIn("missing config file", out.getvalue())
+            self.assertIn("research-mem init", out.getvalue())
+            self.assertNotIn("no problems", out.getvalue())
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(["--config", str(self.config_path), "check", "--records", "--json"]), 1)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["config"], str(self.config_path))
+        self.assertIn(str(self.config_path), report["problems"][0])
+        self.assertFalse(self.config_path.exists())
+
+    def test_empty_config_suggests_add_in_the_configured_language(self):
+        for language in ("en", "ja"):
+            self.config = {"language": language, "sources": []}
+            status, problems = self.check()
+            self.assertEqual(status, 1)
+            self.assertIn("research-mem add DIR", problems[0])
+            self.assertNotIn("research-mem init", problems[0])
+
     def test_existing_notes_find_missing_files_and_wrong_heading(self):
         (self.thesis / "CLAUDE.md").write_text("# Thesis notes\n", encoding="utf-8")
         track = self.website / "AGENTS.md"

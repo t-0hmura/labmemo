@@ -114,7 +114,8 @@ JA = {
     'apply the planned changes': '予定の変更を適用',
     'No changes applied. To apply them, run %s': '変更は未適用です。適用するには %s を実行してください。',
     'research-mem config file to pass to the hooks': 'hook に渡す research-mem の設定の file',
-    "add a decision, rejection, retraction, done to-do, LOG entry or incident to a project's own files, write its decision index (as the harness's bin/record), cut its track's items to one line each (archive), or add keywords to a record": '決定・却下・撤回・完了した作業・LOG の項目・incident の記録、決定の索引の作成、track の項目の 1 文への短縮（archive）、記録へのキーワードの追加',
+    'update project records, or save decisions and incidents in the store when write_project_files is false':
+        'プロジェクトの記録を更新。write_project_files が false の場合は決定と incident を store に保存',
     'move earlier months of LOG.md to log/YYYY-MM.md': 'LOG.md の前の月を log/YYYY-MM.md へ移動',
     'research-mem: %s exists (use --force to overwrite)': 'research-mem：%s は既存（上書きは --force）',
     'overwrite the config and keep sources, exclude_paths and sessions': '設定を上書きし、sources・exclude_paths・sessions を引き継ぐ',
@@ -138,8 +139,15 @@ JA = {
     'config %s: %d projects, %d records': '設定 %s：project %d 件、記録 %d 件',
     'problem: ': '問題：',
     'no problems': '問題なし',
-    'the config has no project: add one with `research-mem init <dir>`':
-        '設定に project がありません。`research-mem init <dir>` で登録してください',
+    'write_project_files is false: this operation requires editing project files':
+        'write_project_files が false のため、プロジェクトのファイルを編集する操作は実行できません',
+    'stored %s in %s': '%s を %s に保存しました',
+    'cannot combine project record fields with store options':
+        'プロジェクトの記録用の項目と store のオプションは併用できません',
+    'missing config file %s: create it with `research-mem init`':
+        '設定ファイル %s がありません。`research-mem init` で作成してください',
+    'no project configured: register one with `research-mem add DIR`':
+        'プロジェクトがありません。`research-mem add DIR` で登録してください',
     'research-mem: %s is not a record of the store (only store records are reviewed)': 'research-mem：%s は store 以外の記録（review の対象は store の記録のみ）',
     'research-mem: unknown domain %r (known: %s)': 'research-mem：未知の分野 %r（既知の分野：%s）',
     'hits@%d %d/%d, false alarms %d/%d': 'hits@%d %d/%d、誤検出 %d/%d',

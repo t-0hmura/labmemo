@@ -53,6 +53,10 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(set(entry["policy"]), {"installation", "authentication"})
         self.assertTrue(entry["category"])
 
+    def test_package_version_matches_cli(self):
+        project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(project["project"]["version"], __version__)
+
     def test_wheel_data_uses_the_bundled_skill(self):
         project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         data_files = project["tool"]["setuptools"]["data-files"]

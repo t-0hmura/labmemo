@@ -40,7 +40,7 @@ clone からインストールする場合は `setuptools>=77` が必要です�
 }
 ```
 
-`research-mem add DIR` は、`sources` にプロジェクトの 1 行を追加し、そのプロジェクトに `DECISIONS.md` と `LOG.md` がなければ見出しのみのファイルを作成します（[migrate.ja.md](migrate.ja.md#プロジェクトに必要なファイルと設定)）。
+`research-mem add DIR` は `sources` にプロジェクトを登録し、`AGENTS.md`、`DECISIONS.md`、`LOG.md` のうち存在しないファイルを作成します（[移行手順](migrate.ja.md#プロジェクトに必要なファイルと設定)）。
 
 source の種類によっては、次の項目も指定できます。
 
@@ -54,7 +54,7 @@ source の種類によっては、次の項目も指定できます。
 |---|---|---|
 | `language` | `"en"` | 記録の書式、出力、通知、コマンドのヘルプに使う言語を指定する。日本語で記録する場合は `"ja"` を使う（`research-mem init --language ja` で設定される）。 |
 | `words` | `{}` | 選択した preset の語を 1 つずつ置き換える。 |
-| `write_project_files` | `true` | `false` にすると、`research-mem note` はプロジェクトのファイルを書き換えない。決定と incident は store に保存し、却下・撤回・完了した作業・LOG の項目の記録は受け付けない。 |
+| `write_project_files` | `true` | `false` の場合、`record decide` と `record incident` は新しい記録を [store](records.ja.md#プロジェクトのファイルへの書き込み) に保存する。`record` はプロジェクトの記録を編集する操作を拒否する。`note` は設定にかかわらず `knowhow`、`rule`、`note` を store に保存する。 |
 | `timezone` | システムの時間帯（`harness` source があれば `Asia/Tokyo`） | プロジェクトのファイルに記録する日付を決める時間帯。 |
 | `state_dir` | `$XDG_STATE_HOME/research-mem`（`~/.local/state/research-mem`） | cache と hook の状態を置くディレクトリ。 |
 | `records_dir` | 各プロジェクトの `root` | すべてのプロジェクトの記録をプロジェクト外にまとめて置くディレクトリ。プロジェクト `petase-path` の `DECISIONS.md`・`LOG.md`・`log/`・`ARCHIVE.md` を `<records_dir>/petase-path/` で読み書きする。`AGENTS.md` は client が読み込むため、プロジェクトの `root` に残る。このキーを設定するときは、既存のファイルをそこへ移動する。 |
@@ -119,7 +119,7 @@ research-mem check
 research-mem search "自分の記録にある語"
 ```
 
-`research-mem check --records` では、記録の書式や参照も詳しく点検します。
+`check` は設定ファイルがない場合やプロジェクトが未登録の場合に終了コード 1 を返します。設定ファイルは `research-mem init` で作成し、プロジェクトは `research-mem add DIR` で登録します。`research-mem check --records` では記録の書式と参照も点検します。
 
 ## エージェントへの接続
 
@@ -161,14 +161,15 @@ codex plugin add research-mem@research-mem
 
 ### 手動での設定
 
-skill を写し、hook の block の読み方と、実行するコマンドがエージェントに分かるようにします。
+client の `PATH` から `research-mem` を実行できることを確認します。リポジトリのルートで、使う client の行を実行して skill をコピーします。次に、その client の JSON 例を、既存の項目を残して設定に追加します。
 
 ```bash
 mkdir -p ~/.claude/skills && cp -r skills/research-mem ~/.claude/skills/   # Claude Code
 mkdir -p ~/.codex/skills && cp -r skills/research-mem ~/.codex/skills/     # Codex
+mkdir -p ~/.gemini/config/skills && cp -r skills/research-mem ~/.gemini/config/skills/   # agy
 ```
 
-Claude Code の hook（`~/.claude/settings.json`）は次のとおりです。
+**Claude Code**（`~/.claude/settings.json`）
 
 ```json
 {"hooks": {
@@ -182,9 +183,29 @@ Claude Code の hook（`~/.claude/settings.json`）は次のとおりです。
 }}
 ```
 
-Codex では、`~/.codex/config.toml` の `[features]` に `hooks = true` を設定したうえで、`~/.codex/hooks.json` に上の例の `SessionStart`、`UserPromptSubmit`、`PreToolUse` の項目を書きます。その際、コマンドを `research-mem hook codex`、`PreToolUse` の matcher を `Bash|exec_command|apply_patch` にします。また、`SessionStart` と `UserPromptSubmit` の handler には `"additionalContextLimit": 8000` を追加します。Codex は既定で、約 2,500 token を超える hook の context を preview に置き換えるためです（`research-mem setup codex` はこの値を書き込みます）。
+**Codex**（`~/.codex/hooks.json`）
 
-agy では、skill を `~/.gemini/config/skills/` に写し、`~/.gemini/config/hooks.json` に `research-mem` という名前の hook を追加します。この hook は、`SessionStart`、`PreInvocation`、`PreToolUse`（matcher は `run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|read_url_content|search_web|ask_question`）、`PostToolUse`（matcher は `ask_question`）、`Stop` で `research-mem hook agy` を実行します。
+`~/.codex/config.toml` の `[features]` に `hooks = true` を設定します。`additionalContextLimit` を引き上げると、長いプロジェクト概要が途中で省略されるのを防げます。
+
+```json
+{"hooks": {
+  "SessionStart": [{"hooks": [{"type": "command", "command": "research-mem hook codex", "additionalContextLimit": 8000}], "matcher": "startup|clear|compact|resume"}],
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "research-mem hook codex", "additionalContextLimit": 8000}]}],
+  "PreToolUse": [{"hooks": [{"type": "command", "command": "research-mem hook codex"}], "matcher": "Bash|exec_command|apply_patch"}]
+}}
+```
+
+**agy**（`~/.gemini/config/hooks.json`）
+
+```json
+{"research-mem": {
+  "SessionStart": [{"type": "command", "command": "research-mem hook agy"}],
+  "PreInvocation": [{"type": "command", "command": "research-mem hook agy"}],
+  "PreToolUse": [{"matcher": "run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|read_url_content|search_web", "hooks": [{"type": "command", "command": "research-mem hook agy"}]}],
+  "PostToolUse": [{"matcher": "ask_question", "hooks": [{"type": "command", "command": "research-mem hook agy"}]}],
+  "Stop": [{"type": "command", "command": "research-mem hook agy"}]
+}}
+```
 
 clone したリポジトリで、設定した petase-path プロジェクトの名前を prompt に含めた場合と、続けて tool を呼び出した場合の hook の出力を確認します。
 
