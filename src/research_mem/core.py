@@ -1,7 +1,7 @@
 """The memory: loads records from the configured sources and the store, and answers the five operations.
 
 Files are re-read when their size, mtime, ctime or inode changes. The disk cache holds reusable directory listings,
-parsed records from large files and search term counts keyed by the exact text they were computed from.
+parsed records and search term counts keyed by the exact text they were computed from.
 """
 
 import fnmatch
@@ -15,7 +15,7 @@ import unicodedata
 
 from . import __version__, sources
 from .store import KINDS, Store, StoreError, file_name, parse, read_text, sha
-from .text import Index, merge_term_counts, normalize, snippet, term_counts
+from .text import Index, merge_term_counts, normalize, search_key, snippet, term_counts
 from .words import load_words
 from .i18n import set_language, tx
 
@@ -25,7 +25,7 @@ SHARED_KINDS = ("rule", "knowledge", "skill")
 # kinds that `record` writes into a project's own files (DECISIONS.md, LOG.md, the track), as the harness's bin/record
 FILE_KINDS = ("decision", "rejection", "retraction", "done", "log", "incident")
 KIND_WEIGHT = {"note": 0.7}         # search score factor by kind: work notes are many and would crowd out decisions
-CACHE_VERSION, BIG = 4, 1 << 18     # files of 256 KB or more, and HTML files, keep their parsed records on disk
+CACHE_VERSION, BIG = 5, 1 << 18     # before the first search, keep only large files and HTML on disk
 ACTIVE = ("active",)
 
 
@@ -82,6 +82,7 @@ class Memory:
         self._terms = None           # text digest -> {search unit: count}; read from its own file by a search
         self._terms_stale = False    # a hidden file's words leave the term counts as well
         self._disk_loaded, self._disk_dirty = False, False
+        self._cache_all = False
         self._lock = threading.Lock()
         self.problems = []           # what check reports: unreadable store files, duplicate ids, forks...
         self.records, self.projects = {}, {}
@@ -147,7 +148,8 @@ class Memory:
             t = src.get("type")
             if t == "harness" and src.get("shared", True):
                 home = expand(src.get("home", "~/harness"), self.base)
-                out += [(f, "harness:" + home + (":skill" if os.path.basename(f) == "SKILL.md" else ""), r)
+                label = "harness:" + home + ":" + str(src.get("research_domain"))
+                out += [(f, label + (":skill" if os.path.basename(f) == "SKILL.md" else ""), r)
                         for f, r in sources.harness_shared_files(home, src.get("research_domain"), self.words)]
                 if src.get("bookshelf", True):
                     shelf = os.path.join(home, "bookshelf")
@@ -164,7 +166,8 @@ class Memory:
                         if n.endswith(".md"):
                             f = os.path.join(dirpath, n)
                             rel = os.path.relpath(f, root)[:-3].replace(os.sep, "/")
-                            out.append((f, "markdown:" + prefix,
+                            label = "markdown:" + repr((prefix, rel, scope, kind, src.get("project", "")))
+                            out.append((f, label,
                                         lambda f, s=scope, k=kind, px="%s:%s" % (prefix, rel), pj=src.get("project", ""):
                                         sources.markdown_sections(f, s, k, px, pj)))
         out += [(f, "store", self._store_record) for f in self.store.files()]
@@ -188,12 +191,8 @@ class Memory:
                 out += cached[1]
         return out
 
-    @staticmethod
-    def _dir_key(dd, reports):
-        try:
-            return tuple(os.stat(d).st_mtime_ns for d in [dd] + reports)
-        except OSError:
-            return None
+    def _dir_key(self, dd, reports):
+        return tuple(v for d in [dd] + reports for v in self._stat(d)[2:])
 
     # --- the parse cache on disk: checked against each file's stat, so it cannot go stale ---------------
     def _cache_file(self):
@@ -219,6 +218,7 @@ class Memory:
             accepted = ([2, *current[1:]], [3, *current[1:]]) if legacy else (current,)
             if version not in accepted:
                 return
+            self._cache_all = data.get("all_files", False)
             for d, (key, files, reports) in data.get("dirs", {}).items():
                 self._dirs.setdefault(d, (tuple(key) if key else None, files, reports))
             for k, (st, rs) in data.get("files", {}).items():
@@ -248,19 +248,21 @@ class Memory:
         self._write_json(self._terms_file(), {"version": [CACHE_VERSION, __version__, self.words.cache_key],
                                               "unicode": unicodedata.unidata_version, "terms": self._terms})
 
-    def _save_disk(self, files):
-        """Keep the directory listings and the parsed large files of the visible records."""
+    def _keep_parsed(self, path, st):
+        return self._cache_all or st[1] >= BIG or path.lower().endswith(".html")
+
+    def _save_disk(self):
+        """Keep the directory listings and parsed records of visible files."""
         self._disk_dirty = False
         keep = {}
-        for path, label in files:
-            c = self._cache.get((path, label))
-            if c and (c[0][1] >= BIG or path.lower().endswith(".html")) and not self._excluded(path):
+        for (path, label), c in self._cache.items():
+            if self._keep_parsed(path, c[0]):
                 keep["%s\t%s" % (path, label)] = c
         self._write_json(self._cache_file(), {"version": [CACHE_VERSION, __version__, self.words.cache_key],
-                                              "dirs": self._dirs, "files": keep,
+                                              "dirs": self._dirs, "files": keep, "all_files": self._cache_all,
                                               "unicode": unicodedata.unidata_version})
         stale = [self._terms_file()] if self._terms_stale else []
-        self._terms, self._terms_stale = (None, False) if stale else (self._terms, False)
+        self._terms_stale = False
         for old in ("%s-v%d.json" % (n, v) for n in ("cache", "terms") for v in range(2, CACHE_VERSION)):
             stale.append(os.path.join(self.state_dir, old))   # an unversioned cache.json stays: another version writes it
         for old in stale:
@@ -339,29 +341,29 @@ class Memory:
     def _refresh(self, *, search=False):
         if not self._disk_loaded:
             self._load_disk()
+        if search and not self._cache_all:
+            self._cache_all = self._disk_dirty = True
         self._load_hidden()
         self.projects = self._projects()
         files = self._files()
         stamp = [self._stat(p) for p, _, _ in files] + [self._stat(self.store.reviews_path())]
         stamp += [self._stat(p) for p in self._hidden_lists]
         keyword_paths = self.keyword_paths() if search else []
-        index_stamp = (stamp, [self._stat(p) for p in keyword_paths])
+        index_stamp = (stamp, [label for _, label, _ in files], search, [self._stat(p) for p in keyword_paths])
         if index_stamp == self._stamp and self._index_of is not None:
             return False
-        recs, problems, visible = {}, [], []
+        recs, problems, visible = {}, [], set()
         for (path, label, reader), st in zip(files, stamp):
             if st[1] is None or self._excluded(path):
-                if self._cache.pop((path, label), None) is not None and st[1] is not None:
-                    self._disk_dirty = self._terms_stale = True   # a hidden file's text must not stay in the cache
                 continue
-            visible.append((path, label))
+            visible.add((path, label))
             cached = self._cache.get((path, label))
             if cached and cached[0] == st:
                 rs = cached[1]
             else:
                 rs = reader(path)
                 self._cache[(path, label)] = (st, rs)
-                if st[1] >= BIG or path.lower().endswith(".html"):
+                if self._keep_parsed(path, st):
                     self._disk_dirty = True
             if label.startswith("log:monthly:"):
                 rs = sources.monthly_records(rs, recs, self.words)
@@ -374,22 +376,30 @@ class Memory:
                         recs[r["id"]]["source"]["line"]))
                 else:
                     recs[r["id"]] = dict(r, links=dict(r.get("links", {})))
+        # Deleted files and entire excluded directories may no longer appear in the source list.
+        removed = self._cache.keys() - visible
+        if removed:
+            if search:
+                self._load_terms()   # reuse counts for surviving records before removing the stale file
+            for key in removed:
+                del self._cache[key]
+            self._disk_dirty = self._terms_stale = True
         self.problems = problems
         self._apply_store_links(recs)
         self.records = recs
         aliases = self._search_aliases(recs, keyword_paths) if keyword_paths else None
-        self._index, self._index_of = None, (recs, aliases)   # the search index is built when a search asks for it
+        self._index, self._index_of = None, (recs, aliases, search)
         self._stamp = index_stamp
         if self._disk_dirty:
-            self._save_disk(visible)
+            self._save_disk()
         return True
 
     @property
     def index(self):
         """The search index of the records that were read last, built when a search first asks for it."""
         if self._index is None:
-            recs, aliases = self._index_of or (self.records, None)
-            self._index = self._build_index(recs, aliases)
+            recs, aliases, search = self._index_of or (self.records, None, False)
+            self._index = self._build_index(recs, aliases, search=search)
         return self._index
 
     def _search_aliases(self, recs, paths):
@@ -401,11 +411,11 @@ class Memory:
             for _, rid, words in keyword_rows(sources.read_lines(path) or []):
                 if rid in recs:
                     for alias in words:
-                        aliases.setdefault(rid, {}).setdefault(normalize(alias), alias)
+                        aliases.setdefault(rid, {}).setdefault(search_key(alias), alias)
         return aliases
 
-    def _build_index(self, recs, aliases=None):
-        index, terms, counted = Index(), {}, False
+    def _build_index(self, recs, aliases=None, *, search=True):
+        index, terms, counted = Index(short_case=search, lazy=search), {}, False
         known = self._load_terms()
         aliases = aliases or {}
         for rid, r in recs.items():
@@ -533,10 +543,10 @@ class Memory:
         return set(self.projects.get(project, {}).get("domains", []))
 
     # --- views --------------------------------------------------------------------------------------
-    def brief(self, r, hits=(), why=None):
+    def brief(self, r, hits=(), why=None, *, short_case=False):
         src = r["source"]
         out = {"id": r["id"], "project": r["project"], "scope": r["scope"], "kind": r["kind"], "status": r["status"],
-               "title": r["title"], "date": r["date"], "snippet": snippet(r["text"], hits),
+               "title": r["title"], "date": r["date"], "snippet": snippet(r["text"], hits, short_case=short_case),
                "source": "%s:%d" % (src["path"], src["line"])}
         if "by" in r:
             out["by"] = r["by"]
@@ -568,7 +578,7 @@ class Memory:
                          if k not in exact), key=lambda h: (-h[0], h[1]))
         hits = [(9e9, rid, []) for rid in exact] + ranked
         page = hits[cursor:cursor + limit]
-        results = [self.brief(self.records[rid], m, why=self._why(rid, m)) for _, rid, m in page]
+        results = [self.brief(self.records[rid], m, why=self._why(rid, m), short_case=True) for _, rid, m in page]
         out = {"results": results, "total": len(hits)}
         if cursor + limit < len(hits):
             out["next_cursor"] = cursor + limit

@@ -1,4 +1,4 @@
-"""Text units for search: lower-cased ASCII words and character bigrams of everything else.
+"""Text units for search: ASCII words and character bigrams of everything else.
 
 Japanese has no spaces, so a query such as 「角度拘束」 is matched through its bigrams
 (角度, 度拘, 拘束). ASCII words are matched whole (``qsub``, ``D12``, ``deploy``).
@@ -31,16 +31,29 @@ def _bigrams(run):
     return [run[i:i + 2] for i in range(len(run) - 1)]
 
 
-def units(s):
+def _ascii_key(w):
+    """Keep short all-capital words distinct without penalizing sentence-initial capitals."""
+    return w if len(w) <= 4 and w.isalpha() and w.isupper() else w.lower()
+
+
+def search_key(s):
+    """Deduplicate keywords using the same case rules as search, including multi-word aliases."""
+    return _unit_patterns()[0].sub(lambda m: _ascii_key(m[0]), unicodedata.normalize("NFKC", s))
+
+
+def units(s, *, short_case=False):
     """The search units of a text, in order, with repeats.
 
     ASCII words whole; bigrams inside runs of kanji and inside runs of katakana, and a run of one or two
     characters as it stands, so that a one-character term such as 「層」 can be searched. Hiragana (particles and
     inflections) is used only when a text has nothing else, so 「文献の番号」 gives 文献 and 番号 but not 献の or の番.
     """
-    s = normalize(s)
+    s = unicodedata.normalize("NFKC", s or "") if short_case else normalize(s)
     ascii_word, kanji, katakana, kana = _unit_patterns()
-    out = [w for w in ascii_word.findall(s) if w not in _STOP]
+    if short_case:
+        out = [_ascii_key(w) for w in ascii_word.findall(s) if w.lower() not in _STOP]
+    else:
+        out = [w for w in ascii_word.findall(s) if w not in _STOP]
     for pattern in (kanji, katakana):
         for run in pattern.findall(s):
             if len(run) > 2:
@@ -119,7 +132,7 @@ def rank_skills(task, records):
 
 
 def term_counts(text):
-    return Counter(units(text))
+    return Counter(units(text, short_case=True))
 
 
 def _has_primary_terms(counts):
@@ -135,13 +148,14 @@ def merge_term_counts(base, extra):
     return Counter(base) + extra
 
 
-def snippet(text, hits, width=160):
+def snippet(text, hits, width=160, *, short_case=False):
     """A window of ``text`` around the first place any of ``hits`` (search units) occurs."""
     flat = " ".join(text.split())
     if len(flat) <= width:
         return flat
-    low = normalize(flat)
-    at = min([i for i in (low.find(h) for h in hits) if i >= 0] or [0])
+    normalized = search_key(flat) if short_case else normalize(flat)
+    positions = (normalized.find(h) for h in hits)
+    at = min((i for i in positions if i >= 0), default=0)
     start = max(0, at - width // 3)
     piece = flat[start:start + width]
     return ("…" if start else "") + piece + ("…" if start + width < len(flat) else "")
@@ -154,52 +168,85 @@ class Index:
     Units in more than ``common`` of the documents are ignored (they say nothing).
     """
 
-    def __init__(self, common=0.2):
+    def __init__(self, common=0.2, *, short_case=False, lazy=False):
         self.common = common
+        self.short_case = short_case
+        self.lazy = lazy
         self.docs = {}          # key -> {unit: count}
         self.lengths = {}
         self.postings = defaultdict(set)    # unit -> set(keys)
 
     def add(self, key, text):
-        self.add_counts(key, term_counts(text))
+        self._store_counts(key, Counter(units(text, short_case=self.short_case)))
 
     def add_counts(self, key, counts):
+        if not self.short_case:  # other consumers, including related records, still ignore case
+            folded = Counter()
+            for word, n in counts.items():
+                folded[word.lower()] += n
+            counts = folded
+        self._store_counts(key, counts)
+
+    def _store_counts(self, key, counts):
         self.lengths[key] = sum(c for u, c in counts.items() if len(u) > 1) or 1
         self.docs[key] = counts
-        for u in counts:
-            self.postings[u].add(key)
+        if self.lazy:
+            self.postings.clear()
+        else:
+            for u in counts:
+                self.postings[u].add(key)
+
+    @staticmethod
+    def _alternatives(query):
+        """Query units that also match another case form. The index keeps a short all-capital ASCII word (SCP, HIS) apart from
+        the lower-case one, so an all-lower query word (scp) does not match an acronym; a short word written with a capital
+        (His, HIS) matches both forms, so that a name written in capitals (the residue HIS) is still found."""
+        out = {}
+        for w in _unit_patterns()[0].findall(unicodedata.normalize("NFKC", query or "")):
+            if len(w) <= 4 and w.isalpha() and not w.islower() and w.lower() not in _STOP:
+                out[_ascii_key(w)] = (w.lower(), w.upper())
+        return out
 
     def search(self, query, keys=None, min_units=2):
         """Score the documents (only ``keys`` if given) that share query units.
 
         A document needs ``min_units`` distinct matching units (1 when the query has only one).
         """
-        q = list(dict.fromkeys(units(query)))
+        q = list(dict.fromkeys(units(query, short_case=self.short_case)))
         if not q or not self.docs:
             return []
+        alts = self._alternatives(query) if self.short_case else {}
         n = len(self.docs)
         avg = sum(self.lengths.values()) / n
         cut = max(5, self.common * n)
         weights = {}
         words = [u for u in q if len(u) > 1] or q   # a single character carries a query of its own, not one with words
+        # A command-line search usually needs just a few of the corpus's many distinct units.
+        forms = {u: alts.get(u, (u,)) for u in words}   # the document units each query unit matches
+        if self.lazy:
+            for u in {a for f in forms.values() for a in f}:
+                if u not in self.postings:
+                    self.postings[u] = {k for k, counts in self.docs.items() if u in counts}
+        posts = {u: set().union(*(self.postings.get(a, ()) for a in f)) for u, f in forms.items()}
         for u in words:
-            df = len(self.postings.get(u, ()))
+            df = len(posts[u])
             if 0 < df <= cut:
                 weights[u] = math.log(1 + (n - df + 0.5) / (df + 0.5))
         if not weights:                 # every unit is common (a small store, or the store's main subject): use them all
             weights = {u: math.log(1 + (n - df + 0.5) / (df + 0.5))
-                       for u in words for df in [len(self.postings.get(u, ()))] if df}
+                       for u in words for df in [len(posts[u])] if df}
         need = 1 if len(words) == 1 or len(weights) == 1 else min(min_units, len(weights))
         scores = {}
         for u, w in weights.items():
-            for key in self.postings.get(u, ()):
+            for key in posts[u]:
                 if keys is not None and key not in keys:
                     continue
-                tf = self.docs[key][u]
+                counts = self.docs[key]
+                tf = sum(counts.get(a, 0) for a in forms[u])
                 norm = tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * self.lengths[key] / avg))
                 s = scores.setdefault(key, [0.0, []])
                 s[0] += w * norm
-                s[1].append(u)
+                s[1].append(max(forms[u], key=lambda a: counts.get(a, 0)))   # the form the document uses, for the snippet
         hits = [(round(s, 6), k, m) for k, (s, m) in scores.items() if len(m) >= need]
         hits.sort(key=lambda h: (-h[0], h[1]))
         return hits

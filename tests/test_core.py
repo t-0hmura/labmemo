@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import harness_copy
+from research_mem import sources
 from research_mem.core import Memory, MemoryError_
-from research_mem.text import term_counts
+from research_mem.text import Index, term_counts
 from research_mem.writer import Writer
 
 
@@ -66,6 +67,113 @@ class CoreOnFixture(unittest.TestCase):
 
     def test_exact_id_comes_first(self):
         self.assertEqual(self.m.search("alpha:D2")["results"][0]["id"], "alpha:D2")
+
+    def test_short_ascii_words_in_search(self):
+        path = Path(self.root, "projects", "alpha", "DECISIONS.md")
+        with path.open("a", encoding="utf-8") as f:
+            f.write("\n## Transfer\nD4 2026-01-09 · scp qsub Z xYz alpha D34 転送\n"
+                    "D5 2026-01-09 · SCP QSUB z XYZ ALPHA d34 転送\n"
+                    "D6 2026-01-09 · HIS protonation\n")
+
+        def ids(query):
+            return {r["id"] for r in self.m.search(query, kinds=["decision"])["results"]}
+
+        for word in ("scp", "ｓｃｐ", "qsub", "xyz", "転送 scp"):   # an all-lower word does not match the all-capital one
+            with self.subTest(word=word):
+                self.assertEqual(ids(word), {"alpha:D4"})
+        self.assertEqual(ids("z"), {"alpha:D5"})
+        for word in ("Scp", "SCP", "QSUB", "Z", "xYz", "XYZ"):     # a word written with a capital matches both forms
+            with self.subTest(word=word):
+                self.assertEqual(ids(word), {"alpha:D4", "alpha:D5"})
+        for word in ("His", "HIS", "His protonation"):
+            with self.subTest(word=word):
+                self.assertEqual(ids(word), {"alpha:D6"})
+        self.assertEqual(ids("his"), set())
+        for word in ("Alpha", "D34", "転送"):
+            self.assertEqual(ids(word), {"alpha:D4", "alpha:D5"})
+        self.assertEqual(self.m.search("ALPHA:d4")["results"][0]["id"], "alpha:D4")
+
+    def test_short_keyword_variants_and_snippets(self):
+        table = Path(self.work, "keywords.tsv")
+        table.write_text("alpha:D2\tSCP, scp\nalpha:D3\tSCP\n", encoding="utf-8")
+        cfg = dict(self.cfg, keywords=str(table))
+        for query, expected in (("scp", {"alpha:D2"}), ("SCP", {"alpha:D2", "alpha:D3"})):
+            self.assertEqual({r["id"] for r in Memory(cfg).search(query)["results"]}, expected)
+        path = Path(self.root, "projects", "alpha", "DECISIONS.md")
+        with path.open("a", encoding="utf-8") as f:
+            f.write("\n## Transfer\nD4 2026-01-09 · SCP " + "x " * 100 + "scp transfer\n")
+        self.assertIn("scp transfer", self.m.search("scp")["results"][0]["snippet"])
+
+    def test_search_reuses_only_unchanged_files_after_restart(self):
+        root = Path(self.work, "notes")
+        root.mkdir()
+        one, two = root / "one.md", root / "two.md"
+        one.write_text("## Tasks\nscp transfer\n", encoding="utf-8")
+        cfg = dict(self.cfg, sources=[{"type": "markdown", "root": str(root)}])
+        running = Memory(cfg)
+        running.search("scp")
+
+        def compare(expected_reads):
+            restarted = Memory(cfg)
+            with mock.patch.object(sources, "read_lines", wraps=sources.read_lines) as read:
+                restarted.search("scp")
+                self.assertEqual([Path(c.args[0]) for c in read.call_args_list], expected_reads)
+            with tempfile.TemporaryDirectory(dir=self.work) as empty:
+                cold = Memory(cfg, state_dir=empty)
+                for query in ("scp", "SCP", "transfer"):
+                    expected = cold.search(query)
+                    self.assertEqual(restarted.search(query), expected)
+                    self.assertEqual(running.search(query), expected)
+                self.assertEqual(restarted.records, cold.records)
+
+        compare([])
+        two.write_text("## Example\nscp transfer\n", encoding="utf-8")
+        compare([two])
+        before = one.stat()
+        replacement = root / "tmp"
+        replacement.write_text("## Tasks\nSCP transfer\n", encoding="utf-8")
+        os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+        replacement.replace(one)
+        compare([one])  # same size and mtime, different inode
+        two.unlink()
+        compare([])
+        self.assertNotIn(str(two), Path(running._cache_file()).read_text(encoding="utf-8"))
+
+    def test_search_detects_new_and_deleted_dated_reports(self):
+        directory = Path(self.root, "projects", "alpha", "20261101_trial", "reports")
+        directory.mkdir(exist_ok=True)
+        report = directory / "new.md"
+        query = "xylophone"
+        self.assertEqual(self.m.search(query)["total"], 0)
+        report.write_text("## Trial\nxylophone\n", encoding="utf-8")
+        for expected in (1, 0):
+            if not expected:
+                report.unlink()
+            with tempfile.TemporaryDirectory(dir=self.work) as empty:
+                cold = Memory(self.cfg, state_dir=empty).search(query)
+            self.assertEqual(cold["total"], expected)
+            self.assertEqual(Memory(self.cfg).search(query), cold)
+            self.assertEqual(self.m.search(query), cold)
+
+    def test_search_builds_only_requested_postings_with_the_same_scores(self):
+        self.m.search("角度拘束")
+        lazy = self.m.index
+        self.assertEqual(set(lazy.postings), {"角度", "度拘", "拘束"})
+        full = Index(short_case=True)
+        for rid, counts in lazy.docs.items():
+            full.add_counts(rid, counts)
+        for query in ("restrained MD", "D2", "角度拘束", "xylophone"):
+            self.assertEqual(lazy.search(query), full.search(query))
+
+    def test_search_cache_respects_markdown_source_settings(self):
+        root = Path(self.work, "notes")
+        root.mkdir()
+        (root / "one.md").write_text("## Example\nscp transfer\n", encoding="utf-8")
+        src = {"type": "markdown", "root": str(root)}
+        Memory(dict(self.cfg, sources=[src])).search("scp")
+        cfg = dict(self.cfg, sources=[dict(src, scope="project", kind="note", project="alpha")])
+        hit, = Memory(cfg).search("scp", kinds=["note"])["results"]
+        self.assertEqual((hit["project"], hit["scope"]), ("alpha", "project"))
 
     def test_superseded_only_on_request(self):
         self.assertFalse(any(h["id"] == "alpha:D1" for h in self.m.search("cluster radius")["results"]))
