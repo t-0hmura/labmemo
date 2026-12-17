@@ -369,7 +369,7 @@ class Track(Base):
         path = os.path.join(self.tmp, "plain", "AGENTS.md")
         states = "".join("- 2026-01-0%d：project %s\n" % (i, "x" * 50) for i in range(1, 6))
         text = ("# plain\n## 目的と結論\nshort\n## 現状\n" + states + "## 今後の作業\n1. project " +
-                "a" * 3500 + "\n## 本 project 固有の制約\nS1 " + "字" * 2000 + "\n")
+                "a" * 3500 + "\n## 本 project 固有の制約\nS1 " + "字" * 2800 + "\n")
         writer.write(path, text)
         dry = self.w.prune_tracks(dry=True)["messages"]
         self.assertEqual(writer.read(path), text)
@@ -377,11 +377,17 @@ class Track(Base):
         self.assertEqual(rc, 0, err)
         self.assertNotIn("2026-01-01", writer.read(path))
         self.assertIn("2026-01-03", writer.read(path))
+        self.assertIn("S1 " + "字" * 2800 + "\n", writer.read(path))
+        excess = len(writer.read(path).encode()) - writer.TRACK_BYTES
+        self.assertGreater(excess, 0)
         report = nightly.nightly(self.m, rotate=False, catalog=False, apply=True)
         rows = next(rows for name, rows, error in report if name == "track state")
         for messages in (dry, out.splitlines(), rows):
             with self.subTest(messages=messages):
-                summary = next((row for row in messages if "8 KB" in row), "")
+                summary, = [row for row in messages if "8 KB" in row]
+                self.assertIn("%d バイト超過" % excess, summary)
+                self.assertIn("本 project 固有の制約 (%d バイト)" %
+                              len(("## 本 project 固有の制約\nS1 " + "字" * 2800 + "\n").encode()), summary)
                 self.assertIn("本 project 固有の制約", summary)
                 self.assertIn("今後の作業", summary)
                 self.assertLess(summary.index("本 project 固有の制約"), summary.index("今後の作業"))
@@ -391,6 +397,58 @@ class Track(Base):
         lines = ["## plain\n", "### 現状\n", "old\n", "### 今後の作業\n", "字\n"]
         summary = writer.largest_sections(lines, self.m.words)
         self.assertIn("今後の作業 (%d バイト)" % len("".join(lines[3:]).encode()), summary)
+
+    def test_exactly_8192_bytes_needs_no_further_move(self):
+        path = os.path.join(self.tmp, "plain", "AGENTS.md")
+        oldest = "- 2025-12-30：古い現状\n"
+        rest = TRACK_PLAIN.replace("## 現状\n", "## 現状\n" + "".join(
+            "- 2026-01-0%d：最近の現状\n" % i for i in range(1, 5)))
+        rest += "x" * (writer.TRACK_BYTES - len(rest.encode()))
+        writer.write(path, rest.replace("## 現状\n", "## 現状\n" + oldest))
+        self.w.prune_tracks()
+        self.assertEqual(writer.read(path), rest)
+        self.assertIn(oldest, self.text("plain", "LOG.md"))
+        self.assertEqual(self.w.prune_tracks()["messages"], [])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "plain", "ARCHIVE.md")))
+
+    def test_prune_keeps_references_hidden_in_archived_items_and_reuses_the_number(self):
+        path = os.path.join(self.tmp, "plain", "AGENTS.md")
+        archive = os.path.join(self.tmp, "plain", "ARCHIVE.md")
+        task = "8. " + "詳細" * 100
+        original = ("## A7 現状\n- 2026-01-01：前回。D123\n\n## A9 今後の作業\n8. D123 を再検討。\n"
+                    "\n## A10 今後の作業\n" + task + "。〔A9〕を再開。\n")
+        writer.write(archive, original)
+        state = "- 2026-01-01：前回。〔A7〕\n"
+        writer.write(path, "## 現状\n" + state + "".join("- 2026-02-0%d：作業\n" % i for i in range(1, 4)) +
+                     "## 今後の作業\n" + task + "…〔A10〕\n## 本 project 固有の制約\nS1 " + "字" * 3000)
+        self.w.prune_tracks()
+        self.assertIn(state, writer.read(path))
+        self.assertIn("8. " + "詳細" * 16 + "…〔A10〕\n", writer.read(path))
+        self.assertEqual(writer.read(archive), original)
+        again = self.w.prune_tracks()["messages"]
+        self.assertEqual(len(again), 1)
+        self.assertIn("8 KB", again[0])
+
+    def test_anchored_track_preserves_surroundings_and_uses_records_dir(self):
+        d = os.path.join(self.tmp, "plain")
+        path = os.path.join(d, "README.md")
+        prefix, suffix = "# notes\n" + "x" * 9000 + "\n", "## More\n### 目的と結論\n" + "y" * 9000
+        original = "D1 を検証する。" + "仮説。" * 1100 + "\r\n"
+        writer.write(path, prefix + "## Track\n### 目的と結論\n" + original + suffix)
+        mp = os.path.join(self.tmp, "harness", "desk", "projects.tsv")
+        writer.write(mp, writer.read(mp).replace(d + "/AGENTS.md", path + "#Track"))
+        records = os.path.join(self.tmp, "records")
+        self.m.config["records_dir"] = records
+        self.w.prune_tracks()
+        self.assertEqual(writer.read(path), prefix + "## Track\n### 目的と結論\nD1 を検証する。〔A1〕\r\n" + suffix)
+        self.assertIn(original, writer.read(os.path.join(records, "plain", "ARCHIVE.md")))
+        self.assertFalse(os.path.exists(os.path.join(d, "ARCHIVE.md")))
+        self.assertEqual(self.w.prune_tracks()["messages"], [])
+
+    def test_short_previews_keep_whole_ids_and_paths(self):
+        for token in ("D123", "S123", "〔A123〕", "[A123]", "[label](details.md)", "`one two`", "/work/run/log.md"):
+            with self.subTest(token=token):
+                self.assertEqual(writer.preview("Read " + token + " for details", 7), "Read…")
 
     def big_track(self, old_ref=False):
         old = ["- 2026-01-%02d：古い現状の行 %d %s" % (i, i, "x" * 200) for i in range(1, 30)]

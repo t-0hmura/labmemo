@@ -45,20 +45,26 @@ def _record_day(text):
 
 
 def _reconcile_items(track, records, v):
-    """Split the track's state and to-do sections into items, bringing in their archived text."""
+    """Bring back the originals of active items, including prose shortened to fit the track."""
     lines = sources.read_lines(track) or []
     mark = re.compile(v.archive_mark_pattern() + r"\s*$")
     items, linked = [], set()
     for record in records.values():
         source = record["source"]
-        if source["path"] != track or not record["title"].startswith((v.track_state, v.track_todo)):
+        if source["path"] != track or record["kind"] not in ("state", "todo"):
             continue
-        spans = writer.track_items(lines, source["line"], source["end_line"])
-        if not spans:
-            continue
+        spans = []
+        if record["title"].startswith((v.track_state, v.track_todo)):
+            spans = writer.track_items(lines, source["line"], source["end_line"])
         unlisted = set(range(source["line"], source["end_line"]))
         for start, end in spans:
             unlisted.difference_update(range(start, end))
+        prose = {i for i in unlisted if mark.search(lines[i])}
+        spans.extend((i, i + 1) for i in sorted(prose))
+        unlisted -= prose
+        if not spans:
+            continue
+        for start, end in spans:
             found = mark.search(lines[start])
             archive = records.get("%s:A%s" % (record["project"], found.group(1))) if found else None
             text = "\n".join(lines[start:end])

@@ -387,6 +387,20 @@ def track_section(lines, heading, bounds=None):
 ITEM = re.compile(r"^(?:[-*] |\d+\. )")
 ARCHIVE_HEAD = re.compile(r"^## A(\d+)\b")
 SENTENCE_WIDTH = 300
+PREVIEW_WIDTH = 32
+PREVIEW_TOKEN = re.compile(r"[DS]\d+|`[^`]*`|\[[^\]]*\](?:\([^)]*\))?|〔A\d+〕|"
+                           r"(?<![\w./~-])(?:[\w.@+~-]*/)+[\w.@+-]+")
+
+
+def preview(text, width):
+    """Never present part of a decision number, path, link or code span as a reference."""
+    for token in PREVIEW_TOKEN.finditer(text):
+        if token.start() >= width:
+            break
+        if width < token.end():
+            width = token.start()
+            break
+    return text[:width].rstrip() + "…"
 
 
 def first_sentence(text, width=SENTENCE_WIDTH):
@@ -400,7 +414,7 @@ def first_sentence(text, width=SENTENCE_WIDTH):
             depth = max(0, depth - 1)
         elif depth == 0 and (c in "。！？" or (c in ".!?" and s[i + 1:i + 2] in ("", " ") and i >= 8)):
             if i + 1 < len(s) and i + 1 > width:
-                return s[:width] + "…"
+                return preview(s, width)
             return s[:i + 1]
     return s
 
@@ -438,6 +452,134 @@ def one_line_items(lines, spans, first, v=JA):
     return out + lines[at:], moved
 
 
+def archive_number(text, archive, v):
+    used = [int(m[1]) for line in archive.splitlines() if (m := ARCHIVE_HEAD.match(line))]
+    used += [int(n) for n in re.findall(v.archive_mark_pattern(), text)]
+    return max(used, default=0) + 1
+
+
+def archive_entries(text, moved, d, today, v):
+    old = text if text is not None else v.track_archive_title % os.path.basename(os.path.realpath(d))
+    old += "" if old.endswith("\n") else "\n"
+    return old + "".join("\n## A%d %s %s\n%s" % (n, today, name, raw) for n, name, raw in moved)
+
+
+def archive_bodies(text):
+    return {m[1]: "\n".join(body) for head, _, _, body in sources.sections(text.splitlines())
+            if (m := sources.A_HEAD.match(head))}
+
+
+def with_originals(text, bodies, v):
+    """A reference in the omitted part still counts. An edited item can link to earlier versions."""
+    if not bodies:
+        return text
+    mark = re.compile(v.archive_mark_pattern())
+    pending, seen, parts = mark.findall(text), set(), [text]
+    while pending:
+        number = pending.pop()
+        if number in bodies and number not in seen:
+            seen.add(number)
+            parts.append(bodies[number])
+            pending.extend(mark.findall(parts[-1]))
+    return "\n".join(parts)
+
+
+def compact_spans(lines, v):
+    """Only known sections. Purpose and references can also contain plain paragraphs."""
+    titles = {v.track_purpose, v.track_state, v.track_todo, v.track_references}
+    for line in lines:
+        m = re.match(r"^#+ (.+?)\s*$", line)
+        if m and re.fullmatch(re.escape(v.track_references) + r"\s*[（(].*[）)]", m[1]):
+            titles.add(m[1])
+    constraints = track_section(lines, v.track_constraints)
+    for title in sorted(titles):
+        section = track_section(lines, title)
+        if not section or v.track_constraints_prefix in title:
+            continue
+        start, end = section
+        if constraints and constraints[0] <= start - 1 < constraints[1]:
+            continue
+        # Never take a nested heading (in particular, constraints) into an item.
+        end = next((i for i in range(start, end) if lines[i].startswith("#")), end)
+        if any(lines[i].lstrip().startswith(("```", "~~~", "|")) for i in range(start, end)):
+            continue
+        if title == v.track_state:
+            for i in range(start, end):
+                if status_date(lines[i]) and not (i + 1 < end and lines[i + 1].startswith((" ", "\t"))):
+                    yield i, i + 1, title
+            continue
+        items = dict(track_items(lines, start, end))
+        i = start
+        while i < end:
+            j = items.get(i, i + 1)
+            if i in items or (lines[i].strip() and not lines[i][0].isspace()):
+                yield i, j, title
+            i = j
+
+
+def compact_items(lines, bodies, first, v):
+    """Fit only the track slice. Try whole first sentences before shorter previews. Plan both passes against
+    the original lines so an item moves at most once, and count the note, marks and line endings as well."""
+    size = original = len("".join(lines).encode())
+    state = track_section(lines, v.track_state)
+    note = state and not any(line.strip() == v.archive_note for line in lines)
+    if note:
+        size += len((v.archive_note + "\n").encode())
+    mark = re.compile(v.archive_mark_pattern() + r"\s*$")
+    choices = []
+    for i, j, title in compact_spans(lines, v):
+        raw = "".join(lines[i:j])
+        lead = m[0] if (m := ITEM.match(raw)) else ""
+        text = " ".join(raw[len(lead):].split())
+        link = mark.search(text)
+        if link:
+            # Reuse a mark only when the omitted words are demonstrably in its original.
+            text = text[:link.start()]
+            if link[1] not in bodies or not " ".join(bodies[link[1]].split()).startswith(lead + text.removesuffix("…")):
+                continue
+        sentence = first_sentence(text)
+        eol = raw[len(raw.rstrip("\r\n")):]
+        options = [sentence]
+        if len(sentence) > PREVIEW_WIDTH:
+            options.append(preview(text, PREVIEW_WIDTH))
+        for stage, prefix in enumerate(options):
+            if prefix == text:
+                continue
+            suffix = link[0] if link else v.archive_mark % first
+            # On the second pass rank by the bytes still recoverable after the first.
+            previous = lead + sentence + suffix + eol if stage and sentence != text else raw
+            saving = min(len(previous.encode()), len(raw.encode())) - len((lead + prefix + suffix + eol).encode())
+            if saving > 0:
+                choices.append((stage, -saving, i, j, title, lead + prefix, suffix if link else "", eol))
+
+    edits, numbers = {}, {}
+    for _, _, i, j, title, prefix, link, eol in sorted(choices):
+        if size <= TRACK_BYTES:
+            break
+        raw = "".join(lines[i:j])
+        number = numbers.get(i, first + len(numbers))
+        suffix = link or v.archive_mark % number
+        new = prefix + suffix + eol
+        previous = edits[i][1] if i in edits else raw
+        saved = len(previous.encode()) - len(new.encode())
+        if saved <= 0:
+            continue
+        if not link:
+            numbers[i] = number
+        edits[i] = (j, new, title, raw)
+        size -= saved
+    if size >= original:
+        return lines, [], 0
+    moved = [(n, edits[i][2], edits[i][3]) for i, n in numbers.items()]
+    new = lines[:]
+    for i in sorted(edits, reverse=True):
+        j, replacement, _, _ = edits[i]
+        new[i:j] = [replacement]
+    if note:
+        new.insert(track_section(new, v.track_state)[0], v.archive_note + "\n")
+    return new, moved, len(edits)
+
+
 def status_date(line):
     """Only a leading full date dates the line (a time may follow it in brackets: 2026-11-28（02:41）：); dates in
     quoted history do not."""
@@ -465,7 +607,7 @@ def status_referenced(line, future, v=JA):
 def largest_sections(lines, v):
     """The three largest sections of the remaining track, including their headings, in UTF-8 bytes."""
     level = next((len(m[1]) for line in lines if (m := re.match(r"^(#+) (.+?)\s*$", line))
-                  and m[2] in (v.track_state, v.track_todo)), 2)
+                  and m[2] in (v.track_state, v.track_todo, v.track_purpose, v.track_constraints, v.track_references)), 2)
     sizes = []
     for line in lines:
         if line.startswith("#" * level + " ") or not sizes:
@@ -1353,75 +1495,84 @@ class Writer:
             if section is not None:
                 spans += [(a, b, heading) for a, b in track_items(lines, *section)]
         seen = read(ap)
-        used = [int(m.group(1)) for l in (seen or "").splitlines() if (m := ARCHIVE_HEAD.match(l))]
-        used += [int(x) for x in re.findall(v.archive_mark_pattern(), "".join(lines[slice(*bounds)]))]
-        new, moved = one_line_items(lines, sorted(spans), max(used, default=0) + 1, v)
+        first = archive_number("".join(lines[slice(*bounds)]), seen or "", v)
+        new, moved = one_line_items(lines, sorted(spans), first, v)
         if not moved:
             return []
         within = (bounds[0], bounds[1] - (len(lines) - len(new)))        # every change is inside the track
         state = track_section(new, v.track_state, within)
         if state is not None and not any(l.strip() == v.archive_note for l in new[slice(*within)]):
             new.insert(state[0], v.archive_note + "\n")
-        old = seen if seen is not None else v.track_archive_title % os.path.basename(os.path.realpath(d))
-        old += "" if old.endswith("\n") else "\n"
-        entries = "".join("\n## A%d %s %s\n%s" % (n, self.today(), name, raw) for n, name, raw in moved)
-        replace_all([(ap, seen, old + entries), (path, text, "".join(new))])
+        replace_all([(ap, seen, archive_entries(seen, moved, d, self.today(), v)), (path, text, "".join(new))])
         ids = ", ".join("A%d" % n for n, _, _ in moved)
         return [v.archive_written.format(count=len(moved), path=ap, ids=ids)]
 
     def _prune_track(self, d, dry=False):
-        """Move the oldest dated state lines that no open to-do refers to, verbatim, to LOG.md until the track is under
-        8 KB, keeping the newest TRACK_KEEP dated lines. With ``dry`` nothing is written and the message says how many
-        lines would move."""
+        """Plan the history move and then any needed previews together. Publish originals before the track."""
         v = self.v
         path, text, bounds = self._track_source(d)
         if text is None:
             return []
-        lines = text.splitlines(keepends=True)
-        size = len("".join(lines[slice(*bounds)]).encode("utf-8"))
-        if size <= TRACK_BYTES:
+        document = text.splitlines(keepends=True)
+        lines = document[slice(*bounds)]
+        size = len("".join(lines).encode("utf-8"))
+        if size <= TRACK_BYTES or self.m._excluded(path):
             return []
-        section = track_section(lines, v.track_state, bounds)
-        future_section = track_section(lines, v.track_todo, bounds)
+        section = track_section(lines, v.track_state)
+        future_section = track_section(lines, v.track_todo)
         lp = os.path.join(self._records(d), "LOG.md")
-        if self.m._excluded(path) or self.m._excluded(lp):
-            return []
-        if section is None or future_section is None:
-            return [v.prune_large % (path, largest_sections(lines[slice(*bounds)], v))]
-        future = "".join(lines[slice(*future_section)])
+        ap = os.path.join(self._records(d), "ARCHIVE.md")
+        allowed = not self.m._excluded(ap)
+        archive = read(ap) if allowed else None
+        bodies = archive_bodies(archive or "")
+        if not section or not future_section or self.m._excluded(lp):
+            section = (0, 0)
+        future = with_originals("".join(lines[slice(*future_section)]), bodies, v) if future_section else ""
         dated = sorted(((status_date(lines[i]), i) for i in range(*section) if status_date(lines[i]) is not None),
                        key=lambda x: (x[0], -x[1]), reverse=True)
         newest = {i for _, i in dated[:TRACK_KEEP]}
         candidates = []
         for day, i in dated:
-            if i in newest or status_referenced(lines[i], future, v):
+            if i in newest or status_referenced(with_originals(lines[i], bodies, v), future, v):
                 continue
             if i + 1 < section[1] and lines[i + 1].strip() and lines[i + 1].startswith((" ", "\t")):
                 continue
             candidates.append((day, i))
         removed = []
         for _, i in sorted(candidates):
-            if size < TRACK_BYTES:
+            if size <= TRACK_BYTES:
                 break
             removed.append(i)
             size -= len(lines[i].encode("utf-8"))
-        report = []
+        report, writes = [], []
         skipped = set(removed)
+        remaining = [line for i, line in enumerate(lines) if i not in skipped]
+        if removed:
+            moved = [lines[i] for i in removed]
+            if dry:
+                report.append(v.prune_pending.format(path=path, count=len(moved)))
+            else:
+                seen = read(lp)
+                writes.append((lp, seen, log_moved(d, seen, v.prune_title, moved, self.today())))
+                report.append(v.prune_written.format(path=lp, count=len(moved), text="".join(moved).rstrip("\n")))
+        if size > TRACK_BYTES and allowed:
+            first = archive_number("".join(lines), archive or "", v)
+            remaining, entries, count = compact_items(remaining, bodies, first, v)
+            if count:
+                report.append((v.prune_preview if dry else v.prune_shorter) % (path, count, len(entries)))
+            if entries and not dry:
+                writes.append((ap, archive, archive_entries(archive, entries, d, self.today(), v)))
+            size = len("".join(remaining).encode())
         if size > TRACK_BYTES:
-            remaining = [lines[i] for i in range(*bounds) if i not in skipped]
-            report.append(v.prune_large % (path, largest_sections(remaining, v)))
-        if not removed:
-            return report
-        if dry:
-            return [v.prune_pending.format(path=path, count=len(removed))] + report
-        moved = [lines[i] for i in removed]
-        new = "".join(l for i, l in enumerate(lines) if i not in skipped)
-        seen = read(lp)
-        replace_all([(lp, seen, log_moved(d, seen, v.prune_title, moved, self.today())), (path, text, new)])
-        return [v.prune_written.format(path=lp, count=len(moved), text="".join(moved).rstrip("\n"))] + report
+            excess = v.track_bytes % (size - TRACK_BYTES)
+            report.append(v.prune_large % (path, largest_sections(remaining, v)) + v.prune_excess % excess)
+        if not dry and remaining != lines:
+            document[slice(*bounds)] = remaining
+            replace_all(writes + [(path, text, "".join(document))])
+        return report
 
     def prune_tracks(self, dry=False):
-        """The 8 KB move of every project's track (nightly): one message per track that moved or would move lines."""
+        """Nightly track upkeep. The preview uses the same plan without locks or writes."""
         msgs = []
         if not self.m.projects:
             self.m.refresh()

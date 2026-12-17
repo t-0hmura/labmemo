@@ -18,7 +18,7 @@
 | `log/decisions_replaced.md` | 古い決定。見出し `## YYYY-MM-DD corrected by D<n>`・`## YYYY-MM-DD replaced by D<n>`・`## YYYY-MM-DD retracted: reason` が状態を決め、後継の決定があればその決定につなぐ。ほかの見出しの下にある決定は保管扱い。 |
 | `AGENTS.md` | プロジェクトの track。`##` 節ごとに 1 件（`Purpose`・`State`・`To-do` など）。`## Constraints` の下にある `S<n> text` の行（箇条書きでもよい）は 1 行ずつ別の制約。 |
 | `LOG.md`、`log/YYYY-MM.md` | 日付の節 `## YYYY-MM-DD title` ごとに 1 件。題が `incident` で始まる節は incident の記録、`attempt (failed\|partial\|worked): FILE: what was tried` の節はそのファイルに対する試行の記録。置き換え・訂正・撤回された決定がどちらの決定ファイルにもない場合は、月別ログからも読み取る。 |
-| `ARCHIVE.md` | 節 `## A<n> YYYY-MM-DD section` ごとに 1 件。track で先頭の 1 文に縮めた、現状・今後の作業の各項目の原文（[プロジェクトのファイルへの書き込み](#プロジェクトのファイルへの書き込み)を参照）。 |
+| `ARCHIVE.md` | 節 `## A<n> YYYY-MM-DD section` ごとに 1 件。track で短縮した項目の原文（[プロジェクトのファイルへの書き込み](#プロジェクトのファイルへの書き込み)を参照）。 |
 | `YYYYMMDD_name/`（日付のついた作業ディレクトリ） | メモ。対象ファイルの `##` 節ごと（HTML では `<h1>` または `<h2>` ごと）に 1 件とし、最初の見出しより前に本文があればその部分も 1 件とする。対象は、直下の `README.md`・`report*.md`・`report*.html`、1 階層下の `README.md`、`report*` ディレクトリ内の `.md` と `.html`。日付はディレクトリ名から取得する。source に `"dated": false` を指定すると読み込まない。 |
 
 決定、制約、アーカイブした項目の ID は番号から決まります（`petase-path:D12`、`petase-path:S3`、`petase-path:A7` など）。却下と LOG の節の ID は、日付と本文または題の hash から生成します。前後に行を追加しても ID は変わりません。
@@ -69,7 +69,11 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 - `done` は `## To-do` の番号つきの項目を、原文のまま `LOG.md` 先頭の `## YYYY-MM-DD Done: To-do <n>` へ移します。
 - `archive` は、文を失わずに track を短く保ちます。`## State` と `## To-do` の項目のうち 1 文より長いものを、先頭の 1 文（300 字を超える場合は 300 字の後に `…`）と `[A7]` のような印に短縮し、元の行をそのまま `ARCHIVE.md` 末尾の `## A7 YYYY-MM-DD State` へ移します。原文は `research-mem read petase-path:A7` で読めるほか、`search` でも見つかります。1 文の項目はそのまま残り、印の読み方を示す 1 行が `## State` の下に置かれます。短縮した項目に文を追加すると、次の番号で再度移します。設定に `"record": {"archive": true}` を指定すると、`keywords` 以外の `record` で書き込むたびに、対象プロジェクトでこの処理を実行します。
 
-`record` の書き込み後（`archive` と `keywords` を除く）と `research-mem nightly --apply` の実行時に track が 8 KB を超えていれば、日付つきの現状行のうち「今後の作業」の項目から参照されていないものを、track が 8 KB を下回るか移せる行が無くなるまで、古い順に `LOG.md` へ移します。日付つきの現状行のうち最新の 3 行は残します。参照とみなすのは、D・S の番号、パス、日付付きディレクトリ名、バッククォートで囲んだ名前の一致です。移動後も 8 KB を超える場合は、どちらのコマンドも大きい順に 3 節までバイト数を示します。`research-mem rotate` は `LOG.md` から前月以前の項目を `log/YYYY-MM.md` へ移します。
+`record` の書き込み後（`archive` と `keywords` を除く）と `research-mem nightly --apply` の実行時に track が 8 KB（8,192 バイト）を超えていれば、まず日付つきの現状行を古い順に `LOG.md` へ移します。最新の 3 件と「今後の作業」から参照されている項目は残します。参照とみなすのは、D・S の番号、パス、日付付きディレクトリ名、バッククォートで囲んだ名前の一致です。保管した原文の参照も含めます。
+
+移動後も上限を超える場合は、`record.archive` が無効でも「目的と結論」「現状」「今後の作業」「参照先」の項目を必要な分だけ短縮します。track には先頭の 1 文と原文の番号を残し、収まらなければ冒頭をさらに短くして `…` を付けます。原文は `ARCHIVE.md` に保管します。制約は全文を track に残します。それでも収まらない場合は、どちらのコマンドも超過分と大きい順に 3 節までのバイト数を示します。`research-mem nightly` を `--apply` なしで実行すると、変更内容を事前に確認できます。
+
+`research-mem rotate` は `LOG.md` から前月以前の項目を `log/YYYY-MM.md` へ移します。
 
 複数のエージェントが同時に書き込めます。書き込みのたびに `<project>/.record.lock`（harness 自身の `record` ツールが使う lock）で POSIX lock を取得し、置き換える直前に各ファイルを読み直します。そのうえで一時ファイルに書き込み、元のファイル名に付け替えます。読み込み後にファイルが変更されていた場合は書き込みを 1 回やり直し、再度変更されていれば書き込みを拒否します。`record` は、`exclude_paths` や harness によって隠されたファイルには書き込みません。
 
