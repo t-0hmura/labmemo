@@ -132,18 +132,17 @@ def decisions(project, path, v=JA):
     return out
 
 
-def replaced_decisions(project, path, v=JA):
-    """Old decision lines kept in log/decisions_replaced.md, with what replaced them.
-
-    Each archive heading gives the status and, when known, the successor.
-    """
-    lines = read_lines(path)
+def replaced_decisions(project, path, v=JA, *, monthly_lines=None):
+    """Old decisions with their successors. Only the dedicated archive allows arbitrary headings."""
+    lines = monthly_lines if monthly_lines is not None else read_lines(path)
     if lines is None:
         return []
     out, status, by, head = [], "retired", None, v.archived_decisions
     for i, line in enumerate(lines, 1):
+        if not line.startswith(("## ", "D", "- D")):
+            continue
         m = re.match(v.archive_replaced_pattern, line)
-        if m:
+        if m and (monthly_lines is None or m.group("action") in (v.replace_action, v.correct_action)):
             status = "corrected" if m.group("action").startswith(v.correct_action) else "superseded"
             by, head = "%s:D%s" % (project, m.group("number")), line[3:].strip()
             continue
@@ -157,10 +156,43 @@ def replaced_decisions(project, path, v=JA):
         m = D_LINE.match(line)
         if m:
             n, date, body = m.groups()
+            if monthly_lines is not None and status == "retired":
+                # Older Japanese archives mix superseded decisions with completed one-off tasks.
+                if v.language != "ja" or not re.match(r"^\d{4}-\d{2}-\d{2} DECISIONS\.md から移した行（置き換え済み・", head):
+                    continue
+                reason = re.fullmatch(r"\s*- 移した理由：置き換え済み（D(\d+)）\s*", lines[i]) if i < len(lines) else None
+                if not reason:
+                    continue
+                by = "%s:D%s" % (project, reason[1])
             out.append(dict(_rec("%s:D%s" % (project, n), project, "project", "decision", head, body, path, i,
                                  status=status, date=date, links={"replaced_by": by} if by else {}),
                             by=decision_by(body, v)))
     return out
+
+
+def monthly_records(rows, known, v):
+    """Resolve priority and legacy change dates against the current decisions, even on a cache hit."""
+    for r in rows:
+        if r["kind"] != "decision":
+            yield r
+            continue
+        if r["id"] in known:
+            continue
+        if r["status"] == "retired":
+            # The mixed archive gives a move date. The successor supplies the change date and action.
+            successor = known.get(r["links"]["replaced_by"])
+            if not successor:
+                continue
+            old = r["id"].rsplit(":", 1)[1]
+            change = next((m for m in change_references(successor["text"], v)
+                           if old in re.findall(r"D\d+", m["ids"])), None)
+            if not change:
+                continue
+            corrected = change["action"] == v.correct_reference
+            title = v.archive_change.format(date=successor["date"], number=successor["id"].rsplit(":D", 1)[1],
+                                            action=v.correct_action if corrected else v.replace_action)
+            r = dict(r, status="corrected" if corrected else "superseded", title=title)
+        yield r
 
 
 def track(project, path, v=JA, lines=None):
@@ -247,7 +279,7 @@ def paths_in(text):
     return out
 
 
-def log(project, path):
+def log(project, path, *, monthly_words=None):
     """Dated sections of LOG.md (and log/YYYY-MM.md): one record each; titles starting with incident are incidents
     and titles `attempt (failed|partial|worked): <file>: <what>` are attempts (`files` holds the file)."""
     # An I/O error must abort the index transaction, not cache an empty log at the current timestamp.
@@ -268,7 +300,10 @@ def log(project, path):
         if tried:
             r["outcome"], r["files"] = tried[0], [tried[1]]
         out.append(r)
-    return out[::-1]
+    entries = out[::-1]
+    if monthly_words is not None:
+        entries += replaced_decisions(project, path, monthly_words, monthly_lines=lines)
+    return entries
 
 
 A_HEAD = re.compile(r"^A(\d+)\b\s*(\d{4}-\d{2}-\d{2})?\s*(.*)$")
@@ -296,8 +331,11 @@ def project_records(project, root, v=JA, records=None):
     out += track(project, os.path.join(root, "AGENTS.md"), v)
     out += log(project, os.path.join(rd, "LOG.md"))
     out += archive(project, os.path.join(rd, "ARCHIVE.md"))
+    known = {r["id"]: r for r in out}
     for p in sorted(glob.glob(os.path.join(rd, "log", "[0-9][0-9][0-9][0-9]-[0-9][0-9].md"))):
-        out += log(project, p)
+        for r in monthly_records(log(project, p, monthly_words=v), known, v):
+            known[r["id"]] = r
+            out.append(r)
     return out
 
 

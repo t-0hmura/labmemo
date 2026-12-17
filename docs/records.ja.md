@@ -17,7 +17,7 @@
 | `DECISIONS.md` | `D<n> YYYY-MM-DD · text · "words"` または `D<n> YYYY-MM-DD · text · (agent's choice)` の決定行と、`× YYYY-MM-DD · proposal · reason` の却下行を、それぞれ 1 行につき 1 件と数える。直前の `##` 見出しが決定の話題になる。 |
 | `log/decisions_replaced.md` | 古い決定。見出し `## YYYY-MM-DD corrected by D<n>`・`## YYYY-MM-DD replaced by D<n>`・`## YYYY-MM-DD retracted: reason` が状態を決め、後継の決定があればその決定につなぐ。ほかの見出しの下にある決定は保管扱い。 |
 | `AGENTS.md` | プロジェクトの track。`##` 節ごとに 1 件（`Purpose`・`State`・`To-do` など）。`## Constraints` の下にある `S<n> text` の行（箇条書きでもよい）は 1 行ずつ別の制約。 |
-| `LOG.md`、`log/YYYY-MM.md` | 日付の節 `## YYYY-MM-DD title` ごとに 1 件。題が `incident` で始まる節は incident の記録、`attempt (failed\|partial\|worked): FILE: what was tried` の節はそのファイルに対する試行の記録。 |
+| `LOG.md`、`log/YYYY-MM.md` | 日付の節 `## YYYY-MM-DD title` ごとに 1 件。題が `incident` で始まる節は incident の記録、`attempt (failed\|partial\|worked): FILE: what was tried` の節はそのファイルに対する試行の記録。置き換え・訂正・撤回された決定がどちらの決定ファイルにもない場合は、月別ログからも読み取る。 |
 | `ARCHIVE.md` | 節 `## A<n> YYYY-MM-DD section` ごとに 1 件。track で先頭の 1 文に縮めた、現状・今後の作業の各項目の原文（[プロジェクトのファイルへの書き込み](#プロジェクトのファイルへの書き込み)を参照）。 |
 | `YYYYMMDD_name/`（日付のついた作業ディレクトリ） | メモ。対象ファイルの `##` 節ごと（HTML では `<h1>` または `<h2>` ごと）に 1 件とし、最初の見出しより前に本文があればその部分も 1 件とする。対象は、直下の `README.md`・`report*.md`・`report*.html`、1 階層下の `README.md`、`report*` ディレクトリ内の `.md` と `.html`。日付はディレクトリ名から取得する。source に `"dated": false` を指定すると読み込まない。 |
 
