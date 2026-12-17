@@ -8,6 +8,8 @@
 - Claude Code では、ツールの呼び出しに失敗した直後に、該当する規則を表示できます。`research-mem setup claude --apply` を再実行するか、[手動設定](setup.ja.md#手動での設定)に `PostToolUseFailure` を追加します。
 - `"write_project_files": false` の場合、`record` は新しい決定と incident を store に保存します。既存の記録は移動しません。
 - `check` は設定ファイルがない場合とプロジェクトが未登録の場合を区別して報告します。`nightly` で記録を変更するには `--apply` が必要です。
+- `search` は、変更のないファイルの解析結果と語数を再利用し、毎回すべての記録を読み直さなくなりました。すべて小文字の短い検索語は、すべて大文字の語に一致しません（`scp` は `SCP` に一致しません）。
+- 古い現状の項目をログへ移しても track が上限を超える場合、`record` と `nightly --apply` は、ほかの節の長い項目も先頭の文と参照だけを残して保管します。制約の節は短縮しません。
 
 ## hook
 
