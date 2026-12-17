@@ -105,6 +105,15 @@ class ArchiveTest(unittest.TestCase):
         self.assertIn("1. Ask who pays for the domain. [A2]\n", self.text("AGENTS.md"))
         self.assertIn("Another note", self.text("LOG.md"))
 
+    def test_cli_read_includes_the_end_of_long_records(self):
+        body = "あ" * 13000 + "END"
+        (self.repo / "ARCHIVE.md").write_text("## A1 2026-01-01 State\n" + body + "\n", encoding="utf-8")
+        for args in ((), ("--json",)):
+            with self.subTest(args=args):
+                code, out, err = self.cli("read", "shop:A1", *args)
+                self.assertEqual(code, 0, err)
+                self.assertTrue(body in out)
+
     def test_the_full_text_is_read_and_found_by_its_number(self):
         self.cli("record", "archive", "shop")
         m = Memory(config_path=str(self.config))

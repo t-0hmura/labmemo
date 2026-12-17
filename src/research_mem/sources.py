@@ -36,11 +36,13 @@ H1 = re.compile(r"^# (.*?)\s*$")
 DATED = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*(.*)$")
 
 
-def read_lines(path):
+def read_lines(path, *, strict=False):
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             return f.read().split("\n")
     except OSError:
+        if strict:
+            raise
         return None
 
 
@@ -248,8 +250,10 @@ def paths_in(text):
 def log(project, path):
     """Dated sections of LOG.md (and log/YYYY-MM.md): one record each; titles starting with incident are incidents
     and titles `attempt (failed|partial|worked): <file>: <what>` are attempts (`files` holds the file)."""
-    lines = read_lines(path)
-    if lines is None:
+    # An I/O error must abort the index transaction, not cache an empty log at the current timestamp.
+    try:
+        lines = read_lines(path, strict=True)
+    except FileNotFoundError:  # a project may not have a log yet
         return []
     out, seen = [], {}
     for head, start, end, body in reversed(list(sections(lines))):   # new entries go on top: number repeats from the
@@ -701,13 +705,15 @@ def knowledge_aliases(text, v=JA):
 
 # --- the harness layout -----------------------------------------------------------------------------
 
-def harness_projects(map_path, v=JA):
+def harness_projects(map_path, v=JA, *, strict=False):
     """[(name, aliases, dir, field)] from a harness project map (TSV with project, alias, track and domain columns)."""
     out = []
     try:
         with open(map_path, encoding="utf-8") as f:
             rows = list(csv.DictReader((l for l in f if not l.startswith("#")), delimiter="\t"))
     except OSError:
+        if strict:
+            raise
         return out
     for r in rows:
         name, track_path = (r.get("project") or "").strip(), (r.get("track") or "").strip()
