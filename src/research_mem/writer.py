@@ -449,18 +449,30 @@ def status_date(line):
 
 
 def status_referenced(line, future, v=JA):
-    """Conservatively keep a line whose dates, identifiers, paths or quoted names open work still uses."""
-    tokens = re.findall(r"`([^`]+)`|" + v.quote_pattern(exclude_open=False) + r"|\[([^\]]+)\]", line)
-    refs = {x for group in tokens for x in group if x}
-    refs.update(re.findall(r"[A-Za-z0-9_][A-Za-z0-9_.:/+-]{2,}", line))
-    refs.update(re.findall(r"\bD\d+\b", line))
-    refs.update(re.findall(r"\d{8}[_-][A-Za-z0-9_-]+", line))
-    for ref in refs:
-        if ref in ("README.md", "AGENTS.md", "DECISIONS.md", "LOG.md"):
-            continue
-        if re.search(r"(?<![A-Za-z0-9_])" + re.escape(ref) + r"(?![A-Za-z0-9_])", future):
-            return True
-    return False
+    """Only explicit references in open work protect a state line from the move."""
+    def references(text):
+        ids = re.findall(r"(?<![A-Za-z0-9_])(?:[DS]\d+|\d{8}[_-][A-Za-z0-9_-]+)(?![A-Za-z0-9_])", text)
+        paths = re.findall(r"(?<![A-Za-z0-9_./~-])[A-Za-z0-9_@.+~-]*(?:/[A-Za-z0-9_@.+-]+)+", text)
+        return set(ids) | set(sources.paths_in(text)) | {
+            p.rstrip(".") for p in paths if not re.fullmatch(r"\d+(?:/\d+)+\.?", p)}
+
+    if references(line) & references(future):
+        return True
+    return any(re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", line)
+               for name in re.findall(r"`([^`\n]+)`", future))
+
+
+def largest_sections(lines, v):
+    """The three largest sections of the remaining track, including their headings, in UTF-8 bytes."""
+    level = next((len(m[1]) for line in lines if (m := re.match(r"^(#+) (.+?)\s*$", line))
+                  and m[2] in (v.track_state, v.track_todo)), 2)
+    sizes = []
+    for line in lines:
+        if line.startswith("#" * level + " ") or not sizes:
+            sizes.append([0, line.lstrip("# ").strip() if line.startswith("#") else "…"])
+        sizes[-1][0] += len(line.encode("utf-8"))
+    return v.list_separator.join("%s (%s)" % (title, v.track_bytes % size)
+                                 for size, title in sorted(sizes, reverse=True)[:3])
 
 
 # --- LOG.md's monthly move (bin/logrotate.py) ----------------------------------------------------------
@@ -1371,11 +1383,11 @@ class Writer:
             return []
         section = track_section(lines, v.track_state, bounds)
         future_section = track_section(lines, v.track_todo, bounds)
-        if section is None or future_section is None:
-            return []
         lp = os.path.join(self._records(d), "LOG.md")
         if self.m._excluded(path) or self.m._excluded(lp):
             return []
+        if section is None or future_section is None:
+            return [v.prune_large % (path, largest_sections(lines[slice(*bounds)], v))]
         future = "".join(lines[slice(*future_section)])
         dated = sorted(((status_date(lines[i]), i) for i in range(*section) if status_date(lines[i]) is not None),
                        key=lambda x: (x[0], -x[1]), reverse=True)
@@ -1393,16 +1405,20 @@ class Writer:
                 break
             removed.append(i)
             size -= len(lines[i].encode("utf-8"))
+        report = []
+        skipped = set(removed)
+        if size > TRACK_BYTES:
+            remaining = [lines[i] for i in range(*bounds) if i not in skipped]
+            report.append(v.prune_large % (path, largest_sections(remaining, v)))
         if not removed:
-            return []
+            return report
         if dry:
-            return [v.prune_pending.format(path=path, count=len(removed))]
+            return [v.prune_pending.format(path=path, count=len(removed))] + report
         moved = [lines[i] for i in removed]
-        removed = set(removed)
-        new = "".join(l for i, l in enumerate(lines) if i not in removed)
+        new = "".join(l for i, l in enumerate(lines) if i not in skipped)
         seen = read(lp)
         replace_all([(lp, seen, log_moved(d, seen, v.prune_title, moved, self.today())), (path, text, new)])
-        return [v.prune_written.format(path=lp, count=len(moved), text="".join(moved).rstrip("\n"))]
+        return [v.prune_written.format(path=lp, count=len(moved), text="".join(moved).rstrip("\n"))] + report
 
     def prune_tracks(self, dry=False):
         """The 8 KB move of every project's track (nightly): one message per track that moved or would move lines."""

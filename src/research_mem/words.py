@@ -212,6 +212,8 @@ _VALUES = {
     'record_index_failed': ('record: saved, but the hook reference index could not be updated',
         'record：記録済み。hook の参照索引を更新できませんでした'),
     'prune_pending': ('{path}: {count} state lines would move to LOG.md', '{path}：現状 {count} 行を LOG.md へ移せる'),
+    'prune_large': ('%s: track still over 8 KB. Largest sections: %s',
+        '%s：track が 8 KB を超過。大きい順に %s'),
     'prune_failed': ('%s: the track was not pruned (%s)', '%s：track の現状を移せなかった（%s）'),
     'todo_too_long': ('WARN record: to-do %s (%d bytes). Move progress to the dated README and keep the next steps and references in the track',
         'WARN record: 今後の作業 %s (%d bytes)：経過は作業の日付 dir の README へ移動し、track には次の手順と参照先のみを保持'),
