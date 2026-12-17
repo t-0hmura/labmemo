@@ -21,7 +21,7 @@ import time
 import unittest
 from unittest import mock
 
-from research_mem import writer
+from research_mem import nightly, writer
 from research_mem.core import Memory
 from research_mem.writer import WriteError, Writer
 
@@ -352,6 +352,46 @@ class Formats(Base):
 
 
 class Track(Base):
+    def test_only_specific_references_keep_old_state(self):
+        for token in ("D12", "S2", "/work/alpha/run", "src/tool.py", "20261201_trial", "`custom_name`"):
+            with self.subTest(token=token):
+                self.assertTrue(writer.status_referenced("前回の%s。" % token, "1. %sを確認" % token))
+        for token in ("project", "session", "2026-12-17", "12/17", "「一般語」", "[A1]", "README.md"):
+            with self.subTest(token=token):
+                self.assertFalse(writer.status_referenced("did " + token, "1. check " + token))
+        for state, todo in (("D2", "D23"), ("S2", "XS2"), ("src/tool.py", "src/tool.py.bak"),
+                            ("20261201_trial", "20261201_trial_old")):
+            with self.subTest(state=state):
+                self.assertFalse(writer.status_referenced(state, todo))
+        self.assertTrue(writer.status_referenced("資料 /work/計算/結果", "1. /work/計算/結果 を読む"))
+
+    def test_record_and_nightly_name_largest_remaining_sections(self):
+        path = os.path.join(self.tmp, "plain", "AGENTS.md")
+        states = "".join("- 2026-01-0%d：project %s\n" % (i, "x" * 50) for i in range(1, 6))
+        text = ("# plain\n## 目的と結論\nshort\n## 現状\n" + states + "## 今後の作業\n1. project " +
+                "a" * 3500 + "\n## 本 project 固有の制約\nS1 " + "字" * 2000 + "\n")
+        writer.write(path, text)
+        dry = self.w.prune_tracks(dry=True)["messages"]
+        self.assertEqual(writer.read(path), text)
+        rc, out, err = run_researchmem(self.tmp, ["record", "log", "plain", "題", "行"])
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("2026-01-01", writer.read(path))
+        self.assertIn("2026-01-03", writer.read(path))
+        report = nightly.nightly(self.m, rotate=False, catalog=False, apply=True)
+        rows = next(rows for name, rows, error in report if name == "track state")
+        for messages in (dry, out.splitlines(), rows):
+            with self.subTest(messages=messages):
+                summary = next((row for row in messages if "8 KB" in row), "")
+                self.assertIn("本 project 固有の制約", summary)
+                self.assertIn("今後の作業", summary)
+                self.assertLess(summary.index("本 project 固有の制約"), summary.index("今後の作業"))
+                self.assertNotIn("目的と結論", summary)
+
+    def test_largest_sections_in_an_anchored_track(self):
+        lines = ["## plain\n", "### 現状\n", "old\n", "### 今後の作業\n", "字\n"]
+        summary = writer.largest_sections(lines, self.m.words)
+        self.assertIn("今後の作業 (%d バイト)" % len("".join(lines[3:]).encode()), summary)
+
     def big_track(self, old_ref=False):
         old = ["- 2026-01-%02d：古い現状の行 %d %s" % (i, i, "x" * 200) for i in range(1, 30)]
         old.append("- 2026-01-30：古いが開いた作業が指す 20260130_keep の行")
