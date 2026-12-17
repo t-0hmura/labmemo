@@ -43,6 +43,7 @@ research-mem read petase-path:D12 petase-md:D2 # the full text and the revision
 
 - `recall` prints the project's state, the scene rules that match the command or path, and one line per record that the task names or matches.
 - `search` covers every project unless `-p` narrows it. Add `-k decision`, `-k paper` or another kind to filter by kind. `research-mem papers words…` searches the pages of the papers, and `research-mem sessions -q TEXT` searches the user's messages in past sessions.
+- When `search` does not find a fact and you find it another way (a file, a past session, the user), record it in the turn you find it: in the project's track when one project needs it, in the knowledge files when several projects do. Do not search all the session logs or a whole project for it; narrow the search to the work's dated directory or to the files that can hold it.
 - Reuse a precedent from another project only when its conditions hold here. Check what differs, and tell the user which precedent you are reusing and where it came from.
 - Superseded, corrected and retracted records are left out. Do not apply one that you find in an old file.
 - Before moving, renaming or rewriting a file or skill, run `research-mem refs TARGET` to see what points to it.
