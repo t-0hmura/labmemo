@@ -271,7 +271,7 @@ class AttemptsTest(unittest.TestCase):
                                                 "cwd": cwd, "source": "compact"})
         self.assertIn("walltime を 2 倍", self.tool("Edit", session="r0", cwd=cwd, file_path=self.script))
 
-    def test_a_directory_rule_reaches_below_and_a_dated_directory_gathers_its_files_rules(self):
+    def test_only_precheck_gathers_sibling_rules_in_a_dated_directory(self):
         trial = os.path.dirname(self.script)
         other = os.path.join(trial, "other.py")
         write(other, "x\n")
@@ -280,11 +280,28 @@ class AttemptsTest(unittest.TestCase):
         self.index()
         text = self.tool("Edit", session="d1", cwd=self.work, file_path=other)
         self.assertIn("track を読む", text)                                # the directory above it
-        self.assertIn("絶対 path で渡す", text)                             # another file of the same dated directory
+        self.assertNotIn("絶対 path で渡す", text)
+        self.assertIn("絶対 path で渡す", self.cli("precheck", other)[1])
         self.assertNotIn("track を読む", self.tool("Bash", session="d2", cwd=trial, command="ls"))   # it only reads
         text = self.tool("Bash", session="d3", cwd=trial, command="make")
         self.assertIn("track を読む", text)                                # the working directory
-        self.assertIn("絶対 path で渡す", text)
+        self.assertNotIn("絶対 path で渡す", text)
+        text = self.tool("Edit", session="d4", cwd=trial, file_path=self.script)
+        self.assertLess(text.index("絶対 path で渡す"), text.index("track を読む"))
+
+    def test_overflow_precheck_reaches_every_omitted_target(self):
+        import shlex
+
+        files = [os.path.join(self.alpha, "file%d" % i) for i in range(7)]
+        for i, path in enumerate(files):
+            self.incident("対象 %d" % i, "対象 %d を確認する。" % i, [path])
+        self.index()
+        text = self.tool("Bash", command="tee " + shlex.join(files))
+        targets = shlex.split(text.split("research-mem precheck ")[1].splitlines()[0])
+        self.assertEqual(len(targets), 2)
+        out = self.cli("precheck", *targets)[1]
+        for i in range(7):
+            self.assertIn("対象 %d を確認する。" % i, text + out)
 
     def test_a_rule_for_a_directory_of_several_projects_stays_there_and_one_without_a_rule_is_not_shown(self):
         projects = os.path.dirname(self.alpha)

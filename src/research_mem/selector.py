@@ -1554,25 +1554,31 @@ def rule_block(hk, h, st, name, t, cmd, room):
     if not hk.m.projects:
         hk.m._load_hidden()
         hk.m.projects = hk.m._projects()
-    rows = [r for r in index(hk).rules_at(paths, shared_dirs(hk)) if r[2] not in seen]
+    rows = [r for r in index(hk).rules_at(paths, shared_dirs(hk), siblings=False) if r[2] not in seen]
     if not rows:
         return ""
-    lines, used, more, first = [lex.rule_head], len(lex.rule_head), 0, ""
-    for rule, target, rid, *_ in rows:
+    lines, used = [lex.rule_head], len(lex.rule_head)
+    for rule, target, rid, *_ in rows[:cfg(hk, "ref_lines")]:
         line = lex.rule_line % (rule, H.show_path(target), rid)
-        if more or len(lines) > cfg(hk, "ref_lines") or used + len(line) + 1 > room - 80:
-            more, first = more + 1, first or target
-            continue
+        if used + len(line) + 1 > room:
+            break
         lines.append(line)
         used += len(line) + 1
-        seen[rid] = H.now()
-        hk.dirty = True
-    if len(lines) == 1:
-        return ""
-    if more:
+    while len(lines) - 1 < len(rows):
         import shlex
 
-        lines.append(lex.rule_more % (more, shlex.quote(first)))
+        omitted = rows[len(lines) - 1:]
+        pointer = lex.rule_more % (len(omitted), shlex.join(dict.fromkeys(r[1] for r in omitted)))
+        if used + len(pointer) + 1 <= room:
+            break
+        if len(lines) == 1:
+            return ""
+        used -= len(lines.pop()) + 1
+    for _, _, rid, *_ in rows[:len(lines) - 1]:
+        seen[rid] = H.now()
+        hk.dirty = True
+    if len(lines) - 1 < len(rows):
+        lines.append(pointer)
     return "\n".join(lines)
 
 
@@ -1600,7 +1606,7 @@ def on_failure(hk, h, st):
     ix = index(hk)
     sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
     seen = sub.setdefault("rules_err", {})
-    rows = [r for r in ix.rules_for_error(err) + ix.rules_at(paths, shared_dirs(hk)) if r[2] not in seen]
+    rows = [r for r in ix.rules_for_error(err) + ix.rules_at(paths, shared_dirs(hk), siblings=False) if r[2] not in seen]
     lex, lines = hk.lex, [hk.lex.rule_fail_head]
     for rule, where, rid, *_ in rows:
         if rid in seen or len(lines) > FAIL_RULES:
