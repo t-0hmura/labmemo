@@ -1461,15 +1461,69 @@ def shared_dirs(hk):
     return hk._shared_dirs
 
 
+READ_TOOLS = {"Read", "Grep", "Glob", "LS", "NotebookRead"}
+READ_COMMANDS = frozenset((
+    "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "zgrep", "zcat", "rg", "ag", "ls", "tree", "find",
+    "fd", "wc", "sort", "uniq", "cut", "column", "diff", "cmp", "comm", "stat", "du", "df", "file", "awk", "sed", "jq",
+    "nl", "tr", "paste", "md5sum", "sha1sum", "sha256sum", "realpath", "readlink", "basename", "dirname", "echo",
+    "printf", "pwd", "date", "which", "type", "cd", "test", "[", "true", "false", "xxd", "od", "strings", "git"))
+GIT_READS = frozenset(("log", "show", "diff", "status", "blame", "ls-files", "ls-tree", "rev-parse", "rev-list", "grep",
+                       "describe", "shortlog", "cat-file", "reflog"))
+FIND_ACTIONS = frozenset(("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"))
+
+
+def reads_only(name, t, cmd, cwd):
+    """Whether a tool call only reads: a read tool, or a shell line whose commands are all readers (cat, grep, ls,
+    git log and the like) and that writes or runs no file. Any other call, and a line that cannot be parsed, is not."""
+    if name in READ_TOOLS:
+        return True
+    if not cmd or call_paths(name, t, cmd, cwd):
+        return False
+    import shlex
+
+    argv = t.get("command")
+    shell = (shlex.join(map(str, argv)) if isinstance(argv, list) else cmd).replace("\\\n", "")
+    words, seen = [], False
+    try:
+        for kind, word, _, _, redirect in list(shell_parts(shell)) + [("separator", ";", 0, 0, "")]:
+            if kind == "word":
+                if not redirect:
+                    words.append(word)
+                continue
+            if kind == "heredoc":
+                return False
+            if words:
+                head = shell_head(words)
+                if head is None:
+                    return False
+                program, args = os.path.basename(words[head]), words[head + 1:]
+                if program not in READ_COMMANDS or program == "find" and FIND_ACTIONS & set(args):
+                    return False
+                if program == "git":
+                    i = 0
+                    while i < len(args) and args[i].startswith("-"):
+                        i += 2 if args[i] in ("-C", "-c") else 1
+                    if i >= len(args) or args[i] not in GIT_READS:
+                        return False
+                seen = True
+            words = []
+    except Exception:
+        return False
+    return seen
+
+
 def rule_block(hk, h, st, name, t, cmd, room):
-    """The rules of past incidents for the files and directories this call reads, writes or runs and its working
-    directory, newest first, each once per context; what does not fit is counted with the command that lists it."""
+    """The rules of past incidents for the files this call writes or runs and its working directory, newest first,
+    each once per context; a call that only reads gets none. What does not fit is counted with the command that lists
+    it."""
     from . import hook as H
     lex = hk.lex
     cwd = t.get("workdir") if isinstance(t.get("workdir"), str) and t["workdir"] else h.get("cwd") or ""
     if name == "apply_patch" and isinstance(h.get("tool_input"), str):
         t = {"patch": h["tool_input"]}
-    paths = list(dict.fromkeys(call_paths(name, t, cmd, cwd) + read_paths(name, t, cmd, cwd) + ([cwd] if cwd else [])))
+    if reads_only(name, t, cmd, cwd):
+        return ""
+    paths = list(dict.fromkeys(call_paths(name, t, cmd, cwd) + ([cwd] if cwd else [])))
     if not paths:
         return ""
     sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
