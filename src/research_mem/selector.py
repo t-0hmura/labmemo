@@ -1002,8 +1002,9 @@ def on_tool(hk, h, st):
     if name == "Skill" and isinstance(t.get("skill"), str) and not h.get("agent_id"):   # attached again after a compaction
         st.setdefault("skill_calls", {})[t["skill"]] = H.now()
         hk.dirty = True
-    project_cmd = project_command(t.get("command"))
-    texts = hk.scene_texts(h, st, min(H.TOOL_MAX[hk.tool], cfg(hk, "rule_max")), project_cmd)
+    project_cmd = project_command(t.get("command", t.get("cmd")))
+    writes = write_paths(h, name, t, cmd)
+    texts = hk.scene_texts(h, st, min(H.TOOL_MAX[hk.tool], cfg(hk, "rule_max")), project_cmd, writes)
     if name not in FETCH_TOOLS and name != "Agent":     # past incidents' rules and failures of the files of this call
         for make, cap in ((rule_block, "rule_max"), (fail_block, "ref_max")):
             room = H.TOTAL[hk.tool] - 200 - sum(len(x) + 2 for x in texts)
@@ -1019,8 +1020,8 @@ def on_tool(hk, h, st):
             if ((name == "Read" and tp in paths) or (cmd and tp in cmd and SHOW_CMD.search(cmd))) and not shown.get(p["track"]):
                 shown[p["track"]] = H.fsig(p["track"])
                 hk.dirty = True
-        if name in WRITE_TOOLS:                             # the session starts to write in a project
-            for fp in paths:
+        if writes:                                          # the session starts to write in a project
+            for fp in writes:
                 fp = H.expand(fp, h.get("cwd"))
                 if not fp or is_record_write(hk, fp):
                     continue
@@ -1121,13 +1122,15 @@ def shell_head(words):
     return None
 
 
-def shell_targets(words):
+def shell_targets(words, *, writes_only=False, cwd=""):
     """Literal file operands of one command, classified by how the command uses them."""
     head = shell_head(words)
     if head is None:
         return
     executable, words = words[head], words[head + 1:]
     cmd = os.path.basename(executable)
+    if writes_only and cmd not in ("cp", "mv", "sed", "tee"):
+        return
     if INTERPRETER.fullmatch(cmd) or cmd in ("qsub", "sbatch", "bsub"):
         family = "python" if cmd.startswith("python") else cmd
         inline = INLINE_CODE.get(family, ())
@@ -1144,6 +1147,14 @@ def shell_targets(words):
         options = {opt for opt, _ in args if opt}
         files = [value for opt, value in args if opt is None]
         if cmd in ("mv", "cp", "ln", "install"):
+            if cmd in ("mv", "cp"):
+                dest = next((v for k, v in args if k in ("-t", "--target-directory")), None)
+                if dest is not None or (len(files) >= 2 and os.path.isdir(absolute_path(files[-1], cwd))):
+                    if dest is None:
+                        dest = files.pop()
+                    for source in files:
+                        yield os.path.join(dest, os.path.basename(source.rstrip("/")))
+                    return
             if options & {"-t", "--target-directory"} or cmd == "install" and options & {"-d", "--directory"}:
                 return
             if len(files) >= 2:
@@ -1294,7 +1305,7 @@ def absolute_command(cmd, cwd):
     return "".join(out + [cmd[pos:]])
 
 
-def shell_file_paths(cmd, cwd):
+def shell_file_paths(cmd, cwd, *, writes_only=False):
     """Scan literal shell commands without expanding words or running the command."""
     cmd = cmd.replace("\\\n", "")
     words, patch_dirs, dirs = [], [], []
@@ -1315,7 +1326,7 @@ def shell_file_paths(cmd, cwd):
                 yield from ((p, patch_dir) for p in PATCH_FILE.findall(patch))
         else:
             if not runs_console_script(words):          # research-mem itself: its own failures are not this call's
-                yield from ((p, cwd) for p in shell_targets(words))
+                yield from ((p, cwd) for p in shell_targets(words, writes_only=writes_only, cwd=cwd))
             if len(words) == 2 and words[0] == "cd" and word in (";", "\n", "&&"):
                 new = absolute_path(words[1], cwd)
                 if os.path.isdir(new):
@@ -1327,7 +1338,16 @@ def shell_file_paths(cmd, cwd):
             words = []
 
 
-def call_paths(name, t, cmd, cwd):
+def write_paths(h, name, t, cmd):
+    if name in WRITE_TOOLS:
+        return [t[k] for k in READ_KEYS if isinstance(t.get(k), str)]
+    if name == "apply_patch" and isinstance(h.get("tool_input"), str):
+        t = {"patch": h["tool_input"]}
+    cwd = t.get("workdir") if isinstance(t.get("workdir"), str) and t["workdir"] else h.get("cwd") or ""
+    return call_paths(name, t, cmd, cwd, writes_only=True)
+
+
+def call_paths(name, t, cmd, cwd, *, writes_only=False):
     """The absolute paths of the files a tool call writes or runs. The executable and arguments of a command that runs
     research-mem are left out; its redirects and the other commands of the shell line still count."""
     if name in WRITE_TOOLS:
@@ -1338,9 +1358,10 @@ def call_paths(name, t, cmd, cwd):
     elif cmd:
         import shlex
 
-        argv = t.get("command")
+        argv = t.get("command", t.get("cmd"))
         shell = shlex.join(map(str, argv)) if isinstance(argv, list) else cmd
-        paths = ((p, base) for p, base in shell_file_paths(shell, cwd) if "$" not in p and "`" not in p)
+        paths = ((p, base) for p, base in shell_file_paths(shell, cwd, writes_only=writes_only)
+                 if "$" not in p and "`" not in p)
     else:
         return []
     out = []
