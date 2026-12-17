@@ -680,7 +680,7 @@ class Concurrency(Base):
 
         def racing(tmp, path):
             replace(tmp, path)
-            if path == first:
+            if os.path.realpath(path) == os.path.realpath(first):   # write() resolves links (macOS: /var -> /private/var)
                 with open(last, "w", encoding="utf-8") as f:
                     f.write("manual edit")
 
