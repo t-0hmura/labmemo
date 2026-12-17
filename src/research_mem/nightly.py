@@ -1,10 +1,11 @@
 """`research-mem nightly`: the upkeep checks to run once a day (for example from cron), in one command.
 
 It reports, and changes no record. With `--apply` it also moves earlier months of each project's LOG.md to
-log/YYYY-MM.md (as `research-mem rotate`) and rewrites each shelf's CATALOG.tsv (as `research-mem shelf catalog`);
+log/YYYY-MM.md (as `research-mem rotate`), moves the oldest state lines of each track over 8 KB to its LOG.md, and rewrites each shelf's CATALOG.tsv (as `research-mem shelf catalog`);
 either of those two can be turned off. The report goes to stdout and to <state_dir>/nightly.txt.
 
   log months       earlier months moved out of each LOG.md
+  track state      the oldest state lines of each track over 8 KB moved to its LOG.md (with --apply)
   obsolete         lines of tracks, skills and rules that cite a replaced, corrected or retracted decision
   replaced lines   decision lines that a later line replaces in its text but that are still in DECISIONS.md
   references       broken links, misplaced files, unreadable or malformed record lines
@@ -74,6 +75,7 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
         else:
             month = ("%s" % (today or checks.local_today(m)))[:7]
             step("log months", lambda: [l for p in logs for l in writer.rotate_pending(p, month, m.words)])
+    step("track state", lambda: writer.Writer(m, related=False).prune_tracks(dry=not apply)["messages"])
     step("obsolete", lambda: refs.obsolete(m))
     step("replaced lines", lambda: ["%s:%d\t%s -> D%s\tresearch-mem record index %s --move-replaced" % x for x in replaced(m)])
     step("references", lambda: refs.check(m))

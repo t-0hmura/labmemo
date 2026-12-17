@@ -209,6 +209,8 @@ _VALUES = {
         '%s は設定で隠した file のため、月の移動なし'),
     'rotate_error': ('Could not move months from %s: %s', '%s の月の移動で error：%s'),
     'prune_title': ('Track state moved to history', 'track の現状を履歴へ移動'),
+    'prune_pending': ('{path}: {count} state lines would move to LOG.md', '{path}：現状 {count} 行を LOG.md へ移せる'),
+    'prune_failed': ('%s: the track was not pruned (%s)', '%s：track の現状を移せなかった（%s）'),
     'todo_too_long': ('WARN record: to-do %s (%d bytes). Move progress to the dated README and keep the next steps and references in the track',
         'WARN record: 今後の作業 %s (%d bytes)：経過は作業の日付 dir の README へ移動し、track には次の手順と参照先のみを保持'),
     'record_usage': ('Usage: record %s <project> … (research-mem record --help)', '使い方: record %s <project> …（research-mem record --help）'),

@@ -355,7 +355,7 @@ class Track(Base):
     def big_track(self, old_ref=False):
         old = ["- 2026-01-%02d：古い現状の行 %d %s" % (i, i, "x" * 200) for i in range(1, 30)]
         old.append("- 2026-01-30：古いが開いた作業が指す 20260130_keep の行")
-        new = ["- %s：新しい行 %d %s" % (today(), i, "y" * 300) for i in range(20)]   # young: they stay
+        new = ["- %s（10:%02d）：新しい行 %d %s" % (today(), 59 - i, i, "y" * 300) for i in range(20)]   # newest first
         text = TRACK_PLAIN.replace("- 2026-10-01：the first state.\n", "\n".join(old + new) + "\n")
         text = text.replace("3. Do the third thing.", "3. Do the third thing in 20260130_keep." + ("z" * 1600))
         with open(os.path.join(self.tmp, "plain", "AGENTS.md"), "w", encoding="utf-8") as f:
@@ -364,16 +364,27 @@ class Track(Base):
 
     def test_track_over_8kb_moves_old_status_lines(self):
         self.big_track()
+        _, d = self.w.project_dir("plain")
+        self.assertTrue(any(w.startswith("WARN record: 今後の作業 3 (") for w in self.w._warn_long_future(d)))
         r = self.w.log("plain", "書いた", ["行"], session="")
         t = self.text("plain", "AGENTS.md")
-        self.assertGreater(len(t.encode()), writer.TRACK_BYTES)          # the young lines keep it over 8 KB
+        self.assertLessEqual(len(t.encode()), writer.TRACK_BYTES)        # young lines go too, down to 8 KB
         self.assertIn("20260130_keep の行", t)                          # open work refers to it
-        self.assertIn("新しい行", t)                                    # younger than 14 days
+        for i in range(writer.TRACK_KEEP):
+            self.assertIn("新しい行 %d " % i, t)                        # the newest lines stay
         self.assertNotIn("古い現状の行 1 ", t)                          # the oldest go first
         log = self.text("plain", "LOG.md")
         self.assertIn("## %s track の現状を履歴へ移動\n- 2026-01-01：古い現状の行 1 " % today(), log)
         self.assertTrue(any(m.startswith("原文のまま") and "現状" in m for m in r["messages"]))
-        self.assertTrue(any(w.startswith("WARN record: 今後の作業 3 (") for w in r["warnings"]))
+
+    def test_nightly_moves_the_state_of_every_track_over_8kb(self):
+        self.big_track()
+        dry = self.w.prune_tracks(dry=True)["messages"]
+        self.assertTrue(any("LOG.md へ移せる" in m for m in dry))
+        self.assertIn("古い現状の行 1 ", self.text("plain", "AGENTS.md"))   # nothing written without --apply
+        self.assertTrue(any("原文のまま" in m for m in self.w.prune_tracks()["messages"]))
+        self.assertLessEqual(len(self.text("plain", "AGENTS.md").encode()), writer.TRACK_BYTES)
+        self.assertEqual(self.w.prune_tracks()["messages"], [])
 
     def test_a_status_line_with_its_time_in_brackets_is_dated(self):
         for line, day in (("- 2026-11-28（02:41）：書いた。", "2026-11-28"), ("- 2026-11-28 (02:41): wrote.", "2026-11-28"),

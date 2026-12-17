@@ -284,6 +284,7 @@ JA = {
     'statements': '発言の控え',
     'read only': '読み取りのみ',
     'log months': 'LOG の月',
+    'track state': 'track の現状',
     'obsolete': '古い記録',
     'replaced lines': '置き換え済みの行',
     'references': '参照',

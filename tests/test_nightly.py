@@ -16,7 +16,7 @@ from research_mem.i18n import tx
 from research_mem import checks, nightly, refs
 from research_mem.core import Memory
 
-STEPS = ["log months", "obsolete", "replaced lines", "references", "record form", "incident review",
+STEPS = ["log months", "track state", "obsolete", "replaced lines", "references", "record form", "incident review",
          "same-subject decisions", "similar incidents", "shared across projects", "reconcile", "shelf catalog",
          "statements", "approved cases", "stale records"]
 READ_ONLY = ["read only"] + [s for s in STEPS if s != "statements"]   # the default run reports and writes nothing
@@ -127,7 +127,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
                 self.append(project, "LOG.md", "\n## 2026-12-05 incident：checkpoint%d symlink%d\n" % (i, i))
         sections = nightly.nightly(self.m, rotate=False, catalog=False)
         lines = nightly.report(sections, "now")
-        for name in STEPS[6:9]:
+        for name in STEPS[7:10]:
             self.assertIn("## %s：%d" % (tx(name), nightly.CANDIDATE_LIMIT), lines)
 
     def test_steps_and_report(self):

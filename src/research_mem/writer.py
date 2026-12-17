@@ -44,7 +44,7 @@ XLINE = re.compile(r"^(- )?× \d{4}-\d{2}-\d{2}\b")
 IDX_START, IDX_END = JA.index_start, JA.index_end
 LOCK_WAIT = 60                                       # seconds to wait for a lock another writer holds
 ROTATE_LOCK_WAIT = 30
-TRACK_BYTES, TRACK_DAYS = 8192, 14
+TRACK_BYTES, TRACK_KEEP = 8192, 3      # a track over 8 KB loses its oldest state lines, but keeps its newest three
 RECORD_FILES = ("AGENTS.md", "DECISIONS.md", "LOG.md", "ARCHIVE.md", "log")
 RELATED_TOP, RELATED_MAX = 3, 450
 RELATED_HEAD = JA.related_head
@@ -1347,7 +1347,10 @@ class Writer:
         ids = ", ".join("A%d" % n for n, _, _ in moved)
         return [v.archive_written.format(count=len(moved), path=ap, ids=ids)]
 
-    def _prune_track(self, d):
+    def _prune_track(self, d, dry=False):
+        """Move the oldest dated state lines that no open to-do refers to, verbatim, to LOG.md until the track is under
+        8 KB, keeping the newest TRACK_KEEP dated lines. With ``dry`` nothing is written and the message says how many
+        lines would move."""
         v = self.v
         path, text, bounds = self._track_source(d)
         if text is None:
@@ -1364,15 +1367,16 @@ class Writer:
         if self.m._excluded(path) or self.m._excluded(lp):
             return []
         future = "".join(lines[slice(*future_section)])
-        cutoff = datetime.date.fromisoformat(self.today()) - datetime.timedelta(days=TRACK_DAYS)
+        dated = sorted(((status_date(lines[i]), i) for i in range(*section) if status_date(lines[i]) is not None),
+                       key=lambda x: (x[0], -x[1]), reverse=True)
+        newest = {i for _, i in dated[:TRACK_KEEP]}
         candidates = []
-        for i in range(*section):
-            dated = status_date(lines[i])
-            if dated is None or dated >= cutoff or status_referenced(lines[i], future, v):
+        for day, i in dated:
+            if i in newest or status_referenced(lines[i], future, v):
                 continue
             if i + 1 < section[1] and lines[i + 1].strip() and lines[i + 1].startswith((" ", "\t")):
                 continue
-            candidates.append((dated, i))
+            candidates.append((day, i))
         removed = []
         for _, i in sorted(candidates):
             if size < TRACK_BYTES:
@@ -1381,12 +1385,31 @@ class Writer:
             size -= len(lines[i].encode("utf-8"))
         if not removed:
             return []
+        if dry:
+            return [v.prune_pending.format(path=path, count=len(removed))]
         moved = [lines[i] for i in removed]
         removed = set(removed)
         new = "".join(l for i, l in enumerate(lines) if i not in removed)
         seen = read(lp)
         replace_all([(lp, seen, log_moved(d, seen, v.prune_title, moved, self.today())), (path, text, new)])
         return [v.prune_written.format(path=lp, count=len(moved), text="".join(moved).rstrip("\n"))]
+
+    def prune_tracks(self, dry=False):
+        """The 8 KB move of every project's track (nightly): one message per track that moved or would move lines."""
+        msgs = []
+        if not self.m.projects:
+            self.m.refresh()
+        for name in sorted(self.m.projects):
+            try:
+                _, d = self.project_dir(name)
+                if dry:
+                    msgs += self._prune_track(d, dry=True)
+                    continue
+                with locked(d, also=self._locks(d), v=self.v):
+                    msgs += [m.split("\n", 1)[0] for m in self._prune_track(d)]
+            except (WriteError, Changed, OSError) as e:
+                msgs.append(self.v.prune_failed % (name, e))
+        return {"path": "", "written": [], "shown": [], "related": [], "warnings": [], "messages": msgs}
 
     def _warn_long_future(self, d):
         v = self.v
