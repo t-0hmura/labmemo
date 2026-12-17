@@ -128,6 +128,16 @@ class ArchiveTest(unittest.TestCase):
         self.assertIn("残り：(a) 文書の校正。", self.text("ARCHIVE.md"))
         self.assertEqual(self.cli("record", "archive", "shop")[1].strip(), JA.archive_none % "shop")
 
+    def test_only_long_first_sentences_of_multiple_sentences_are_cut(self):
+        for n in (121, 300, 301):
+            first = "あ" * (n - 1) + "。"
+            with self.subTest(length=n):
+                self.assertEqual(writer.first_sentence(first), first)
+                self.assertEqual(writer.first_sentence(first + "次。"), first if n <= 300 else first[:300] + "…")
+        single = "- " + "word " * 80 + "\n  continued.\n"
+        self.assertEqual(writer.one_line_items(single.splitlines(True), [(0, 2, "State")], 1),
+                         (single.splitlines(True), []))
+
     def test_a_long_first_sentence_is_cut(self):
         long = "- 2026-12-03：" + "あ" * 300 + "。次の文。\n"
         self.setup("# 店\n\n## 現状\n" + long + "\n## 今後の作業\n", language="ja")
