@@ -259,11 +259,30 @@ class HookTest(unittest.TestCase):
         out = json.loads(self.stop(said="値を間違えました。直しました。"))
         self.assertEqual(out["decision"], "block")
         self.assertIn("間違えました", out["reason"])
-        bash = {"type": "tool_use", "name": "Bash", "input": {"command": "record incident alpha 題 行"}}
-        self.assertEqual(self.stop(bash, said="値を間違えました。"), "")
         self.assertEqual(self.stop(said="値を間違えました。incident でない：試算の言い直し"), "")
         self.assertEqual(self.stop(said="できました。"), "")
         self.assertEqual(self.run_hook("Stop", transcript_path=self.transcript([]), stop_hook_active=True), "")
+
+    def test_stop_requires_a_successful_incident_command(self):
+        def check(cmd, failed=False, result_id="t"):
+            rows = [{"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "値を間違えました。"},
+                {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": cmd}}]}}]
+            if result_id:
+                rows.append({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": result_id, "is_error": failed, "content": "output"}]}})
+            return self.run_hook("Stop", transcript_path=self.transcript(rows))
+
+        command = "research-mem record incident --minor alpha 題"
+        for cmd in ('echo "record incident"', "printf '%s' 'research-mem record incident'",
+                    "cat <<EOF\nrecord incident\nEOF", command + " || true", command + " | tail"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(check(cmd))
+        self.assertTrue(check(command, failed=True))
+        self.assertTrue(check(command, result_id="other"))
+        self.assertTrue(check(command, result_id=None))
+        self.assertFalse(check("cd /tmp && /bin/" + command))
+        self.assertFalse(check("record incident alpha 題 行"))
 
     def test_stop_check_on_a_refused_call(self):
         rows = [{"type": "user", "message": {"content": "流して"}},

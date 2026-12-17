@@ -1040,7 +1040,25 @@ STOP_TEXT = {      # the Stop reason and its signs (a harness can give its own w
 _STOP_DEFAULT = dict(STOP_TEXT)
 SELF = JA.self_errors       # the Japanese phrases, for a harness whose own Stop check reads them (lex.self_errors here)
 DISMISS = re.compile(r"incident で(?:は)?ない[：:]|not an incident:", re.I)
-RECORDED = re.compile(r"record\W{0,4}incident")
+
+
+def incident_command(cmd):
+    """Whether success of this shell line implies success of a record incident command."""
+    words, recorded, previous = [], False, ""
+    for kind, word, _, _, redirect in selector.shell_parts(cmd.replace("\\\n", "")):
+        if kind == "word" and not redirect:
+            words.append(word)
+        elif kind == "separator" and words:
+            if previous != "&&":
+                recorded = False
+            head = selector.shell_head(words)
+            if head is not None and previous != "||" and "!" not in words[:head]:
+                exe = os.path.basename(words[head])
+                args = words[head + 1:]
+                recorded |= (exe == "record" and args[:1] == ["incident"] or
+                             exe == selector.CONSOLE_SCRIPT and args[:2] == ["record", "incident"])
+            words, previous = [], word
+    return recorded and previous not in ("|", "&", "||")
 
 
 def is_deploy(cmd):
@@ -1093,6 +1111,7 @@ def incident_reason(h, lex=JA):
     if not isinstance(path, str) or not os.path.isfile(path):
         return ""
     said, recorded, results, deploys, refused = [], False, [], set(), False
+    recordings = set()
     for d in last_turn(path):
         for b in (d.get("message") or {}).get("content") or []:
             if not isinstance(b, dict):
@@ -1101,12 +1120,14 @@ def incident_reason(h, lex=JA):
                 said.append(b.get("text") or "")
             elif d.get("type") == "assistant" and b.get("type") == "tool_use":
                 inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-                if RECORDED.search(json.dumps(inp, ensure_ascii=False)):
-                    recorded = True
                 cmd = inp.get("command")
-                if b.get("name") == "Bash" and isinstance(cmd, str) and is_deploy(cmd):
-                    deploys.add(b.get("id"))
+                if b.get("name") == "Bash" and isinstance(cmd, str):
+                    if b.get("id") and incident_command(cmd):
+                        recordings.add(b["id"])
+                    if is_deploy(cmd):
+                        deploys.add(b.get("id"))
             elif b.get("type") == "tool_result":
+                recorded |= b.get("tool_use_id") in recordings and not b.get("is_error")
                 output = _text_of(b.get("content"))
                 results.append(output)
                 refused |= b.get("tool_use_id") in deploys and bool(re.search(r"(?m)^deploy: refused(?:\s|$)", output))
