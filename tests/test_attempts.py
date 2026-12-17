@@ -5,8 +5,10 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 
 from helpers import harness_copy, workdir
 from research_mem import CONSOLE_SCRIPT, cli, hook, selector, sources
@@ -258,6 +260,40 @@ class AttemptsTest(unittest.TestCase):
         self.attempt(self.script, "初期構造を IRC の端にした", "worked")
         self.index()
         self.assertNotIn(self.script, self.tool("Edit", file_path=self.script, old_string="a", new_string="b"))
+
+    def test_precheck_reports_locked_index(self):
+        ix = self.index()
+        db = sqlite3.connect(ix.path)
+        self.addCleanup(db.close)
+        db.execute("BEGIN IMMEDIATE")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            rc, out = self.cli("precheck", self.script, "--json")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out, "")
+        self.assertIn("precheck", err.getvalue())
+
+    def test_precheck_retries_unreadable_log_and_preserves_cached_rows(self):
+        self.attempt(self.script, "first", "failed")
+        ix = self.index()
+        self.attempt(self.script, "second", "failed")
+        log = os.path.join(self.alpha, "LOG.md")
+        real_open = open
+
+        def fail_log(path, *args, **kwargs):
+            if str(path) == log:
+                raise OSError("I/O error")
+            return real_open(path, *args, **kwargs)
+
+        for count in (1, 2):  # changed and then unchanged (cached) source
+            with mock.patch("builtins.open", fail_log), contextlib.redirect_stderr(io.StringIO()) as err:
+                rc, out = self.cli("precheck", self.script)
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(out, "")
+            self.assertIn("precheck", err.getvalue())
+            self.assertEqual(len(ix.failures(self.script)), count)
+            rc, out = self.cli("precheck", self.script)
+            self.assertEqual(rc, 0)
+            self.assertIn("second", out)
 
     def test_precheck_lists_every_attempt_and_search_finds_attempts_by_kind(self):
         self.attempt(self.script, "maxcycles を 200 にした", "failed")

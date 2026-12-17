@@ -254,10 +254,21 @@ def cmd_review(m, a):
 def cmd_precheck(m, a):
     """Each path's recorded attempts and the incidents that name it, and the rules of the incidents for it (or a
     directory above it), newest first (a path with none says so)."""
+    import sqlite3
     from . import hook, selector
     from .index import RefIndex
     ix = RefIndex(m)
-    ix.refresh()
+    try:
+        m._load_hidden()
+        m.projects = m._projects(strict=True)
+        if ix.refresh() is None:
+            raise MemoryError_(m.words.precheck_unavailable % ix.path)
+        # An unchanged log can still have become unreadable since the last refresh.
+        for (path,) in ix.db.execute("SELECT path FROM src WHERE label LIKE 'fails:%'"):
+            with open(path, "rb") as log:
+                log.read(1)
+    except (OSError, sqlite3.Error, UnicodeError) as e:
+        raise MemoryError_(m.words.precheck_unavailable % e) from e
     v, out, rules = m.words, {}, {}
     stop = selector.shared_dirs(hook.Hook(m, "claude"))
     for path in a.paths:
@@ -481,7 +492,7 @@ def _run(m, a, modules):
             body = sys.stdin.read() if a.body == "-" else a.body
             print(json.dumps(m.record_from(dict(vars(a), body=body)), ensure_ascii=False, indent=1))
         elif a.cmd == "read":
-            out = m.read(a.ids, a.history)
+            out = m.read(a.ids, a.history, full=True)
             if a.json:
                 print(json.dumps(out, ensure_ascii=False, indent=1))
             else:

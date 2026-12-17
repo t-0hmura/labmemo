@@ -233,6 +233,8 @@ _VALUES = {
     'attempt_title': ('attempt (%s): %s: %s', '試行（%s）：%s：%s'),
     'attempt_outcomes': ({'failed': 'failed', 'partial': 'partial', 'worked': 'worked'},
                          {'failed': '失敗', 'partial': '一部成功', 'worked': '成功'}),
+    'precheck_unavailable': ('precheck: cannot read the index or its sources (%s)',
+        'precheck：索引または参照元を読み込めません（%s）'),
     'precheck_none': ('%s: no failed attempt or incident is recorded for this file',
         '%s：失敗・incident の記録なし'),
     'precheck_line': ('  %s %s: %s · %s', '  %s %s：%s · %s'),

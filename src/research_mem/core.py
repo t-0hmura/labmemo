@@ -89,7 +89,7 @@ class Memory:
         self._stamp = None
 
     # --- loading ------------------------------------------------------------------------------------
-    def _projects(self):
+    def _projects(self, *, strict=False):
         """{name: {"root", "records", "aliases", "domains", "layout"}} from the config's sources.  "records" is the dir
         of DECISIONS.md, LOG.md, log/ and ARCHIVE.md: <records_dir>/<name> when the config sets records_dir, else
         the root."""
@@ -100,7 +100,7 @@ class Memory:
                 skip = set(src.get("exclude_projects", []))
                 home = expand(src.get("home", "~/harness"), self.base)
                 mp = expand(src.get("map") or os.path.join(home, "desk", "projects.tsv"), self.base)
-                for name, aliases, root, field in sources.harness_projects(mp, self.words):
+                for name, aliases, root, field in sources.harness_projects(mp, self.words, strict=strict):
                     if name not in skip:
                         out[name] = {"root": expand(root, self.base), "aliases": aliases,
                                      "domains": [field] if field else [], "layout": "harness",
@@ -586,8 +586,8 @@ class Memory:
             return tx("the id matched")
         return tx("matched: ") + ", ".join(matched[:6])
 
-    def read(self, ids, history=False, offset=0):
-        """The current text of each record (TEXT_MAX characters from ``offset``), with its revision and replacement chain."""
+    def read(self, ids, history=False, offset=0, *, full=False):
+        """The current text of each record, paged unless the CLI requests the full text."""
         self.refresh()
         offset = max(0, int(offset or 0))
         out, missing = [], []
@@ -596,9 +596,9 @@ class Memory:
             if r is None:
                 missing.append(rid)
                 continue
-            item = dict(self.brief(r), text=r["text"][offset:offset + TEXT_MAX],
+            item = dict(self.brief(r), text=r["text"] if full else r["text"][offset:offset + TEXT_MAX],
                         revision=sha(r["title"] + "\n" + r["text"]))
-            if len(r["text"]) > offset + TEXT_MAX:
+            if not full and len(r["text"]) > offset + TEXT_MAX:
                 item["next_offset"] = offset + TEXT_MAX
             if r.get("conditions"):
                 item["conditions"] = r["conditions"]
@@ -615,7 +615,7 @@ class Memory:
         if missing:
             res["missing"] = missing
             res["note"] = tx("unknown ids (or hidden by the configuration): %s") % ", ".join(missing)
-        return self._cap(res)
+        return res if full else self._cap(res)
 
     def _history(self, rid):
         chain, seen, cur = [], set(), rid

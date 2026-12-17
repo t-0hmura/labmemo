@@ -91,7 +91,7 @@ Seven commands are for you: `init`, `add`, `setup` and `check` to set the tool u
 | `refs TARGET`, `refs --check`, `refs --cites FILE [--edges]`, `refs --used-in PAPER [--edges]`, `map [words]`, `decisions PROJECT [--offset N]` | Shows references, map rows and the list of active decisions. |
 | `history PROJECT D<n>`, `related DIR` | Shows the chain of replacements, corrections and retractions around a decision, or lists the active decisions of other projects on the subject of the text on stdin (what `record` shows after a decision). |
 | `papers words…`, `papers --update`, `sessions [-q TEXT] [--codex]`, `shelf catalog`, `shelf check INBOX` | Full-text search of papers, PDF text extraction, search of past sessions, writing the shelf's `CATALOG.tsv`, and a check of new PDFs against the shelf. |
-| `precheck FILE… [--json]` | Prints, for each file, its recorded attempts, the incidents that name it and the rules for it or a directory above it, newest first. |
+| `precheck FILE… [--json]` | Prints, for each file, its recorded attempts, the incidents that name it and the rules for it or a directory above it, newest first. Exits with an error if the index or source logs are unreadable. |
 
 Search splits runs of kanji or katakana into overlapping two-character pieces, keeps a one-character run as it stands, and matches whole ASCII words. A one-character piece carries a query only when the query has nothing longer, so 「層」 finds its records without ruling a query of words. The scores of notes (records of kind `note`, such as those from dated directories) are multiplied by 0.7, because notes are numerous and long. Superseded, retracted and retired records appear only when you name their status with `-s`.
 
