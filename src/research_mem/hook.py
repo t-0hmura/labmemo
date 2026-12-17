@@ -672,18 +672,20 @@ class Hook:
         return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n\n".join(texts)}},
                           ensure_ascii=False)
 
-    def scene_texts(self, h, st, room, project_cmd=None):
+    def scene_texts(self, h, st, room, project_cmd=None, writes=None):
         """The rule texts of the scenes a tool call hits, within room characters: a scene's rules in short form (the
         instruction of each rule and where the full text is) the first time in a context, and after that, when the call
         is the scene's operation, the short form of the operation's rules every time."""
         if not self.scenes:
             return []
         t = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
-        name, cmd = str(h.get("tool_name") or ""), t.get("command")
+        name, cmd = str(h.get("tool_name") or ""), t.get("command", t.get("cmd"))
         cmd = " ".join(map(str, cmd)) if isinstance(cmd, list) else cmd if isinstance(cmd, str) else ""
         if name == "Agent":
             cmd = "Agent %s %s" % (t.get("subagent_type") or "", t.get("description") or "")
         paths = [t[k] for k in ("file_path", "notebook_path", "path") if isinstance(t.get(k), str)]
+        if name not in selector.WRITE_TOOLS:
+            paths += writes if writes is not None else selector.write_paths(h, name, t, cmd)
         cwd = h.get("cwd") or (t.get("workdir") if isinstance(t.get("workdir"), str) else "")
         ops_text = operation_texts(name, h.get("tool_input"), cwd)   # Codex's apply_patch input is the patch string itself
         by_cmd = lambda s: bool(cmd and s["_cmd"] and s["_cmd"].search(cmd))
@@ -705,7 +707,7 @@ class Hook:
         if name == "Agent":
             project_cmd = cmd
         elif project_cmd is None:
-            project_cmd = selector.project_command(t.get("command"))
+            project_cmd = selector.project_command(t.get("command", t.get("cmd")))
         names = self.in_play(cwd, project_cmd + " " + " ".join(paths) + " " + said, set(st.get("shown") or {}))
         names |= {n for p in paths for n in [self.m.project_of_path(p)] if n}
         if self.trace is not None:

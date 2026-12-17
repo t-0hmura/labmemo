@@ -307,6 +307,29 @@ class LayersTest(unittest.TestCase):
         self.assertEqual(self.tool("Write", file_path=os.path.join(self.beta, "x.md")), {})
         self.assertIn(os.path.join(self.beta, "AGENTS.md"), self.state()["work"])
 
+    def test_patch_and_shell_writes_enter_the_destination_project_and_scene(self):
+        patch = "*** Begin Patch\n*** Add File: %s/job.pbs\n+x\n*** End Patch" % self.alpha
+        cases = [("apply_patch", patch), ("apply_patch", {"patch": patch})]
+        cases += [("exec_command", {"cmd": cmd, "workdir": self.alpha}) for cmd in
+                  ("echo x > job.pbs", "echo x >>job.pbs", "tee -a job.pbs", "sed -i '1d' job.pbs",
+                   "cp %s/a job.pbs" % self.beta, "mv a job.pbs", "cp ../job.pbs .", "mv -t . ../job.pbs")]
+        cases.append(("Bash", {"command": "cd %s && echo x > job.pbs" % self.alpha}))
+        for name, inp in cases:
+            with self.subTest(inp=inp):
+                st = {}
+                out = self.hk("codex").on_tool(dict(tool_name=name, tool_input=inp, cwd=self.work), st)
+                self.assertIn("S1 Use an angle restraint", out)
+                self.assertIn("Check the free nodes", out)
+                self.assertEqual(list(st["work"]), [os.path.join(self.alpha, "AGENTS.md")])
+                self.assertEqual(list(st["wrote"]), ["alpha"])
+        for cmd in ("cat job.pbs", "bash job.pbs", "echo x > LOG.md"):
+            st = {}
+            self.hk("codex").on_tool(dict(tool_name="exec_command", tool_input={"cmd": cmd}, cwd=self.alpha), st)
+            self.assertFalse(st.get("wrote"))
+
+    def test_codex_cmd_matches_scene_commands(self):
+        self.assertIn("Never delete a job", self.call(self.cfg, "exec_command", cmd="qsub x"))
+
     def test_writing_record_files_does_not_enter_or_refresh_a_project(self):
         records = ("LOG.md", "DECISIONS.md", "ARCHIVE.md", "log/2026-12.md", "log/decisions_replaced.md")
         for name in records:
