@@ -421,8 +421,9 @@ def one_line_items(lines, spans, first, v=JA):
 
 
 def status_date(line):
-    """Only a leading full date dates the line; dates in quoted history do not."""
-    m = re.match(r"^\s*(?:[-*] |\d+\. )?\[?(\d{4}-\d{2}-\d{2})\]?(?=$|\s|[:：·])", line)
+    """Only a leading full date dates the line (a time may follow it in brackets: 2026-11-28（02:41）：); dates in
+    quoted history do not."""
+    m = re.match(r"^\s*(?:[-*] |\d+\. )?\[?(\d{4}-\d{2}-\d{2})\]?(?=$|\s|[:：·（(])", line)
     try:
         return datetime.date.fromisoformat(m.group(1)) if m else None
     except ValueError:

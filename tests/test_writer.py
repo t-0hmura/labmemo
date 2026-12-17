@@ -375,6 +375,13 @@ class Track(Base):
         self.assertTrue(any(m.startswith("原文のまま") and "現状" in m for m in r["messages"]))
         self.assertTrue(any(w.startswith("WARN record: 今後の作業 3 (") for w in r["warnings"]))
 
+    def test_a_status_line_with_its_time_in_brackets_is_dated(self):
+        for line, day in (("- 2026-11-28（02:41）：書いた。", "2026-11-28"), ("- 2026-11-28 (02:41): wrote.", "2026-11-28"),
+                          ("- 2026-12-15 12:52 登録した。", "2026-12-15"), ("- 2026-01-01：古い行", "2026-01-01")):
+            with self.subTest(line=line):
+                self.assertEqual(writer.status_date(line).isoformat(), day)
+        self.assertIsNone(writer.status_date("- 「2026-11-28」の発言"))
+
 
 class Rotate(Base):
     LOG = ("# demo LOG\n\n## 2026-10-05 十月の作業\n- 十月の行 A\n\n## 雑記\n- 日付の無い節の行\n\n"
