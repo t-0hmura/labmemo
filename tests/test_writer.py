@@ -417,6 +417,25 @@ class Rotate(Base):
         self.assertTrue(past.startswith("# demo LOG（2026 年 9 月）"))
         self.assertLess(past.index("2026-09-30"), past.index("2026-09-28"))
 
+    def test_rotation_checks_original_crlf_bytes(self):
+        writer.write(self.log, self.LOG.replace("\n", "\r\n"))
+        self.w.rotate([self.log], month="2026-10", min_age=0)
+        self.assertNotIn("2026-09-30", self.text("topic", "LOG.md"))
+        self.assertIn("2026-09-30", self.text("topic", "log", "2026-09.md"))
+
+    def test_rotation_preserves_an_edit_after_the_month_file_moves(self):
+        replace = os.replace
+
+        def racing(tmp, path):
+            replace(tmp, path)
+            if path.endswith("2026-09.md"):
+                with open(self.log, "a", encoding="utf-8") as f:
+                    f.write("manual edit\n")
+
+        with mock.patch.object(writer.os, "replace", side_effect=racing):
+            writer._rotate_move(self.log, "2026-10", self.m.words)
+        self.assertIn("manual edit", self.text("topic", "LOG.md"))
+
     def test_a_private_log_stays_private(self):
         os.chmod(self.log, 0o600)
         mask = os.umask(0o022)
@@ -554,6 +573,23 @@ class Concurrency(Base):
         finally:
             release.set()
             p.join(10)
+
+    def test_edit_during_multi_file_replace(self):
+        first, last = [os.path.join(self.tmp, name) for name in ("first", "last")]
+        writer.write(first, "old")
+        writer.write(last, "old")
+        replace = os.replace
+
+        def racing(tmp, path):
+            replace(tmp, path)
+            if path == first:
+                with open(last, "w", encoding="utf-8") as f:
+                    f.write("manual edit")
+
+        with mock.patch.object(writer.os, "replace", side_effect=racing), self.assertRaises(writer.Changed):
+            writer.replace_all([(first, "old", "new"), (last, "old", "new")])
+        self.assertEqual(writer.read(last), "manual edit")
+        self.assertEqual(writer.read(first), "old")  # a retry must not append the same text twice
 
     def test_a_change_between_read_and_replace_is_retried_once(self):
         real, calls = writer.replace_all, []

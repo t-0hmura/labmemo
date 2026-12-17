@@ -75,11 +75,12 @@ def read(path):
         return None
 
 
-def write(path, text):
+def write(path, text, *, seen=..., mode=0o644):
     """Replace path atomically, keeping its mode. A symlinked record file stays a symlink: the temporary file is made
     beside the resolved real file, and that file is replaced."""
     path = os.path.realpath(path)
-    mode = os.stat(path).st_mode & 0o7777 if os.path.exists(path) else 0o644
+    if os.path.exists(path):
+        mode = os.stat(path).st_mode & 0o7777
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix="." + os.path.basename(path) + ".", suffix=TMP_SUFFIX)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
@@ -87,6 +88,8 @@ def write(path, text):
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, mode)
+        if seen is not ... and read(path) != seen:
+            raise Changed(path)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -122,7 +125,7 @@ def _lock_one(p, t0, wait, v):
             if e.errno not in (errno.EAGAIN, errno.EACCES):
                 f.close()
                 return None, v.lock_failed % (p, e)
-        if time.time() - t0 > wait:
+        if time.monotonic() - t0 > wait:
             f.close()
             return None, v.lock_timeout % (wait, p)
         time.sleep(0.2)
@@ -143,7 +146,7 @@ def take_locks(d, wait=None, also=(), v=JA):
     """(held, None) with the project's .record.lock files held (one per dir of lock_dirs, of d and of the dirs in also,
     in real-path order, so two writers never wait on each other), or (None, the reason). held.close() releases them."""
     wait = LOCK_WAIT if wait is None else wait
-    t0 = time.time()
+    t0 = time.monotonic()
 
     def all_dirs():
         out = {}
@@ -176,15 +179,28 @@ def locked(d, wait=None, also=(), v=JA):
             yield
 
 
-def replace_all(writes):
+def replace_all(writes, mode=0o644):
     """writes: [(path, text read first or None, new text)]. Re-read every target right before replacing any; raise
     Changed if one differs from the first read."""
     for path, seen, _ in writes:
         if read(path) != seen:
             raise Changed(path)
-    for path, _, new in writes:
-        os.makedirs(os.path.dirname(os.path.realpath(path)), exist_ok=True)
-        write(path, new)
+    done = []
+    try:
+        for path, seen, new in writes:
+            path = os.path.realpath(path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            write(path, new, seen=seen, mode=mode)
+            done.append((path, seen, new))
+    except Changed:
+        # A retry must not append twice. Undo only our own unchanged writes.
+        for path, seen, new in reversed(done):
+            if read(path) == new:
+                if seen is None:
+                    os.unlink(path)
+                else:
+                    write(path, seen, seen=new)
+        raise
 
 
 # --- the text of DECISIONS.md ---------------------------------------------------------------------------
@@ -475,11 +491,11 @@ def _rotate_body(secs):
 
 def _nonblank(text, v):
     import collections
-    return collections.Counter(l for l in text.split("\n") if l.strip() and not l.startswith(v.rotate_note))
+    return collections.Counter(l for l in text.splitlines() if l.strip() and not l.startswith(v.rotate_note))
 
 
 def _rotate_read(f):
-    with open(f, encoding="utf-8") as fh:
+    with open(f, encoding="utf-8", newline="") as fh:
         return fh.read()
 
 
@@ -488,7 +504,7 @@ def _rotate_move(path, month, v):
     import collections
     msgs = []
     text = _rotate_read(path)
-    head, secs = _rotate_sections(text.split("\n"))
+    head, secs = _rotate_sections(text.replace("\r\n", "\n").split("\n"))
     title = next((l for l in head if l.startswith("# ")), "# " + os.path.basename(os.path.dirname(path)) + " LOG")
     for d, ls in secs:
         if d is None:
@@ -511,7 +527,7 @@ def _rotate_move(path, month, v):
         if os.path.exists(f):
             t = seen[f] = _rotate_read(f)
             before += _nonblank(t, v)
-            cur_head, cur = _rotate_sections(t.split("\n"))
+            cur_head, cur = _rotate_sections(t.replace("\r\n", "\n").split("\n"))
         mtitle = next((l for l in cur_head if l.startswith("# ")), v.rotate_month_title.format(name=name, year=mo[:4], month=int(mo[5:])))
         merged = sorted(new + cur, key=lambda s: s[0] or "", reverse=True)
         writes[f] = mtitle + "\n\n" + _rotate_body(merged)
@@ -525,19 +541,11 @@ def _rotate_move(path, month, v):
         after += _nonblank(t, v)
     if +before != +after:
         return msgs + [v.rotate_mismatch % path], True
-    if any((_rotate_read(f) if os.path.exists(f) else None) != t for f, t in seen.items()):
-        return msgs, False
-    os.makedirs(logdir, exist_ok=True)
     mode = os.stat(path).st_mode & 0o7777                 # a new month file is no more open than LOG.md
-    for f, t in writes.items():
-        f = os.path.realpath(f)
-        tmp = f + ".%d.tmp" % os.getpid()
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(t)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.chmod(tmp, os.stat(f).st_mode & 0o7777 if os.path.exists(f) else mode)
-        os.replace(tmp, f)
+    try:
+        replace_all([(f, seen[f], t) for f, t in writes.items()], mode=mode)
+    except Changed:
+        return msgs, False
     msgs.append(v.rotate_moved % (path, len(old), v.id_separator.join("log/%s.md" % m for m in by)))
     return msgs, True
 

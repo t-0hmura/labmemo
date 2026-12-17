@@ -142,14 +142,12 @@ def locked_append(path, text, header="", wait=None):
     """Append ``text`` to ``path`` while holding a POSIX lock on the hidden file .<name>.lock beside it (it also works
     across hosts on NFS), so lines that several processes append at once never interleave. ``header`` is written first
     into a new file. ``wait`` bounds the wait for the lock in seconds: past it nothing is written and TimeoutError is
-    raised. None waits as long as it takes."""
+    raised. None uses the default five-second wait."""
     folder, name = os.path.split(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "." + name + ".lock"), "a") as lock:
-        if fcntl and wait is None:
-            fcntl.lockf(lock, fcntl.LOCK_EX)
-        elif fcntl:
-            wait_for_lock(fcntl.lockf, fcntl.LOCK_EX | fcntl.LOCK_NB, lock, wait)
+        if fcntl:
+            wait_for_lock(fcntl.lockf, fcntl.LOCK_EX | fcntl.LOCK_NB, lock, 5 if wait is None else wait)
         try:
             with open(path, "ab") as f:
                 if header and f.tell() == 0:
@@ -178,8 +176,10 @@ def local_lock(path, wait=True):
     """Return an open local lock file. flock lasts until the last inherited descriptor closes."""
     lock = open(path, "ab")
     try:
-        if fcntl:
-            fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        if fcntl and wait:
+            wait_for_lock(fcntl.flock, fcntl.LOCK_EX | fcntl.LOCK_NB, lock, 5)
+        elif fcntl:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         lock.close()
         raise
