@@ -413,8 +413,8 @@ class AttemptsTest(unittest.TestCase):
         self.assertIn("walltime を 2 倍", self.tool("Bash", session="f3", command="qsub " + self.script))
         self.assertIn("walltime を 2 倍", self.failed("Exit code 1\nqsub: walltime exceeded", session="f3",
                                                       command="qsub " + self.script))      # once more after the call
-        self.assertIn("walltime を 2 倍", self.failed("Exit code 2\n%s: line 3: syntax error" % self.script, session="f4",
-                                                      command="make"))                    # a path the error names
+        self.assertNotIn("walltime を 2 倍", self.failed("Exit code 2\n%s: line 3: syntax error" % self.script, session="f4",
+                                                         command="make"))                 # a path only the error names
         hook.Hook(self.memory(), "claude").run({"hook_event_name": "SessionStart", "session_id": "f1",
                                                 "cwd": self.work, "source": "compact"})
         self.assertIn("共有の dir には書かない", self.failed("Permission denied", command="touch /srv/out"))

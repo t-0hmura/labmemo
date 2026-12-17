@@ -1598,9 +1598,9 @@ ERROR_MAX = 4000                  # characters of a failed call's error that are
 
 
 def on_failure(hk, h, st):
-    """PostToolUseFailure: the rules of past incidents whose error excerpt is in the error, then those for the paths
-    the error names and the call's own files and directories. A rule shown before the call can come once more here;
-    each once per context, at most FAIL_RULES."""
+    """PostToolUseFailure: the rules of past incidents whose error excerpt is in the error, then those for the call's
+    own files and directories (paths that only appear in the error's text are not matched: a failed grep or test prints
+    any path). A rule shown before the call can come once more here; each once per context, at most FAIL_RULES."""
     from . import hook as H
     if h.get("is_interrupt"):
         return ""
@@ -1609,8 +1609,7 @@ def on_failure(hk, h, st):
     name, cmd = str(h.get("tool_name") or ""), t.get("command", t.get("cmd"))
     cmd = " ".join(map(str, cmd)) if isinstance(cmd, list) else cmd if isinstance(cmd, str) else ""
     cwd = t.get("workdir") if isinstance(t.get("workdir"), str) and t["workdir"] else h.get("cwd") or ""
-    named = [p for p in (absolute_path(x, cwd) for x in sources.paths_in(err)) if p and os.path.exists(p)]
-    paths = list(dict.fromkeys(named + call_paths(name, t, cmd, cwd) + read_paths(name, t, cmd, cwd)))
+    paths = list(dict.fromkeys(call_paths(name, t, cmd, cwd) + read_paths(name, t, cmd, cwd)))
     if not hk.m.projects:
         hk.m._load_hidden()
         hk.m.projects = hk.m._projects()
