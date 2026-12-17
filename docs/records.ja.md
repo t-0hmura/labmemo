@@ -55,7 +55,9 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 
 ## プロジェクトのファイルへの書き込み
 
-`research-mem record decide|keywords|reject|retract|done|log|incident|rule|attempt|index|archive` は、research-mem が読み込む書式で行を追加します。
+`"write_project_files": false` の場合、`record decide` と `record incident`（`--minor` を含む）は store に保存し、記録の ID とパスを表示します。記録は `search` と `read ID` で参照できます。`decisions` の一覧はプロジェクトのファイルにある決定だけを対象とします。`decide --topic`、`--replaces`、`--corrects` など、プロジェクトの記録を編集する操作は書き込み前に停止します。キーワードは引き続き設定した表に保存します。この設定は `record` に適用され、`add`、`rotate`、`nightly --apply` はプロジェクトのファイルを変更できます。
+
+既定では、`research-mem record decide|keywords|reject|retract|done|log|incident|rule|attempt|index|archive` は、research-mem が読み込む書式で行を追加します。
 
 - `decide` は、`DECISIONS.md` の `## Decisions` または話題の `##` 見出しの下に、`D<n> YYYY-MM-DD · text · "words"` の形で決定を追加します。番号は、プロジェクトの決定と log のファイルにある最大の `D<n>` に続く番号です。
   - `--by agent` を指定すると、引用の位置に `(agent's choice)`（日本語では `（agent が選択）`）が入ります。ユーザーの決定にはユーザーの言葉を指定します。`--by user` は省略できます。

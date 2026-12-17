@@ -2,6 +2,13 @@
 
 [English](reference.md) | 日本語
 
+## 0.2.0 の変更点
+
+- 判定用のモデルを設定すると、`judge rules` で incident から規則案を作成できます。`record rule` で既存の incident に規則を追加できます。
+- Claude Code では、ツールの呼び出しに失敗した直後に、該当する規則を表示できます。`research-mem setup claude --apply` を再実行するか、[手動設定](setup.ja.md#手動での設定)に `PostToolUseFailure` を追加します。
+- `"write_project_files": false` の場合、`record` は新しい決定と incident を store に保存します。既存の記録は移動しません。
+- `check` は設定ファイルがない場合とプロジェクトが未登録の場合を区別して報告します。`nightly` で記録を変更するには `--apply` が必要です。
+
 ## hook
 
 <img src="figures/session-hooks.ja.svg" alt="chat の画面で表した 1 つの session。プロジェクト名が出た prompt にはその状態を、別のプロジェクトに触れたり論文について尋ねたりする prompt には 1 行の参照を、本棚にある論文の web 検索には本棚の写しを加え、通常の prompt には何も加えない。sbatch のコマンドには場面の規則を加える。tool の呼び出しが拒否された turn は 1 回差し戻し、incident の記録を求める。圧縮の後には、状態、ユーザーの発言、session で記録した決定を戻す。" width="830">
@@ -79,7 +86,7 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 | `init [--store DIR] [--harness DIR] [--language en\|ja] [--force]` | 設定ファイルを作成する。store と言語を指定でき、既存の harness を source に追加できる。`--force` で設定を上書きすると、`sources`、`exclude_paths`、`sessions` を引き継ぎ、引き継いだ項目名を表示する。 |
 | `add [DIR] [--name NAME] [--alias A]… [--domain D]…` | ディレクトリ（省略時は作業ディレクトリ）をプロジェクトとして登録する。設定の `sources` に 1 行を追加し、設定のほかの行は書かれたまま残す。`AGENTS.md`、`DECISIONS.md`、`LOG.md` のうち、存在しないファイルを作成する。`recall` は `AGENTS.md` からプロジェクトの現状を読み込む。登録済みのディレクトリでは設定を変更せず、ほかのプロジェクトが使っている名前では何も変更しない。 |
 | `setup claude\|codex\|agy [--apply] [--config PATH]` | ユーザー単位の hook と skill の変更内容と、適用するコマンドを表示する。`--apply` を付けると導入する。 |
-| `check [--records]` | 件数と問題を報告する。`AGENTS.md` と `CLAUDE.md`・`.claude/CLAUDE.md`・`CLAUDE.local.md` のいずれかが併存し、どのファイルにも `@AGENTS.md` の取り込みが無いプロジェクトを報告する。Claude Code が推奨する 200 行か、Codex が読み込む指示ファイル全体の上限（`~/.codex/config.toml` の `project_doc_max_bytes`、既定は 32 KiB） を超えた track も報告する。`--records` を付けると、`LOG.md` の行番号への参照、過去 14 日の incident で `Affects:` の行が無いもの、16 KB を超え話題も索引も無い `DECISIONS.md`、壊れた参照、置き換え済みの決定への参照も示す。hook が最後に記録した呼び出しも表示し、記録された失敗と、最後の成功から 14 日以上経っていることも報告する。 |
+| `check [--records] [--json]` | 件数と問題を報告する。設定ファイルがない場合やプロジェクトが未登録の場合など、問題があれば終了コード 1 を返す。`AGENTS.md` と `CLAUDE.md`・`.claude/CLAUDE.md`・`CLAUDE.local.md` のいずれかが併存し、どのファイルにも `@AGENTS.md` の取り込みが無いプロジェクトを報告する。Claude Code が推奨する 200 行か、Codex が読み込む指示ファイル全体の上限（`~/.codex/config.toml` の `project_doc_max_bytes`、既定は 32 KiB） を超えた track も報告する。`--records` を付けると、`LOG.md` の行番号への参照、過去 14 日の incident で `Affects:` の行が無いもの、16 KB を超え話題も索引も無い `DECISIONS.md`、壊れた参照、置き換え済みの決定への参照も示す。hook が最後に記録した呼び出しも表示し、記録された失敗と、最後の成功から 14 日以上経っていることも報告する。 |
 
 ### 検索と参照
 
@@ -100,7 +107,7 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 | コマンド | 説明 |
 |---|---|
 | `note KIND TITLE [--project P] [--body TEXT\|-] [--conditions TEXT] [--source ID\|PATH] [--supersedes ID] [--key KEY]` | `knowhow`・`rule`・`note` を store に書き込み、ほかのプロジェクトの関係する記録を 3 件まで返す。同じ `--key` と同じ入力でやり直すと、最初の呼び出しが書いた内容を返す。 |
-| `record decide PROJECT "decision" ("words" [--by user] \| --by agent) [--topic T] [--title T] [--keywords "a, b"] [--replaces D<n> \| --corrects D<n> \| --beside D<n>]`<br>`record keywords ID "a, b"`<br>`record reject PROJECT "proposal" "reason"`<br>`record retract PROJECT D<n> "reason"`<br>`record done PROJECT N`<br>`record log PROJECT "title" "line"…`<br>`record incident PROJECT "title" "line"… --rule "rule" --on PATH… [--error "excerpt"] --affects "search: result"`<br>`record rule PROJECT ID --rule "rule" --on PATH… [--error "excerpt"]`<br>`record incident --minor PROJECT "title"`<br>`record attempt PROJECT FILE "what was tried" failed\|partial\|worked`<br>`record index PROJECT [--dry-run] [--move-replaced]`<br>`record archive PROJECT`<br>`rotate [--month YYYY-MM] [--min-age SECONDS] LOG.md…` | プロジェクトのファイルに書き込む（[プロジェクトのファイルへの書き込み](records.ja.md#プロジェクトのファイルへの書き込み)を参照）。`--by agent` はエージェントが選んだ内容を記録し、ユーザーの言葉を省略できる。`record keywords ID "a, b"` は既存の記録にキーワードを追加する。`record rule` は、記録済みの incident に指示の行を付ける。 |
+| `record decide PROJECT "decision" ("words" [--by user] \| --by agent) [--topic T] [--title T] [--keywords "a, b"] [--replaces D<n> \| --corrects D<n> \| --beside D<n>]`<br>`record keywords ID "a, b"`<br>`record reject PROJECT "proposal" "reason"`<br>`record retract PROJECT D<n> "reason"`<br>`record done PROJECT N`<br>`record log PROJECT "title" "line"…`<br>`record incident PROJECT "title" "line"… --rule "rule" --on PATH… [--error "excerpt"] --affects "search: result"`<br>`record rule PROJECT ID --rule "rule" --on PATH… [--error "excerpt"]`<br>`record incident --minor PROJECT "title"`<br>`record attempt PROJECT FILE "what was tried" failed\|partial\|worked`<br>`record index PROJECT [--dry-run] [--move-replaced]`<br>`record archive PROJECT`<br>`rotate [--month YYYY-MM] [--min-age SECONDS] LOG.md…` | 既定ではプロジェクトのファイルに書き込む（[プロジェクトのファイルへの書き込み](records.ja.md#プロジェクトのファイルへの書き込み)を参照）。`--by agent` はエージェントが選んだ内容を記録し、ユーザーの言葉を省略できる。`record keywords ID "a, b"` は既存の記録にキーワードを追加する。`record rule` は、記録済みの incident に指示の行を付ける。 |
 | `review ID STATE` | 提案された規則など、store の記録の review の状態を設定する（[規則の承認](records.ja.md#規則の承認)を参照）。 |
 
 ### 保守・hook・評価

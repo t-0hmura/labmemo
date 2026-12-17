@@ -9,6 +9,7 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
+from research_mem import setup
 from research_mem.cli import main
 
 
@@ -42,6 +43,18 @@ class SetupTest(unittest.TestCase):
         raw = json.dumps({"hooks": {"PreToolUse": [USER_HOOK]}, "description": "keep me"})
         path.write_text(raw, encoding="utf-8")
         return raw
+
+    def test_manual_hooks_match_setup_in_both_languages(self):
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        for filename in ("setup.md", "setup.ja.md"):
+            text = (docs / filename).read_text(encoding="utf-8")
+            examples = [json.loads(block.split("```", 1)[0]) for block in text.split("```json\n")[1:]]
+            for client in ("claude", "codex", "agy"):
+                with self.subTest(filename=filename, client=client):
+                    command = "research-mem hook " + client
+                    expected = (setup._agy_hooks(filename, None, command) if client == "agy" else
+                                setup._hooks(filename, None, client, command))
+                    self.assertIn(json.loads(expected), examples)
 
     def test_setup_preview_prints_apply_command_and_exits_zero(self):
         self.config.write_text('{"language": "ja"}', encoding="utf-8")

@@ -55,7 +55,9 @@ In JSON output, decision records include a `by` field set to `user` or `agent`.
 
 ## Project file updates
 
-`research-mem record decide|keywords|reject|retract|done|log|incident|rule|attempt|index|archive` writes entries in the formats research-mem reads:
+With `"write_project_files": false`, `record decide` and `record incident` (including `--minor`) write to the store and print the record ID and path. Use `search` and `read ID` to retrieve them. The `decisions` list covers only project files. Commands that edit project records, including `decide --topic`, `--replaces` and `--corrects`, fail before writing. Keywords still go to the configured table. This setting applies to `record`, so `add`, `rotate` and `nightly --apply` can still change project files.
+
+By default, `research-mem record decide|keywords|reject|retract|done|log|incident|rule|attempt|index|archive` writes entries in the formats research-mem reads.
 
 - `decide` appends `D<n> YYYY-MM-DD · text · "words"` under `## Decisions` (or the topic's `##` heading) in `DECISIONS.md`, using the next number after the largest `D<n>` in the project's decision and log files.
   - Pass `--by agent` to write `(agent's choice)` instead of a quotation. For a user decision, supply the user's words, with or without `--by user`.

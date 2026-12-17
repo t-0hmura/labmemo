@@ -964,7 +964,24 @@ class Writer:
                 also.append(rd)
         return also
 
-    def _run(self, d, fn, prune=True, partners=False):
+    def _require_project_writes(self):
+        if not self.m.config.get("write_project_files", True):
+            raise WriteError(tx("write_project_files is false: this operation requires editing project files"))
+
+    def _store(self, name, kind, title, body):
+        from .store import StoreError
+
+        try:
+            rid, path, _ = self.m.store.write(name, kind, title, body, today=self.today())
+        except (StoreError, OSError) as e:
+            raise WriteError(str(e)) from e
+        return {"id": rid, "path": path, "written": body.splitlines(),
+                "messages": [tx("stored %s in %s") % (rid, path)]}
+
+    def _run(self, d, fn, dry_run=False, partners=False):
+        if dry_run and not self.m.config.get("write_project_files", True):
+            return fn()  # Preview without creating a project lock file.
+        self._require_project_writes()
         v = self.v
         with locked(d, also=self._locks(d, partners), v=v):
             try:
@@ -976,7 +993,7 @@ class Writer:
                     raise WriteError(v.write_changed % e)
             res.setdefault("messages", [])
             res.setdefault("warnings", [])
-            if prune:
+            if not dry_run:
                 for attempt in range(2):
                     try:
                         res["messages"] += self._archive_track(d)
@@ -1013,6 +1030,8 @@ class Writer:
             raise WriteError(v.decide_usage)
         attribution = v.agent_choice_marker if by == "agent" else v.quoted(words)
         name, d = self.project_dir(project)
+        if topic or replaces or corrects:
+            self._require_project_writes()
         kws = keyword_words(one_line(keywords))
         table = self._keywords_table(name) if kws else None
         if keywords is not None and not kws:
@@ -1075,7 +1094,13 @@ class Writer:
             ledger.note_recorded(self.m, "%s:D%d" % (name, n))
             return {"path": path, "written": [new], "shown": shown, "messages": msgs, "moved": moved, "id": "%s:D%d" % (name, n)}
 
-        res = self._run(d, fn, partners=True)
+        if self.m.config.get("write_project_files", True):
+            res = self._run(d, fn, partners=True)
+        else:
+            body = "%s · %s" % (text, attribution)
+            res = self._store(name, "decision", title or text, body)
+            ledger.note_recorded(self.m, res["id"])
+            out["wrote"] = body
         if kws:
             added = self._write_keywords(table, res["id"], kws)
             if added:
@@ -1228,7 +1253,7 @@ class Writer:
         res["related"], res["related_lines"] = self._related(name, d, "%s · %s" % (proposal, reason))
         return res
 
-    def log(self, project, title, lines, session=None):
+    def log(self, project, title, lines, session=None, *, incident=False):
         v = self.v
         lines = [lines] if isinstance(lines, str) else list(lines or [])
         if not all(str(x).strip() for x in lines):
@@ -1237,12 +1262,14 @@ class Writer:
         if not title or not lines:
             raise WriteError(v.log_usage)
         body = [x if x.startswith("- ") else "- " + x for x in lines]
-        return self._entry(project, title, body, _session_line(session, v))
+        return self._entry(project, title, body, _session_line(session, v), incident=incident)
 
-    def _entry(self, project, title, body, sline):
+    def _entry(self, project, title, body, sline, *, incident=False):
         """Put ``## <today> title``, the body lines and the session line at the top of the project's LOG.md."""
         v = self.v
         name, d = self.project_dir(project)
+        if incident and not self.m.config.get("write_project_files", True):
+            return self._store(name, "incident", title, "\n".join(body + ([sline] if sline else [])))
         size = sum(len(x) for x in body)
 
         def fn():
@@ -1275,7 +1302,7 @@ class Writer:
         title = one_line(title or "")
         if not title:
             raise WriteError(v.incident_minor_usage)
-        return self._entry(project, v.incident_minor_prefix + title, [], None)
+        return self._entry(project, v.incident_minor_prefix + title, [], None, incident=True)
 
     def attempt(self, project, path, what, outcome, session=None):
         """A fix attempt on one file, as one LOG.md heading: ``## <today> attempt (<outcome>): <file>: <what>``. The file is
@@ -1310,7 +1337,7 @@ class Writer:
         title = one_line(title)
         if not re.match(r"incident\b", title, re.I):
             title = v.incident_prefix + title
-        return self.log(project, title, v.incident_lines(lines) + rule_lines + [line], session=session)
+        return self.log(project, title, v.incident_lines(lines) + rule_lines + [line], session=session, incident=True)
 
     def _rule_lines(self, rule, on, errors, usage):
         """The Rule, On and Error lines of an incident: one rule, its files or directories (absolute; ["none"] for
@@ -1411,7 +1438,7 @@ class Writer:
             replace_all([(path, seen, "\n".join(new))])
             return {"path": path, "written": [], "messages": [v.index_written % ((path,) + n)]}
 
-        return self._run(d, fn, prune=not dry_run)
+        return self._run(d, fn, dry_run=dry_run)
 
     def _move_replaced(self, d, dry_run):
         """Move the decision lines that a later line of DECISIONS.md replaces or corrects in its text (without
@@ -1443,7 +1470,7 @@ class Writer:
             return {"path": rp, "written": moved_all, "moved": moved_all,
                     "messages": [v.replaced_moved % (len(moved_all), path, rp, "\n".join(moved_all))]}
 
-        return self._run(d, fn, prune=not dry_run)
+        return self._run(d, fn, dry_run=dry_run)
 
     def rotate(self, paths, month=None, min_age=600, now=None):
         """bin/logrotate.py: move the sections of months before ``month`` from each LOG.md to log/YYYY-MM.md."""
@@ -1467,6 +1494,7 @@ class Writer:
     # --- the track's 8 KB rule ----------------------------------------------------------------------
     def archive(self, project):
         """Cut the track's items to their first sentences now (with record.archive set, every `record` entry does)."""
+        self._require_project_writes()
         name, d = self.project_dir(project)
         with locked(d, also=self._locks(d), v=self.v):
             for attempt in range(2):
@@ -1638,9 +1666,8 @@ class Writer:
 
 def register(sub):
     """Add `research-mem record <action> …` (bin/record's arguments) and `research-mem rotate …` (bin/logrotate.py's)."""
-    p = sub.add_parser("record", help=tx("add a decision, rejection, retraction, done to-do, LOG entry or incident to a "
-                                      "project's own files, write its decision index (as the harness's bin/record), "
-                                      "cut its track's items to one line each (archive), or add keywords to a record"))
+    p = sub.add_parser("record", help=tx("update project records, or save decisions and incidents in the store "
+                                         "when write_project_files is false"))
     p.add_argument("action", choices=ACTIONS)
     p.add_argument("args", nargs=argparse.REMAINDER)
     p = sub.add_parser("rotate", help=tx("move earlier months of LOG.md to log/YYYY-MM.md"))

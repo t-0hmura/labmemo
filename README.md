@@ -36,7 +36,7 @@ research-mem: references (read the path before relying on one)
 
 ---
 
-When you make a decision, the agent records it in `DECISIONS.md` with your exact words. research-mem also shows current decisions on the same topic and matching decisions from other projects.
+By default, the agent records your decision in `DECISIONS.md` with your exact words. research-mem also shows current decisions on the same topic and matching decisions from other projects.
 
 > Use ωB97M-V/def2-TZVPD single points for the barrier.
 
@@ -59,6 +59,8 @@ research-mem init
 ```
 
 Then connect the hooks and the skill to your client: [docs/quickstart.md](https://github.com/t-0hmura/research-mem/blob/main/docs/quickstart.md) does it in six steps, and [docs/setup.md](https://github.com/t-0hmura/research-mem/blob/main/docs/setup.md) has the plugin and the manual route. You can also ask your AI agent to "install https://github.com/t-0hmura/research-mem".
+
+These instructions cover [0.2.0](https://github.com/t-0hmura/research-mem/blob/main/docs/reference.md#changes-in-020). Check your version with `research-mem --version`. After registering a project, run `research-mem check`. Set `"write_project_files": false` to save new decisions and incidents in the store.
 
 
 ## Usage

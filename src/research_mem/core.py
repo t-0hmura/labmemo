@@ -307,7 +307,8 @@ class Memory:
                  "text": body.strip(), "date": meta.get("date", ""), "conditions": meta.get("conditions", ""),
                  "source": {"path": path, "line": 1, "end_line": body.count("\n") + 1}, "store": True,
                  "links": {k: meta[k] for k in ("supersedes",) if meta.get(k)},
-                 "refs": meta.get("sources") or []}]
+                 "refs": meta.get("sources") or [],
+                 **({"by": sources.decision_by(body, self.words)} if kind == "decision" else {})}]
 
     def light(self):
         """A Memory of the projects' own record files only (tracks, DECISIONS.md, LOG.md, log/, ARCHIVE.md): no dated
@@ -648,11 +649,15 @@ class Memory:
         return {"replaces": before, "chain": chain}
 
     def record(self, project, kind, title, body, conditions="", sources_=None, supersedes="", key="", **extra):
-        """Write a record: a project's decision, rejection, retraction, done to-do, log entry or incident into that
-        project's own files (``write_file``); know-how, a rule proposal or a note (and anything without a project)
-        into the store, with up to three related active records of other projects."""
-        if project and kind in FILE_KINDS and self.config.get("write_project_files", True):
-            return self.write_file(project, kind, title, body, **extra)
+        """Write project entries through Writer and plain store records through Store."""
+        if project and kind in FILE_KINDS:
+            if self.config.get("write_project_files", True):
+                return self.write_file(project, kind, title, body, **extra)
+            # Let Writer format quotes and incident rules even when the destination is the store.
+            if kind in KINDS and any(extra.values()):
+                if conditions or sources_ or supersedes or key:
+                    raise MemoryError_(tx("cannot combine project record fields with store options"))
+                return self.write_file(project, kind, title, body, **extra)
         if kind not in KINDS:
             raise MemoryError_(tx("kind %s writes into a project's files, which write_project_files turns off" if project
                                   else "kind %s writes into a project's files: name the project") % kind

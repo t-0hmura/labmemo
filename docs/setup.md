@@ -40,7 +40,7 @@ Add your projects to the config file (see [examples/config.example.json](../exam
 }
 ```
 
-`research-mem add DIR` appends an entry for the project to `sources` and creates its `DECISIONS.md` and `LOG.md` with starter headings if they are missing ([migrate.md](migrate.md#required-files-and-config)).
+`research-mem add DIR` registers a project in `sources` and creates any missing `AGENTS.md`, `DECISIONS.md` and `LOG.md` files ([migration guide](migrate.md#required-files-and-config)).
 
 Source types also take these options:
 
@@ -54,7 +54,7 @@ Relative paths in the config are resolved against the config file's directory. O
 |---|---|---|
 | `language` | `"en"` | Language of the record syntax, output, messages and command help. Use `"ja"` for Japanese records (written by `research-mem init --language ja`). |
 | `words` | `{}` | Overrides individual vocabulary entries from the selected language preset. |
-| `write_project_files` | `true` | When `false`, `research-mem note` never edits project files: decisions and incidents go into the store, and rejections, retractions, finished to-dos and log entries are refused. |
+| `write_project_files` | `true` | When `false`, `record decide` and `record incident` save new entries in the [store](records.md#project-file-updates). `record` refuses edits to project records. `note` always saves `knowhow`, `rule` and `note` in the store. |
 | `timezone` | System time zone (`Asia/Tokyo` with a `harness` source) | Time zone of the dates written into project files. |
 | `state_dir` | `$XDG_STATE_HOME/research-mem` (`~/.local/state/research-mem`) | Directory for the cache and hook state. |
 | `records_dir` | Each project's `root` | Directory that holds every project's records outside the projects. For `petase-path`, `DECISIONS.md`, `LOG.md`, `log/` and `ARCHIVE.md` are read from and written to `<records_dir>/petase-path/`. `AGENTS.md` stays in the project's `root`, where clients read it. Move the existing files there when you set this key. |
@@ -119,7 +119,7 @@ research-mem check
 research-mem search "a word from your own notes"
 ```
 
-Run `research-mem check --records` for additional checks of record formatting and references.
+`check` exits with status 1 if the configuration file is missing (`research-mem init`) or no project is registered (`research-mem add DIR`). Use `research-mem check --records` to check record formatting and references as well.
 
 ## Agent connection
 
@@ -161,14 +161,15 @@ Restart the client to load the changes, and review the new hooks in Codex when p
 
 ### Manual setup
 
-Copy the skill so that the agent knows how to read the hook's blocks and which commands to run:
+Make sure the client can run `research-mem` from its `PATH`. From the repository root, run the line for your client to copy the skill. Merge the matching JSON example into the client's settings, keeping existing entries.
 
 ```bash
 mkdir -p ~/.claude/skills && cp -r skills/research-mem ~/.claude/skills/   # Claude Code
 mkdir -p ~/.codex/skills && cp -r skills/research-mem ~/.codex/skills/     # Codex
+mkdir -p ~/.gemini/config/skills && cp -r skills/research-mem ~/.gemini/config/skills/   # agy
 ```
 
-Add the hooks for Claude Code (`~/.claude/settings.json`):
+**Claude Code** (`~/.claude/settings.json`)
 
 ```json
 {"hooks": {
@@ -182,9 +183,29 @@ Add the hooks for Claude Code (`~/.claude/settings.json`):
 }}
 ```
 
-For Codex (`~/.codex/hooks.json`, with `hooks = true` under `[features]` in `~/.codex/config.toml`), copy the `SessionStart`, `UserPromptSubmit` and `PreToolUse` entries above, replacing the command with `research-mem hook codex` and the `PreToolUse` matcher with `Bash|exec_command|apply_patch`. Add `"additionalContextLimit": 8000` to the `SessionStart` and `UserPromptSubmit` handlers, because by default Codex replaces a hook's context over about 2,500 tokens with a preview (`research-mem setup codex` writes this setting).
+**Codex** (`~/.codex/hooks.json`)
 
-For agy, copy the skill to `~/.gemini/config/skills/` and add a hook named `research-mem` to `~/.gemini/config/hooks.json` that runs `research-mem hook agy` on `SessionStart`, `PreInvocation`, `PreToolUse` (matcher `run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|read_url_content|search_web|ask_question`), `PostToolUse` (matcher `ask_question`) and `Stop`.
+Set `hooks = true` under `[features]` in `~/.codex/config.toml`. The higher `additionalContextLimit` keeps Codex from truncating long project summaries to a preview.
+
+```json
+{"hooks": {
+  "SessionStart": [{"hooks": [{"type": "command", "command": "research-mem hook codex", "additionalContextLimit": 8000}], "matcher": "startup|clear|compact|resume"}],
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "research-mem hook codex", "additionalContextLimit": 8000}]}],
+  "PreToolUse": [{"hooks": [{"type": "command", "command": "research-mem hook codex"}], "matcher": "Bash|exec_command|apply_patch"}]
+}}
+```
+
+**agy** (`~/.gemini/config/hooks.json`)
+
+```json
+{"research-mem": {
+  "SessionStart": [{"type": "command", "command": "research-mem hook agy"}],
+  "PreInvocation": [{"type": "command", "command": "research-mem hook agy"}],
+  "PreToolUse": [{"matcher": "run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|read_url_content|search_web", "hooks": [{"type": "command", "command": "research-mem hook agy"}]}],
+  "PostToolUse": [{"matcher": "ask_question", "hooks": [{"type": "command", "command": "research-mem hook agy"}]}],
+  "Stop": [{"type": "command", "command": "research-mem hook agy"}]
+}}
+```
 
 From the cloned repository, preview the hook output for a prompt that names the configured petase-path project and for a following tool call:
 
