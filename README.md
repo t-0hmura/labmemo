@@ -10,7 +10,7 @@ For running research projects autonomously, research-mem provides:
 
 - Project records: the state, next steps and constraints (`AGENTS.md`), decisions with the user's words (`DECISIONS.md`), and the history of the work and its failures (`LOG.md`), indexed as they are in Markdown
 - Shared rules and skills: rules for all projects or for one field, and work procedures; right before a tool call, a hook shows only those that apply to it
-- Rules from past failures: the rule recorded with a past incident, shown when the agent opens the file or directory it names and right after a tool call fails
+- Rules from past failures: the rule recorded with a past incident, shown when the agent writes or runs the file or directory it names and right after a tool call fails
 - Bookshelf: papers, literature and other documents, stored with a summary and notes on how they bear on each project
 - Knowledge: findings and notes shared across projects
 - Recall: at the start of work and after a compaction, a hook adds the project's state and the user's own words to the session

@@ -273,6 +273,13 @@ class HookTest(unittest.TestCase):
         self.assertIn("hook による道具の呼び出しの拒否", self.run_hook("Stop", transcript_path=self.transcript(rows)))
         self.assertIn("a hook refused a tool call",
                       self.run_hook("Stop", transcript_path=self.transcript(rows), cfg=dict(self.cfg, language="en")))
+        saved = dict(hook.STOP_TEXT)
+        try:                                       # a harness that gives the refusal sign empty text turns it off
+            hook.STOP_TEXT.update(guard="", reason="失敗の兆候（%s）")
+            self.assertEqual(self.run_hook("Stop", transcript_path=self.transcript(rows)), "")
+        finally:
+            hook.STOP_TEXT.clear()
+            hook.STOP_TEXT.update(saved)
 
     # --- the brief ------------------------------------------------------------------------------------------
     def moved_rules(self):

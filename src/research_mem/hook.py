@@ -1028,7 +1028,7 @@ def touched(tr, table):
 
 
 GUARD = re.compile(r"PreToolUse:\w+ hook error")
-STOP_TEXT = {      # the Stop reason and its signs (a harness can give its own wording)
+STOP_TEXT = {      # the Stop reason and its signs (a harness can give its own wording; an empty sign is not checked)
     "guard": "a hook refused a tool call",
     "deploy": "a deploy was refused",
     "self": "you stated an error of your own (%s)",
@@ -1114,7 +1114,7 @@ def incident_reason(h, lex=JA):
     stop = STOP_TEXT if lex.language == "ja" and STOP_TEXT != _STOP_DEFAULT else dict(
         guard=lex.stop_guard, deploy=lex.stop_deploy, self=lex.stop_self, join=lex.stop_join, reason=lex.stop_reason)
     signs = []
-    if GUARD.search(out):
+    if stop.get("guard") and GUARD.search(out):
         signs.append(stop["guard"])
     if refused:
         signs.append(stop["deploy"])
