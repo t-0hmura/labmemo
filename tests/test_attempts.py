@@ -63,6 +63,27 @@ class AttemptsTest(unittest.TestCase):
             rc = cli.main(["--config", self.cfg_path] + list(args))
         return rc, buf.getvalue()
 
+    def test_record_immediately_updates_hook_and_search(self):
+        self.cfg["keywords"] = [os.path.join(self.work, "keywords.tsv")]
+        write(self.cfg["keywords"][0], "")
+        write(self.cfg_path, json.dumps(self.cfg))
+        self.index().close()
+        memory = self.memory()
+        self.assertEqual(memory.search("sunrisequartz")["total"], 0)
+        rc, output = self.cli("record", "decide", "alpha", "sunrisequartz orbitzebra", "yes",
+                              "--topic", "計算", "--keywords", "sunrisequartz, orbitzebra")
+        self.assertEqual(rc, 0, output)
+        rid = memory.search("sunrisequartz")["results"][0]["id"]
+        prompt = dict(hook_event_name="UserPromptSubmit", session_id="fresh", cwd=self.alpha,
+                      prompt="sunrisequartz orbitzebra")
+        with self.subTest(record="decision"):
+            self.assertIn(rid.split(":")[-1], hook.Hook(self.memory(), "claude").run(prompt))
+        rc, output = self.cli("record", "incident", "alpha", "missing", "problem", "--rule", "Lemonrule",
+                              "--on", self.script, "--affects", "none", "typo")
+        self.assertEqual(rc, 0, output)
+        self.assertEqual(memory.search("Lemonrule")["results"][0]["kind"], "incident")
+        self.assertIn("Lemonrule", self.tool("Edit", file_path=self.script, new_string="x"))
+
     def test_an_attempt_is_one_log_heading_read_back_as_an_attempt_on_its_file(self):
         res = self.attempt(self.script, "maxcycles を 200 にした", "failed")
         self.assertEqual(res["written"], ["## %s 試行（失敗）：%s：maxcycles を 200 にした" % (res["written"][0][3:13], self.script)])

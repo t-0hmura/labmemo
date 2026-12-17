@@ -209,6 +209,8 @@ _VALUES = {
         '%s は設定で隠した file のため、月の移動なし'),
     'rotate_error': ('Could not move months from %s: %s', '%s の月の移動で error：%s'),
     'prune_title': ('Track state moved to history', 'track の現状を履歴へ移動'),
+    'record_index_failed': ('record: saved, but the hook reference index could not be updated',
+        'record：記録済み。hook の参照索引を更新できませんでした'),
     'prune_pending': ('{path}: {count} state lines would move to LOG.md', '{path}：現状 {count} 行を LOG.md へ移せる'),
     'prune_failed': ('%s: the track was not pruned (%s)', '%s：track の現状を移せなかった（%s）'),
     'todo_too_long': ('WARN record: to-do %s (%d bytes). Move progress to the dated README and keep the next steps and references in the track',
