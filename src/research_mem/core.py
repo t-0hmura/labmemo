@@ -513,10 +513,15 @@ class Memory:
                     self._disk_dirty = True
             else:
                 rs = reader(path)
-                self._cache[(path, label)] = (st, rs)
-                if self._keep_parsed(path, st):
-                    self._dirty_files.add((path, label))
-                    self._disk_dirty = True
+                st2 = self._stat(path)
+                if st2 != st and st2[1] is not None:
+                    rs = reader(path)
+                    st = st2 if self._stat(path) == st2 else None
+                if st is not None and st2 == st:
+                    self._cache[(path, label)] = (st, rs)
+                    if self._keep_parsed(path, st):
+                        self._dirty_files.add((path, label))
+                        self._disk_dirty = True
             if label.startswith("log:monthly:"):
                 rs = sources.monthly_records(rs, recs, self.words)
             for r in rs:
