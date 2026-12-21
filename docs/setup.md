@@ -56,12 +56,13 @@ Relative paths in the config are resolved against the config file's directory. O
 | `words` | `{}` | Overrides individual vocabulary entries from the selected language preset. |
 | `write_project_files` | `true` | When `false`, `record decide` and `record incident` save new entries in the [store](records.md#store). `record` refuses edits to project records. `note` always saves `knowhow`, `rule` and `note` in the store. |
 | `timezone` | System time zone (`Asia/Tokyo` with a `harness` source) | Time zone of the dates written into project files. |
-| `state_dir` | `$XDG_STATE_HOME/research-mem` (`~/.local/state/research-mem`) | Directory for the cache and hook state. |
+| `state_dir` | `$XDG_STATE_HOME/research-mem` (`~/.local/state/research-mem`) | Directory for hook state and reports, and the default location of the cache. |
+| `cache_dir` | `state_dir` | Directory for the parsed-record and term-count cache (and for the reference index when `index_dir` is unset). `RESEARCH_MEM_CACHE_DIR` overrides this key. Keep the cache directory on a local disk when `state_dir` is on a network file system. |
 | `records_dir` | Each project's `root` | Directory that holds every project's records outside the projects. For `petase-path`, `DECISIONS.md`, `LOG.md`, `log/` and `ARCHIVE.md` are read from and written to `<records_dir>/petase-path/`. `AGENTS.md` stays in the project's `root`, where clients read it. Move the existing files there when you set this key. |
 | `projects` | — | Extra `aliases` or `domains` for configured projects (such as those a `harness` source lists), e.g., `{"petase-path": {"aliases": ["PETase path"]}}`. |
 | `hook` | — | Behavior, limits and state paths of the hooks (options below). |
 | `record` | — | Similar-decision check and archiving on `record` writes (options below). |
-| `index_dir` | Per-user directory under the system's temporary directory | Directory for the reference index, a SQLite file built from the records. Keep it on a local disk. |
+| `index_dir` | `cache_dir` when set, otherwise a per-user directory under the system's temporary directory | Directory for the reference index, a SQLite file built from the records. Keep it on a local disk. |
 | `sessions` | `~/.claude`, `~/.codex` | Client directories searched for past sessions (`projects/` for Claude Code, `sessions/` for Codex), keyed by `claude` and `codex`. |
 | `scenes`, `domain_rules`, `core_rules` | — | Rules for the hooks (see [Hooks](reference.md#hooks)). |
 | `judge` | — | Command of the judging model, as `{"command": [...], "timeout": 120}` (see [Configuration](reference.md#configuration)). |
@@ -201,7 +202,7 @@ Set `hooks = true` under `[features]` in `~/.codex/config.toml`. The `additional
 {"research-mem": {
   "SessionStart": [{"type": "command", "command": "research-mem hook agy"}],
   "PreInvocation": [{"type": "command", "command": "research-mem hook agy"}],
-  "PreToolUse": [{"matcher": "run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|read_url_content|search_web", "hooks": [{"type": "command", "command": "research-mem hook agy"}]}],
+  "PreToolUse": [{"matcher": "run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|grep_search|find_by_name|list_dir|invoke_subagent|read_url_content|search_web", "hooks": [{"type": "command", "command": "research-mem hook agy"}]}],
   "PostToolUse": [{"matcher": "ask_question", "hooks": [{"type": "command", "command": "research-mem hook agy"}]}],
   "Stop": [{"type": "command", "command": "research-mem hook agy"}]
 }}

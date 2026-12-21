@@ -56,12 +56,13 @@ source の種類によっては、次の項目も指定できます。
 | `words` | `{}` | 選択した preset の語を 1 つずつ置き換える。 |
 | `write_project_files` | `true` | `false` の場合、`record decide` と `record incident` は新しい記録を [store](records.ja.md#store) に保存する。`record` はプロジェクトの記録を編集する操作を拒否する。`note` は設定にかかわらず `knowhow`、`rule`、`note` を store に保存する。 |
 | `timezone` | システムの時間帯（`harness` source があれば `Asia/Tokyo`） | プロジェクトのファイルに記録する日付を決める時間帯。 |
-| `state_dir` | `$XDG_STATE_HOME/research-mem`（`~/.local/state/research-mem`） | cache と hook の状態を置くディレクトリ。 |
+| `state_dir` | `$XDG_STATE_HOME/research-mem`（`~/.local/state/research-mem`） | hook の状態と報告を置くディレクトリ（cache の既定の保存先でもある）。 |
+| `cache_dir` | `state_dir` | 解析済みの記録と語数の cache（および `index_dir` が未設定のときの参照用の索引）を置くディレクトリ。環境変数 `RESEARCH_MEM_CACHE_DIR` がこのキーより優先される。`state_dir` がネットワーク上のファイルシステムにある場合は、`cache_dir` を手元の disk に置く。 |
 | `records_dir` | 各プロジェクトの `root` | すべてのプロジェクトの記録をプロジェクト外にまとめて置くディレクトリ。プロジェクト `petase-path` の `DECISIONS.md`・`LOG.md`・`log/`・`ARCHIVE.md` を `<records_dir>/petase-path/` で読み書きする。`AGENTS.md` は client が読み込むため、プロジェクトの `root` に残る。このキーを設定するときは、既存のファイルをそこへ移動する。 |
 | `projects` | — | 設定したプロジェクト（`harness` source が列挙するものなど）に追加する `aliases` や `domains`（例：`{"petase-path": {"aliases": ["PETase path"]}}`）。 |
 | `hook` | — | hook の動作、上限、状態の置き場所（項目は表の下）。 |
 | `record` | — | `record` で書き込むときの、似た決定の確認と、track の項目の原文の `ARCHIVE.md` への移動（項目は表の下）。 |
-| `index_dir` | システムの一時ディレクトリ配下のユーザーごとのディレクトリ | 参照用の索引（記録から作成する SQLite ファイル）を置くディレクトリ。手元の disk に置く。 |
+| `index_dir` | `cache_dir` の指定時はその場所、未指定時はシステムの一時ディレクトリ配下のユーザーごとのディレクトリ | 参照用の索引（記録から作成する SQLite ファイル）を置くディレクトリ。手元の disk に置く。 |
 | `sessions` | `~/.claude`、`~/.codex` | research-mem が過去の session を探す、client ごとのディレクトリ（Claude Code は `projects/`、Codex は `sessions/` の下を探す）。キーは `claude` と `codex`。 |
 | `scenes`、`domain_rules`、`core_rules` | — | hook の規則（[hook](reference.ja.md#hook) を参照）。 |
 | `judge` | — | 判定のモデルのコマンド。`{"command": [...], "timeout": 120}` の形で指定する（[設定](reference.ja.md#設定) を参照）。 |
@@ -201,7 +202,7 @@ mkdir -p ~/.gemini/config/skills && cp -r skills/research-mem ~/.gemini/config/s
 {"research-mem": {
   "SessionStart": [{"type": "command", "command": "research-mem hook agy"}],
   "PreInvocation": [{"type": "command", "command": "research-mem hook agy"}],
-  "PreToolUse": [{"matcher": "run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|read_url_content|search_web", "hooks": [{"type": "command", "command": "research-mem hook agy"}]}],
+  "PreToolUse": [{"matcher": "run_command|read_file|view_file|view_file_outline|view_code_item|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor|grep_search|find_by_name|list_dir|invoke_subagent|read_url_content|search_web", "hooks": [{"type": "command", "command": "research-mem hook agy"}]}],
   "PostToolUse": [{"matcher": "ask_question", "hooks": [{"type": "command", "command": "research-mem hook agy"}]}],
   "Stop": [{"type": "command", "command": "research-mem hook agy"}]
 }}

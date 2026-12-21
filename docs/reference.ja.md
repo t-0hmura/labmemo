@@ -2,14 +2,12 @@
 
 [English](reference.md) | 日本語
 
-## 0.2.0 の変更点
+## 0.2.1 の変更点
 
-- 判定用のモデルを設定すると、`judge rules` で incident から規則案を作成できます。`record rule` で既存の incident に規則を追加できます。
-- Claude Code では、ツールの呼び出しに失敗した直後に、該当する規則を表示できます。`research-mem setup claude --apply` を再実行するか、[手動設定](setup.ja.md#手動での設定)に `PostToolUseFailure` を追加します。
-- `"write_project_files": false` の場合、`record` は新しい決定と incident を store に保存します。既存の記録は移動しません。
-- `check` は設定ファイルがない場合とプロジェクトが未登録の場合を区別して報告します。`nightly` で記録を変更するには `--apply` が必要です。
-- `search` は、変更のないファイルの解析結果と語数を再利用し、毎回すべての記録のファイルを読み直さなくなりました。英字 1〜4 文字のすべて小文字の検索語は、すべて大文字の同じ語に一致しません（`scp` は `SCP` に一致しません）。
-- 古い現状の項目をログへ移しても track が上限を超える場合、`record` と `nightly --apply` は、「目的と結論」「現状」「今後の作業」「参照先」の長い項目も、先頭の文と原文の番号だけを残して保管します。制約の節は短縮しません。
+- `search` と `refresh` は、解析済みの記録と語数の cache を元のファイル単位で保存し、1 つのファイルが変わるたびに cache 全体を書き直さなくなりました。
+- `"cache_dir"` または環境変数 `RESEARCH_MEM_CACHE_DIR` を設定すると、解析済みの記録と語数の cache（および `index_dir` が未設定のときの参照用の索引）を、`state_dir` の hook の状態や報告から分離できます。
+- `decisions` と `history` は指定したプロジェクトの記録ファイルだけを読み込みます。`check --records` は、incident の総ざらいの節、他のプロジェクトの `LOG.md` を指す節、および `DFT-D3`・`D3(BJ)`・`D3/V3`・`D1–D3` のような決定番号ではない科学用語や学年の表記を除外します。
+- agy の hook は `invoke_subagent`（`Agent`）、検索ツール、複数箇所の編集（`Edits`）を変換します。あわせて、prompt の context が turn の最初のモデル呼び出しの前に届く動作を agy の説明に反映しました。
 
 ## hook
 
@@ -41,9 +39,10 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 
 - **開始時の track**：作業ディレクトリを含むプロジェクトの状態は、開始時には出力しません。client がそのプロジェクトの `AGENTS.md` を自身で読み込むためです（Claude Code の v2.1.277 以降は、作業ディレクトリとその上に `CLAUDE.md` が無ければ直接読み込み、あれば `@AGENTS.md` の行から読み込みます）。開始時にも出力する場合は、設定に `"hook": {"startup_track": true}` を書きます。
 - **上限**：`"hook": {"layers": {…}}` で、上限（`state_max`、`state_entries`、`compact_state_max`、`rule_max`、`op_max`、`ref_lines`、`ref_max`、`ledger_max`）と、引き継ぎの基準（`clear_ratio`、`clear_calls`、`clear_events`）を変更できます。
+- **cache の置き場**：`"cache_dir"`（環境変数 `RESEARCH_MEM_CACHE_DIR` が優先、既定は `state_dir`）で、解析済みの記録と語数の cache の保存先を指定します。hook の状態、発言の控え、報告は `state_dir` に残ります。
 - **判定のモデル**：`"judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120}` で、prompt を標準入力から読み、JSON を 1 つ出力するコマンドを指定します。`research-mem judge` と `nightly` が、指示の下書きの作成と記録の判定にこのモデルを使います。hook はこのモデルを呼びません。指定が無いときは、これらの手順を省きます。
 - **harness source**：`harness` source を使うときは、harness 自身の hook と research-mem の hook のどちらか一方だけを有効にしてください。
-- **agy**：agy の hook には prompt と compaction の event が無く、tool の呼び出しで context も追加できません。hook は、turn の最初のモデル呼び出し（`PreInvocation`）の event から prompt を読み取り、prompt と、前回のモデル呼び出し以降の tool の呼び出しの context を、次のモデル呼び出しの前に渡します。止める tool の呼び出しには理由とともに `"decision": "deny"` を返し、それ以外の呼び出しには何も出力しないため、agy 自身の承認が適用されます。
+- **agy**：agy の hook には prompt と compaction の event が無く、tool の呼び出しで context も追加できません。hook は、turn の最初のモデル呼び出し（`PreInvocation`）の前に prompt を読み取ってその context を渡し、tool の呼び出しの context は次のモデル呼び出しの前に渡します。止める tool の呼び出しには理由とともに `"decision": "deny"` を返し、それ以外の呼び出しには何も出力しないため、agy 自身の承認が適用されます。
 
 ### client 自身のメモリ
 

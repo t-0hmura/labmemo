@@ -60,7 +60,7 @@ research-mem init --language ja
 
 続いて、hookとskillをclientに接続します。[docs/quickstart.ja.md](docs/quickstart.ja.md)が6手順で案内し、[docs/setup.ja.md](docs/setup.ja.md)にプラグインと手動の手順があります。AIエージェントに「https://github.com/t-0hmura/research-mem をインストールして」と指示する方法でも入ります。
 
-この手順は [0.2.0](docs/reference.ja.md#020-の変更点) 用です。インストールした版は `research-mem --version` で確認できます。プロジェクトを登録したら `research-mem check` を実行します。`"write_project_files": false` にすると、新しい決定と incident を store に保存します。
+この手順は [0.2.1](docs/reference.ja.md#021-の変更点) 用です。インストールした版は `research-mem --version` で確認できます。プロジェクトを登録したら `research-mem check` を実行します。`"write_project_files": false` にすると、新しい決定と incident を store に保存します。
 
 
 ## 使い方

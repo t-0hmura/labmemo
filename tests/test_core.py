@@ -137,7 +137,10 @@ class CoreOnFixture(unittest.TestCase):
         compare([one])  # same size and mtime, different inode
         two.unlink()
         compare([])
-        self.assertNotIn(str(two), Path(running._cache_file()).read_text(encoding="utf-8"))
+        all_cached = [Path(running._cache_file())] + list(Path(running._cache_root()).rglob("*.json"))
+        for fp in all_cached:
+            if fp.is_file():
+                self.assertNotIn(str(two), fp.read_text(encoding="utf-8"))
 
     def test_search_detects_new_and_deleted_dated_reports(self):
         directory = Path(self.root, "projects", "alpha", "20261101_trial", "reports")
@@ -379,6 +382,82 @@ class CoreOnFixture(unittest.TestCase):
         out = self.m.read([r for r in self.m.records if r.startswith("beta:n-")] + ["alpha:S1"])
         self.assertLess(len(json.dumps(out, ensure_ascii=False)), 13000)
         self.assertIn("truncated", out)
+
+    def test_incremental_cache_writes_only_changed_file_and_recovers_corruption(self):
+        root = Path(self.work, "inc_notes")
+        root.mkdir()
+        for i in range(8):
+            (root / f"doc_{i}.md").write_text(f"## Sec {i}\nword_{i} common_token\n", encoding="utf-8")
+        cfg = dict(self.cfg, sources=[{"type": "markdown", "root": str(root)}])
+        Memory(cfg).search("common_token")
+        manifest = Path(Memory(cfg)._cache_file())
+        fdir = Path(Memory(cfg)._files_cache_dir())
+        tdir = Path(Memory(cfg)._terms_cache_dir())
+        snap_m = manifest.stat().st_ino
+        snap_f = {p.name: (p.stat().st_ino, p.stat().st_mtime_ns) for p in fdir.glob("*.json")}
+        snap_t = {p.name: (p.stat().st_ino, p.stat().st_mtime_ns) for p in tdir.glob("*.json")}
+        self.assertEqual(len(snap_f), 8)
+        self.assertEqual(len(snap_t), 8)
+
+        (root / "doc_3.md").write_text("## Sec 3\nupdated_unique_3 common_token\n", encoding="utf-8")
+        self.assertEqual(Memory(cfg).search("updated_unique_3")["total"], 1)
+        self.assertEqual(manifest.stat().st_ino, snap_m)
+        changed_f = [p.name for p in fdir.glob("*.json") if (p.stat().st_ino, p.stat().st_mtime_ns) != snap_f.get(p.name)]
+        changed_t = [p.name for p in tdir.glob("*.json") if (p.stat().st_ino, p.stat().st_mtime_ns) != snap_t.get(p.name)]
+        self.assertEqual(len(changed_f), 1)
+        self.assertEqual(changed_f, changed_t)
+
+        # Partial / corrupt files on disk are re-parsed and re-counted cleanly.
+        (fdir / changed_f[0]).write_text("{truncated", encoding="utf-8")
+        (tdir / changed_t[0]).write_text("{truncated", encoding="utf-8")
+        with tempfile.TemporaryDirectory(dir=self.work) as empty:
+            cold = Memory(cfg, state_dir=empty).search("updated_unique_3")
+        self.assertEqual(Memory(cfg).search("updated_unique_3"), cold)
+
+    def test_concurrent_refresh_and_search_keep_cache_consistent(self):
+        from concurrent.futures import ThreadPoolExecutor
+        root = Path(self.work, "conc_notes")
+        root.mkdir()
+        for i in range(10):
+            (root / f"f_{i}.md").write_text(f"## T{i}\nalpha_{i} shared_term\n", encoding="utf-8")
+        cfg = dict(self.cfg, sources=[{"type": "markdown", "root": str(root)}])
+
+        def worker(i):
+            if i % 2 == 0:
+                (root / f"f_{i % 10}.md").write_text(f"## T{i}\nbeta_{i} shared_term\n", encoding="utf-8")
+            return Memory(cfg).search("shared_term")["total"]
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            totals = list(pool.map(worker, range(12)))
+        self.assertTrue(all(t == 10 for t in totals))
+        with tempfile.TemporaryDirectory(dir=self.work) as empty:
+            expected = Memory(cfg, state_dir=empty).search("shared_term")
+        self.assertEqual(Memory(cfg).search("shared_term"), expected)
+
+    def test_cache_dir_and_env_override_leave_state_dir_clean(self):
+        from research_mem.index import index_path
+        cfg_file = Path(self.work, "config.json")
+        state = Path(self.work, "only_state")
+        rel_cache = Path(self.work, "rel_cache")
+        env_cache = Path(self.work, "env_cache")
+        cfg = dict(self.cfg, state_dir=str(state), cache_dir="rel_cache")
+        cfg_file.write_text(json.dumps(cfg), encoding="utf-8")
+
+        m1 = Memory(cfg, str(cfg_file))
+        self.assertEqual(Path(m1.cache_dir), rel_cache)
+        self.assertEqual(Path(index_path(m1)).parent, rel_cache)
+        m1.search("角度拘束")
+        self.assertTrue((rel_cache / f"cache-v{m1._cache_meta()[0]}.json").is_file())
+        self.assertFalse(state.exists())
+        lm1 = m1.light()
+        self.assertEqual(Path(lm1.cache_dir), rel_cache / "light")
+
+        with mock.patch.dict(os.environ, {"RESEARCH_MEM_CACHE_DIR": str(env_cache)}):
+            m2 = Memory(cfg, str(cfg_file))
+            self.assertEqual(Path(m2.cache_dir), env_cache)
+            self.assertEqual(Path(index_path(m2)).parent, env_cache)
+            m2.search("角度拘束")
+            self.assertTrue((env_cache / f"cache-v{m2._cache_meta()[0]}.json").is_file())
 
 
 class PlainMarkdownSources(unittest.TestCase):

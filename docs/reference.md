@@ -2,14 +2,12 @@
 
 English | [日本語](reference.ja.md)
 
-## Changes in 0.2.0
+## Changes in 0.2.1
 
-- With a judging model configured, `judge rules` drafts rules from incidents. Use `record rule` to attach a rule to an existing incident.
-- Claude Code can show a matching rule immediately after a tool call fails. Run `research-mem setup claude --apply` again or update your [manual hooks](setup.md#manual-setup) to include `PostToolUseFailure`.
-- With `"write_project_files": false`, `record` now saves new decisions and incidents in the store. Existing records stay in place.
-- `check` reports a missing configuration file and a configuration with no projects as separate problems. `nightly` requires `--apply` to modify records.
-- `search` reuses the parsed records and term counts of unchanged files instead of reading every source again. A query word of one to four ASCII letters written all in lowercase no longer matches the same word in all capitals (`scp` does not match `SCP`).
-- When a track exceeds its size limit after older state items move to the log, `record` and `nightly --apply` also shorten long items in Purpose, State, To-do and References, keeping their first sentence and archive number. The constraints section is never shortened.
+- `search` and `refresh` store parsed records and term counts per source file instead of rewriting the full cache whenever one file changes.
+- Setting `"cache_dir"` or `RESEARCH_MEM_CACHE_DIR` separates the parsed-record and term-count cache (and the reference index when `index_dir` is unset) from hook state and reports in `state_dir`.
+- `decisions` and `history` read only the requested project's record files. `check --records` ignores incident-review sections, cross-project log pointers and non-decision tokens such as `DFT-D3`, `D3(BJ)`, `D3/V3` and `D1–D3`.
+- On agy, the hook normalizes `invoke_subagent` (`Agent`), search tools and multi-edit payloads (`Edits`), and the agy notes state that prompt context arrives before the turn's first model call.
 
 ## Hooks
 
@@ -41,9 +39,10 @@ Hooks inject context into the conversation without a tool call. Each injected bl
 
 - **Startup track.** At startup, the hook does not show the state of the project that contains the working directory, because the client loads that project's `AGENTS.md` itself (Claude Code v2.1.277 and later read it directly when no `CLAUDE.md` is in the working directory or above it, and through an `@AGENTS.md` line when one is). Set `"hook": {"startup_track": true}` to show it at startup as well.
 - **Limits.** `"hook": {"layers": {…}}` changes the limits (`state_max`, `state_entries`, `compact_state_max`, `rule_max`, `op_max`, `ref_lines`, `ref_max`, `ledger_max`) and the handover thresholds (`clear_ratio`, `clear_calls`, `clear_events`).
+- **Cache directory.** `"cache_dir"` (overridden by `RESEARCH_MEM_CACHE_DIR`; default `state_dir`) sets where parsed records and search term counts are cached, while hook state, statements and reports stay in `state_dir`.
 - **Judging model.** `"judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120}` sets a command that reads a prompt on standard input and prints one JSON object. `research-mem judge` and `nightly` use it to draft rules and to judge records; the hooks never call it. Without it, those steps are skipped.
 - **Harness sources.** If you use a `harness` source, enable either the harness's own hooks or research-mem's, not both.
-- **agy.** agy's hooks have no prompt or compaction event and cannot add context at a tool call. The hook takes the prompt from the first model call of a turn (`PreInvocation`), and adds the context of the prompt and of the tool calls since the previous model call before the next model call. A refused tool call gets `"decision": "deny"` with the reason; any other call gets no output, so agy's own approval applies.
+- **agy.** agy's hooks have no prompt or compaction event and cannot add context at a tool call. The hook reads the prompt at the turn's first model call (`PreInvocation`) and adds its context before that call, while the context of tool calls arrives before the next model call. A refused tool call gets `"decision": "deny"` with the reason; any other call gets no output, so agy's own approval applies.
 
 ### The client's own memory
 

@@ -59,6 +59,12 @@ class AgyHookTest(unittest.TestCase):
                          ("Bash", {"command": "ls", "workdir": "/w"}))
         self.assertEqual(agy.tool_call({"toolCall": {"name": "write_file", "args": {"Path": "/w/a.md", "Content": "x"}}}),
                          ("Write", {"file_path": "/w/a.md", "content": "x"}))
+        self.assertEqual(agy.tool_call({"toolCall": {"name": "edit_file", "args": {"Path": "/w/a.md", "Target": "a", "Replacement": "b"}}}),
+                         ("Edit", {"file_path": "/w/a.md", "old_string": "a", "new_string": "b"}))
+        self.assertEqual(agy.tool_call({"toolCall": {"name": "edit_file", "args": {"Path": "/w/a.md", "Edits": [{"Target": "a", "Replacement": "b"}]}}}),
+                         ("MultiEdit", {"file_path": "/w/a.md", "edits": [{"old_string": "a", "new_string": "b"}]}))
+        self.assertEqual(agy.tool_call({"toolCall": {"name": "invoke_subagent", "args": {"TypeName": "research", "Role": "Reader", "Prompt": "check"}}}),
+                         ("Agent", {"subagent_type": "research", "description": "Reader", "prompt": "check"}))
         self.assertEqual(agy.tool_call({"toolCall": {"name": "generate_image", "args": {"Prompt": "p"}}}),
                          ("generate_image", {"Prompt": "p"}))
         self.assertEqual(agy.base({"conversationId": "sub", "rootConversationId": "root", "cwd": "/w"}),
