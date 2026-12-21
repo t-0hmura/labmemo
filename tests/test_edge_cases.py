@@ -120,16 +120,22 @@ class Hiding(Base):
         put(rep, "<html><body><h2>Secret</h2><p>SECRET-TOKEN-42 lives here</p></body></html>")
         original = Memory(dict(self.cfg), None)
         self.assertTrue(original.search("SECRET-TOKEN-42")["results"])
-        kept = (original._cache_file(), original._terms_file())
-        self.assertIn("SECRET-TOKEN-42", text(kept[0]))
-        self.assertIn("secret-token-42", text(kept[1]))
+        def tree_text(directory):
+            chunks = []
+            for r, _, names in os.walk(directory):
+                for n in names:
+                    if n.endswith(".json"):
+                        chunks.append(text(os.path.join(r, n)))
+            return "\n".join(chunks)
+
+        self.assertIn("SECRET-TOKEN-42", tree_text(original._files_cache_dir()))
+        self.assertIn("secret-token-42", tree_text(original._terms_cache_dir()))
         m = Memory(dict(self.cfg, exclude_paths=[rep]), None)
         m.refresh()
         self.assertFalse(m.search("SECRET-TOKEN-42")["results"])
-        for path in kept:
-            kept_text = text(path) if os.path.exists(path) else ""
-            self.assertNotIn("SECRET-TOKEN-42", kept_text)
-            self.assertNotIn("secret-token-42", kept_text)
+        kept_text = tree_text(original.cache_dir)
+        self.assertNotIn("SECRET-TOKEN-42", kept_text)
+        self.assertNotIn("secret-token-42", kept_text)
 
     def test_shelf_symlink_to_a_hidden_file(self):
         secret = os.path.join(self.t, "private")

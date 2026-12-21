@@ -281,19 +281,29 @@ def incidents(path, date, out, v=JA):
     heads = list(re.finditer(r"(?m)^## .*", text))
     cutoff = max(date - datetime.timedelta(days=13), INCIDENT_SINCE or datetime.date.min)
     for i, head in enumerate(heads):
-        mm = re.match(r"## (\d{4}-\d{2}-\d{2})\b", head.group())
+        mm = HEAD.match(head.group())
         if not mm:
             continue
         try:
             day = datetime.date.fromisoformat(mm.group(1))
         except ValueError:
             continue
-        if not cutoff <= day <= date or v.incident_minor_marker in head.group():
-            continue                                    # a minor incident is its heading line alone
+        title = mm.group(2).strip()
+        if (not cutoff <= day <= date or v.incident_minor_marker in head.group()
+                or v.incident_review_heading in title):
+            continue                                    # minor incidents and review summaries need no Affects line
+        if re.match(r"(?i)(?:incident|インシデント)s?\s*(?:の)?(?:参照|reference)\b", title):
+            continue                                    # a cross-project pointer to another project's incident
         body = text[head.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)]
-        marked = re.search(v.incident_name_pattern, head.group(), re.I) or re.search(
-            r"(?mi)^\s*(?:- )?(?:\d{4}-\d{2}-\d{2}\s+)?(?:" + v.incident_body_pattern + ")", body)
-        if marked and not re.search(r"(?m)^\s*(?:- )?" + re.escape(v.affects_label) + r"(?:\s|[：:])", body):
+        marked = re.match(v.incident_prefix_pattern, title) or re.search(
+            r"(?mi)^\s*(?:- )?(?:\d{4}-\d{2}-\d{2}\s+)?(?:" + v.incident_body_pattern + r")\s*[：:]", body)
+        if not marked:
+            continue
+        fields = (v.incident_problem, v.incident_impact, v.incident_cause, v.incident_fix, "指示", "対象", "Rule", "On")
+        has_field = re.search(r"(?m)^\s*(?:- )?(?:" + "|".join(map(re.escape, fields)) + r")\s*[：:]", body)
+        is_pointer = not has_field and re.search(
+            r"(?i)(?:参照|全文は|\bsee\b)[^\n]*\bLOG(?:\.md)?\b|\b[A-Za-z0-9_-]+/LOG\.md\b", body)
+        if not is_pointer and not re.search(r"(?m)^\s*(?:- )?" + re.escape(v.affects_label) + r"(?:\s|[：:])", body):
             out.append(v.incident_missing_affects % (path, text.count("\n", 0, head.start()) + 1))
 
 

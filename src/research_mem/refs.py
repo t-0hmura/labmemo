@@ -52,11 +52,11 @@ SLINE, TLINE = re.compile(r"^(?:- )?S(\d+)\s"), re.compile(r"^(\d+)\. ")
 LOGH = re.compile(r"^## (\d{4}-\d{2}-\d{2})\b ?(.*)$")
 
 
-# D1-D3 that name a doctoral year (Japanese academic usage: 研究室の D2, 博士課程 D1), not decisions. A setup may add
-# words of its own (GRADE_WORDS: a line holding one of them; GRADE_AFTER: what follows the number).
-GRADE_BEFORE = re.compile(r"(?:研究室|研|課程|学年の「)\s*$")
+# D1-D3 that name a doctoral year (Japanese academic usage: 研究室の D2, 博士課程 D1, D1–D3 在籍中), not decisions. A setup
+# may add words of its own (GRADE_WORDS: a line holding one of them; GRADE_AFTER: what follows the number).
+GRADE_BEFORE = re.compile(r"(?:研究室|研|課程|学年の「|(?<![A-Za-z0-9_])D[1-3]\s*[-–—〜~])\s*$")
 GRADE_WORDS = ()
-GRADE_AFTER = None
+GRADE_AFTER = re.compile(r"\s*(?:[-–—〜~]\s*D[1-3]\s*(?:在籍|進学|修了|課程|学年)|在籍|進学|修了)")
 
 def read(p):
     try:
@@ -1211,17 +1211,21 @@ def decision_refs(text, names, home, known, scopes=(), local_ids=()):
     prev, end = home, -1
     labels = "|".join(re.escape(p) for p in sorted(names, key=len, reverse=True))
     for m in re.finditer(r"(?<![A-Za-z0-9_$])D(\d+)(?![A-Za-z0-9_])", text):
-        prefix = text[:m.start()]
+        prefix, suffix = text[:m.start()], text[m.end():]
         if prefix.count('`') % 2:
             continue                                        # a D number inside inline code is not a citation
+        if re.search(r"[A-Za-z0-9)]-$", prefix) and not re.search(r"(?<![A-Za-z0-9_])D\d+-$", prefix):
+            continue                                        # dispersion / model suffix such as DFT-D3, B3LYP-D3, PBE0-D4
+        if re.match(r"\(BJ\)|/[A-CE-Za-z]\d+\b", suffix):
+            continue                                        # chemical / dataset notation such as D3(BJ) or D3/V3
         explicit = re.search(r"(?<![A-Za-z0-9_-])(" + labels + r")(?:\s*(?:の|は|：|:)\s*)?(?:DECISIONS\.md\s*)?(?:\s+S\d+\s*[、・,]\s*)?\s*$",
                              prefix, re.I) if labels else None
         path = re.search(r"/([^/` ]+)/DECISIONS\.md[` ]*の\s*$", prefix)
         log = re.search(r"(?<![\w-])(" + labels + r")/LOG\.md「[^」]*$", prefix, re.I) if labels else None
         lab = (path or explicit or log).group(1).lower() if path or explicit or log else ""
-        if re.match(r"\s*型", text[m.end():]) or (not lab and m.group(1) in ("1", "2", "3") and
+        if re.match(r"\s*型", suffix) or (not lab and m.group(1) in ("1", "2", "3") and
                 (GRADE_BEFORE.search(prefix) or any(w in text for w in GRADE_WORDS)
-                 or (GRADE_AFTER and GRADE_AFTER.match(text[m.end():])))):
+                 or (GRADE_AFTER and GRADE_AFTER.match(suffix)))):
             continue
         if lab and lab not in names:
             continue
@@ -1318,7 +1322,10 @@ def run(m, a):
     v = m.words
     if a.cmd == "map":
         m.projects_only()                                   # the map, knowledge and shelf indexes: no record is read
-    elif a.cmd in ("decisions", "history", "related"):
+    elif a.cmd in ("decisions", "history"):
+        m = m.light(project=a.project)                      # only the requested project's record files are read
+        m.refresh()
+    elif a.cmd == "related":
         m = m.light()                                       # the projects' record files are all they read
         m.refresh()
     else:

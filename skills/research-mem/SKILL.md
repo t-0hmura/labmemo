@@ -27,7 +27,7 @@ Each block starts with `research-mem:` and comes from the records, never from th
 
 An ordinary prompt gets no block. A project that the user only mentions appears as a one-line reference; read its track when the work needs it.
 
-In an agy session the blocks for a prompt and for the tool calls of a turn arrive before the next model call, so what a prompt brings up reaches you one call later. A refused tool call is refused at once, with its reason.
+In an agy session the blocks for a prompt arrive before the turn's first model call, while the blocks for a tool call arrive before the next model call. A refused tool call is refused at once, with its reason.
 
 ## Lookup from the shell
 

@@ -173,16 +173,22 @@ class MoreSources(unittest.TestCase):
         self.assertEqual(after, Memory(self.cfg, "test", state_dir=os.path.join(self.work, "cold")).search(
             query, projects=["alpha"]))
 
-    def test_v2_disk_cache_reuses_parsed_html(self):
+    def _make_legacy_v2(self):
         cache = self.m._cache_file()
         legacy = os.path.join(self.m.state_dir, "cache.json")
-        with open(cache, encoding="utf-8") as f:
-            data = json.load(f)
-        data["version"][0] = 2
-        del data["unicode"]
-        os.replace(cache, legacy)
+        files = {"%s\t%s" % k: [list(v[0]), v[1]] for k, v in self.m._cache.items()
+                 if self.m._keep_parsed(k[0], v[0])}
+        data = {"version": [2, core.__version__, self.m.words.cache_key], "dirs": self.m._dirs,
+                "files": files, "all_files": self.m._cache_all}
+        if os.path.exists(cache):
+            os.unlink(cache)
+        shutil.rmtree(self.m._cache_root(), ignore_errors=True)
         with open(legacy, "w", encoding="utf-8") as f:
             json.dump(data, f)
+        return cache, legacy
+
+    def test_v2_disk_cache_reuses_parsed_html(self):
+        cache, legacy = self._make_legacy_v2()
         with patch.object(sources, "html_sections", side_effect=AssertionError("parsed HTML again")):
             fresh = Memory(self.cfg, "test")
             self.assertEqual(fresh.search("windows umbrella", projects=["alpha"]),
@@ -193,9 +199,12 @@ class MoreSources(unittest.TestCase):
             self.assertEqual(json.load(f)["version"][0], 2)
 
     def test_legacy_writer_cannot_replace_the_migrated_cache(self):
-        cache = self.m._cache_file()
-        legacy = os.path.join(self.m.state_dir, "cache.json")
-        os.replace(cache, legacy)
+        self.m.search("windows umbrella", projects=["alpha"])
+        terms_backup = tempfile.mkdtemp(dir=self.work)
+        shutil.copytree(self.m._terms_cache_dir(), os.path.join(terms_backup, "terms"))
+        cache, legacy = self._make_legacy_v2()
+        os.makedirs(self.m._cache_root(), exist_ok=True)
+        shutil.copytree(os.path.join(terms_backup, "terms"), self.m._terms_cache_dir())
         new = Memory(self.cfg, "test")
         with patch.object(core, "term_counts", side_effect=AssertionError("recomputed compatible terms")):
             new.refresh()

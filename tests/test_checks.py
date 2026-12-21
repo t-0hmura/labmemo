@@ -236,6 +236,23 @@ class Checks(unittest.TestCase):
         m = Memory(dict(self.m.config, exclude_paths=[self.alpha]), "test")
         self.assertFalse([l for l in checks.records(m, self.today) if self.alpha in l])
 
+    def test_incidents_ignores_reviews_mentions_and_cross_project_pointers(self):
+        log = os.path.join(self.root, "projects", "beta", "LOG.md")
+        day = self.today.isoformat()
+        with open(log, "w", encoding="utf-8") as f:
+            f.write(
+                f"# beta LOG\n\n"
+                f"## {day} incident の総ざらい（59 の原則）\n- 済み\n\n"
+                f"## {day} Stop hook の incident の催促の縮小\n- D735 を反映\n\n"
+                f"## {day} incident の参照：別 project の失敗（alpha）\n- alpha の LOG を参照\n\n"
+                f"## {day} alpha の incident：英語での記載\n- 全文は /path/to/alpha/LOG.md の同じ題の節。\n\n"
+                f"## {day} incident：本当に影響先の無い失敗\n- 問題：y\n"
+            )
+        out = []
+        checks.incidents(log, self.today, out, v=self.m.words)
+        self.assertEqual(len(out), 1, out)
+        self.assertTrue(out[0].endswith(":15"), out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,32 +3,49 @@
 agy sends one JSON object per event on stdin (camelCase keys: conversationId, rootConversationId, cwd, transcriptPath,
 lastUserInput, hookEventName, and toolCall {name, args} for a tool) and reads one JSON object on stdout. It has no
 prompt event and no context for a tool call: the hook takes the prompt from the PreInvocation that starts a turn
-(invocationNum 0), and gives the context of a session start, a prompt or a tool call as injectSteps at the next
-PreInvocation, before the model is called again. A PreToolUse refusal is {"decision": "deny", "reason": ...}; a tool
-call the hook does not refuse gets no output, so agy's own approval applies. A subagent's conversation (conversationId
-other than rootConversationId) is a subagent context of the root's session.
+(invocationNum 0) and gives its context there as injectSteps, while the context of a tool call arrives as injectSteps
+at the next PreInvocation, before the model is called again. A PreToolUse refusal is {"decision": "deny", "reason": ...};
+a tool call the hook does not refuse gets no output, so agy's own approval applies. A subagent's conversation
+(conversationId other than rootConversationId) is a subagent context of the root's session.
 """
 import json
 
 # agy's built-in tools as the tools of the hook's own events; any other tool keeps its name
 TOOLS = {"run_command": "Bash", "read_file": "Read", "view_file": "Read", "view_file_outline": "Read",
          "view_code_item": "Read", "write_file": "Write", "write_to_file": "Write", "create_file": "Write",
-         "edit_file": "Edit", "replace_file_content": "Edit", "multi_replace_file_content": "Edit",
-         "str_replace_editor": "Edit", "read_url_content": "WebFetch", "search_web": "WebSearch",
+         "edit_file": "Edit", "replace_file_content": "Edit", "multi_replace_file_content": "MultiEdit",
+         "str_replace_editor": "Edit", "grep_search": "Grep", "find_by_name": "Glob", "list_dir": "Glob",
+         "invoke_subagent": "Agent", "read_url_content": "WebFetch", "search_web": "WebSearch",
          "ask_question": "AskUserQuestion"}
 # the PreToolUse matcher of `research-mem setup agy`; a question is seen only after it, for its answers
 MATCHER = "|".join(t for t in TOOLS if t != "ask_question")
 # argument names of agy's tools as the hook's own
 ARGS = {"CommandLine": "command", "Path": "file_path", "TargetFile": "file_path", "AbsolutePath": "file_path",
-        "FilePath": "file_path", "Cwd": "workdir", "Url": "url", "Query": "query", "Content": "content"}
+        "FilePath": "file_path", "DirectoryPath": "path", "SearchPath": "path", "Cwd": "workdir", "Url": "url",
+        "Query": "query", "Content": "content", "CodeContent": "content", "Target": "old_string",
+        "Replacement": "new_string", "TargetContent": "old_string", "ReplacementContent": "new_string"}
+AGENT_ARGS = {"Prompt": "prompt", "TypeName": "subagent_type", "Role": "description"}
+
+
+def _edit_chunk(c):
+    if not isinstance(c, dict):
+        return c
+    return {ARGS.get(k, k): v for k, v in c.items()}
 
 
 def tool_call(d):
     """(tool name, tool input) of a payload's toolCall, in the names the hook reads."""
     call = d.get("toolCall") if isinstance(d.get("toolCall"), dict) else {}
     name, args = str(call.get("name") or ""), call.get("args") if isinstance(call.get("args"), dict) else {}
-    t = {ARGS.get(k, k): v for k, v in args.items()}
-    return TOOLS.get(name, name), t
+    mapped = TOOLS.get(name, name)
+    extra = AGENT_ARGS if mapped == "Agent" else {}
+    t = {extra.get(k, ARGS.get(k, k)): v for k, v in args.items()}
+    for k in ("Edits", "ReplacementChunks"):
+        if isinstance(t.get(k), list):
+            t["edits"] = [_edit_chunk(c) for c in t.pop(k)]
+            if mapped == "Edit":
+                mapped = "MultiEdit"
+    return mapped, t
 
 
 def base(d):

@@ -177,6 +177,12 @@ class RefsTest(unittest.TestCase):
         m, rows = cli("decisions", "alpha")
         self.assertEqual(m.records, {})                           # the full Memory was never read
         self.assertEqual([r.split("\t")[0] for r in rows[1:]], [d["id"] for d in refs.decisions(self.m, "alpha")["decisions"]])
+        with patch.object(sources, "decisions", wraps=sources.decisions) as dec_spy:
+            cli("decisions", "alpha")
+            self.assertEqual({c.args[0] for c in dec_spy.call_args_list}, {"alpha"})
+        with patch.object(sources, "decisions", wraps=sources.decisions) as dec_spy:
+            cli("history", "alpha", "D2")
+            self.assertEqual({c.args[0] for c in dec_spy.call_args_list}, {"alpha"})
         m, rows = cli("map")
         self.assertEqual(m.records, {})
         self.assertEqual(rows, refs.map_rows(self.m, None))
@@ -201,6 +207,14 @@ class RefsTest(unittest.TestCase):
         self.assertTrue(d4 and "alpha:D4 撤回 -> retracts alpha:retract:2026-01-09:" in d4[0], out)
         cited = {k.split(" ")[0] for x in out for k in x.split("\t")[1].split("; ")}
         self.assertEqual(cited, {"alpha:D1", "alpha:D4"})
+
+        # Scientific dispersion suffixes, dataset tags and doctoral year ranges are not decision citations.
+        write(os.path.join(self.alpha, "AGENTS.md"),
+              "- 2026-01-14：B3LYP-D3, DFT-D3(BJ), PBE0-D4 and D1/V1 cluster sampling; SPRING (D1–D3 在籍中)\n", "a")
+        m2 = Memory(self.cfg, "test")
+        m2.refresh()
+        out2 = refs.obsolete(m2)
+        self.assertEqual(out2, out)
 
     def test_history(self):
         res = refs.history(self.m, "alpha", "D3")
