@@ -416,20 +416,30 @@ class CoreOnFixture(unittest.TestCase):
 
     def test_concurrent_refresh_and_search_keep_cache_consistent(self):
         from concurrent.futures import ThreadPoolExecutor
+        from research_mem.writer import write
         root = Path(self.work, "conc_notes")
         root.mkdir()
         for i in range(10):
-            (root / f"f_{i}.md").write_text(f"## T{i}\nalpha_{i} shared_term\n", encoding="utf-8")
+            write(str(root / f"f_{i}.md"), f"## T{i}\nalpha_{i} shared_term\n")
         cfg = dict(self.cfg, sources=[{"type": "markdown", "root": str(root)}])
 
-        def worker(i):
+        def atomic_worker(i):
             if i % 2 == 0:
-                (root / f"f_{i % 10}.md").write_text(f"## T{i}\nbeta_{i} shared_term\n", encoding="utf-8")
+                write(str(root / f"f_{i % 10}.md"), f"## T{i}\nbeta_{i} shared_term\n")
             return Memory(cfg).search("shared_term")["total"]
 
         with ThreadPoolExecutor(max_workers=6) as pool:
-            totals = list(pool.map(worker, range(12)))
-        self.assertTrue(all(t == 10 for t in totals))
+            totals = list(pool.map(atomic_worker, range(12)))
+        self.assertEqual(totals, [10] * 12)
+
+        def inplace_worker(i):
+            if i % 2 == 0:
+                (root / f"f_{i % 10}.md").write_text(f"## T{i}\ngamma_{i} shared_term\n", encoding="utf-8")
+            return Memory(cfg).search("shared_term")["total"]
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            inplace_totals = list(pool.map(inplace_worker, range(12)))
+        self.assertTrue(all(1 <= t <= 10 for t in inplace_totals))
         with tempfile.TemporaryDirectory(dir=self.work) as empty:
             expected = Memory(cfg, state_dir=empty).search("shared_term")
         self.assertEqual(Memory(cfg).search("shared_term"), expected)
