@@ -6,11 +6,13 @@ import datetime
 import io
 import json
 import os
+import shlex
 import shutil
 import unittest
+from unittest import mock
 
 from helpers import workdir
-from research_mem import cli, hook, misses, nightly, premises, selector
+from research_mem import cli, hook, misses, nightly, premises, refs, selector
 from research_mem.core import Memory
 from research_mem.index import RefIndex
 from research_mem.words import EN, JA
@@ -159,6 +161,69 @@ class PremisesTest(Base):
             self.writer().premises("atlas", "D2", "D2")
         self.assertEqual(self.text(), before)
 
+    def test_the_users_words_are_never_read_or_changed(self):
+        self.decide("Use a 5 A cutoff")
+        v = self.v
+        said = 'keep%s and %s here' % (v.premise_mark % "D1", " · " + v.quoted("x"))
+        self.writer().decide("atlas", "Plot D1 %s" % v.quoted("as is"), said)
+        plain = self.text()
+        m = self.memory()
+        m.refresh()
+        self.assertEqual(premises.named(m.records["atlas:D2"]["text"], "atlas", v), [])
+        self.writer().premises("atlas", "D2", "D1")
+        self.assertIn(v.quoted("as is") + v.premise_mark % "D1" + " · " + v.quoted(said), self.text())
+        self.writer().premises("atlas", "D2", "none")
+        self.assertEqual(self.text(), plain)
+        self.writer().decide("atlas", "Label the axes", "D1 · OK")
+        self.assertNotIn("atlas:D3", self.cli("dependents", "atlas", "D1")[1])
+
+    def test_another_projects_premise_does_not_lend_its_name_to_the_next(self):
+        self.decide("One", project="borea")
+        self.decide("Two", project="borea")
+        self.decide("One")
+        self.decide("Two")
+        self.decide("Both", rests_on="borea:D1, D2")
+        self.assertNotIn("atlas:D3", self.cli("dependents", "borea", "D2")[1])
+        self.assertIn("atlas:D3", self.cli("dependents", "atlas", "D2")[1])
+
+    def test_the_hooks_reference_agrees_with_decisions(self):
+        """A premise replaced only in a later line's text, and the last decision of another project retracted."""
+        self.decide("Take the cutoff", project="borea")
+        self.decide("Use a 5 A cutoff")
+        self.decide("Freeze atoms", rests_on="D1")
+        self.decide("Copy borea", rests_on="borea:D1")
+        self.writer().retract("borea", "D1", "wrong")
+        self.put("atlas", "DECISIONS.md", self.text().replace("## " + self.v.rejected_heading, "D9 2026-12-05 · %s · x\n\n## %s" % (
+            self.v.change_line.format(ids="D1", action=self.v.replace_reference, text="6 A"), self.v.rejected_heading)))
+        m = self.memory()
+        RefIndex(m).refresh()
+        hk = hook.Hook(m, "claude")
+        tag = self.v.premise_check.split("%s")[0]
+        rows = {x.split("\t")[0]: x for x in self.cli("decisions", "atlas")[1].splitlines()}
+        for rid, marked in (("atlas:D2", True), ("atlas:D3", True), ("atlas:D9", False)):
+            self.assertEqual(tag in rows[rid], marked, rid)
+            self.assertEqual(tag in selector.record_ref(hk, selector.index(hk).get(rid)), marked, rid)
+
+    def test_a_very_long_row_does_not_stop_the_pages(self):
+        self.decide("Base")
+        self.decide("On it", rests_on="D1")
+        m = self.memory()
+        m.refresh()
+        self.assertEqual(refs.decisions(m, "atlas", limit_chars=refs.PAGE + 1)["next_offset"], 1)
+
+    def test_an_option_without_its_value_is_refused(self):
+        before = self.text()
+        self.assertEqual(self.cli("record", "decide", "atlas", "decision", "--rests-on")[0], 2)
+        self.assertEqual(self.text(), before)
+
+    def test_a_shared_premise_is_not_a_shared_subject(self):
+        self.decide("Base one")
+        self.decide("Base two")
+        self.decide("Lighting", rests_on="D1, D2")
+        self.decide("Shipping", rests_on="D1, D2")
+        rows = {n: r for n, r, _ in nightly.nightly(self.memory())}["same-subject decisions"]
+        self.assertFalse([x for x in rows if "atlas:D3" in x], rows)
+
     def test_dependents_command(self):
         self.chain()
         code, out, _ = self.cli("dependents", "atlas", "D1")
@@ -221,6 +286,52 @@ class RejectAndMissTest(Base):
         self.assertEqual(len(misses.rows(m)), 2)                          # a report drops nothing
         misses.nightly(m, today + datetime.timedelta(days=60), apply=True)
         self.assertEqual(misses.rows(m), [])
+
+    def log_misses(self, *queries, day=None):
+        m = self.memory()
+        for q in queries:
+            misses.note(m, q, [], [], day or datetime.date.today())
+        return m
+
+    def test_a_key_over_several_lines_is_redacted(self):
+        self.log_misses("-----BEGIN PRIVATE KEY-----\nMIIabcdef\nghijk\n-----END PRIVATE KEY-----")
+        self.assertNotIn("MIIabcdef", json.dumps(misses.rows(self.memory())))
+
+    def test_the_suggested_command_keeps_the_query_whole(self):
+        q = 'nonsense "red" $HOME it\'s'
+        line = misses.nightly(self.log_misses(q), datetime.date.today())[0]
+        self.assertEqual(shlex.split(line[line.index("research-mem record keywords"):])[-1], q)
+
+    def test_short_words_keep_the_case_that_search_tells_apart(self):
+        self.log_misses("RDX", "rdx")
+        self.writer().decide("atlas", "Dock RDX", "yes")
+        rows = misses.nightly(self.memory(), datetime.date.today())
+        self.assertEqual((len(rows), "rdx" in rows[0]), (1, True), rows)
+
+    def test_answered_queries_do_not_hide_the_others(self):
+        words = ["zeolite%d" % i for i in range(misses.LIMIT)]
+        self.log_misses(*words, *words, "perovskite")
+        self.writer().decide("atlas", "Pack " + " ".join(words), "yes")
+        rows = misses.nightly(self.memory(), datetime.date.today())
+        self.assertEqual(len(rows), 1)
+        self.assertIn("perovskite", rows[0])
+
+    def test_the_window_counts_today(self):
+        today = datetime.date.today()
+        m = self.log_misses("edge", day=today - datetime.timedelta(days=misses.KEEP_DAYS - 1))
+        self.log_misses("gone", day=today - datetime.timedelta(days=misses.KEEP_DAYS))
+        rows = misses.nightly(m, today)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("edge", rows[0])
+
+    def test_dropping_waits_for_a_search_and_keeps_an_unreadable_log(self):
+        m = self.log_misses("zeolite")
+        with mock.patch.object(misses, "open", side_effect=OSError, create=True), self.assertRaises(OSError):
+            misses.nightly(m, datetime.date.today() + datetime.timedelta(days=60), apply=True)
+        self.assertEqual(len(misses.rows(m)), 1)
+        with mock.patch.object(misses, "local_lock", side_effect=OSError):
+            misses.note(m, "other", [], [], datetime.date.today())        # a held lock never stops a search
+        self.assertEqual(len(misses.rows(m)), 1)
 
     def test_a_miss_holds_no_credential_and_can_be_turned_off(self):
         self.cli("search", "ghp_" + "a1B2" * 8)

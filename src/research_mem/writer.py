@@ -1772,7 +1772,9 @@ def _parse_decide(rest, v, extra):
     while i < len(rest):
         if rest[i] == "--topic" and i + 1 < len(rest):
             topic, i = rest[i + 1], i + 2
-        elif rest[i] in ("--title", "--beside", "--keywords", "--rests-on") and i + 1 < len(rest):
+        elif rest[i] in ("--title", "--beside", "--keywords", "--rests-on"):
+            if i + 1 >= len(rest):
+                raise WriteError(v.decide_usage)
             extra[rest[i][2:].replace("-", "_")] = rest[i + 1]
             i += 2
         elif rest[i] == "--by" or rest[i].startswith("--by="):

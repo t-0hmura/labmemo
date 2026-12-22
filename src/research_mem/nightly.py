@@ -93,10 +93,7 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
     step("same-subject decisions", lambda: same_subject_decisions(m))
     step("similar incidents", lambda: similar_incidents(m))
     step("shared across projects", lambda: shared_across_projects(m))
-    def missed():
-        m.refresh(search=True)
-        return misses.nightly(m, today, apply)
-    step("search misses", missed)
+    step("search misses", lambda: misses.nightly(m, today, apply))
     step("reconcile", lambda: [m.words.reconcile_nightly % len(checks.reconcile(m, today=today))])
     if catalog:
         if apply:
@@ -179,6 +176,7 @@ def _active_decisions(m):
 def _content(record, v):
     text = record["text"]
     if record["kind"] == "decision":
+        text = premises.strip(text, v)
         if record.get("by") == "agent":
             text = text.rsplit("·", 1)[0]
         else:
