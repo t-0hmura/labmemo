@@ -75,11 +75,11 @@ class AgyHookTest(unittest.TestCase):
         readme = os.path.join(self.beta, "README.md")
         out = self.tool("PreToolUse", "write_file", Path=readme, Content="x")
         self.assertEqual(out["decision"], "deny")
-        self.assertIn("場面「渡す」の操作", out["reason"])
+        self.assertIn("「渡す」の作業の操作", out["reason"])
         self.assertEqual(self.tool("PreToolUse", "read_file", Path="/skills/write/SKILL.md"), {})   # the step: no decision
         self.assertEqual(self.tool("PreToolUse", "write_file", Path=readme, Content="x"), {})       # agy's approval applies
         nxt = self.send("PreInvocation", invocationNum=1, initialNumSteps=6, lastUserInput="README を直して")
-        self.assertIn("場面「渡す」の規則の指示（全文は", self.injected(nxt))
+        self.assertIn("「渡す」の作業の規則の指示（全文は", self.injected(nxt))
         self.assertEqual(self.send("PreInvocation", invocationNum=2, lastUserInput="README を直して"), {})   # given once
 
     def test_the_first_model_call_of_a_turn_is_the_prompt(self):

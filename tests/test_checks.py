@@ -212,7 +212,7 @@ class Checks(unittest.TestCase):
         out = checks.records(self.m, self.today)
         text = "\n".join(out)
         self.assertIn("LOG を行番号で指している（節の見出しで指す）: %s:" % os.path.join(self.alpha, "AGENTS.md"), text)
-        self.assertIn("track の S3 の言葉が常時ルールにもある（重複の候補）", text)
+        self.assertIn("project の現状の S3 の言葉が常時ルールにもある（重複の候補）", text)
         self.assertIn("DECISIONS.md が", text)
         self.assertIn("incident に影響先の行が無い（14 日以内）: %s:" % os.path.join(self.alpha, "LOG.md"), text)
         self.assertIn("incident の総ざらいの記録が無い。その後の incident は 2 件（alpha 2 件）", text)
