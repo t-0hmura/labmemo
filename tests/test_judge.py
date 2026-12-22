@@ -119,19 +119,6 @@ class JudgeTest(unittest.TestCase):
         write(self.cfg_path, json.dumps(self.cfg))
         self.assertEqual(self.cli("judge", "rules")[0], 2)                  # not configured
 
-    def test_a_relation_is_listed_only_with_its_evidence_and_unrelated_pairs_are_not(self):
-        m = self.memory()
-        pairs = [(dict(id="alpha:D1", date="2026-01-01", text="the cluster radius is 5 Å"),
-                  dict(id="alpha:D3", date="2026-01-08", text="the cluster radius is 6 Å from now"))]
-        with mock.patch.object(nightly, "subject_pairs", lambda _m: pairs):
-            self.answers(["alpha:D3", {"relation": "supersedes", "confidence": 0.9, "evidence": "radius is 6 Å"}])
-            self.assertEqual(judge.relations(m), ["- alpha:D1 と alpha:D3：新しい方が古い方を置き換える可能性（確度 0.90）。"
-                                                  "`labmemo read alpha:D1 alpha:D3` で確認"])
-            self.answers(["alpha:D3", {"relation": "supersedes", "confidence": 0.9, "evidence": "radius is 7 Å"}])
-            self.assertIn("関係が不明", judge.relations(m)[0])                # evidence not in B: uncertain
-            self.answers(["alpha:D3", {"relation": "unrelated"}])
-            self.assertEqual(judge.relations(m), [])
-
     def test_a_group_with_a_shared_cause_is_shown_as_the_diff_of_its_rule_lines_and_approved_on_their_targets(self):
         m = self.memory()
         w = Writer(m)
@@ -175,7 +162,7 @@ class JudgeTest(unittest.TestCase):
     def test_nightly_runs_the_model_steps_only_when_a_model_is_set(self):
         self.answers()
         names = [s[0] for s in nightly.nightly(self.memory(), rotate=False, catalog=False)]
-        self.assertEqual(names[-5:], ["approved cases", "stale records", "rule drafts", "relations", "incident groups"])
+        self.assertEqual(names[-4:], ["approved cases", "stale records", "rule drafts", "incident groups"])
         self.cfg.pop("judge")
         names = [s[0] for s in nightly.nightly(Memory(self.cfg, self.cfg_path), rotate=False, catalog=False)]
         self.assertEqual(names[-2:], ["approved cases", "stale records"])

@@ -940,18 +940,22 @@ def active_decisions(m, project, records=None):
 
 def _decision_row(v, d):
     from . import premises
-    return "%s\t%s\t%s%s\t%s\t%s" % (d["id"], d["date"], v.state_active, v.choice_tag(d.get("by")) + premises.tag(v, d.get("check")), d["text"], d["source"])
+    return "%s\t%s\t%s%s\t%s\t%s" % (d["id"], d["date"], v.state_active, v.choice_tag(d.get("by")) + premises.tag(v, d.get("check"), d.get("challenge")), d["text"], d["source"])
 
 
-def decisions(m, project, offset=0, limit_chars=10000):
+def decisions(m, project, offset=0, limit_chars=10000, scope=None):
     """kg decisions: the active decisions of a project (id, date, first line), within limit_chars characters from offset:
-    {"project", "total", "offset", "decisions": [{"id", "date", "text", "source", "by", "check"?}], "next_offset"?}.
-    ``check`` names the premises of the decision that changed."""
+    {"project", "total", "offset", "decisions": [{"id", "date", "text", "source", "by", "check"?, "challenge"?}], "next_offset"?}.
+    ``check`` names the premises that changed, ``challenge`` the objection the user has not decided. ``scope`` keeps the
+    decisions of any of these scopes."""
     from . import premises
     v = m.words
     p = m.resolve(project)
     active, changes = active_decisions(m, p), premises.Changes(m)
     active.sort(key=lambda r: int(r["id"].rsplit("D", 1)[1]))
+    if scope:
+        ids = {r["id"] for r, scopes in premises.scoped(m, p) if scopes & set(scope)}
+        active = [r for r in active if r["id"] in ids]
     if offset < 0 or offset > len(active):
         raise ValueError(tx("offset must be 0 to %d") % len(active))
     out, size, n = [], 0, offset
@@ -964,6 +968,9 @@ def decisions(m, project, offset=0, limit_chars=10000):
         check = premises.to_check(changes, r, v)
         if check:
             item["check"] = check
+        challenge = premises.Marks(r["text"], v).open()
+        if challenge:
+            item["challenge"] = challenge
         row = _decision_row(v, item)
         if out and size + len(row) > limit_chars - PAGE:    # one row at least, so that the next page moves on
             break
@@ -1312,6 +1319,7 @@ def register(sub):
     s = sub.add_parser("decisions", help=tx("the active decisions of a project, one line each"))
     s.add_argument("project")
     s.add_argument("--offset", type=int, default=0)
+    s.add_argument("--scope", action="append", help=tx("only the decisions of this scope (repeatable)"))
     s = sub.add_parser("history", help=tx("the replacements, corrections and retractions around a decision"))
     s.add_argument("project")
     s.add_argument("decision", metavar="D<n>")
@@ -1344,7 +1352,7 @@ def run(m, a):
         return 0
     if a.cmd == "decisions":
         try:
-            res = decisions(m, a.project, a.offset)
+            res = decisions(m, a.project, a.offset, scope=a.scope)
         except Exception as e:                              # unknown project, bad offset
             print(tx("labmemo: %s") % e, file=sys.stderr)
             return 2

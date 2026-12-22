@@ -39,6 +39,7 @@ from . import ledger, sources
 from .text import normalize
 from .words import JA
 
+SCOPE_SHOWN, SCOPE_WIDTH = 15, 160   # decisions of the same scope shown before a new one, characters of each
 DLINE = re.compile(r"^(- )?D(\d+) \d{4}-\d{2}-\d{2}\b")
 XLINE = re.compile(r"^(- )?× \d{4}-\d{2}-\d{2}\b")
 IDX_START, IDX_END = JA.index_start, JA.index_end
@@ -49,7 +50,7 @@ RECORD_FILES = ("AGENTS.md", "DECISIONS.md", "LOG.md", "ARCHIVE.md", "log")
 RELATED_TOP, RELATED_MAX = 3, 450
 RELATED_HEAD = JA.related_head
 ROTATE_DATE = re.compile(r"^## (\d{4}-\d{2}-\d{2})")
-ACTIONS = ("decide", "premises", "keywords", "retract", "done", "reject", "log", "incident", "rule", "attempt", "index", "archive")
+ACTIONS = ("decide", "premises", "scope", "challenge", "resolve", "keywords", "retract", "done", "reject", "log", "incident", "rule", "attempt", "index", "archive")
 COMMANDS = ("record", "rotate")
 TMP_SUFFIX = ".labmemo-tmp"
 INCIDENT_USAGE = JA.incident_usage
@@ -860,7 +861,8 @@ class Writer:
 
     # --- the operations -----------------------------------------------------------------------------
     def decide(self, project, text, words="", topic=None, replaces=None, corrects=None, session=None, title=None,
-               beside=None, *, by="user", keywords=None, rests_on=None):
+               beside=None, *, by="user", keywords=None, rests_on=None,
+               evidence=None, scope=None, reopen_when=None, checked=False):
         from . import premises
         from .index import keyword_words
 
@@ -888,10 +890,11 @@ class Writer:
         if rests_on is not None:
             self._require_project_writes()
             grounds = premises.mark(self._premises(name, rests_on, skip=["%s:%s" % (name, r) for r in repl]), name, v)
-        if not action and not beside:                       # an active decision on the same subject: say which it is
-            near = self._similar(name, text)
-            if near:
-                raise WriteError(v.record_similar % name + "\n" + "\n".join(near))
+        scopes, seen_scope = self._scopes(name, scope, checked or beside or action, repl)
+        info = [self._detail(x) for x in (evidence, "・".join(scopes) if v.language == "ja" else ", ".join(scopes), reopen_when)]
+        if any(info):
+            self._require_project_writes()
+        grounds = premises.details(v, *info) + grounds
         if title:                                           # the pending mark stays first, so the line stays pending
             hold = re.match(re.escape(v.hold_marker) + r"\s*", text)
             hold = hold.group(0) if hold else ""
@@ -954,10 +957,50 @@ class Writer:
             added = self._write_keywords(table, res["id"], kws)
             if added:
                 res["messages"].append(v.keywords_written % (table, "%s\t%s" % (res["id"], ", ".join(added))))
+        if seen_scope and action:
+            res["messages"].append(seen_scope)
         if repl:
             self._dependents(name, repl, res, skip=(res["id"],))
         res["related"], res["related_lines"] = self._related(name, d, out.get("wrote", ""))
         return res
+
+    def _detail(self, value):
+        """A value of the details mark: one line without the characters that end a part of it."""
+        value = one_line(value)
+        if re.search(r"[()（）;；]", value):
+            raise WriteError(self.v.detail_invalid % value)
+        return value
+
+    def _scopes(self, name, text, passed, skip=()):
+        """(the scopes of a new decision, the lines of the active decisions they share). Without ``passed`` the write
+        stops there once, so that they are read before the decision and not after it. A project that uses scopes asks
+        for one."""
+        from . import premises
+        v = self.v
+        scopes = [x for x in re.split(r"\s*[・,、]\s*", one_line(text)) if x]
+        if scopes == ["none"]:
+            return [], ""
+        self.m.refresh()
+        if name not in self.m.projects:
+            return scopes, ""
+        have = premises.scoped(self.m, name)
+        if not scopes:
+            if have:
+                raise WriteError(v.scope_needed % (name, v.list_separator.join(sorted({x for _, s in have for x in s}))))
+            return [], ""
+        ids = {"%s:%s" % (name, x) for x in skip}
+        same = [r for r, s in have if s & set(scopes) and r["id"] not in ids]
+        if not same:
+            return scopes, ""
+        rows = ["%s %s%s · %s:%d" % (r["id"].rsplit(":", 1)[-1], r["date"] + " " + one_line(premises.strip(r["text"], v))[:SCOPE_WIDTH],
+                                      premises.tag(v, [], premises.Marks(r["text"], v).open()), r["source"]["path"], r["source"]["line"])
+                for r in same[:SCOPE_SHOWN]]
+        if len(same) > SCOPE_SHOWN:
+            rows.append(v.scope_more % (len(same) - SCOPE_SHOWN, name, " ".join("--scope " + x for x in scopes)))
+        head = v.scope_same % (v.list_separator.join(scopes), len(same))
+        if not passed:
+            raise WriteError(head + "\n" + "\n".join(rows) + "\n" + v.scope_pass)
+        return scopes, head + "\n" + "\n".join(rows)
 
     def _premises(self, name, text, skip=()):
         """The ids of a --rests-on list, each an active decision."""
@@ -979,6 +1022,9 @@ class Writer:
                 raise WriteError(v.premise_inactive % (premises.note(v, rid, changes.get(rid), name) if changes.get(rid) else x))
             if self.m.records[rid]["status"] != "active":              # pending
                 raise WriteError(v.premise_inactive % x)
+            challenge = premises.Marks(self.m.records[rid]["text"], v).open()
+            if challenge:
+                raise WriteError(v.premise_challenged % (x, challenge))
             if rid not in ids:
                 ids.append(rid)
         if not ids:
@@ -1019,6 +1065,11 @@ class Writer:
             raise WriteError(v.premises_usage)
         rid = "%s:%s" % (name, did)
         ids = [] if text.strip() == "none" else self._premises(name, text, skip=[rid])
+        return self._remark(d, did, lambda line: premises.remark(line, ids, name, v), v.premises_written)
+
+    def _remark(self, d, did, change, message):
+        """Rewrite the marks of one active decision line with ``change`` (it raises WriteError to refuse)."""
+        v = self.v
 
         def fn():
             path, seen = self._decisions_file(d)
@@ -1027,11 +1078,71 @@ class Writer:
             hits = [i for i, l in enumerate(lines) if DLINE.match(l) and "D" + DLINE.match(l).group(2) == did]
             if len(hits) != 1:
                 raise WriteError(v.decision_id_not_unique % did)
-            lines[hits[0]] = premises.remark(lines[hits[0]], ids, name, v)
+            lines[hits[0]] = change(lines[hits[0]])
             replace_all([(path, seen, "\n".join(lines))])
-            return {"path": path, "written": [lines[hits[0]]], "messages": [v.premises_written % (path, lines[hits[0]])]}
+            return {"path": path, "written": [lines[hits[0]]], "messages": [message % (path, lines[hits[0]])]}
 
         return self._run(d, fn)
+
+    def challenge(self, project, did, reason, evidence=None):
+        """Object to an active decision, on the user's or the agent's own account: until the user decides, it is shown
+        as challenged everywhere and cannot be a premise."""
+        from . import premises
+        v = self.v
+        self._require_project_writes()
+        name, d = self.project_dir(project)
+        reason, evidence = one_line(reason), one_line(evidence)
+        text = reason + (v.challenge_evidence % evidence if evidence else "")
+        if not re.fullmatch(r"D\d+", did.strip()) or not reason or re.search(r"[\[\]〔〕]", text):
+            raise WriteError(v.challenge_usage)
+
+        def change(line):
+            m = premises.Marks(line, v)
+            if m.open():
+                raise WriteError(v.challenge_open % (did.strip(), m.open()))
+            m.challenges.append(v.challenge_mark % (self.today(), text))
+            return m.text()
+        res = self._remark(d, did.strip(), change, v.challenge_written)
+        self._dependents(name, [did.strip()], res)
+        return res
+
+    def resolve(self, project, did, words):
+        """The user's decision to keep a challenged decision, in the user's words. (Another decision instead: decide
+        --replaces.)"""
+        from . import premises
+        v = self.v
+        self._require_project_writes()
+        name, d = self.project_dir(project)
+        words = one_line(words)
+        if not re.fullmatch(r"D\d+", did.strip()) or not words or re.search(r"[\[\]〔〕]", words):
+            raise WriteError(v.resolve_usage)
+
+        def change(line):
+            m = premises.Marks(line, v)
+            if not m.open():
+                raise WriteError(v.challenge_none % did.strip())
+            k = next(i for i in range(len(m.challenges) - 1, -1, -1) if not premises.CHALLENGE.search(m.challenges[i])["kept"])
+            m.challenges[k] = m.challenges[k][:-1] + v.challenge_kept % (self.today(), v.quoted(words)) + m.challenges[k][-1]
+            return m.text()
+        return self._remark(d, did.strip(), change, v.resolve_written)
+
+    def scope(self, rid, text):
+        """Give a decision recorded without --scope its scopes, in the scopes table: its line stays as it is."""
+        v = self.v
+        rid, words = rid.strip(), [x for x in re.split(r"\s*[・,、]\s*", one_line(text)) if x]
+        self.m.refresh()
+        r = self.m.records.get(rid)
+        if not words or r is None or r["kind"] != "decision":
+            raise WriteError(v.scope_usage)
+        paths = self.m.scope_paths()
+        if not paths:
+            raise WriteError(v.scope_no_table)
+        table = paths[0]
+        os.makedirs(os.path.dirname(os.path.realpath(table)), exist_ok=True)
+        with locked(os.path.dirname(os.path.realpath(table)), v=v):
+            lines = [l for l in (read(table) or "").splitlines() if l.split("\t", 1)[0].strip() != rid]
+            write(table, "\n".join(lines + ["%s\t%s" % (rid, ", ".join(words))]) + "\n")
+        return {"messages": [v.scope_written % (table, rid, ", ".join(words))]}
 
     def add_keywords(self, rid, text):
         from .index import keyword_id, keyword_words
@@ -1109,26 +1220,6 @@ class Writer:
                 return added
         except (OSError, UnicodeError) as e:
             raise WriteError(self.v.keywords_write_failed % (table, e)) from e
-
-    def _similar(self, name, text):
-        """The lines of the project's active decisions that share most of the new decision's words (config
-        record.confirm_similar; record.similar_min is the share, 0.5 unless set); [] when the check is off."""
-        cfg = self.m.config.get("record") or {}
-        if not cfg.get("confirm_similar"):
-            return []
-        from .index import RefIndex, lead
-        ix = RefIndex(self.m)
-        try:
-            ix.refresh()
-            hits = ix.search(text, projects=[name], kinds=("decision",), limit=3)
-        except Exception:                                   # the check never stops a record
-            return []
-        finally:
-            ix.close()
-        low = float(cfg.get("similar_min", 0.5))
-        return ["%s%s %s · %s · %s:%d" % (r["id"].rsplit(":", 1)[-1], self.v.choice_tag(r.get("by")),
-                                          r["date"], lead(r["text"], 50), r["path"], r["line"])
-                for s, us, r in hits if s >= low and len(us) >= 4]
 
     def retract(self, project, ids, reason, session=None):
         v = self.v
@@ -1562,14 +1653,16 @@ def register(sub):
 
 
 def _parse_decide(rest, v, extra):
-    """(the decision and the user's words), topic, replaces, corrects; --by, --title, --beside, --keywords and
-    --rests-on go into `extra`."""
+    """(the decision and the user's words), topic, replaces, corrects; the other options go into `extra`."""
     topic, repl, pos, action = None, None, [], None
     i = 0
     while i < len(rest):
         if rest[i] == "--topic" and i + 1 < len(rest):
             topic, i = rest[i + 1], i + 2
-        elif rest[i] in ("--title", "--beside", "--keywords", "--rests-on"):
+        elif rest[i] == "--checked":
+            extra["checked"] = True
+            i += 1
+        elif rest[i] in ("--title", "--beside", "--keywords", "--rests-on", "--evidence", "--scope", "--reopen-when"):
             if i + 1 >= len(rest):
                 raise WriteError(v.decide_usage)
             extra[rest[i][2:].replace("-", "_")] = rest[i + 1]
@@ -1649,6 +1742,23 @@ def run(memory, a):
             if len(args) != 3:
                 raise WriteError(v.reject_usage)
             res = w.reject(args[0], args[1], args[2], reopen_when=reopen)
+        elif act == "scope":
+            if len(args) != 2:
+                raise WriteError(v.scope_usage)
+            res = w.scope(args[0], args[1])
+        elif act == "challenge":
+            proof = None
+            if "--evidence" in args[:-1]:
+                i = args.index("--evidence")
+                proof = args[i + 1]
+                del args[i:i + 2]
+            if len(args) != 3:
+                raise WriteError(v.challenge_usage)
+            res = w.challenge(args[0], args[1], args[2], proof)
+        elif act == "resolve":
+            if len(args) != 3:
+                raise WriteError(v.resolve_usage)
+            res = w.resolve(pj, args[1], args[2])
         elif act == "premises":
             if len(args) != 3:
                 raise WriteError(v.premises_usage)
