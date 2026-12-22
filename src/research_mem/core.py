@@ -739,8 +739,9 @@ class Memory:
         return out
 
     # --- the five operations --------------------------------------------------------------------------
-    def search(self, query, projects=None, kinds=None, statuses=None, limit=10, cursor=0):
-        self.refresh(search=True)
+    def search(self, query, projects=None, kinds=None, statuses=None, limit=10, cursor=0, *, refresh=True):
+        if refresh:
+            self.refresh(search=True)
         limit = max(1, min(int(limit or 10), MAX_LIMIT))
         cursor = max(0, int(cursor or 0))
         statuses = set(statuses or ACTIVE)
@@ -754,6 +755,7 @@ class Memory:
             order = sorted(keys, key=lambda k: _order_key(self.records[k]))
             page = order[cursor:cursor + limit]
             out = {"results": [self.brief(self.records[k]) for k in page], "total": len(order)}
+            self._mark_checks(out["results"])
             if cursor + limit < len(order):
                 out["next_cursor"] = cursor + limit
             return out
@@ -766,9 +768,19 @@ class Memory:
         out = {"results": results, "total": len(hits)}
         if cursor + limit < len(hits):
             out["next_cursor"] = cursor + limit
+        self._mark_checks(results)
         if not hits and not names:
             out["note"] = tx("no record matched; try other words, or fewer of them")
         return out
+
+    def _mark_checks(self, items):
+        """``check`` on each decision whose premise changed: "D12 superseded -> D20"."""
+        from . import premises
+        changes = premises.Changes(self)
+        for item in items:
+            notes = premises.to_check(changes, self.records[item["id"]], self.words)
+            if notes:
+                item["check"] = notes
 
     def _shared_applies(self, r, names):
         """Whether a record's scope reaches any of the projects ``names`` (its own project always does)."""
@@ -811,6 +823,7 @@ class Memory:
             if history:
                 item["history"] = self._history(rid)
             out.append(item)
+        self._mark_checks(out)
         res = {"records": out}
         if missing:
             res["missing"] = missing

@@ -57,14 +57,16 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
 
 `"write_project_files": false` の場合、`record decide` と `record incident`（`--minor` を含む）は store に保存し、記録の ID とパスを表示します。記録は `search` と `read ID` で参照できます。`decisions` の一覧はプロジェクトのファイルにある決定だけを対象とします。`decide --topic`、`--replaces`、`--corrects` など、プロジェクトの記録を編集する操作は書き込み前に停止します。`--keywords` のキーワードは、引き続き設定のキーワードの表に保存します。この設定は `record` に適用され、`add`、`rotate`、`nightly --apply` はプロジェクトのファイルを変更できます。
 
-既定では、`research-mem record decide|keywords|reject|retract|done|log|incident|rule|attempt|index|archive` は、research-mem が読み込む書式で行を追加します。
+既定では、`research-mem record decide|premises|keywords|reject|retract|done|log|incident|rule|attempt|index|archive` は、research-mem が読み込む書式で行を追加します。
 
 - `decide` は、`DECISIONS.md` の `## Decisions` または話題の `##` 見出しの下に、`D<n> YYYY-MM-DD · text · "words"` の形で決定を追加します。番号は、プロジェクトの決定と log のファイルにある最大の `D<n>` に続く番号です。
   - `--by agent` を指定すると、引用の位置に `(agent's choice)`（日本語では `（agent が選択）`）が入ります。ユーザーの決定にはユーザーの言葉を指定します。`--by user` は省略できます。
   - 決定本文の先頭に `[Pending]` を付けると、有効な決定の索引から除外します。`--title T` を指定すると、本文の前に短い題が `[T] ` の形で入り、hook の 1 行参照にはこの題が表示されます。
   - 前の決定を変更するときは、本文を `replaces D3:` または `corrects D3:` で始められます。`--replaces` または `--corrects` を指定すると、前の行を `log/decisions_replaced.md` へ移します。本文に `replaces D3:` または `corrects D3:` と書いただけで残った前の行は、`nightly` が一覧にします。`record index PROJECT --move-replaced` を実行すると、置き換えた決定の日付と番号を含む見出しの下へ、前の行を原文のまま移します（`--dry-run` は一覧表示のみ）。
+  - `--rests-on "D3, other-project:D5"` を指定すると、この決定の前提になる有効な決定を記録し、ユーザーの言葉の前に ` (rests on D3, other-project:D5)`（日本語では `（前提：D3、other-project:D5）`）が入ります。前提には、変わったときにこの決定の見直しが必要になる決定だけを挙げます。前提が変わると、決定は有効なまま `[check: premise …]`（日本語では `［要確認：前提 …］`）の印が付きます。成り立たなくなった場合は決定を置き換え、まだ成り立つ場合は `record premises PROJECT D<n> "D7"` で前提を更新します（`none` で前提を削除）。
+  - `--replaces`・`--corrects`・`retract` の後には、変更した決定を前提または引用とする有効な決定を一覧にします。`--rests-on` を付けずに記録した決定は、本文で引用した番号から探します。
   - `"record": {"confirm_similar": true}` の設定では、新しい決定の語を半分以上含む有効な決定がプロジェクト内にある場合、`record decide` はその決定を示して停止します。`--replaces`・`--corrects`・`--beside D<n>`（並べて残す）のいずれかを指定して記録し直します。
-- `reject` は、`DECISIONS.md` の `## Rejected` の下に、`× YYYY-MM-DD · proposal · reason` の形で却下を追加します。
+- `reject` は、`DECISIONS.md` の `## Rejected` の下に、`× YYYY-MM-DD · proposal · reason` の形で却下を追加します。`--reopen-when "条件"` を指定すると、行の末尾に ` · reopen when: 条件`（日本語では ` · 再検討の条件：条件`）が付きます。
 - `log` は、`LOG.md` に `## YYYY-MM-DD title` の項目を追加します。client の session が分かれば、末尾にその session を示す `session:` 行が付きます。
 - `incident` は、`LOG.md` の `## YYYY-MM-DD incident: title` の下に、`Problem:`・`Impact:`・`Cause:`・`Fix:` の見出しを付けた行を書きます。続けて `Rule:`（`--rule` の文。対象でエージェントが必ず守る 1 文）、`On:`（`--on` の path。同じ失敗が起こりうるファイル・ディレクトリ、無ければ `none`）、`--error` ごとに `Error:`（エラー出力の一部。8 字以上）を書きます。`--affects "search method: result"`（または `--affects none "reason"`）を指定すると `Affects:` 行を書き込みます。その場で気づいて修正し、session の外に影響がない誤りの記録は、見出し 1 行のみにできます。`record incident --minor PROJECT "title"` は `## YYYY-MM-DD incident (minor): title` を書き込み、`Affects:` の検査と incident の総点検ではこの行を数えません。
 - `rule` は、`LOG.md` か `log/YYYY-MM.md` にある記録済みの incident に `Rule:`・`On:`・`Error:` の行を付けます。前からある行は置き換えます。

@@ -7,8 +7,15 @@ prompt event and no context for a tool call: the hook takes the prompt from the 
 at the next PreInvocation, before the model is called again. A PreToolUse refusal is {"decision": "deny", "reason": ...};
 a tool call the hook does not refuse gets no output, so agy's own approval applies. A subagent's conversation
 (conversationId other than rootConversationId) is a subagent context of the root's session.
+
+Two things agy does not say in an event are read from its transcript (JSON lines with type and created_at): a CHECKPOINT
+line is a compaction, after which the state and the user's statements are given again; and a turn that a background
+task's notification starts carries the previous prompt again as lastUserInput, which is a new prompt only when a
+USER_INPUT line came after the one already seen.
 """
+import hashlib
 import json
+import os
 
 # agy's built-in tools as the tools of the hook's own events; any other tool keeps its name
 TOOLS = {"run_command": "Bash", "read_file": "Read", "view_file": "Read", "view_file_outline": "Read",
@@ -89,9 +96,57 @@ def inject(texts):
     return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": "\n\n".join(texts)}}]}, ensure_ascii=False)
 
 
+REREAD = 256 << 10            # bytes read again at each call before the place in the transcript is saved
+
+
+def progress(st, path):
+    """(whether a compaction came since the last call, the time of the newest user input) from the transcript, read from
+    where the last call left off. The first call of a session only takes its place, whatever came before."""
+    seen = st.get("agy_tx")
+    first = not isinstance(seen, dict) or seen.get("path") != path
+    if first:
+        seen = {"path": path, "off": 0, "input": ""}
+    compacted, newest, off = False, seen["input"], seen["off"]
+    try:
+        with open(path, "rb") as f:
+            if os.fstat(f.fileno()).st_size < off:          # written anew
+                off, first = 0, True
+            f.seek(off)
+            data = f.read()
+    except (OSError, ValueError):
+        return False, newest
+    data = data[:data.rfind(b"\n") + 1]
+    for line in data.splitlines():
+        if b"CHECKPOINT" not in line and b"USER_INPUT" not in line:
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(r, dict):
+            continue
+        if r.get("type") == "CHECKPOINT":
+            compacted = True
+        elif r.get("type") == "USER_INPUT":
+            newest = max(newest, str(r.get("created_at") or "")[:19])
+    if first or compacted or len(data) > REREAD:
+        st["agy_tx"] = {"path": path, "off": off + len(data), "input": newest}
+    return compacted and not first, newest
+
+
+def repeated(st, prompt, newest, stamp):
+    """Whether a turn's prompt is the last one again, with no user input since; a new one is remembered."""
+    digest = hashlib.sha256(prompt.encode("utf-8", "replace")).hexdigest()[:16]
+    last = st.get("agy_prompt") or ["", ""]
+    if last[0] == digest and newest <= last[1]:
+        return True
+    st["agy_prompt"] = [digest, stamp]
+    return False
+
+
 def run(hk, d):
     """One agy event: the stdout text for agy ('' for none)."""
-    from . import selector
+    from . import hook, selector
     ev = str(d.get("hookEventName") or "")
     h = base(d)
     if ev == "Stop":
@@ -122,12 +177,21 @@ def run(hk, d):
             selector.on_post(hk, dict(h, hook_event_name="PostToolUse", tool_name=name, tool_input=t,
                                       tool_response=d.get("result")), st)
         else:
-            texts = []
+            texts, before = [], st.get("agy_tx")
+            compacted, newest = (False, "") if sub_ctx or ev == "SessionStart" else progress(st, h["transcript_path"])
+            if st.get("agy_tx") != before:
+                hk.dirty = True
+            if compacted:
+                logged = "SessionStart"
+                hk.want_refresh = selector.index(hk).stale()
+                texts.append(context(hk.event("SessionStart", dict(h, hook_event_name="SessionStart", source="compact"), st)))
             if ev == "SessionStart":                        # the same conversation again is a resume
                 source = "resume" if "work" in st else "startup"
                 hk.want_refresh = selector.index(hk).stale()
                 texts.append(context(hk.event("SessionStart", dict(h, hook_event_name="SessionStart", source=source), st)))
-            elif not sub_ctx and d.get("invocationNum") == 0 and d.get("lastUserInput"):
+            elif (not sub_ctx and d.get("invocationNum") == 0 and d.get("lastUserInput")
+                  and not repeated(st, str(d["lastUserInput"]), newest, hook.now())):
+                hk.dirty = True
                 logged = "UserPromptSubmit"                 # the first model call of a turn: the user's prompt
                 hk.want_refresh = selector.index(hk).stale()
                 texts.append(context(hk.event("UserPromptSubmit", dict(h, hook_event_name="UserPromptSubmit",

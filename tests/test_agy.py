@@ -87,6 +87,48 @@ class AgyHookTest(unittest.TestCase):
         self.assertIn("project alpha の状態", self.injected(first))
         self.assertEqual(self.send("PreInvocation", cwd=self.work, invocationNum=1, lastUserInput="alpha の結果を見て"), {})
 
+    def transcript(self, *rows):
+        """Append transcript lines (type, created_at), as agy 1.5 writes them."""
+        with open(os.path.join(self.work, "transcript_full.jsonl"), "a", encoding="utf-8") as f:
+            for i, (kind, at) in enumerate(rows):
+                f.write(json.dumps({"type": kind, "created_at": at, "step_index": i, "content": "CHECKPOINT USER_INPUT"},
+                                   separators=(",", ":")) + "\n")
+
+    def said(self):
+        path = os.path.join(self.work, "state", "hook", CONV + ".ledger.jsonl")
+        with open(path, encoding="utf-8") as f:
+            return [r["text"] for r in map(json.loads, f) if r.get("kind") == "user"]
+
+    def test_a_compaction_gives_the_state_and_the_statements_again_once(self):
+        self.transcript(("USER_INPUT", "2026-01-01T00:00:00Z"), ("CHECKPOINT", "2026-01-01T00:00:01Z"))
+        first = self.send("PreInvocation", cwd=self.work, invocationNum=0, lastUserInput="alpha の作業を続けて")
+        self.assertIn("alpha", self.injected(first))
+        self.assertNotIn("alpha の作業を続けて", self.injected(first))      # an old checkpoint is not a new compaction
+        self.transcript(("GENERIC", "2026-01-01T00:01:00Z"), ("PLANNER_RESPONSE", "2026-01-01T00:01:01Z"))
+        self.assertEqual(self.send("PreInvocation", cwd=self.work, invocationNum=1, lastUserInput="alpha の作業を続けて"), {})
+        self.transcript(("CHECKPOINT", "2026-01-01T00:02:00Z"))
+        after = self.injected(self.send("PreInvocation", cwd=self.work, invocationNum=2, lastUserInput="alpha の作業を続けて"))
+        self.assertIn(os.path.join("alpha", "AGENTS.md"), after)
+        self.assertIn("alpha の作業を続けて", after)
+        self.assertEqual(self.send("PreInvocation", cwd=self.work, invocationNum=3, lastUserInput="alpha の作業を続けて"), {})
+
+    def test_a_turn_started_by_a_notification_is_not_a_new_prompt(self):
+        self.transcript(("USER_INPUT", "2026-01-01T00:00:00Z"))
+        turn = dict(cwd=self.work, invocationNum=0)
+        self.send("PreInvocation", lastUserInput="続けて", **turn)
+        self.transcript(("SYSTEM_MESSAGE", "2099-01-01T00:00:00Z"))
+        self.send("PreInvocation", lastUserInput="続けて", **turn)
+        self.assertEqual(self.said(), ["続けて"])
+        self.transcript(("USER_INPUT", "2099-01-01T00:00:01Z"))           # the user says the same words again
+        self.send("PreInvocation", lastUserInput="続けて", **turn)
+        self.send("PreInvocation", lastUserInput="次に進んで", **turn)
+        self.assertEqual(self.said(), ["続けて", "続けて", "次に進んで"])
+
+    def test_a_missing_transcript_stops_nothing(self):
+        for text in ("alpha を見て", "beta を見て"):
+            self.send("PreInvocation", cwd=self.work, invocationNum=0, lastUserInput=text)
+        self.assertEqual(self.said(), ["alpha を見て", "beta を見て"])
+
     def test_session_start_subagents_and_stop(self):
         self.assertEqual(self.send("SessionStart"), {})                    # nothing in work yet: nothing to give
         st = json.load(open(hook.Hook(Memory(self.cfg, "test"), "agy").state_path({"session_id": CONV})))

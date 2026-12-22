@@ -31,7 +31,7 @@ from . import sources
 from .words import JA
 from .core import expand
 
-COMMANDS = ("refs", "map", "decisions", "history", "related")
+COMMANDS = ("refs", "map", "decisions", "history", "dependents", "related")
 CAT_MAX = 30
 WIDTH = 240                 # a shown line is the quote and at most this many characters around it
 HTML_RAW = 2_000_000        # HTML reports up to this size are searched in the file (links too); larger ones in their text
@@ -939,15 +939,18 @@ def active_decisions(m, project, records=None):
 
 
 def _decision_row(v, d):
-    return "%s\t%s\t%s%s\t%s\t%s" % (d["id"], d["date"], v.state_active, v.choice_tag(d.get("by")), d["text"], d["source"])
+    from . import premises
+    return "%s\t%s\t%s%s\t%s\t%s" % (d["id"], d["date"], v.state_active, v.choice_tag(d.get("by")) + premises.tag(v, d.get("check")), d["text"], d["source"])
 
 
 def decisions(m, project, offset=0, limit_chars=10000):
     """kg decisions: the active decisions of a project (id, date, first line), within limit_chars characters from offset:
-    {"project", "total", "offset", "decisions": [{"id", "date", "text", "source", "by"}], "next_offset"?}."""
+    {"project", "total", "offset", "decisions": [{"id", "date", "text", "source", "by", "check"?}], "next_offset"?}.
+    ``check`` names the premises of the decision that changed."""
+    from . import premises
     v = m.words
     p = m.resolve(project)
-    active = active_decisions(m, p)
+    active, changes = active_decisions(m, p), premises.Changes(m)
     active.sort(key=lambda r: int(r["id"].rsplit("D", 1)[1]))
     if offset < 0 or offset > len(active):
         raise ValueError(tx("offset must be 0 to %d") % len(active))
@@ -958,6 +961,9 @@ def decisions(m, project, offset=0, limit_chars=10000):
             first = first[:1000] + v.full_text_at_source
         item = {"id": r["id"], "date": r["date"] or v.date_unrecorded, "text": first, "by": r.get("by"),
                 "source": "%s:%d" % (r["source"]["path"], r["source"]["line"])}
+        check = premises.to_check(changes, r, v)
+        if check:
+            item["check"] = check
         row = _decision_row(v, item)
         if size + len(row) > limit_chars - PAGE:
             break
@@ -1309,6 +1315,9 @@ def register(sub):
     s = sub.add_parser("history", help=tx("the replacements, corrections and retractions around a decision"))
     s.add_argument("project")
     s.add_argument("decision", metavar="D<n>")
+    s = sub.add_parser("dependents", help=tx("the active decisions that rest on or cite a decision"))
+    s.add_argument("project")
+    s.add_argument("decisions", metavar="D<n>", nargs="+")
     s = sub.add_parser("related", help=tx("active decisions of other projects on the subject of the text on stdin"))
     s.add_argument("dir", help=tx("the directory of the project the text belongs to"))
 
@@ -1325,7 +1334,7 @@ def run(m, a):
     elif a.cmd in ("decisions", "history"):
         m = m.light(project=a.project)                      # only the requested project's record files are read
         m.refresh()
-    elif a.cmd == "related":
+    elif a.cmd in ("related", "dependents"):
         m = m.light()                                       # the projects' record files are all they read
         m.refresh()
     else:
@@ -1344,6 +1353,26 @@ def run(m, a):
         if "next_offset" in res:
             lines.append(v.decisions_next % (res["project"], res["next_offset"]))
         _say(lines)
+        return 0
+    if a.cmd == "dependents":
+        from . import premises
+        from .writer import Writer
+        try:
+            p = m.resolve(a.project)
+            if not all(re.fullmatch(r"D\d+", x) for x in a.decisions):
+                raise ValueError(tx("give the decision as D<n>"))
+            ids = ["%s:%s" % (p, x) for x in a.decisions]
+            missing = [x for x in ids if not premises.Changes(m).known(x)]
+            if missing:
+                raise ValueError(tx("no such decision: ") + ", ".join(missing))
+            roots = {os.path.realpath(q["root"]): n for n, q in m.projects.items()}
+            dirs = Writer(m, related=False)._number_dirs(m.projects[p]["root"])[1:]
+            partners = {roots[os.path.realpath(x)]: [p] for x in dirs if os.path.realpath(x) in roots}
+        except Exception as e:                              # unknown project or decision
+            print(tx("research-mem: %s") % e, file=sys.stderr)
+            return 2
+        _say(premises.rows(m, premises.dependents(m, dict.fromkeys(ids, ""), partners)) or
+             [v.premise_none % v.id_separator.join(ids)])
         return 0
     if a.cmd in ("history", "related"):
         try:

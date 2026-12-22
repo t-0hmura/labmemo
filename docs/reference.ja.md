@@ -2,12 +2,13 @@
 
 [English](reference.md) | 日本語
 
-## 0.2.1 の変更点
+## 0.3.0 の変更点
 
-- `search` と `refresh` は、解析済みの記録と語数の cache を元のファイル単位で保存し、1 つのファイルが変わるたびに cache 全体を書き直さなくなりました。
-- `"cache_dir"` または環境変数 `RESEARCH_MEM_CACHE_DIR` を設定すると、解析済みの記録と語数の cache（および `index_dir` が未設定のときの参照用の索引）を、`state_dir` の hook の状態や報告から分離できます。
-- `decisions` と `history` は指定したプロジェクトの記録ファイルだけを読み込みます。`check --records` は、incident の総ざらいの節、他のプロジェクトの `LOG.md` を指す節、および `DFT-D3`・`D3(BJ)`・`D3/V3`・`D1–D3` のような決定番号ではない科学用語や学年の表記を除外します。
-- agy の hook は `invoke_subagent`（`Agent`）、検索ツール、複数箇所の編集（`Edits`）を変換します。あわせて、prompt の context が turn の最初のモデル呼び出しの前に届く動作を agy の説明に反映しました。
+- `record decide --replaces`・`--corrects` または `record retract` で決定を変更すると、その決定を前提または引用とする有効な決定を、全プロジェクトから一覧にします。同じ一覧は `dependents PROJECT D<n>` でいつでも出力でき、`nightly` も報告します。
+- `record decide --rests-on "D3, other-project:D5"` で、新しい決定の前提になる決定を指定できます。前提の決定が変わると、`decisions`・`read`・`search`・`recall` と hook の 1 行参照が、その決定に要確認の印を付けます。既存の決定の前提は `record premises` で設定・更新します。
+- `record reject --reopen-when "条件"` で、却下した案を再検討する条件を記録できます。
+- `search` は、該当する記録が無かった検索語を保存します。`nightly` は、そのうち回数の多い検索語を一覧にし、キーワードに追加できるようにします。
+- agy の hook は、圧縮の後に状態とユーザーの発言を再び渡します。また、バックグラウンドの作業の通知で turn が始まったときに、同じ prompt を二重に保存しなくなりました。
 
 ## hook
 
@@ -42,7 +43,7 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 - **cache の置き場**：`"cache_dir"`（環境変数 `RESEARCH_MEM_CACHE_DIR` が優先、既定は `state_dir`）で、解析済みの記録と語数の cache の保存先を指定します。hook の状態、発言の控え、報告は `state_dir` に残ります。
 - **判定のモデル**：`"judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120}` で、prompt を標準入力から読み、JSON を 1 つ出力するコマンドを指定します。`research-mem judge` と `nightly` が、指示の下書きの作成と記録の判定にこのモデルを使います。hook はこのモデルを呼びません。指定が無いときは、これらの手順を省きます。
 - **harness source**：`harness` source を使うときは、harness 自身の hook と research-mem の hook のどちらか一方だけを有効にしてください。
-- **agy**：agy の hook には prompt と compaction の event が無く、tool の呼び出しで context も追加できません。hook は、turn の最初のモデル呼び出し（`PreInvocation`）の前に prompt を読み取ってその context を渡し、tool の呼び出しの context は次のモデル呼び出しの前に渡します。止める tool の呼び出しには理由とともに `"decision": "deny"` を返し、それ以外の呼び出しには何も出力しないため、agy 自身の承認が適用されます。
+- **agy**：agy の hook には prompt と compaction の event が無く、tool の呼び出しで context も追加できません。hook は、turn の最初のモデル呼び出し（`PreInvocation`）の前に prompt を読み取ってその context を渡し、tool の呼び出しの context は次のモデル呼び出しの前に渡します。圧縮と、ユーザーの発言でなく通知で始まった turn は、agy の履歴のファイルから判別します。止める tool の呼び出しには理由とともに `"decision": "deny"` を返し、それ以外の呼び出しには何も出力しないため、agy 自身の承認が適用されます。
 
 ### client 自身のメモリ
 
@@ -94,9 +95,10 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 | コマンド | 説明 |
 |---|---|
 | `recall PROJECT [--task TEXT] [--command CMD] [--path FILE] [--json]` | プロジェクトの状態、command か path が該当する場面の規則、task が名前を挙げた記録と task に該当する記録の行を出力する。該当する記録は、そのプロジェクトの記録を 8 件まで、名前か目的が task に合う skill（最もよく合う skill の点数の 1/3 以上のもの）、task の語を 2 つ以上、かつ task の語の 2 割以上含む共通の規則と知識、ほかのプロジェクトの記録を 4 件まで。skill と共通の規則に件数の上限は無く、関連の強さで決まる。`--json` は、該当した記録を本文付きで返す。 |
-| `search QUERY [-p PROJECT] [-k KIND] [-s STATUS] [-n LIMIT] [--json]` | 日本語か英語の語、`petase-path:D12` のような ID、題、表のキーワードで検索する。`-p` を省略すると、全プロジェクト・共通の規則・skill・論文を検索する。query が空のときに `-p` か `-k` を指定すると、該当する記録を順に並べる（決定は番号順）。 |
+| `search QUERY [-p PROJECT] [-k KIND] [-s STATUS] [-n LIMIT] [--json]` | 日本語か英語の語、`petase-path:D12` のような ID、題、表のキーワードで検索する。該当する記録が無かった検索語は、発言の控えと同じように認証情報を伏せて `<state_dir>/search-misses.jsonl` に保存する（`"search": {"log_misses": false}` で停止）。`-p` を省略すると、全プロジェクト・共通の規則・skill・論文を検索する。query が空のときに `-p` か `-k` を指定すると、該当する記録を順に並べる（決定は番号順）。 |
 | `read ID… [--history] [--json]` | 各記録の現在の本文をファイルから読み直して、その revision とともに出力する。`--history` を付けると、この記録が置き換えた記録と、この記録を置き換えた記録も出力する。 |
 | `refs TARGET`、`refs --check`、`refs --cites FILE [--edges]`、`refs --used-in PAPER [--edges]`、`map [words]`、`decisions PROJECT [--offset N]` | 参照、地図の行、有効な決定の一覧を出力する。 |
+| `dependents PROJECT D<n>…` | 指定した決定を前提または引用とする有効な決定を、全プロジェクトから一覧にする。前提に挙げている決定を先に並べる。 |
 | `history PROJECT D<n>`、`related DIR` | ある決定の前後の置き換え・訂正・撤回のつながりを示す。stdin の文と同じ主題の、ほかのプロジェクトの有効な決定（`record` が決定の後に示すもの）を示す。 |
 | `papers words…`、`papers --update`、`sessions [-q TEXT] [--codex]`、`shelf catalog`、`shelf check INBOX` | 論文の全文検索、PDF の本文の抽出、過去の session の検索、本棚の `CATALOG.tsv` の作成、新しい PDF と本棚の照合。 |
 | `precheck FILE… [--json]` | ファイルごとに、そのファイルか上のディレクトリへの指示を先に、次に試行の記録とそのファイルを挙げた incident を、それぞれ新しい順に出力する。索引か参照元のログを読めない場合はエラーで終了する。 |
@@ -108,14 +110,14 @@ hook は、エージェントが tool を呼ばなくても、会話に context 
 | コマンド | 説明 |
 |---|---|
 | `note KIND TITLE [--project P] [--body TEXT\|-] [--conditions TEXT] [--source ID\|PATH] [--supersedes ID] [--key KEY]` | `knowhow`・`rule`・`note` を store に書き込み、ほかのプロジェクトの関係する記録を 3 件まで返す。同じ `--key` と同じ入力でやり直すと、最初の呼び出しが書いた内容を返す。 |
-| `record decide PROJECT "decision" ("words" [--by user] \| --by agent) [--topic T] [--title T] [--keywords "a, b"] [--replaces D<n> \| --corrects D<n> \| --beside D<n>]`<br>`record keywords ID "a, b"`<br>`record reject PROJECT "proposal" "reason"`<br>`record retract PROJECT D<n> "reason"`<br>`record done PROJECT N`<br>`record log PROJECT "title" "line"…`<br>`record incident PROJECT "title" "line"… --rule "rule" --on PATH… [--error "excerpt"] --affects "search: result"`<br>`record rule PROJECT ID --rule "rule" --on PATH… [--error "excerpt"]`<br>`record incident --minor PROJECT "title"`<br>`record attempt PROJECT FILE "what was tried" failed\|partial\|worked`<br>`record index PROJECT [--dry-run] [--move-replaced]`<br>`record archive PROJECT`<br>`rotate [--month YYYY-MM] [--min-age SECONDS] LOG.md…` | 既定ではプロジェクトのファイルに書き込む（[プロジェクトのファイルへの書き込み](records.ja.md#プロジェクトのファイルへの書き込み)を参照）。`--by agent` はエージェントが選んだ内容を記録し、ユーザーの言葉を省略できる。`record keywords ID "a, b"` は既存の記録にキーワードを追加する。`record rule` は、記録済みの incident に指示の行を付ける。 |
+| `record decide PROJECT "decision" ("words" [--by user] \| --by agent) [--topic T] [--title T] [--keywords "a, b"] [--rests-on "D<n>, …"] [--replaces D<n> \| --corrects D<n> \| --beside D<n>]`<br>`record premises PROJECT D<n> "D<n>, …"\|none`<br>`record keywords ID "a, b"`<br>`record reject PROJECT "proposal" "reason" [--reopen-when "condition"]`<br>`record retract PROJECT D<n> "reason"`<br>`record done PROJECT N`<br>`record log PROJECT "title" "line"…`<br>`record incident PROJECT "title" "line"… --rule "rule" --on PATH… [--error "excerpt"] --affects "search: result"`<br>`record rule PROJECT ID --rule "rule" --on PATH… [--error "excerpt"]`<br>`record incident --minor PROJECT "title"`<br>`record attempt PROJECT FILE "what was tried" failed\|partial\|worked`<br>`record index PROJECT [--dry-run] [--move-replaced]`<br>`record archive PROJECT`<br>`rotate [--month YYYY-MM] [--min-age SECONDS] LOG.md…` | 既定ではプロジェクトのファイルに書き込む（[プロジェクトのファイルへの書き込み](records.ja.md#プロジェクトのファイルへの書き込み)を参照）。`--by agent` はエージェントが選んだ内容を記録し、ユーザーの言葉を省略できる。`record premises` は既存の決定の前提を設定する。`record keywords ID "a, b"` は既存の記録にキーワードを追加する。`record rule` は、記録済みの incident に指示の行を付ける。 |
 | `review ID STATE` | 提案された規則など、store の記録の review の状態を設定する（[規則の承認](records.ja.md#規則の承認)を参照）。 |
 
 ### 保守・hook・評価
 
 | コマンド | 説明 |
 |---|---|
-| `nightly [--apply] [--no-rotate] [--no-catalog] [--out FILE]` | 毎日の点検を 1 回で実行する。`--apply` を付けない限り記録は変更しない。`--apply` を付けると、各 `LOG.md` から今月より前の月の項目を移し、8 KB を超えた track の現状行を古い順にその `LOG.md` へ移し、各本棚の `CATALOG.tsv` を書き出し、`ledger.keep_days` より古い発言の控えと session のキャッシュをアーカイブへ移す。点検はどちらでも実行し、後の決定が本文で置き換え・訂正したのに `DECISIONS.md` に残る決定の行、置き換え済みの決定への参照、壊れた参照、記録の形式の問題、incident の総ざらいの期限を報告する。語の重なりから、同じ主題の有効な決定の組、似た incident のまとまり、複数のプロジェクトに共通する決定・制約（共通の規則の候補）も示し、`research-mem reconcile` を既定の引数で実行した場合の候補件数も示す。報告は `<state_dir>/nightly.txt`（`--out` を指定するとそのファイル）にも書き出す。題が `incident review` の LOG の項目（`research-mem record log PROJECT "incident review" …`）が総ざらいの記録になる。承認済みの指示のうち、指示の変更・削除や対象の消失で、hook がその対象について出力しなくなった物と、決定と incident の指示のうち、消えたファイルか、記録の日より後に 3 回以上の commit で変わったファイルを挙げる物も挙げる。判定のモデルを指定すると、指示の下書き、同じ主題の決定の組の関係、原因が共通の incident の束とその指示の行の差分も加える。 |
+| `nightly [--apply] [--no-rotate] [--no-catalog] [--out FILE]` | 毎日の点検を 1 回で実行する。`--apply` を付けない限り記録は変更しない。`--apply` を付けると、各 `LOG.md` から今月より前の月の項目を移し、8 KB を超えた track の現状行を古い順にその `LOG.md` へ移し、各本棚の `CATALOG.tsv` を書き出し、`ledger.keep_days` より古い発言の控えと session のキャッシュをアーカイブへ移す。点検はどちらでも実行し、後の決定が本文で置き換え・訂正したのに `DECISIONS.md` に残る決定の行、置き換え済みの決定への参照、前提が変わった有効な決定、直近 7 日に変わった決定を引用する有効な決定、直近 30 日の検索のうち今も該当する記録が無いもの、壊れた参照、記録の形式の問題、incident の総ざらいの期限を報告する。語の重なりから、同じ主題の有効な決定の組、似た incident のまとまり、複数のプロジェクトに共通する決定・制約（共通の規則の候補）も示し、`research-mem reconcile` を既定の引数で実行した場合の候補件数も示す。報告は `<state_dir>/nightly.txt`（`--out` を指定するとそのファイル）にも書き出す。題が `incident review` の LOG の項目（`research-mem record log PROJECT "incident review" …`）が総ざらいの記録になる。承認済みの指示のうち、指示の変更・削除や対象の消失で、hook がその対象について出力しなくなった物と、決定と incident の指示のうち、消えたファイルか、記録の日より後に 3 回以上の commit で変わったファイルを挙げる物も挙げる。判定のモデルを指定すると、指示の下書き、同じ主題の決定の組の関係、原因が共通の incident の束とその指示の行の差分も加える。 |
 | `judge rules [-p PROJECT] [--limit N]`、`judge groups`、`judge approve N [--rule R] [--on PATH]…`、`judge cases`、`judge stale` | 実在する path を挙げていて指示の無い incident について、判定のモデルで指示を下書きする（下書きには、incident から写した文と実在する対象が必要）。原因が共通の incident の束についても指示を下書きし、番号を付ける。`approve` は提案を、`--rule`・`--on` で直した場合はその形で incident に書き込み、承認済みの例として控える。`cases` は、指示の変更・削除や対象の消失で hook がその対象について出力しなくなった承認済みの指示を、`stale` は、記録の後に消えたファイルか、記録の後に 3 回以上の commit で変わったファイルを挙げる記録を一覧にする。 |
 | `reconcile [PROJECT] [--limit N] [--json]` | 今も有効な記録のうち、元のファイルと照合する候補を、記録を変更せずに一覧にする。`PROJECT` を省略すると、設定済みの全プロジェクトが対象。対象は有効な決定、制約、track の現状と今後の作業の項目で、LOG、日付ディレクトリの記録、置き換え済みの決定は経緯として対象から外す。存在しないパスを指す記録、指しているファイル（設定済みのプロジェクトまたはホーム内）が記録日より後に更新された記録、記録日から 180 日を超えた有効な決定を示す。この順に優先し、条件が同じ場合は日付の古い順に、既定で 20 件まで表示する。各行に ID・日付・理由・記録のファイルと行番号を示す。原文の番号が無い現状・今後の作業は、ID で該当する節を開ける。`--json` では同じ項目を持つオブジェクトの一覧を返す。 |
 | `statements [--older-than DAYS] [--archive] [--delete]` | 発言の控えの件数・合計バイト数・最古と最新の更新日・`DAYS` 日より古いファイルの件数を表示する（既定は 30 日）。`--archive` は該当ファイルを `<state_dir>/archive/hook/` に移し、`--delete` は削除する。指定できるのはどちらか一方。`--older-than 0` は発言の控えをすべて対象とする。 |
