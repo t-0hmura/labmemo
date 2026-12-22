@@ -94,9 +94,11 @@ def decision_by(body, v):
 
 def change_references(body, v=JA):
     """The matches of v.change_reference_pattern (「D<n> を置き換え」 / "replaces D<n>") in a decision line's body, the
-    text after "D<n> YYYY-MM-DD · ": only in the decision's text, before the last " · " that holds the user's words."""
-    head, sep, _ = body.rpartition(" · ")
-    return list(re.finditer(v.change_reference_pattern, head if sep else body))
+    text after "D<n> YYYY-MM-DD · ": only in the decision's own text, not in its marks or the user's words."""
+    if not re.search(v.change_reference_pattern, body):
+        return []
+    from .premises import Marks
+    return list(re.finditer(v.change_reference_pattern, Marks(body, v).base))
 
 
 def decisions(project, path, v=JA):

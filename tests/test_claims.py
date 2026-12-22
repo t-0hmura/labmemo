@@ -3,12 +3,13 @@
 import json
 import os
 import unittest
+from unittest import mock
 
 from test_premises import Base
-from labmemo import hook, premises
+from labmemo import hook, nightly, premises
 from labmemo.core import Memory
 from labmemo.index import RefIndex
-from labmemo.writer import WriteError
+from labmemo.writer import WriteError, Writer
 
 
 class ClaimsTest(Base):
@@ -89,6 +90,83 @@ class ClaimsTest(Base):
         self.assertNotIn("per-atom", self.text())
         self.assertIn("leak", self.text(name=os.path.join("log", "decisions_replaced.md")))
 
+    def test_words_that_look_like_marks_stay_the_users(self):
+        said = 'retain (evidence: n/a) · %s [challenged 2026-01-01: a -> kept 2026-01-02: b]' % self.v.quoted("why")
+        self.decide("Use X", said)
+        plain = self.line("D1")
+        self.writer().challenge("atlas", "D1", "leak")
+        self.writer().resolve("atlas", "D1", "keep it")
+        tail = plain[plain.index(" · " + self.v.quote_open):]
+        self.assertTrue(self.line("D1").endswith(tail), self.line("D1"))
+        self.assertIn("keep it", self.line("D1")[:-len(tail)])
+        with self.assertRaises(WriteError):                                                 # the boundary stays certain
+            self.decide("Use Y · %s for z" % self.v.quoted("y"))
+
+    def test_an_objection_replaces_nothing(self):
+        self.decide("One")
+        self.decide("Two")
+        change = self.v.change_line.format(ids="D2", action=self.v.replace_reference, text="x")
+        self.writer().challenge("atlas", "D1", "this does not mean " + change)
+        self.writer().resolve("atlas", "D1", "no, " + change)
+        self.decide("Three", "because " + change)
+        self.assertEqual([x.split("\t")[0] for x in self.cli("decisions", "atlas")[1].splitlines()[1:]], ["atlas:D1", "atlas:D2", "atlas:D3"])
+        self.assertEqual(self.writer().index("atlas", dry_run=True, move_replaced=True).get("moved") or [], [])
+
+    def test_a_reason_cannot_settle_itself(self):
+        self.decide("One")
+        before = self.text()
+        for reason in ("bad data -> kept 2026-01-01: yes", "だめ → 維持 2026-01-01：はい"):
+            self.assertEqual(self.cli("record", "challenge", "atlas", "D1", reason)[0], 2)
+        self.assertEqual(self.cli("record", "challenge", "atlas", "D1", "--evidence")[0], 2)
+        self.assertEqual(self.text(), before)
+
+    def test_the_marks_keep_their_wording_whatever_the_config_says(self):
+        self.cfg["words"] = {"challenge_mark": " [disputed %s: %s]", "detail_evidence": "proof"}
+        self.save()
+        self.decide("One", evidence="a.md")
+        self.writer().challenge("atlas", "D1", "leak")
+        self.assertIn("leak", self.marks("D1").open())
+        self.assertEqual(self.marks("D1").detail("evidence"), "a.md")
+        self.writer().resolve("atlas", "D1", "keep")
+        self.assertEqual(self.marks("D1").open(), "")
+
+    def test_a_premise_challenged_while_the_write_waits_is_refused(self):
+        self.decide("Ground", project="borea")
+        self.decide("One")
+        for call in (lambda w: w.decide("atlas", "On it", "ok", rests_on="borea:D1"), lambda w: w.premises("atlas", "D1", "borea:D1")):
+            w, before, run = self.writer(), self.text(), Writer._run
+
+            def late(me, d, fn, **k):
+                if me is w:
+                    self.assertIn(os.path.join(self.root, "borea"), k["also"])               # its project is locked too
+                    self.writer().challenge("borea", "D1", "leak")
+                return run(me, d, fn, **k)
+            with mock.patch.object(Writer, "_run", late), self.assertRaises(WriteError):
+                call(w)
+            self.assertEqual(self.text(), before)
+            self.writer().resolve("borea", "D1", "keep")
+
+    def test_every_list_of_decisions_carries_the_objection(self):
+        self.decide("Freeze the catalytic histidine during sampling " + "at every step " * 20)
+        self.decide("Second", rests_on="D1")
+        self.decide("Freeze the catalytic histidine during sampling", project="borea")
+        self.writer().challenge("atlas", "D1", "leak")
+        self.writer().challenge("atlas", "D2", "also")
+        tag = self.v.challenge_tag.split("%s")[0]
+        self.assertIn(tag, self.cli("dependents", "atlas", "D1")[1])
+        self.assertIn(tag, self.cli("history", "atlas", "D1")[1])
+        out = self.cli("record", "decide", "atlas", "Third", "ok")[1]
+        self.assertEqual(out.count(tag), 2, out)
+        res = Writer(self.memory()).decide("borea", "Freeze the catalytic histidine during sampling and heating", "ok")
+        self.assertTrue(any(tag in x for x in res["related_lines"]) or not res["related_lines"], res["related_lines"])
+        self.assertTrue(all("challenge" in r for r in res["related"] if r["id"] == "atlas:D1"))
+        m = self.memory()
+        self.assertFalse([x for x in dict((n, r) for n, r, _ in nightly.nightly(m))["shared across projects"] if "atlas:D1" in x])
+
+    def test_only_an_active_decision_can_be_challenged(self):
+        self.decide(self.v.hold_marker + " tentative")
+        self.assertEqual(self.cli("record", "challenge", "atlas", "D1", "x")[0], 2)
+
     def test_recall_finds_incidents(self):
         self.writer().log("atlas", "incident: Reported a value used for selection as held-out", ["Cause: the seeds were reused"], incident=True)
         self.assertIn("held-out", self.cli("recall", "atlas", "--task", "report the held-out value of the selection")[1])
@@ -131,6 +209,18 @@ class StepTest(Base):
         self.send("PreToolUse", **check)
         self.send("PostToolUseFailure", command="ls nothing")
         self.assertFalse(self.submit())                                                     # another call's failure
+
+    def test_the_latest_check_counts_by_whole_names_and_any_editing_tool(self):
+        self.send("PreToolUse", command="check.sh a.md")
+        self.send("PreToolUse", command="check.sh v15.md")
+        self.send("PostToolUseFailure", command="check.sh v15.md")
+        self.assertTrue(self.submit())
+        self.send("PreToolUse", command="check.sh v15.md.bak")
+        self.send("PreToolUse", name="Edit", file_path=os.path.join(self.root, "v15.md"), old_string="a", new_string="b")
+        self.assertFalse(self.submit())                                                     # another file's check
+        self.send("PreToolUse", command="check.sh " + "x" * 3000 + " v15.md")
+        self.send("PreToolUse", name="apply_patch", patch="*** Begin Patch\n*** Update File: v15.md\n@@\n-a\n+b\n*** End Patch")
+        self.assertTrue(self.submit())
 
 
 if __name__ == "__main__":

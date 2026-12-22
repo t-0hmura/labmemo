@@ -734,6 +734,11 @@ class Memory:
                "source": "%s:%d" % (src["path"], src["line"])}
         if "by" in r:
             out["by"] = r["by"]
+        if r["kind"] == "decision":
+            from .premises import Marks
+            challenge = Marks(r["text"], self.words).open()
+            if challenge:
+                out["challenge"] = challenge
         if why:
             out["why"] = why
         return out
@@ -781,10 +786,6 @@ class Memory:
             notes = premises.to_check(changes, self.records[item["id"]], self.words)
             if notes:
                 item["check"] = notes
-            if item["kind"] == "decision":
-                challenge = premises.Marks(self.records[item["id"]]["text"], self.words).open()
-                if challenge:
-                    item["challenge"] = challenge
 
     def _shared_applies(self, r, names):
         """Whether a record's scope reaches any of the projects ``names`` (its own project always does)."""

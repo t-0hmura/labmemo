@@ -19,6 +19,12 @@ SHOWN = 10                    # dependents printed after a write; `labmemo depen
 RECENT_DAYS = 7               # nightly lists the decisions citing one changed in the last days (agent's choice)
 
 
+def wording(v):
+    """The wording of the details and challenge marks: that of the language, whatever "words" says, so that what is
+    written can be read back."""
+    return JA if v.language == "ja" else EN
+
+
 class Marks:
     """A decision's text in its parts. The marks stand between the decision and the user's words, in this order:
     details "(evidence: …; reopen when: …)", premises "(rests on …)", then each challenge "[challenged DATE:
@@ -32,9 +38,7 @@ class Marks:
             while cut > 0 and text[cut - 1] == " ":
                 cut -= 1
         else:
-            at = [m.start() for m in re.finditer(re.escape(sep), text)]
-            if at:                                          # the decision itself may hold the separator: its marks tell
-                cut = next((k for k in at if any(p.search(text[:k]) for _, p in _patterns(v.premise_mark))), at[0])
+            cut = text.find(sep)                            # `record decide` refuses a decision that holds it
         self.base, self.tail = (text[:cut], text[cut:]) if cut >= 0 else (text, "")
         self.details, self.premises, self.challenges = "", "", []
         found = True
@@ -55,7 +59,7 @@ class Marks:
 
     def detail(self, name):
         """The value of "evidence" or "reopen" ("" when the line has none)."""
-        labels = {getattr(w, "detail_" + name) for w in (self.v, EN, JA)}
+        labels = {getattr(w, "detail_" + name) for w in (EN, JA)}
         for part in re.split(r"\s*[;；]\s*", self.details.strip()[1:-1]):
             label, _, value = re.sub("：", ": ", part, count=1).partition(": ")
             if label.strip() in labels:
@@ -112,6 +116,7 @@ def remark(line, ids, project, v):
 
 def details(v, evidence="", reopen=""):
     """The details mark, or "" without any."""
+    v = wording(v)
     parts = [v.detail_form % (getattr(v, "detail_" + n), x) for n, x in (("evidence", evidence), ("reopen", reopen)) if x]
     return v.details_mark % v.detail_separator.join(parts) if parts else ""
 
@@ -216,8 +221,8 @@ def rows(m, found, limit=None):
     for r, rid, how in found[:limit]:
         path = os.path.realpath(r["source"]["path"])
         title = "" if any(path.startswith(z + "/") for z in m.hidden_roots) else " " + decision_title(v, r["text"])
-        out.append("%s\t%s\t%s%s\t%s:%d" % (r["id"], (v.premise_rests if how == "rests" else v.premise_cites) % rid,
-                                              r["date"], title, r["source"]["path"], r["source"]["line"]))
+        out.append("%s\t%s\t%s%s%s\t%s:%d" % (r["id"], (v.premise_rests if how == "rests" else v.premise_cites) % rid,
+                                              r["date"], tag(v, [], Marks(r["text"], v).open()), title, r["source"]["path"], r["source"]["line"]))
     return out
 
 

@@ -450,6 +450,8 @@ _VALUES = {
     'challenge_evidence': (' (evidence: %s)', '（根拠：%s）'),
     'challenge_tag': ('[challenged: do not rely on it until the user decides. %s]', '［異議あり：ユーザーが判断するまで根拠に使わない。%s］'),
     'challenge_usage': ('Usage: record challenge <project> D12 "reason" [--evidence PATH] (no square brackets)', '使い方: record challenge <project> D12 "異議の理由" [--evidence PATH]（〔〕と [] は使えない）'),
+    'challenge_inactive': ('%s is not an active decision', '%s は有効な決定ではない'),
+    'decide_separator': ('The decision must not contain `%s`: the user\'s words start there', '決定の文に `%s` は使えない（ユーザーの言葉の始まりと区別できない）'),
     'challenge_open': ('%s is already challenged: %s', '%s には未解決の異議がある：%s'),
     'challenge_none': ('%s has no open challenge', '%s に未解決の異議は無い'),
     'challenge_written': ('Challenged a decision in DECISIONS.md (%s). Show it to the user and ask for a decision: `record resolve` keeps it, `record decide … --replaces` replaces it:\n%s',

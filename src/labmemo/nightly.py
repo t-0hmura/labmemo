@@ -254,7 +254,8 @@ def shared_across_projects(m):
     v = m.words
     constraints = [r for r in m.records.values() if r["kind"] == "constraint" and r["status"] == "active"
                    and r["project"] in m.projects]
-    records = sorted(_active_decisions(m) + constraints, key=lambda r: r["id"])
+    settled = [r for r in _active_decisions(m) if not premises.Marks(r["text"], v).open()]
+    records = sorted(settled + constraints, key=lambda r: r["id"])
     index = _Overlap(_content(r, v) for r in records)
     rules = [_words(r["title"] + "\n" + r["text"]) for r in m.records.values()
              if r["kind"] == "rule" and r["scope"] == "global" and r["status"] == "active"]

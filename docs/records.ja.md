@@ -60,7 +60,7 @@ JSON では、決定の `by` 欄に `user` または `agent` が入ります。
 
 `"write_project_files": false` の場合、`record decide` と `record incident`（`--minor` を含む）は記録を共通の記録に保存し、その ID とパスを表示します。保存した記録は `search` と `read ID` で参照できます。一方、`decisions` の一覧はプロジェクトのファイルにある決定だけを対象とします。`decide --topic`、`--replaces`、`--corrects` や、`--evidence`・`--reopen-when` で決定の詳細を付けるなど、プロジェクトのファイルを使う操作は書き込み前に停止します。`--keywords` で指定したキーワードは、引き続き設定のキーワード表に保存します。この設定は `record` にのみ適用され、`add`、`rotate`、`nightly --apply` はプロジェクトのファイルを変更できます。
 
-既定では、`labmemo record decide|premises|scope|challenge|resolve|keywords|reject|retract|done|log|incident|rule|attempt|index` は、labmemo が読み込む書式で行を書き込みます。
+既定では、`labmemo record decide|premises|challenge|resolve|keywords|reject|retract|done|log|incident|rule|attempt|index` は、labmemo が読み込む書式で行を書き込みます。
 
 - `decide` は、`DECISIONS.md` の `## Decisions` または話題別の `##` 見出しの下に、`D<n> YYYY-MM-DD · text · "words"` の形式で決定を追加します。番号には、プロジェクトの決定ファイルとログファイルにある最大の `D<n>` の次の番号を使います。
   - `--by agent` を指定すると、引用の位置に `(agent's choice)`（日本語では `（agent が選択）`）が入ります。ユーザーの決定にはユーザーの言葉を指定します。`--by user` は省略できます。
