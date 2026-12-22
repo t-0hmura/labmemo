@@ -473,10 +473,6 @@ class Memory:
             self._load_hidden()
             self.projects = self._projects()
 
-    def scope_paths(self):
-        paths = self.config.get("scopes") or []
-        return [expand(str(p), self.base) for p in ([paths] if isinstance(paths, str) else paths)]
-
     def keyword_paths(self):
         paths = self.config.get("keywords") or []
         return [expand(str(p), self.base) for p in ([paths] if isinstance(paths, str) else paths)]

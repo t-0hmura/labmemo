@@ -26,7 +26,6 @@ JA = {
     'searched_before': '前の検索',
     'changed premises': '前提が変わった決定',
     'challenged decisions': '異議のある決定',
-    'only the decisions of this scope (repeatable)': 'この範囲の決定だけを出力（複数指定可）',
     'search misses': '該当なしの検索',
     'the active decisions that rest on or cite a decision': '決定を前提・引用とする有効な決定',
     'missing': '欠落',

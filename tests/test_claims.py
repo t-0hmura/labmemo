@@ -1,23 +1,17 @@
-"""Evidence, scope and reopen conditions of decisions, the decisions of the same scope shown before a new one, challenges,
-incidents in recall, and steps that count only when they succeeded and nothing changed since."""
+"""Evidence and reopen conditions of decisions, challenges, incidents in recall, and steps that count only when they succeeded and nothing changed since."""
 
 import json
 import os
 import unittest
 
 from test_premises import Base
-from labmemo import hook, premises, refs, selector
+from labmemo import hook, premises
 from labmemo.core import Memory
 from labmemo.index import RefIndex
-from labmemo.writer import SCOPE_SHOWN, WriteError
+from labmemo.writer import WriteError
 
 
 class ClaimsTest(Base):
-    def setUp(self):
-        super().setUp()
-        self.cfg["scopes"] = os.path.join(self.root, "store", "scopes.tsv")
-        self.save()
-
     def save(self):
         with open(self.config, "w", encoding="utf-8") as f:
             json.dump(self.cfg, f)
@@ -33,13 +27,13 @@ class ClaimsTest(Base):
 
     def test_the_marks_are_written_in_order_and_read_back(self):
         self.decide("Base")
-        said = 'yes (scope: none) and 〔異議 2026-01-01：x〕 [challenged 2026-01-01: y]'
-        self.decide("Pick inside each fold", said, rests_on="D1", evidence="runs/w11/results.json", scope="evaluation, method",
+        said = 'yes (evidence: none) and 〔異議 2026-01-01：x〕 [challenged 2026-01-01: y]'
+        self.decide("Pick inside each fold", said, rests_on="D1", evidence="runs/w11/results.json",
                     reopen_when="more than 10 enzymes")
         m = self.marks("D2")
         self.assertTrue(m.base.endswith("Pick inside each fold"))
-        self.assertEqual((m.detail("evidence"), m.scopes(), m.detail("reopen"), m.open()),
-                         ("runs/w11/results.json", {"evaluation", "method"}, "more than 10 enzymes", ""))
+        self.assertEqual((m.detail("evidence"), m.detail("reopen"), m.open()),
+                         ("runs/w11/results.json", "more than 10 enzymes", ""))
         self.assertEqual(m.text(), self.line("D2"))
         self.assertTrue(self.line("D2").endswith(said) or self.line("D2").endswith(said + self.v.quote_close))
         self.assertLess(self.line("D2").index("w11"), self.line("D2").index(self.v.premise_mark.strip()[:4], 40))
@@ -51,56 +45,11 @@ class ClaimsTest(Base):
 
     def test_a_value_that_would_break_the_mark_is_refused(self):
         before = self.text()
-        for k in ("evidence", "scope", "reopen_when"):
+        for k in ("evidence", "reopen_when"):
             for bad in ("a (b)", "a；b", "a; b"):
                 with self.assertRaises(WriteError, msg=(k, bad)):
                     self.decide("X", **{k: bad})
         self.assertEqual(self.text(), before)
-
-    def test_decisions_of_the_same_scope_come_before_the_new_one_is_written(self):
-        self.decide("Choose the descriptor without the held-out enzyme", scope="evaluation")
-        self.decide("Draw in teal", scope="figures")
-        before = self.text()
-        args = ("record", "decide", "atlas", "Main method: per-atom features", "ok", "--scope", "evaluation")
-        code, out, err = self.cli(*args)
-        self.assertEqual(code, 2)
-        self.assertIn("Choose the descriptor without the held-out enzyme", err)
-        self.assertNotIn("teal", err)
-        self.assertEqual(self.text(), before)
-        self.assertEqual(self.cli(*args, "--checked")[0], 0)
-        self.assertEqual(self.cli("record", "decide", "atlas", "No scope", "ok")[0], 2)          # the project uses scopes
-        self.assertEqual(self.cli("record", "decide", "atlas", "No scope", "ok", "--scope", "none")[0], 0)
-        self.assertEqual(self.cli("record", "decide", "borea", "No scope", "ok")[0], 0)          # this one does not
-        out = self.cli("decisions", "atlas", "--scope", "evaluation")[1]
-        self.assertEqual([x.split("\t")[0] for x in out.splitlines()[1:]], ["atlas:D1", "atlas:D3"])
-
-    def test_a_replacement_is_shown_the_others_of_its_scope(self):
-        self.decide("One", scope="evaluation")
-        self.decide("Two", scope="evaluation", checked=True)
-        code, out, err = self.cli("record", "decide", "atlas", "Three", "ok", "--scope", "evaluation", "--replaces", "D1")
-        self.assertEqual(code, 0, err)
-        self.assertIn("Two", out)
-
-    def test_the_table_gives_old_decisions_a_scope_without_touching_their_lines(self):
-        self.decide("Old one")
-        before = self.text()
-        self.assertEqual(self.cli("record", "scope", "atlas:D1", "evaluation, method")[0], 0)
-        self.assertEqual(self.cli("record", "scope", "atlas:D1", "evaluation")[0], 0)             # set again, not added
-        self.assertEqual(self.text(), before)
-        m = self.memory()
-        m.refresh()
-        self.assertEqual([s for _, s in premises.scoped(m, "atlas")], [{"evaluation"}])
-        self.assertIn("Old one", self.cli("record", "decide", "atlas", "New", "ok", "--scope", "evaluation")[2])
-        self.assertEqual(self.cli("record", "scope", "atlas:D9", "evaluation")[0], 2)
-
-    def test_a_long_scope_shows_the_newest_and_says_how_to_list_the_rest(self):
-        for i in range(SCOPE_SHOWN + 2):
-            self.decide("Rule %d" % i, scope="evaluation", checked=True)
-        with self.assertRaises(WriteError) as e:
-            self.decide("Next", scope="evaluation")
-        self.assertIn("Rule %d" % (SCOPE_SHOWN + 1), str(e.exception))
-        self.assertNotIn("Rule 1 ", str(e.exception))
-        self.assertIn("labmemo decisions atlas --scope evaluation", str(e.exception))
 
     def test_a_challenged_decision_says_so_everywhere_until_the_user_decides(self):
         self.decide("Use per-atom features")

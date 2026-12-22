@@ -30,7 +30,7 @@ def _print(obj, as_json, words):
 
 def _new_config(store="~/.labmemo", language="en"):
     return {"store": store, "keywords": os.path.join(store, "keywords.tsv"),
-            "scopes": os.path.join(store, "scopes.tsv"), "language": language, "sources": []}
+            "language": language, "sources": []}
 
 
 def cmd_init(a):

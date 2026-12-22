@@ -82,10 +82,10 @@ labmemo history petase-md D2
 
 **Decisions in chat logs.** `labmemo sessions -q TEXT` searches your messages in past Claude Code sessions. Add `--codex` to search Codex sessions. Ask your agent to list the decisions it finds with their dates, and review the list before the agent writes them to `DECISIONS.md`.
 
-**Future decisions.** Record new decisions with `labmemo record decide`, which assigns the next ID and date and shows existing active decisions under the same `##` heading. Add the heading before recording the first decision under a new topic. To give an existing decision a scope, use `labmemo record scope petase-md:D2 "force field"`. This writes to the configured `"scopes"` table and leaves the decision line intact.
+**Future decisions.** Record new decisions with `labmemo record decide`, which assigns the next ID and date and shows existing active decisions under the same `##` heading. Add the heading before recording the first decision under a new topic.
 
 ```bash
-labmemo record decide petase-md "Run each production run for 200 ns" "200 ns for every run" --topic Setup --scope "production run length"
+labmemo record decide petase-md "Run each production run for 200 ns" "200 ns for every run" --topic Setup
 ```
 
 ## A changelog or a journal as `LOG.md`

@@ -21,7 +21,7 @@ RECENT_DAYS = 7               # nightly lists the decisions citing one changed i
 
 class Marks:
     """A decision's text in its parts. The marks stand between the decision and the user's words, in this order:
-    details "(evidence: …; scope: …; reopen when: …)", premises "(rests on …)", then each challenge "[challenged DATE:
+    details "(evidence: …; reopen when: …)", premises "(rests on …)", then each challenge "[challenged DATE:
     reason]", with " -> kept DATE: words" in it once the user decided. The user's words are never read or changed."""
 
     def __init__(self, text, v):
@@ -54,16 +54,13 @@ class Marks:
         return self.base + self.details + self.premises + "".join(self.challenges) + self.tail
 
     def detail(self, name):
-        """The value of "evidence", "scope" or "reopen" ("" when the line has none)."""
+        """The value of "evidence" or "reopen" ("" when the line has none)."""
         labels = {getattr(w, "detail_" + name) for w in (self.v, EN, JA)}
         for part in re.split(r"\s*[;；]\s*", self.details.strip()[1:-1]):
             label, _, value = re.sub("：", ": ", part, count=1).partition(": ")
             if label.strip() in labels:
                 return value.strip()
         return ""
-
-    def scopes(self):
-        return {x for x in re.split(r"\s*[・,、]\s*", self.detail("scope")) if x}
 
     def open(self):
         """"DATE: reason" of the challenge the user has not decided yet, or ""."""
@@ -81,7 +78,7 @@ CHALLENGE = re.compile(r"[〔\[](?:異議|challenged) (?P<date>%s)[:：]\s*(?P<r
 
 @lru_cache(maxsize=8)
 def _patterns(form):
-    labels = "|".join(re.escape(getattr(w, "detail_" + n)) for w in (EN, JA) for n in ("evidence", "scope", "reopen"))
+    labels = "|".join(re.escape(getattr(w, "detail_" + n)) for w in (EN, JA) for n in ("evidence", "reopen"))
     premise = "|".join(re.escape(f.strip()).replace("%s", "(" + ID + r"(?:\s*[、,・]\s*" + ID + r")*)")
                        for f in sorted({form, EN.premise_mark, JA.premise_mark}))
     return (("challenge", re.compile(r"\s*" + CHALLENGE.pattern)), ("premises", re.compile(r"\s*(?:" + premise + r")$")),
@@ -113,28 +110,10 @@ def remark(line, ids, project, v):
     return m.text()
 
 
-def details(v, evidence="", scope="", reopen=""):
+def details(v, evidence="", reopen=""):
     """The details mark, or "" without any."""
-    parts = [v.detail_form % (getattr(v, "detail_" + n), x) for n, x in (("evidence", evidence), ("scope", scope), ("reopen", reopen)) if x]
+    parts = [v.detail_form % (getattr(v, "detail_" + n), x) for n, x in (("evidence", evidence), ("reopen", reopen)) if x]
     return v.details_mark % v.detail_separator.join(parts) if parts else ""
-
-
-def scope_table(m):
-    """{decision id: scopes} of the tables in the config's "scopes": for decisions recorded without --scope, whose lines
-    stay as they are (one line each: the id, a tab, the scopes)."""
-    from .index import keyword_rows
-    out = {}
-    for path in m.scope_paths():
-        for _, rid, words in keyword_rows(sources.read_lines(path) or []):
-            out.setdefault(rid, set()).update(words)
-    return out
-
-
-def scoped(m, project):
-    """[(record, scopes)] of the project's active decisions that have a scope, newest first."""
-    table = scope_table(m)
-    out = [(r, Marks(r["text"], m.words).scopes() | table.get(r["id"], set())) for r in refs.active_decisions(m, project)]
-    return sorted([x for x in out if x[1]], key=lambda x: -int(x[0]["id"].rsplit("D", 1)[1]))
 
 
 class Changes:

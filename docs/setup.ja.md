@@ -30,7 +30,6 @@ labmemo init                      # ~/.config/labmemo/config.json（または $L
   "store": "~/.labmemo",
   "keywords": "~/.labmemo/keywords.tsv",
   "language": "en",
-  "scopes": "~/.labmemo/scopes.tsv",
   "sources": [
     {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path"], "domains": ["research"]},
     {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"},
@@ -61,7 +60,6 @@ source の種類によっては、次の項目も指定できます。
 | `records_dir` | 各プロジェクトの `root` | 全プロジェクトの記録をプロジェクト外にまとめて置くディレクトリ。たとえばプロジェクト `petase-path` では、`DECISIONS.md`・`LOG.md`・`log/` と、既存の `ARCHIVE.md` があればそれも `<records_dir>/petase-path/` 配下に置く。`AGENTS.md` はクライアントが読み込むため、プロジェクトの `root` に残る。このキーを設定する際は、既存のファイルを対応するディレクトリへ移動する。 |
 | `projects` | — | 設定済みのプロジェクト（既存の作業環境から読み込むものを含む）に追加する `aliases` や `domains`（例：`{"petase-path": {"aliases": ["PETase path"]}}`）。 |
 | `hook` | — | hook の動作、上限、状態の保存先（各項目は表の下を参照）。 |
-| `scopes` | `"store"` 配下の `scopes.tsv`（`labmemo init` が設定） | 既存の決定の適用範囲を記した表のパス（複数の場合はリスト）。1 行に決定 ID、タブ、コンマ区切りの範囲を記す。`record scope` は最初の表に書き込む。 |
 | `index_dir` | `cache_dir` の指定時はその場所、未指定時はシステムの一時ディレクトリ配下のユーザーごとのディレクトリ | 参照用の索引（記録から作成する SQLite ファイル）を置くディレクトリ。ローカルディスクに置く。 |
 | `sessions` | `~/.claude`、`~/.codex` | labmemo が過去のセッションを探すクライアントごとのディレクトリ（Claude Code は `projects/`、Codex は `sessions/` の下を探す）。キーは `claude` と `codex`。 |
 | `scenes`、`domain_rules`、`core_rules` | — | hook の規則（[作業別の規則と共通の規則](reference.ja.md#作業別の規則と共通の規則)を参照）。 |

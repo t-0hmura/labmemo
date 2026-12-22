@@ -28,7 +28,6 @@ Add your projects and other sources to the config file. Set `"store"` to the dir
   "store": "~/.labmemo",
   "keywords": "~/.labmemo/keywords.tsv",
   "language": "en",
-  "scopes": "~/.labmemo/scopes.tsv",
   "sources": [
     {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path"], "domains": ["research"]},
     {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"},
@@ -64,7 +63,6 @@ Relative paths in the config are resolved against the config file's directory. O
 | `judge` | — | Judging model command, formatted as `{"command": [...], "timeout": 120}` (see [Configuration](reference.md#configuration)). |
 | `scenes`, `domain_rules`, `core_rules` | — | Rules for hooks (see [Task rules and shared rules](reference.md#task-rules-and-shared-rules)). |
 | `hook` | — | Hook behavior, limits, and state paths (see options below). |
-| `scopes` | `scopes.tsv` under `"store"` (set by `labmemo init`) | Path or list of paths to tables of scopes for existing decisions. Each row has a decision ID, a tab, and comma-separated scopes. `record scope` writes to the first table. |
 
 `hook` options:
 

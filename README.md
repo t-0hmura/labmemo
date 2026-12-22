@@ -48,7 +48,7 @@ Active decisions of other projects on the same subject (matched by words):
 mlip-bench D1 ~/work/mlip-bench/DECISIONS.md:4 Use ωB97M-V/def2-TZVPD for the reference · "the level of the training data"
 ```
 
-A decision can also carry its evidence, its scope and the condition for reconsidering it. With `--scope barrier`, labmemo first shows the active decisions of that scope and stops before writing, so that the agent notices a conflict. When new evidence speaks against a decision, `record challenge` marks it as challenged, and no other decision can rest on it until you decide.
+A decision can also carry its evidence and the condition for reconsidering it. When new evidence speaks against a decision, `record challenge` marks it as challenged: every later lookup says so, and no other decision can rest on it until you decide.
 
 ## Installation
 
