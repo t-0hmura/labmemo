@@ -497,12 +497,12 @@ def step_key(s):
     return "%s\t%s\t%s" % (s["name"], s["_op"].pattern, s["_step"].pattern)
 
 
-def mark_steps(hk, sub, text):
-    """Marks, in a context's state sub, the enforced rows whose step the call text is."""
+def mark_steps(hk, sub, text, cmd=""):
+    """Marks, in a context's state sub, the enforced rows whose step the call text is, with the words of its shell command."""
     steps = sub.setdefault("steps", {})
     for s in step_rows(hk):
         if s["_step"].search(text):                         # the latest call counts: an earlier one was on something else
-            steps[step_key(s)] = [time.strftime("%Y-%m-%dT%H:%M:%S"), digest(text), names_in_call(text)]
+            steps[step_key(s)] = [time.strftime("%Y-%m-%dT%H:%M:%S"), digest(text), names_in_call(cmd)]
             hk.dirty = True
 
 
@@ -510,18 +510,42 @@ def digest(text):
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
 
 
-def names_in_call(text):
-    """The file names among the words of a shell call ([] for another tool)."""
-    if not text.startswith("Bash "):
-        return []
-    words = re.findall(r"[^\s'\"`;|&<>()=]+", text[5:])
-    return sorted({os.path.basename(w) for w in words if "." in os.path.basename(w) or "/" in w})[:200]
+def names_in_call(cmd):
+    """The last path part of every word of a shell command, also of the script after `-c` and of a value after "="."""
+    import shlex
+
+    if isinstance(cmd, list):
+        words = list(map(str, cmd))
+    else:
+        cmd = str(cmd or "").replace("\\\n", "")
+        try:
+            lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+            lex.whitespace_split, lex.commenters = True, ""
+            words = list(lex)
+        except ValueError:                                  # an open quotation
+            words = re.findall(r"[^\s'\"`;|&<>()]+", cmd)
+    out = set()
+    for i, w in enumerate(words):
+        if i and re.fullmatch(r"-[a-z]*c", words[i - 1]) and w != cmd:
+            out.update(names_in_call(w))
+        for x in {w, w.partition("=")[2]}:
+            out.add(os.path.basename(x.rstrip("/")))
+    return sorted(out - {""})
+
+
+def taken_steps(hk, sub):
+    """The steps of a context's state, without those of another version's form: they cannot be taken back."""
+    steps = sub.setdefault("steps", {})
+    for k in [k for k, x in steps.items() if not (isinstance(x, list) and len(x) == 3)]:
+        del steps[k]
+        hk.dirty = True
+    return steps
 
 
 def unmark_steps(hk, sub, gone):
     """Takes back the steps for which ``gone`` (a test of the call's digest and file names) holds."""
-    steps = sub.get("steps") or {}
-    for k in [k for k, x in steps.items() if isinstance(x, list) and len(x) == 3 and gone(x[1], x[2])]:
+    steps = taken_steps(hk, sub)
+    for k in [k for k, x in steps.items() if gone(x[1], x[2])]:
         del steps[k]
         hk.dirty = True
 
@@ -590,8 +614,8 @@ def step_gate(hk, h, st):
     if h.get("tool_name") in EDITS:                         # a check that ran on the file no longer speaks for it
         edited = {os.path.basename(p) for p in write_paths(h, h["tool_name"], t0, "")}
         unmark_steps(hk, sub, lambda _, names: edited & set(names))
-    mark_steps(hk, sub, text)
-    steps, missing = sub.setdefault("steps", {}), []
+    mark_steps(hk, sub, text, "" if h.get("tool_name") in EDITS else t0.get("command", t0.get("cmd")))
+    steps, missing = taken_steps(hk, sub), []
     for s in rows:
         if not all(s["_op"].search(x) for x in texts):
             continue

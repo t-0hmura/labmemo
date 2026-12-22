@@ -32,14 +32,19 @@ class Marks:
 
     def __init__(self, text, v):
         self.v, text = v, text or ""
-        cut, sep = -1, " · " + v.quote_open
+        m = sources.D_LINE.match(text)                      # a whole line: "D<n> DATE · " is no part of the decision
+        self.head, text = (text[:m.start(3)], text[m.start(3):]) if m else ("", text)
+        self.later = []
         if sources.decision_by(text, v) == "agent":
-            cut = text.rfind("·")
-            while cut > 0 and text[cut - 1] == " ":
-                cut -= 1
-        else:
-            cut = text.find(sep)                            # `record decide` refuses a decision that holds it
-        self.base, self.tail = (text[:cut], text[cut:]) if cut >= 0 else (text, "")
+            at = [len(text[:text.rfind("·")].rstrip(" "))]
+        else:                                               # the first quotation; a written decision holds none itself
+            at = [m.start() for m in _quotation(v.quote_open).finditer(text)]
+            self.later = [text[:k] for k in at[1:]]
+        self.base, self.tail = (text[:at[0]], text[at[0]:]) if at else (text, "")
+        self._parse()
+
+    def _parse(self):
+        v = self.v
         self.details, self.premises, self.challenges = "", "", []
         found = True
         while found:
@@ -55,7 +60,26 @@ class Marks:
                     setattr(self, kind, m[0])
 
     def text(self):
-        return self.base + self.details + self.premises + "".join(self.challenges) + self.tail
+        return self.head + self.base + self.details + self.premises + "".join(self.challenges) + self.tail
+
+    def written(self):
+        """text(), or None when it would not be read back as these parts."""
+        new = Marks(self.text(), self.v)
+        same = all(getattr(new, k).strip() == getattr(self, k).strip() for k in ("head", "base", "details", "premises", "tail"))
+        return self.text() if same and [x.strip() for x in new.challenges] == [x.strip() for x in self.challenges] else None
+
+    def unclear(self):
+        """Whether an open challenge stands before a later quotation: a line written by hand whose decision holds a
+        quotation, or words of the user that look like a mark."""
+        if self.open():
+            return False
+        for text in self.later:
+            m = Marks.__new__(Marks)
+            m.v, m.head, m.later, m.base, m.tail = self.v, "", [], text, ""
+            m._parse()
+            if m.open():
+                return True
+        return False
 
     def detail(self, name):
         """The value of "evidence" or "reopen" ("" when the line has none)."""
@@ -81,6 +105,12 @@ CHALLENGE = re.compile(r"[〔\[](?:異議|challenged) (?P<date>%s)[:：]\s*(?P<r
 
 
 @lru_cache(maxsize=8)
+def _quotation(quote_open):
+    """The start of the user's words: the separator and an opening quotation mark, the configured or a usual one."""
+    return re.compile(" · (?:%s)" % "|".join(re.escape(x) for x in sorted({quote_open, EN.quote_open, JA.quote_open, "“"})))
+
+
+@lru_cache(maxsize=8)
 def _patterns(form):
     labels = "|".join(re.escape(getattr(w, "detail_" + n)) for w in (EN, JA) for n in ("evidence", "reopen"))
     premise = "|".join(re.escape(f.strip()).replace("%s", "(" + ID + r"(?:\s*[、,・]\s*" + ID + r")*)")
@@ -99,7 +129,7 @@ def named(text, project, v):
 def strip(text, v):
     """The text without its marks."""
     m = Marks(text, v)
-    return m.base + m.tail
+    return m.head + m.base + m.tail
 
 
 def mark(ids, project, v):
@@ -111,7 +141,7 @@ def remark(line, ids, project, v):
     """The decision line with its premise mark replaced (no mark when ids is empty)."""
     m = Marks(line, v)
     m.premises = mark(ids, project, v) if ids else ""
-    return m.text()
+    return m.written()
 
 
 def details(v, evidence="", reopen=""):
@@ -220,16 +250,17 @@ def rows(m, found, limit=None):
     v, out = m.words, []
     for r, rid, how in found[:limit]:
         path = os.path.realpath(r["source"]["path"])
-        title = "" if any(path.startswith(z + "/") for z in m.hidden_roots) else " " + decision_title(v, r["text"])
-        out.append("%s\t%s\t%s%s%s\t%s:%d" % (r["id"], (v.premise_rests if how == "rests" else v.premise_cites) % rid,
-                                              r["date"], tag(v, [], Marks(r["text"], v).open()), title, r["source"]["path"], r["source"]["line"]))
+        hidden = any(path.startswith(z + "/") for z in m.hidden_roots)
+        title = "" if hidden else tag(v, [], Marks(r["text"], v).open()) + " " + decision_title(v, r["text"])
+        out.append("%s\t%s\t%s%s\t%s:%d" % (r["id"], (v.premise_rests if how == "rests" else v.premise_cites) % rid,
+                                              r["date"], title, r["source"]["path"], r["source"]["line"]))
     return out
 
 
 def challenged(m):
     """The active decisions with an open challenge, one line each."""
     v = m.words
-    return ["%s\t%s\t%s:%d" % (r["id"], c, r["source"]["path"], r["source"]["line"])
+    return ["%s\t%s\t%s:%d" % (r["id"], r["date"] if refs._hidden(m, r["source"]["path"]) else c, r["source"]["path"], r["source"]["line"])
             for p in sorted(m.projects) for r in refs.active_decisions(m, p) for c in [Marks(r["text"], v).open()] if c]
 
 

@@ -875,8 +875,6 @@ class Writer:
         text, words, topic, title = one_line(text), one_line(words), one_line(topic) or None, one_line(title)
         if not text or (by == "user" and not words):
             raise WriteError(v.decide_usage)
-        if " · " + v.quote_open in text:                    # it would be read as the start of the user's words
-            raise WriteError(v.decide_separator % (" · " + v.quote_open))
         attribution = v.agent_choice_marker if by == "agent" else v.quoted(words)
         name, d = self.project_dir(project)
         if topic or replaces or corrects:
@@ -897,6 +895,12 @@ class Writer:
         if any(info):
             self._require_project_writes()
         grounds = premises.details(v, *info) + grounds
+
+        def readable(line):                                 # what is written must be read back in the same parts
+            m = premises.Marks(line, v)
+            if m.tail != " · " + attribution or not (m.details + m.premises).strip().endswith(grounds.strip()):
+                raise WriteError(v.decide_separator % (" · " + v.quote_open))
+            return line
         if title:                                           # the pending mark stays first, so the line stays pending
             hold = re.match(re.escape(v.hold_marker) + r"\s*", text)
             hold = hold.group(0) if hold else ""
@@ -935,7 +939,7 @@ class Writer:
             if sum(1 for l in lines[s:e] if DLINE.match(l)) >= 2:
                 _, newest_first = style(lines[s:e], DLINE)
             body = "%s · %s" % (what, attribution)
-            new = "%sD%d %s · %s" % (dash, n, date, body)
+            new = readable("%sD%d %s · %s" % (dash, n, date, body))
             shown = same_topic(lines, h, s, e, v=v)
             insert_in(lines, s, e, new, DLINE, newest_first)
             writes = []
@@ -953,7 +957,7 @@ class Writer:
         if self.m.config.get("write_project_files", True):
             res = self._run(d, fn, partners=True, also=self._premise_dirs(name, rests_on))
         else:
-            body = "%s · %s" % (text, attribution)
+            body = readable("%s · %s" % (text, attribution))
             res = self._store(name, "decision", title or text, body)
             ledger.note_recorded(self.m, res["id"])
             out["wrote"] = body
@@ -1006,9 +1010,11 @@ class Writer:
                 raise WriteError(v.premise_inactive % (premises.note(v, rid, changes.get(rid), name) if changes.get(rid) else x))
             if self.m.records[rid]["status"] != "active":              # pending
                 raise WriteError(v.premise_inactive % x)
-            challenge = premises.Marks(self.m.records[rid]["text"], v).open()
-            if challenge:
-                raise WriteError(v.premise_challenged % (x, challenge))
+            marks = premises.Marks(self.m.records[rid]["text"], v)
+            if marks.open():
+                raise WriteError(v.premise_challenged % (x, marks.open()))
+            if marks.unclear():
+                raise WriteError(v.marks_unclear % x)
             if rid not in ids:
                 ids.append(rid)
         if not ids:
@@ -1065,7 +1071,10 @@ class Writer:
             hits = [i for i, l in enumerate(lines) if DLINE.match(l) and "D" + DLINE.match(l).group(2) == did]
             if len(hits) != 1:
                 raise WriteError(v.decision_id_not_unique % did)
-            lines[hits[0]] = change(lines[hits[0]])
+            new = change(lines[hits[0]])
+            if new is None:                                 # it would be read back as something else
+                raise WriteError(v.marks_unclear % did)
+            lines[hits[0]] = new
             replace_all([(path, seen, "\n".join(lines))])
             return {"path": path, "written": [lines[hits[0]]], "messages": [message % (path, lines[hits[0]])]}
 
@@ -1090,8 +1099,10 @@ class Writer:
                 raise WriteError(v.challenge_inactive % did.strip())
             if m.open():
                 raise WriteError(v.challenge_open % (did.strip(), m.open()))
+            if m.unclear():
+                raise WriteError(v.marks_unclear % did.strip())
             m.challenges.append(w.challenge_mark % (self.today(), text))
-            if premises.Marks(m.text(), v).open() != "%s: %s" % (self.today(), text):
+            if not m.written() or premises.Marks(m.text(), v).open() != "%s: %s" % (self.today(), text):
                 raise WriteError(v.challenge_usage)         # a reason that would not be read back as it was written
             return m.text()
         res = self._remark(d, did.strip(), change, v.challenge_written)
@@ -1114,10 +1125,8 @@ class Writer:
             if not m.open():
                 raise WriteError(v.challenge_none % did.strip())
             k = next(i for i in range(len(m.challenges) - 1, -1, -1) if not premises.CHALLENGE.search(m.challenges[i])["kept"])
-            before = len(m.challenges)
             m.challenges[k] = m.challenges[k][:-1] + premises.wording(v).challenge_kept % (self.today(), v.quoted(words)) + m.challenges[k][-1]
-            after = premises.Marks(m.text(), v)
-            if after.open() or len(after.challenges) != before:
+            if not m.written() or premises.Marks(m.text(), v).open():
                 raise WriteError(v.resolve_usage)
             return m.text()
         return self._remark(d, did.strip(), change, v.resolve_written)
