@@ -6,33 +6,33 @@ After these six steps, your agent will read your project's state before answerin
 
 ## 1. Installation
 
-Install `research-mem` and initialize its configuration. [uv](https://docs.astral.sh/uv/) installs the tool in an isolated environment and downloads Python if needed; `pipx install research-mem` and `pip install research-mem` also work.
+Install `labmemo` and initialize its configuration. [uv](https://docs.astral.sh/uv/) installs the tool in an isolated environment and downloads Python if needed; `pipx install labmemo` and `pip install labmemo` also work.
 
 ```bash
-uv tool install research-mem
-research-mem init
+uv tool install labmemo
+labmemo init
 ```
 
 ```text
-research-mem: wrote ~/.config/research-mem/config.json (store ~/.research-mem)
+labmemo: wrote ~/.config/labmemo/config.json (store ~/.labmemo)
 ```
 
-Pass `--language ja` to `research-mem init` for Japanese records, output, and help. The hook commands written in step 4 use the absolute path to this installation, so your client needs no virtual environment of its own.
+Pass `--language ja` to `labmemo init` for Japanese records, output, and help. The hook commands written in step 4 use the absolute path to this installation, so your client needs no virtual environment of its own.
 
 ## 2. Your project
 
-A project is a directory with three Markdown files: `AGENTS.md` (purpose, current state, to-dos, and constraints), `DECISIONS.md` (decisions), and `LOG.md` (events and incidents). `research-mem add` registers the directory and creates any missing files with their default headings.
+A project is a directory with three Markdown files: `AGENTS.md` (purpose, current state, to-dos, and constraints), `DECISIONS.md` (decisions), and `LOG.md` (events and incidents). `labmemo add` registers the directory and creates any missing files with their default headings.
 
 ```bash
 cd ~/work/search-api                  # mkdir -p it first for a new project
-research-mem add .
+labmemo add .
 ```
 
 ```text
-research-mem: registered ~/work/search-api as search-api in ~/.config/research-mem/config.json
-research-mem: wrote ~/work/search-api/DECISIONS.md
-research-mem: wrote ~/work/search-api/LOG.md
-research-mem: wrote ~/work/search-api/AGENTS.md
+labmemo: registered ~/work/search-api as search-api in ~/.config/labmemo/config.json
+labmemo: wrote ~/work/search-api/DECISIONS.md
+labmemo: wrote ~/work/search-api/LOG.md
+labmemo: wrote ~/work/search-api/AGENTS.md
 ```
 
 By default, the project takes the directory's name; use `--name NAME` to set a custom one (required if the directory name contains spaces). Add a line or two under each heading in `AGENTS.md`, phrased as you would explain it to a colleague:
@@ -57,14 +57,14 @@ A small service that answers full-text queries over the team's documents.
 S1 Keep request bodies out of the logs.
 ```
 
-The hook reads these four headings by name, and each line under `Constraints` starting with `S` and a number becomes an individual record. Run `research-mem check` to verify your configuration:
+The hook reads these four headings by name, and each line under `Constraints` starting with `S` and a number becomes an individual record. Run `labmemo check` to verify your configuration:
 
 ```bash
-research-mem check
+labmemo check
 ```
 
 ```text
-config ~/.config/research-mem/config.json: 1 projects, 4 records
+config ~/.config/labmemo/config.json: 1 projects, 4 records
 hook: no record yet (it is written the next time a client runs it)
 no problems
 ```
@@ -74,14 +74,14 @@ no problems
 Use `--dry-run` to preview what the hook adds to a prompt without running a client:
 
 ```bash
-research-mem hook claude --dry-run --prompt "Where did we leave the index in search-api?" --cwd ~
+labmemo hook claude --dry-run --prompt "Where did we leave the index in search-api?" --cwd ~
 ```
 
 ```text
 Hook output: 511 characters total
 
 ## UserPromptSubmit (511 characters, limit 9500)
-research-mem: state of project search-api (~/work/search-api/AGENTS.md) · updated 2026-12-11
+labmemo: state of project search-api (~/work/search-api/AGENTS.md) · updated 2026-12-11
 If a record, the files or code, a decision and a constraint disagree, report it.
 # search-api
 
@@ -111,17 +111,17 @@ The command above sets the working directory for the preview to your home direct
 `setup` previews the changes for your client and shows the command to apply them. Replace `claude` with `codex` or `agy` for those clients.
 
 ```bash
-research-mem setup claude
+labmemo setup claude
 ```
 
 ```text
-Install the research-mem skill in ~/.claude/skills/research-mem
+Install the labmemo skill in ~/.claude/skills/labmemo
 Set up hook entries in ~/.claude/settings.json
-No changes applied. To apply them, run research-mem setup claude --apply
+No changes applied. To apply them, run labmemo setup claude --apply
 ```
 
 ```bash
-research-mem setup claude --apply
+labmemo setup claude --apply
 ```
 
 For Claude Code, you can install the same hooks and skill as a plugin instead; see [setup.md](setup.md#plugin) for both plugin and manual setup.
@@ -129,17 +129,17 @@ For Claude Code, you can install the same hooks and skill as a plugin instead; s
 Restart your client and ask it to summarize what it received:
 
 ```text
-Summarize the state and the constraints of search-api from what research-mem gave you.
+Summarize the state and the constraints of search-api from what labmemo gave you.
 ```
 
 If the answer mentions the nightly rebuild and keeping request bodies out of the logs, the project is registered and the agent has read its state. Step 3 previews what the hook itself adds. From here on, work as usual and mention the project by name in your prompts.
 
 ## 5. A recorded decision
 
-Tell the agent what you decided in your own words, and it will record it for you. Under the hood, it runs `research-mem record decide` with the project, the decision, and your exact words—which you can then query with `research-mem search`:
+Tell the agent what you decided in your own words, and it will record it for you. Under the hood, it runs `labmemo record decide` with the project, the decision, and your exact words—which you can then query with `labmemo search`:
 
 ```bash
-research-mem record decide search-api "Index the documents with SQLite FTS5" "Use SQLite FTS5 for the index."
+labmemo record decide search-api "Index the documents with SQLite FTS5" "Use SQLite FTS5 for the index."
 ```
 
 ```text
@@ -149,7 +149,7 @@ D1 2026-12-11 · Index the documents with SQLite FTS5 · "Use SQLite FTS5 for th
 ```
 
 ```bash
-research-mem search "FTS5"
+labmemo search "FTS5"
 ```
 
 ```text
@@ -164,16 +164,16 @@ Records are stored in one of two places, depending on the command. The command r
 | Record | Command | Location |
 |---|---|---|
 | Project-specific decisions, log entries, constraints, or state | `record` | The project's `DECISIONS.md`, `LOG.md`, or `AGENTS.md`, as editable Markdown lines |
-| Cross-project knowledge, rules, or scenes | `note` | The central store (`~/.research-mem`), one file per record |
+| Cross-project knowledge, rules, or scenes | `note` | The central store (`~/.labmemo`), one file per record |
 
-Rules proposed with `note rule` start as candidates until you approve them with `research-mem review ID active`; all other notes are active immediately. See [records.md](records.md) for all record types and formats.
+Rules proposed with `note rule` start as candidates until you approve them with `labmemo review ID active`; all other notes are active immediately. See [records.md](records.md) for all record types and formats.
 
 ## 6. A rule from a failure
 
 When something goes wrong, record the incident with the affected file and a one-sentence rule that would have prevented it:
 
 ```bash
-research-mem record incident search-api "The migration dropped the live index" \
+labmemo record incident search-api "The migration dropped the live index" \
   "The migration ran without a database file and rebuilt the index from nothing." \
   --on ~/work/search-api/migrate.py \
   --rule "Name the database file in the migration command before running it" \
@@ -192,14 +192,14 @@ Added an entry to LOG.md (~/work/search-api/LOG.md):
 From now on, the agent receives this rule once per conversation before editing or running that file:
 
 ```text
-research-mem: rules for this file or directory (from past incidents)
+labmemo: rules for this file or directory (from past incidents)
 - Name the database file in the migration command before running it (~/work/search-api/migrate.py · search-api:log:2026-12-11:ab76ba)
 ```
 
-Use `research-mem precheck PATH` to list the rules and recorded attempts and incidents for a file or directory on demand:
+Use `labmemo precheck PATH` to list the rules and recorded attempts and incidents for a file or directory on demand:
 
 ```bash
-research-mem precheck ~/work/search-api/migrate.py
+labmemo precheck ~/work/search-api/migrate.py
 ```
 
 ```text
@@ -213,7 +213,7 @@ Passing `--error "part of the error output"` attaches the rule to an error messa
 Rules can also apply to a type of work—called a *scene*—rather than a single file. A scene defines triggers (prompt keywords, commands, or file patterns) and points to a file whose `Required rules` section holds the rules. [examples/config.example.json](../examples/config.example.json) defines two example scenes with rules in [examples/RULES.md](../examples/RULES.md). The first injects these rules before `alembic upgrade head` runs:
 
 ```text
-research-mem: rules for the scene migration, instructions only (full text in the "Required rules" section of ~/work/search-api/RULES.md under "Migrations")
+labmemo: rules for the scene migration, instructions only (full text in the "Required rules" section of ~/work/search-api/RULES.md under "Migrations")
 migration:1 name the database file in the migration command before running it.
 migration:2 rebase the new migration onto the current head before committing it.
 ```

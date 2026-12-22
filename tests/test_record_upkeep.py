@@ -11,10 +11,10 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from research_mem import checks, nightly, refs, store, writer
-from research_mem.cli import main
-from research_mem.core import Memory
-from research_mem.writer import WriteError, Writer
+from labmemo import checks, nightly, refs, store, writer
+from labmemo.cli import main
+from labmemo.core import Memory
+from labmemo.writer import WriteError, Writer
 
 FILES = {
     "en": {"DECISIONS.md": "# p decisions\n\n## Decisions\nD1 2026-01-01 · use A · \"A\"\nD2 2026-01-02 · replaces D1: use B · \"B\"\n"

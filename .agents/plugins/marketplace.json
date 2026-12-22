@@ -1,8 +1,8 @@
 {
-  "name": "research-mem",
+  "name": "labmemo",
   "plugins": [
     {
-      "name": "research-mem",
+      "name": "labmemo",
       "source": {
         "source": "local",
         "path": "./"

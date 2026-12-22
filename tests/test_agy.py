@@ -9,10 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from helpers import harness_copy
-from research_mem import agy, hook
-from research_mem.cli import main
-from research_mem.core import Memory
-from research_mem.index import RefIndex
+from labmemo import agy, hook
+from labmemo.cli import main
+from labmemo.core import Memory
+from labmemo.index import RefIndex
 
 CONV = "c0ffee00-0000-4000-8000-000000000001"
 
@@ -167,16 +167,16 @@ class AgySetupTest(unittest.TestCase):
                               encoding="utf-8")
         plan = self.run_cli()
         self.assertIn(str(self.hooks), plan)
-        self.assertNotIn("research-mem", self.hooks.read_text(encoding="utf-8"))   # a dry run writes nothing
+        self.assertNotIn("labmemo", self.hooks.read_text(encoding="utf-8"))   # a dry run writes nothing
         self.run_cli("--apply")
         data = json.loads(self.hooks.read_text(encoding="utf-8"))
         self.assertIn("lint", data)
-        ours = data["research-mem"]
+        ours = data["labmemo"]
         self.assertEqual(sorted(ours), ["PostToolUse", "PreInvocation", "PreToolUse", "SessionStart", "Stop"])
         self.assertIn("write_file", ours["PreToolUse"][0]["matcher"])
         self.assertTrue(ours["PreInvocation"][0]["command"].endswith("hook agy"))
-        self.assertTrue((self.home / ".gemini" / "config" / "skills" / "research-mem" / "SKILL.md").is_file())
-        data["research-mem"]["enabled"] = False                              # the user's switch is kept
+        self.assertTrue((self.home / ".gemini" / "config" / "skills" / "labmemo" / "SKILL.md").is_file())
+        data["labmemo"]["enabled"] = False                              # the user's switch is kept
         self.hooks.write_text(json.dumps(data), encoding="utf-8")
         before = self.hooks.read_bytes()
         self.run_cli("--apply")

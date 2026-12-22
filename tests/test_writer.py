@@ -21,9 +21,9 @@ import time
 import unittest
 from unittest import mock
 
-from research_mem import nightly, writer
-from research_mem.core import Memory
-from research_mem.writer import WriteError, Writer
+from labmemo import nightly, writer
+from labmemo.core import Memory
+from labmemo.writer import WriteError, Writer
 
 HARNESS_BIN = os.environ.get("MEMOTREE_HARNESS_BIN", "")
 SESSION = "sess-1234"
@@ -93,14 +93,14 @@ def config(tmp, **extra):
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="research-mem")
+    p = argparse.ArgumentParser(prog="labmemo")
     sub = p.add_subparsers(dest="cmd", required=True)
     writer.register(sub)
     return p
 
 
 def run_researchmem(tmp, args, cfg=None):
-    """(rc, stdout, stderr) of `research-mem record …` / `research-mem rotate …` run in this process on tree tmp."""
+    """(rc, stdout, stderr) of `labmemo record …` / `labmemo rotate …` run in this process on tree tmp."""
     out, err = io.StringIO(), io.StringIO()
     env = {"CLAUDE_CODE_SESSION_ID": SESSION}
     with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
@@ -111,8 +111,8 @@ def run_researchmem(tmp, args, cfg=None):
 
 
 def tree_text(root):
-    """{relative path: text} of every file under root except the store and state of research-mem and the empty lock files
-    (research-mem also locks the projects that share decision numbers, so it may leave one more)."""
+    """{relative path: text} of every file under root except the store and state of labmemo and the empty lock files
+    (labmemo also locks the projects that share decision numbers, so it may leave one more)."""
     out = {}
     for dp, dns, fns in os.walk(root):
         dns[:] = sorted(d for d in dns if d not in ("_store", "_state"))
@@ -748,7 +748,7 @@ OPS = [
 class SameAsTheHarness(unittest.TestCase):
     def setUp(self):
         self.a = tempfile.mkdtemp(prefix="researchmem_hr_")              # the harness's tools write here
-        self.b = tempfile.mkdtemp(prefix="researchmem_mt_")              # research-mem writes here
+        self.b = tempfile.mkdtemp(prefix="researchmem_mt_")              # labmemo writes here
         for t in (self.a, self.b):
             make_tree(t)
             with open(os.path.join(t, "dash", "AGENTS.md"), "w", encoding="utf-8") as f:
@@ -807,7 +807,7 @@ class SameAsTheHarness(unittest.TestCase):
             self.assertEqual(tb[k].replace(self.b, "@"), ta[k].replace(self.a, "@"), k)
 
     def test_concurrent_with_the_harness(self):
-        """research-mem's writer and the harness's bin/record, both deciding on one project at once."""
+        """labmemo's writer and the harness's bin/record, both deciding on one project at once."""
         ctx = multiprocessing.get_context("fork")
         q = ctx.Queue()
         procs = [ctx.Process(target=_decide_many, args=(self.b, t, 6, q)) for t in "ab"]

@@ -8,9 +8,9 @@ import tempfile
 import unittest
 
 from helpers import harness_copy
-from research_mem import sources
-from research_mem.core import Memory, MemoryError_
-from research_mem.store import Store, StoreError, parse, read_text
+from labmemo import sources
+from labmemo.core import Memory, MemoryError_
+from labmemo.store import Store, StoreError, parse, read_text
 
 
 

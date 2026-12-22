@@ -9,10 +9,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from research_mem import checks, writer
-from research_mem.cli import main
-from research_mem.core import Memory
-from research_mem.words import EN, JA
+from labmemo import checks, writer
+from labmemo.cli import main
+from labmemo.core import Memory
+from labmemo.words import EN, JA
 
 LONG = ("- 2026-12-01：Moved the shop to the new host (see D4. The old host stays up). The cron jobs moved on the 2nd.\n"
         "  The mail relay is still on the old host.\n")

@@ -10,8 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from helpers import harness_copy
-from research_mem import core, sources
-from research_mem.core import Memory
+from labmemo import core, sources
+from labmemo.core import Memory
 
 
 class MoreSources(unittest.TestCase):
@@ -48,7 +48,7 @@ class MoreSources(unittest.TestCase):
             self.assertNotIn(hidden, text)
 
     def test_html_keeps_doi_and_arxiv_links(self):
-        from research_mem import sources
+        from labmemo import sources
         p = os.path.join(self.work, "links.html")
         with open(p, "w", encoding="utf-8") as f:
             f.write('<h2>Refs</h2><p><a href="https://doi.org/10.1000/xyz">paper</a> and '
@@ -59,7 +59,7 @@ class MoreSources(unittest.TestCase):
         self.assertNotIn("example.com", body)
 
     def test_base64_split_across_chunks(self):
-        from research_mem import sources
+        from labmemo import sources
         p = os.path.join(self.work, "big.html")
         with open(p, "w", encoding="utf-8") as f:
             f.write('<h2>A</h2><p>before</p><img src="data:image/png;base64,' + "QUJD" * 5000 + '"><p>after</p>')

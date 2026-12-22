@@ -1,6 +1,6 @@
-# research-mem — AIエージェントのための、研究プロジェクトをまたぐ共有メモリ
+# labmemo — AIエージェントのための、研究プロジェクトをまたぐ共有メモリ
 
-[![License](https://img.shields.io/github/license/t-0hmura/research-mem)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/research-mem)](https://github.com/t-0hmura/research-mem/releases/latest)
+[![License](https://img.shields.io/github/license/t-0hmura/labmemo)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest)
 
 [English](README.md) | 日本語
 
@@ -19,7 +19,7 @@ Claude Code・Codex・agyのhook、コマンド、skillからなり、Linuxとma
 
 設定や出力には2つの用語が登場します。*track*は各プロジェクトの`AGENTS.md`、*harness*は複数のプロジェクトを束ねる既存の作業環境を指します。既存環境の移行手順は[docs/migrate.ja.md](docs/migrate.ja.md)を参照してください。
 
-<img src="docs/figures/overview.ja.svg" alt="ユーザーがエージェントに指示し、エージェントはユーザーに質問する。A：エージェントは research-mem record で決定・却下・LOG項目・incidentを、research-mem note でノウハウと規則の案を記録する。AGENTS.md には現状・今後の作業・制約、DECISIONS.md には決定・ユーザーの言葉・却下した案、LOG.md には作業の経緯・incident・完了した作業、store にはノウハウ・規則の案・メモが入る。これらのファイルはプロジェクトごとにある。プロジェクト横断の索引は、これらのファイルと、プロジェクト共通の規則（全体・分野別）・skill（作業手順）・bookshelf（論文とPDF）・知識（知見とメモ）から作られる。B：1つのセッション内で、hookは作業開始時にプロジェクトの状態を、記録への言及時に1件1行の参照を、ツールを使う直前に作業の規則を追加する。会話の圧縮後には、想起済みの状態・規則とユーザー発言の原文を再度追加する。それ以外は、エージェントが recall、search、read で調べる。" width="830">
+<img src="docs/figures/overview.ja.svg" alt="ユーザーがエージェントに指示し、エージェントはユーザーに質問する。A：エージェントは labmemo record で決定・却下・LOG項目・incidentを、labmemo note でノウハウと規則の案を記録する。AGENTS.md には現状・今後の作業・制約、DECISIONS.md には決定・ユーザーの言葉・却下した案、LOG.md には作業の経緯・incident・完了した作業、store にはノウハウ・規則の案・メモが入る。これらのファイルはプロジェクトごとにある。プロジェクト横断の索引は、これらのファイルと、プロジェクト共通の規則（全体・分野別）・skill（作業手順）・bookshelf（論文とPDF）・知識（知見とメモ）から作られる。B：1つのセッション内で、hookは作業開始時にプロジェクトの状態を、記録への言及時に1件1行の参照を、ツールを使う直前に作業の規則を追加する。会話の圧縮後には、想起済みの状態・規則とユーザー発言の原文を再度追加する。それ以外は、エージェントが recall、search、read で調べる。" width="830">
 
 
 ## 使用例
@@ -29,14 +29,14 @@ Claude Code・Codex・agyのhook、コマンド、skillからなり、Linuxとma
 > プロトン化状態は petase-md に合わせて。MACE の論文（arXiv 2206.07697）は参考になる？
 
 ```text
-research-mem：参照（使用前に path を参照）
+labmemo：参照（使用前に path を参照）
 - project petase-md · PET の断片が結合した PETase の MD を流す · 発言に名前が出た別の project。track ~/work/petase-md/AGENTS.md · 2026-11-22
 - 本棚にある論文 Batatia_et_al_2022_mace · MACE: Higher Order Equivariant Message Passing Neural Networks for Fas · ~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22
 ```
 
 ---
 
-デフォルトでは、エージェントは決定をユーザーの言葉とともに`DECISIONS.md`に記録します。その際、research-memは同じ話題に関する現在の決定と、別プロジェクトにおける同じ主題の決定を提示します。
+デフォルトでは、エージェントは決定をユーザーの言葉とともに`DECISIONS.md`に記録します。その際、labmemoは同じ話題に関する現在の決定と、別プロジェクトにおける同じ主題の決定を提示します。
 
 > 障壁は ωB97M-V/def2-TZVPD の一点計算で出して。
 
@@ -54,13 +54,13 @@ mlip-bench D1 ~/work/mlip-bench/DECISIONS.md:4 参照の計算の水準は ωB97
 ## インストール方法
 
 ```bash
-uv tool install research-mem        # pipx install research-mem、pip install research-mem でも入る
-research-mem init --language ja
+uv tool install labmemo        # pipx install labmemo、pip install labmemo でも入る
+labmemo init --language ja
 ```
 
-続いて、hookとskillをクライアントに接続します。6ステップの導入ガイドは[docs/quickstart.ja.md](docs/quickstart.ja.md)、プラグインや手動での設定手順は[docs/setup.ja.md](docs/setup.ja.md)を参照してください。また、AIエージェントに「https://github.com/t-0hmura/research-mem をインストールして」と指示して導入することもできます。
+続いて、hookとskillをクライアントに接続します。6ステップの導入ガイドは[docs/quickstart.ja.md](docs/quickstart.ja.md)、プラグインや手動での設定手順は[docs/setup.ja.md](docs/setup.ja.md)を参照してください。また、AIエージェントに「https://github.com/t-0hmura/labmemo をインストールして」と指示して導入することもできます。
 
-この手順は[0.3.0](docs/reference.ja.md#030-の変更点)向けです。インストール済みのバージョンは`research-mem --version`で確認できます。プロジェクトを登録したら`research-mem check`を実行してください。なお、`"write_project_files": false`に設定すると、新しい決定とincidentはstoreに保存されます。
+この手順は[0.3.0](docs/reference.ja.md#030-の変更点)向けです。インストール済みのバージョンは`labmemo --version`で確認できます。プロジェクトを登録したら`labmemo check`を実行してください。なお、`"write_project_files": false`に設定すると、新しい決定とincidentはstoreに保存されます。
 
 
 ## 使い方
@@ -72,9 +72,9 @@ research-mem init --language ja
 
 ## ライセンス
 
-research-memはApache License 2.0の下で配布されています。[projectmem](https://github.com/riponcm/projectmem)（MIT License）を基にしたコードを含みます。詳細は[LICENSE](LICENSE)と[NOTICE](NOTICE)を参照してください。
+labmemoはApache License 2.0の下で配布されています。[projectmem](https://github.com/riponcm/projectmem)（MIT License）を基にしたコードを含みます。詳細は[LICENSE](LICENSE)と[NOTICE](NOTICE)を参照してください。
 
 
 ## ヘルプ
 
-質問、問題の報告、機能の要望は[Issues](https://github.com/t-0hmura/research-mem/issues)へお寄せください。
+質問、問題の報告、機能の要望は[Issues](https://github.com/t-0hmura/labmemo/issues)へお寄せください。

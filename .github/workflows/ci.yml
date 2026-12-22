@@ -37,10 +37,10 @@ jobs:
           python -m pip install build
           python -m build --wheel
           python -m pip install "$(ls dist/*.whl)"
-          research-mem --version
-          research-mem init
+          labmemo --version
+          labmemo init
           mkdir -p "$HOME/work/demo"
-          research-mem add "$HOME/work/demo"
-          research-mem check
-          research-mem setup claude          # the plan only: without --apply it changes nothing
+          labmemo add "$HOME/work/demo"
+          labmemo check
+          labmemo setup claude          # the plan only: without --apply it changes nothing
           test ! -e "$HOME/.claude/settings.json"

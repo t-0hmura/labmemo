@@ -9,8 +9,8 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from research_mem import setup
-from research_mem.cli import main
+from labmemo import setup
+from labmemo.cli import main
 
 
 USER_HOOK = {"matcher": "Read", "hooks": [{"type": "command", "command": "user-hook"}]}
@@ -51,7 +51,7 @@ class SetupTest(unittest.TestCase):
             examples = [json.loads(block.split("```", 1)[0]) for block in text.split("```json\n")[1:]]
             for client in ("claude", "codex", "agy"):
                 with self.subTest(filename=filename, client=client):
-                    command = "research-mem hook " + client
+                    command = "labmemo hook " + client
                     expected = (setup._agy_hooks(filename, None, command) if client == "agy" else
                                 setup._hooks(filename, None, client, command))
                     self.assertIn(json.loads(expected), examples)
@@ -62,9 +62,9 @@ class SetupTest(unittest.TestCase):
         for client in ("claude", "codex", "agy"):
             with self.subTest(client=client):
                 self.assertEqual(self.run_cli(client).splitlines()[-1],
-                                 f"No changes applied. To apply them, run research-mem setup {client} --apply")
+                                 f"No changes applied. To apply them, run labmemo setup {client} --apply")
                 self.assertEqual(self.run_cli(client, "--config", str(self.config)).splitlines()[-1],
-                                 f"変更は未適用です。適用するには research-mem setup {client} --apply"
+                                 f"変更は未適用です。適用するには labmemo setup {client} --apply"
                                  f" --config '{self.config}' を実行してください。")
         self.assertEqual(self.snapshot(), before)
 
@@ -97,7 +97,7 @@ class SetupTest(unittest.TestCase):
         self.assertIn("--config '" + str(self.config) + "' hook codex", data["hooks"]["PreToolUse"][1]["hooks"][0]["command"])
         self.assertEqual(hooks.with_suffix(".json.bak").read_text(encoding="utf-8"), hooks_original)
         self.assertEqual(config.with_suffix(".toml.bak").read_text(encoding="utf-8"), toml_original)
-        self.assertIn("# research-mem", (self.codex / "skills/research-mem/SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("# labmemo", (self.codex / "skills/labmemo/SKILL.md").read_text(encoding="utf-8"))
         applied = self.snapshot()
         self.run_cli(*args, "--apply")
         self.assertEqual(self.snapshot(), applied)
@@ -106,10 +106,10 @@ class SetupTest(unittest.TestCase):
         settings = self.claude / "settings.json"
         original = self.seed(settings)
         mcp = self.claude / ".claude.json"
-        mcp_original = '{"mcpServers":{"custom":{"command":"custom"},"research-mem":{"command":"old"}}}'
+        mcp_original = '{"mcpServers":{"custom":{"command":"custom"},"labmemo":{"command":"old"}}}'
         mcp.write_text(mcp_original, encoding="utf-8")
         args = ("claude", "--config", str(self.config), "--apply")
-        self.assertIn("claude mcp remove --scope user research-mem", self.run_cli(*args))      # an earlier setup's server
+        self.assertIn("claude mcp remove --scope user labmemo", self.run_cli(*args))      # an earlier setup's server
         self.assertEqual(mcp.read_text(encoding="utf-8"), mcp_original)                    # is named, not touched
         data = json.loads(settings.read_text(encoding="utf-8"))
         self.assertEqual(data["hooks"]["PreToolUse"][0], USER_HOOK)
@@ -119,7 +119,7 @@ class SetupTest(unittest.TestCase):
         self.assertNotIn("AskUserQuestion", data["hooks"]["PreToolUse"][1]["matcher"])   # a question is seen after it
         self.assertEqual(data["hooks"]["PostToolUse"][0]["matcher"], "AskUserQuestion")
         self.assertEqual(settings.with_suffix(".json.bak").read_text(encoding="utf-8"), original)
-        self.assertTrue((self.claude / "skills/research-mem/SKILL.md").is_file())
+        self.assertTrue((self.claude / "skills/labmemo/SKILL.md").is_file())
         applied = self.snapshot()
         self.run_cli(*args)
         self.assertEqual(self.snapshot(), applied)
@@ -174,6 +174,6 @@ class SetupTest(unittest.TestCase):
                 self.run_cli("codex", "--apply")
                 data = tomllib.loads(config.read_text(encoding="utf-8"))
                 self.assertEqual(data["features"], {"fast_mode": True, "hooks": True})
-                self.assertNotIn("research-mem", data.get("mcp_servers", {}))
+                self.assertNotIn("labmemo", data.get("mcp_servers", {}))
                 if "custom" in original:
                     self.assertEqual(data["mcp_servers"]["custom"], {"command": "custom"})

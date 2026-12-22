@@ -10,9 +10,9 @@ import tempfile
 import unittest
 
 from helpers import harness_copy
-from research_mem import sources
-from research_mem.cli import main
-from research_mem.core import Memory, MemoryError_
+from labmemo import sources
+from labmemo.cli import main
+from labmemo.core import Memory, MemoryError_
 
 
 class StoreOnlyRecords(unittest.TestCase):

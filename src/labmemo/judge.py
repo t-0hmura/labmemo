@@ -4,7 +4,7 @@ with them.
 The model is any command that reads a prompt on stdin and writes an answer holding one JSON object on stdout, set in
 the config as "judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120}. Without it the model steps
 are skipped. A model's answer never changes a record by itself: drafts and groupings are proposals that a person
-approves (`research-mem judge approve N`), and relations between records are listed for a person to check.
+approves (`labmemo judge approve N`), and relations between records are listed for a person to check.
 
   rule drafts      a rule (instruction and targets) for incidents that name paths but have none
   relations        whether a pair of decisions on the same subject is the same, a replacement, a refinement, a
@@ -224,7 +224,7 @@ def relations(m):
         except (TypeError, ValueError):
             conf = 0.0
         lines.append(v.judge_relation % (a["id"], b["id"], getattr(v, "judge_rel_" + rel), conf,
-                                         "research-mem read %s %s" % (shlex.quote(a["id"]), shlex.quote(b["id"]))))
+                                         "labmemo read %s %s" % (shlex.quote(a["id"]), shlex.quote(b["id"]))))
     return lines
 
 

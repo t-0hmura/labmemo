@@ -12,11 +12,11 @@ import unittest
 from unittest import mock
 
 from helpers import workdir
-from research_mem import cli, hook, misses, nightly, premises, refs, selector
-from research_mem.core import Memory
-from research_mem.index import RefIndex
-from research_mem.words import EN, JA
-from research_mem.writer import WriteError, Writer
+from labmemo import cli, hook, misses, nightly, premises, refs, selector
+from labmemo.core import Memory
+from labmemo.index import RefIndex
+from labmemo.words import EN, JA
+from labmemo.writer import WriteError, Writer
 
 TRACK = "# %s\n\n## %s\n%s\n\n## %s\n\n## %s\n\n## %s\n"
 
@@ -300,7 +300,7 @@ class RejectAndMissTest(Base):
     def test_the_suggested_command_keeps_the_query_whole(self):
         q = 'nonsense "red" $HOME it\'s'
         line = misses.nightly(self.log_misses(q), datetime.date.today())[0]
-        self.assertEqual(shlex.split(line[line.index("research-mem record keywords"):])[-1], q)
+        self.assertEqual(shlex.split(line[line.index("labmemo record keywords"):])[-1], q)
 
     def test_short_words_keep_the_case_that_search_tells_apart(self):
         self.log_misses("RDX", "rdx")

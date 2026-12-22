@@ -2,39 +2,39 @@
 
 [English](migrate.md) | 日本語
 
-すでに `AGENTS.md` や `CLAUDE.md`、決定の記録、changelog、論文フォルダがあるプロジェクトを research-mem に取り込む手順です。research-mem は所定の書式の Markdown を読み込むため、ファイルの種類ごとに書式を整えていきます。research-mem 自体は何も削除しませんが、この手順では既存ファイルを編集するため、別ブランチで作業するかバックアップを残してください。以下の例は日本語設定（`"language": "ja"`）の書式です。英語の書式は [英語版](migrate.md) を参照してください。
+すでに `AGENTS.md` や `CLAUDE.md`、決定の記録、changelog、論文フォルダがあるプロジェクトを labmemo に取り込む手順です。labmemo は所定の書式の Markdown を読み込むため、ファイルの種類ごとに書式を整えていきます。labmemo 自体は何も削除しませんが、この手順では既存ファイルを編集するため、別ブランチで作業するかバックアップを残してください。以下の例は日本語設定（`"language": "ja"`）の書式です。英語の書式は [英語版](migrate.md) を参照してください。
 
 ## エージェントへの依頼
 
 この作業はエージェントに任せられます。以下のプロンプト内のパスを自分の環境に合わせて書き換え、貼り付けてください。
 
-> research-mem の docs/migrate.ja.md を読んで、~/work/petase-md のプロジェクトを research-mem に取り込んで。既存のファイルは残して。変更する前に計画を見せて。各決定の日付と私の言葉は、元のメモから取って。最後に `research-mem check --records` を実行して、表示された内容を教えて。
+> labmemo の docs/migrate.ja.md を読んで、~/work/petase-md のプロジェクトを labmemo に取り込んで。既存のファイルは残して。変更する前に計画を見せて。各決定の日付と私の言葉は、元のメモから取って。最後に `labmemo check --records` を実行して、表示された内容を教えて。
 
 ## プロジェクトに必要なファイルと設定
 
 プロジェクトのルートに次の 3 つのファイルを置き、設定ファイルに 1 項目を登録します。
 
-| ファイル | research-mem が読み込む書式 |
+| ファイル | labmemo が読み込む書式 |
 |---|---|
 | `AGENTS.md` | プロジェクトの track。`## 目的と結論`、`## 現状`、`## 今後の作業`、`## 本 project 固有の制約` の各節を設けます。 |
 | `DECISIONS.md` | `## 決定` または話題ごとの見出しの下に、`D<n> YYYY-MM-DD · 本文 · 「言葉」` の形式で決定を 1 件 1 行で書きます。 |
 | `LOG.md` | 項目ごとに `## YYYY-MM-DD 題` の見出しで 1 つの節を書きます。 |
 
-不足しているファイルは `research-mem check` で確認できます。`DECISIONS.md` がない状態では、`research-mem record` は決定を書き込みません。まずは `research-mem add` を実行してください。設定にプロジェクトが登録され、見出しのみの 2 ファイルが作成されます。
+不足しているファイルは `labmemo check` で確認できます。`DECISIONS.md` がない状態では、`labmemo record` は決定を書き込みません。まずは `labmemo add` を実行してください。設定にプロジェクトが登録され、見出しのみの 2 ファイルが作成されます。
 
 ```bash
-research-mem add ~/work/petase-md
+labmemo add ~/work/petase-md
 ```
 
 ```text
-research-mem：/home/you/work/petase-md を petase-md として /home/you/.config/research-mem/config.json に登録
-research-mem：/home/you/work/petase-md/DECISIONS.md を作成
-research-mem：/home/you/work/petase-md/LOG.md を作成
+labmemo：/home/you/work/petase-md を petase-md として /home/you/.config/labmemo/config.json に登録
+labmemo：/home/you/work/petase-md/DECISIONS.md を作成
+labmemo：/home/you/work/petase-md/LOG.md を作成
 ```
 
 `--name` を指定しない場合、プロジェクト名にはディレクトリ名が使われます。見出しは設定の `language` に従って作成されます。既存のファイルや設定内の他の項目は変更されません。
 
-よく参照する記録には、`research-mem record keywords ID "a, b"` で別の検索語を追加するようエージェントに指示してください。
+よく参照する記録には、`labmemo record keywords ID "a, b"` で別の検索語を追加するようエージェントに指示してください。
 
 書式の詳細は [records.ja.md](records.ja.md) を参照してください。
 
@@ -59,7 +59,7 @@ research-mem：/home/you/work/petase-md/LOG.md を作成
 
 **現状の項目。** 各項目は `- 2026-11-22：200 ns の本計算を 3 本終えた。` のように日付で始まる箇条書きにします。hook は最新の 2 項目を出力します。
 
-**制約。** 各制約には `S1 本計算の軌跡は消さない（ほかの project が読む）。` のように番号を付けます。番号のない制約は `research-mem check --records` で報告されます。
+**制約。** 各制約には `S1 本計算の軌跡は消さない（ほかの project が読む）。` のように番号を付けます。番号のない制約は `labmemo check --records` で報告されます。
 
 ```text
 問題：~/work/petase-md/AGENTS.md:13	形に合わない行（本 project 固有の制約）	- 本計算の軌跡は消さない（ほかの project が読む）。
@@ -80,16 +80,16 @@ D1 2026-10-02 · 力場は ff14SB、水は TIP3P にする（docs/adr/0001-force
 
 ```bash
 printf 'D2 2026-11-05 · D1 を置き換え：力場は ff19SB、水は OPC にする · 「ff19SB には OPC」\n' >> DECISIONS.md
-research-mem record index petase-md --move-replaced
-research-mem history petase-md D2
+labmemo record index petase-md --move-replaced
+labmemo history petase-md D2
 ```
 
-**会話ログにある決定。** `research-mem sessions -q TEXT` を使うと、Claude Code の過去のセッションからユーザーの発言を検索できます。Codex のセッションを検索するには `--codex` を付けます。見つかった決定をエージェントに日付付きで一覧化させ、エージェントが書き込む前に確認してください。
+**会話ログにある決定。** `labmemo sessions -q TEXT` を使うと、Claude Code の過去のセッションからユーザーの発言を検索できます。Codex のセッションを検索するには `--codex` を付けます。見つかった決定をエージェントに日付付きで一覧化させ、エージェントが書き込む前に確認してください。
 
-**今後の決定。** 新しい決定は `research-mem record decide` で記録します。番号と日付が自動で付与され、同じ話題の現在の決定が表示されます。話題は `DECISIONS.md` の `##` 見出しに対応しているため、新しい話題の決定を初めて記録する際は、先にファイルへ見出しを追加しておいてください。
+**今後の決定。** 新しい決定は `labmemo record decide` で記録します。番号と日付が自動で付与され、同じ話題の現在の決定が表示されます。話題は `DECISIONS.md` の `##` 見出しに対応しているため、新しい話題の決定を初めて記録する際は、先にファイルへ見出しを追加しておいてください。
 
 ```bash
-research-mem record decide petase-md "本計算は 1 本 200 ns 流す" "毎回 200 ns まで流して" --topic 設定
+labmemo record decide petase-md "本計算は 1 本 200 ns 流す" "毎回 200 ns まで流して" --topic 設定
 ```
 
 ## changelog や日誌から `LOG.md` への移行
@@ -104,11 +104,11 @@ research-mem record decide petase-md "本計算は 1 本 200 ns 流す" "毎回 
 - PET の断片が結合した PETase の系を組んだ。
 ```
 
-research-mem は新しい項目を先頭に追加します。`research-mem nightly --apply` を実行すると前月以前の節が `log/YYYY-MM.md` へ移動しますが、移動後も `research-mem search` で検索できます。
+labmemo は新しい項目を先頭に追加します。`labmemo nightly --apply` を実行すると前月以前の節が `log/YYYY-MM.md` へ移動しますが、移動後も `labmemo search` で検索できます。
 
 ## 複数のプロジェクト
 
-各プロジェクトは設定の `sources` に 1 件ずつ登録します。`research-mem add` で追加するほか、手動で記述しても構いません。`aliases`（`research-mem add` では `--alias`）には、プロンプト内でそのプロジェクトを指す際に使う別名を指定します。
+各プロジェクトは設定の `sources` に 1 件ずつ登録します。`labmemo add` で追加するほか、手動で記述しても構いません。`aliases`（`labmemo add` では `--alias`）には、プロンプト内でそのプロジェクトを指す際に使う別名を指定します。
 
 ```json
 {
@@ -122,7 +122,7 @@ research-mem は新しい項目を先頭に追加します。`research-mem night
 }
 ```
 
-research-mem は、プロジェクトのルートにある日付付きの作業ディレクトリ（`20261120_ts_scan/` など）内の `README.md` や報告も読み込みます。読み込ませない場合は、そのプロジェクトの設定に `"dated": false` を追加します。
+labmemo は、プロジェクトのルートにある日付付きの作業ディレクトリ（`20261120_ts_scan/` など）内の `README.md` や報告も読み込みます。読み込ませない場合は、そのプロジェクトの設定に `"dated": false` を追加します。
 
 ## メモと論文
 
@@ -149,17 +149,17 @@ MACE は、高次の多体 message を使う等変な message passing neural net
 {"type": "bookshelf", "root": "~/papers"}
 ```
 
-`research-mem shelf catalog` を実行すると、本棚のルートに `CATALOG.tsv` が作成されます。このファイルがある場合は記載された論文のみが記録の対象となるため、論文を追加した際は再実行してください。`research-mem nightly --apply` でも同じ処理が実行されます。また、`research-mem check --records` では、論文ディレクトリより上位の各ディレクトリに、内容を一覧にした `INDEX.md` が必要です。全文検索用に PDF の本文を抽出するには `research-mem papers --update` を実行します。この機能には `pypdf` が必要です。
+`labmemo shelf catalog` を実行すると、本棚のルートに `CATALOG.tsv` が作成されます。このファイルがある場合は記載された論文のみが記録の対象となるため、論文を追加した際は再実行してください。`labmemo nightly --apply` でも同じ処理が実行されます。また、`labmemo check --records` では、論文ディレクトリより上位の各ディレクトリに、内容を一覧にした `INDEX.md` が必要です。全文検索用に PDF の本文を抽出するには `labmemo papers --update` を実行します。この機能には `pypdf` が必要です。
 
 ## 結果の確認
 
 ```bash
-research-mem check                      # プロジェクト、記録、不足しているファイル
-research-mem check --records            # 記録の書式と参照
-research-mem decisions petase-md        # 有効な決定を 1 件 1 行で
-research-mem search "プロトン化"        # 自分の記録にある語
-research-mem recall petase-md --task "軌跡をクラスタリングする"
-research-mem hook claude --dry-run --prompt "petase-md の軌跡をクラスタリングして。" --cwd ~
+labmemo check                      # プロジェクト、記録、不足しているファイル
+labmemo check --records            # 記録の書式と参照
+labmemo decisions petase-md        # 有効な決定を 1 件 1 行で
+labmemo search "プロトン化"        # 自分の記録にある語
+labmemo recall petase-md --task "軌跡をクラスタリングする"
+labmemo hook claude --dry-run --prompt "petase-md の軌跡をクラスタリングして。" --cwd ~
 ```
 
 `recall` は、そのプロジェクトに関して hook がエージェントに渡す内容を表示するとともに、hook が 1 行の参照に使う名前の索引も更新します。`recall` を実行しない場合、hook がファイルの変更を確認する頻度は最大でも 2 分に 1 回のため、追加したばかりの論文やプロジェクトは直後のプロンプトの参照に含まれないことがあります。
@@ -167,7 +167,7 @@ research-mem hook claude --dry-run --prompt "petase-md の軌跡をクラスタ�
 最後のコマンドは、プロジェクト名を含むプロンプトに付与される内容を表示します。
 
 ```text
-research-mem：project petase-md の状態（~/work/petase-md/AGENTS.md） · 更新 2026-11-22
+labmemo：project petase-md の状態（~/work/petase-md/AGENTS.md） · 更新 2026-11-22
 記録と file・code、決定、制約の食い違いは報告が必要
 # petase-md — PETase の MD
 
@@ -178,15 +178,15 @@ PET の断片が結合した PETase の MD を流す。
 
 ## 元に戻す手順
 
-記録は手元のファイルに保存されているため、research-mem がなくてもそのまま読めます。research-mem を外す際は、以下の場所に作成・変更された内容を元に戻します。
+記録は手元のファイルに保存されているため、labmemo がなくてもそのまま読めます。labmemo を外す際は、以下の場所に作成・変更された内容を元に戻します。
 
-| 場所 | research-mem が作成・変更したもの | 元に戻す方法 |
+| 場所 | labmemo が作成・変更したもの | 元に戻す方法 |
 |---|---|---|
 | プロジェクト | `record` が `DECISIONS.md`、`LOG.md`、`AGENTS.md` に追加した行、`log/` 配下のファイル、空の `.record.lock` | 記録は通常の Markdown のため、残しても問題ありません。導入前の状態に戻す場合は、バージョン管理を使って復元します。 |
 | 本棚 | `CATALOG.tsv` | 削除します。 |
-| クライアント | `~/.claude/settings.json` の hook 設定。Codex では `~/.codex/hooks.json` の項目と `~/.codex/config.toml` の `hooks = true`。`skills/research-mem` のスキル | `research-mem setup` 実行時に、元の設定ファイルと同じディレクトリへ `.bak` のバックアップが保存されています。バックアップから戻すか、`research_mem hook` を実行する項目を削除します。あわせてスキルのディレクトリも削除します。 |
-| 設定 | `~/.config/research-mem/config.json` | 削除します。 |
-| ストア | `~/.research-mem`（`research-mem note` で記録したノウハウやメモを格納） | メモが必要なら残し、不要なら削除します。 |
-| 状態 | `~/.local/state/research-mem`、およびシステムの一時ディレクトリ内の `research-mem-*` ディレクトリ | 削除します。キャッシュと索引は research-mem がファイルから再生成しますが、状態のディレクトリにある発言の控えと検索語の記録は復元できません。 |
+| クライアント | `~/.claude/settings.json` の hook 設定。Codex では `~/.codex/hooks.json` の項目と `~/.codex/config.toml` の `hooks = true`。`skills/labmemo` のスキル | `labmemo setup` 実行時に、元の設定ファイルと同じディレクトリへ `.bak` のバックアップが保存されています。バックアップから戻すか、`labmemo hook` を実行する項目を削除します。あわせてスキルのディレクトリも削除します。 |
+| 設定 | `~/.config/labmemo/config.json` | 削除します。 |
+| ストア | `~/.labmemo`（`labmemo note` で記録したノウハウやメモを格納） | メモが必要なら残し、不要なら削除します。 |
+| 状態 | `~/.local/state/labmemo`、およびシステムの一時ディレクトリ内の `labmemo-*` ディレクトリ | 削除します。キャッシュと索引は labmemo がファイルから再生成しますが、状態のディレクトリにある発言の控えと検索語の記録は復元できません。 |
 
-`research-mem nightly` を cron に登録していた場合は、その項目も削除します。
+`labmemo nightly` を cron に登録していた場合は、その項目も削除します。

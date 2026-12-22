@@ -2,7 +2,7 @@
 index, and the monthly move of LOG.md.
 
 A port of the harness's ``bin/record`` and ``bin/logrotate.py``: the same formats, the same numbering and the same locks,
-so that research-mem, the harness's tools and several agents can write one project at the same time.
+so that labmemo, the harness's tools and several agents can write one project at the same time.
 
 - Dates are today's in the configured time zone (``"timezone"`` in the config; Asia/Tokyo when a harness source is
   configured, as the harness does; else the local time).
@@ -51,7 +51,7 @@ RELATED_HEAD = JA.related_head
 ROTATE_DATE = re.compile(r"^## (\d{4}-\d{2}-\d{2})")
 ACTIONS = ("decide", "premises", "keywords", "retract", "done", "reject", "log", "incident", "rule", "attempt", "index", "archive")
 COMMANDS = ("record", "rotate")
-TMP_SUFFIX = ".research-mem-tmp"
+TMP_SUFFIX = ".labmemo-tmp"
 INCIDENT_USAGE = JA.incident_usage
 
 _PROCESS_LOCK = threading.RLock()
@@ -1550,7 +1550,7 @@ class Writer:
 # --- the command line -------------------------------------------------------------------------------------
 
 def register(sub):
-    """Add `research-mem record <action> …` (bin/record's arguments) and `research-mem rotate …` (bin/logrotate.py's)."""
+    """Add `labmemo record <action> …` (bin/record's arguments) and `labmemo rotate …` (bin/logrotate.py's)."""
     p = sub.add_parser("record", help=tx("update project records, or save decisions and incidents in the store "
                                          "when write_project_files is false"))
     p.add_argument("action", choices=ACTIONS)
@@ -1608,7 +1608,7 @@ def _say(lines, stream=None):
 
 
 def run(memory, a):
-    """Run `research-mem record …` or `research-mem rotate …` and print what bin/record or logrotate.py print. Exit code."""
+    """Run `labmemo record …` or `labmemo rotate …` and print what bin/record or logrotate.py print. Exit code."""
     v = memory.words
     w = Writer(memory)
     if a.cmd == "rotate":

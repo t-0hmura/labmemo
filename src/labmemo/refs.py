@@ -1346,7 +1346,7 @@ def run(m, a):
         try:
             res = decisions(m, a.project, a.offset)
         except Exception as e:                              # unknown project, bad offset
-            print(tx("research-mem: %s") % e, file=sys.stderr)
+            print(tx("labmemo: %s") % e, file=sys.stderr)
             return 2
         lines = [v.decisions_total % (res["project"], res["total"], res["offset"])]
         lines += [_decision_row(v, d) for d in res["decisions"]]
@@ -1370,7 +1370,7 @@ def run(m, a):
             dirs = Writer(m, related=False)._number_dirs(m.projects[p]["root"])[1:]
             partners = {roots[os.path.realpath(x)]: [p] for x in dirs if os.path.realpath(x) in roots}
         except Exception as e:                              # unknown project or decision
-            print(tx("research-mem: %s") % e, file=sys.stderr)
+            print(tx("labmemo: %s") % e, file=sys.stderr)
             return 2
         _say(premises.rows(m, premises.dependents(m, dict.fromkeys(ids, ""), partners)) or
              [v.premise_none % v.id_separator.join(ids)])
@@ -1388,11 +1388,11 @@ def run(m, a):
             else:
                 _say(related(m, a.dir, sys.stdin.read(), v.related_head)[0])
         except ValueError as e:
-            print(tx("research-mem: %s") % e, file=sys.stderr)
+            print(tx("labmemo: %s") % e, file=sys.stderr)
             return 2
         return 0
     if (a.cites or a.used_in) and (a.check or a.target):
-        print(tx("research-mem refs: give one of NAME, --check, --cites FILE or --used-in PAPER"), file=sys.stderr)
+        print(tx("labmemo refs: give one of NAME, --check, --cites FILE or --used-in PAPER"), file=sys.stderr)
         return 2
     if a.cites:
         if a.edges:
@@ -1427,13 +1427,13 @@ def run(m, a):
         _say(lines)
         return 0
     if a.edges:
-        print(tx("research-mem refs: --edges goes with --cites or --used-in"), file=sys.stderr)
+        print(tx("labmemo refs: --edges goes with --cites or --used-in"), file=sys.stderr)
         return 2
     if a.check:
         _say(refs_check(m))
         return 0
     if not a.target:
-        print(tx("research-mem refs: give a name, an alias or a path (or --check, --cites FILE, --used-in PAPER)"), file=sys.stderr)
+        print(tx("labmemo refs: give a name, an alias or a path (or --check, --cites FILE, --used-in PAPER)"), file=sys.stderr)
         return 2
     rows = pointing_to(m, a.target)
     if not rows:

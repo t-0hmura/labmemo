@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "research-mem"
+name = "labmemo"
 version = "0.3.0"
 description = "Shared memory for AI agents across research projects"
 readme = "README.md"
@@ -18,17 +18,17 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-pdf = ["pypdf>=4.0"]                     # the page text of papers (`research-mem papers --update`)
+pdf = ["pypdf>=4.0"]                     # the page text of papers (`labmemo papers --update`)
 
 [project.urls]
-Repository = "https://github.com/t-0hmura/research-mem"
-Issues = "https://github.com/t-0hmura/research-mem/issues"
+Repository = "https://github.com/t-0hmura/labmemo"
+Issues = "https://github.com/t-0hmura/labmemo/issues"
 
 [project.scripts]
-research-mem = "research_mem.cli:main"
+labmemo = "labmemo.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.data-files]
-"share/research-mem/skill/research-mem" = ["skills/research-mem/SKILL.md"]
+"share/labmemo/skill/labmemo" = ["skills/labmemo/SKILL.md"]

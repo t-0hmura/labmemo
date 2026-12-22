@@ -113,7 +113,7 @@ class _Hidden:
 
     def dir(self, d):
         """Whether a directory is hidden as a whole (excluded, or a worker-only root)."""
-        return self(os.path.join(d, ".research-mem-probe"))
+        return self(os.path.join(d, ".labmemo-probe"))
 
 
 # --- the query language (bookshelf-search) -------------------------------------------------------------
@@ -300,7 +300,7 @@ def papers(m, words, any_=False, limit=10):
     for shelf in shelves(m):
         units, n_units, avg, cat, has_pages = _search_shelf(shelf, ts, hidden, m.words)
         if not has_pages:
-            notes.append(tx("no page text in %s (run `research-mem papers --update`); searched CATALOG.tsv and ABSTRACT.md only")
+            notes.append(tx("no page text in %s (run `labmemo papers --update`); searched CATALOG.tsv and ABSTRACT.md only")
                          % shelf["store"])
         ids = sources.paper_ids(sources.shelf_papers(shelf["root"], m.words))
         df = [sum(1 for u in units if u[5][i]) for i in range(len(ts))]
@@ -1078,13 +1078,13 @@ def run(m, a):
                 print(catalog(m, a.shelf))
                 return 0
             if not a.inbox:
-                print(tx("research-mem: shelf check needs the inbox directory"), file=sys.stderr)
+                print(tx("labmemo: shelf check needs the inbox directory"), file=sys.stderr)
                 return 2
             for line in inbox_check(m, a.inbox, a.shelf):
                 print(line)
             return 0
     except FulltextError as e:
-        print(tx("research-mem: %s") % e, file=sys.stderr)
+        print(tx("labmemo: %s") % e, file=sys.stderr)
         return 2
     return 2
 
@@ -1099,16 +1099,16 @@ def _run_papers(m, a):
             print(json.dumps(dict(s, removed=len(s["removed"])), ensure_ascii=False))
         return 0
     if not a.words:
-        print(tx("research-mem: give words to search for (or --update)"), file=sys.stderr)
+        print(tx("labmemo: give words to search for (or --update)"), file=sys.stderr)
         return 2
     if not 1 <= a.limit <= 50:
-        print(tx("research-mem: -n must be 1 to 50"), file=sys.stderr)
+        print(tx("labmemo: -n must be 1 to 50"), file=sys.stderr)
         return 2
     t0 = time.time()
     r = papers(m, a.words, a.any, a.limit)
     r["seconds"] = round(time.time() - t0, 3)
     if r.get("note"):
-        print(tx("research-mem: %s") % r["note"], file=sys.stderr)
+        print(tx("labmemo: %s") % r["note"], file=sys.stderr)
     if a.json:
         print(json.dumps(r, ensure_ascii=False))
         return 0 if r["results"] else 1

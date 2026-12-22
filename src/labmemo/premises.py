@@ -15,7 +15,7 @@ from . import refs, sources
 from .words import EN, JA
 
 ID = r"(?:[^\s:：、,()（）]+:)?D\d+"
-SHOWN = 10                    # dependents printed after a write; `research-mem dependents` prints them all
+SHOWN = 10                    # dependents printed after a write; `labmemo dependents` prints them all
 RECENT_DAYS = 7               # nightly lists the decisions citing one changed in the last days (agent's choice)
 
 

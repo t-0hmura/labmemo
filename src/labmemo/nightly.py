@@ -1,7 +1,7 @@
-"""`research-mem nightly`: the upkeep checks to run once a day (for example from cron), in one command.
+"""`labmemo nightly`: the upkeep checks to run once a day (for example from cron), in one command.
 
 It reports, and changes no record. With `--apply` it also moves earlier months of each project's LOG.md to
-log/YYYY-MM.md (as `research-mem rotate`), moves the oldest state lines of each track over 8 KB to its LOG.md, and rewrites each shelf's CATALOG.tsv (as `research-mem shelf catalog`);
+log/YYYY-MM.md (as `labmemo rotate`), moves the oldest state lines of each track over 8 KB to its LOG.md, and rewrites each shelf's CATALOG.tsv (as `labmemo shelf catalog`);
 either of those two can be turned off. The report goes to stdout and to <state_dir>/nightly.txt.
 
   log months       earlier months moved out of each LOG.md
@@ -80,7 +80,7 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
     step("track state", lambda: writer.Writer(m, related=False).prune_tracks(dry=not apply)["messages"])
     step("obsolete", lambda: refs.obsolete(m))
     step("changed premises", lambda: premises.nightly(m, today))
-    step("replaced lines", lambda: ["%s:%d\t%s -> D%s\tresearch-mem record index %s --move-replaced" % x for x in replaced(m)])
+    step("replaced lines", lambda: ["%s:%d\t%s -> D%s\tlabmemo record index %s --move-replaced" % x for x in replaced(m)])
     step("references", lambda: refs.check(m))
     memo = []
 
@@ -109,7 +109,7 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
     from . import judge
     step("approved cases", lambda: judge.approved_cases(m))
     step("stale records", lambda: judge.stale_records(m))
-    if judge.configured(m):                         # the model's proposals: numbered for `research-mem judge approve`
+    if judge.configured(m):                         # the model's proposals: numbered for `labmemo judge approve`
         step("rule drafts", lambda: judge.draft_rules(m))
         step("relations", lambda: judge.relations(m))
         step("incident groups", lambda: judge.incident_groups(m))
@@ -216,7 +216,7 @@ def subject_pairs(m):
 def same_subject_decisions(m):
     v = m.words
     for pair, shared, index in _subject_pairs(m):
-        command = "`research-mem read %s`" % " ".join(shlex.quote(r["id"]) for r in pair)
+        command = "`labmemo read %s`" % " ".join(shlex.quote(r["id"]) for r in pair)
         yield _candidate_row(v, [_decision_label(r, v) for r in pair], shared, index, command)
 
 
@@ -307,7 +307,7 @@ def replaced(m):
 
 
 def report(sections, when):
-    lines = ["research-mem nightly %s" % when]
+    lines = ["labmemo nightly %s" % when]
     for name, rows, err in sections:
         if name != "reconcile" or err:
             lines.append(tx("## %s: %s") % (tx(name), tx("failed (%s)") % err if err else "%d" % len(rows)))

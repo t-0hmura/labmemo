@@ -9,8 +9,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from research_mem import hook, store
-from research_mem.store import locked_append
+from labmemo import hook, store
+from labmemo.store import locked_append
 
 HOLD = """
 import fcntl, sys, time

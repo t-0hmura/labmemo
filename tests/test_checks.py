@@ -14,10 +14,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from helpers import harness_copy, workdir
-from research_mem import checks, hook
-from research_mem.cli import main
-from research_mem.core import Memory
-from research_mem.writer import Writer
+from labmemo import checks, hook
+from labmemo.cli import main
+from labmemo.core import Memory
+from labmemo.writer import Writer
 
 HARNESS_BIN = os.environ.get("MEMOTREE_HARNESS_BIN", "")     # a harness's bin/ to compare with (optional)
 
@@ -44,11 +44,11 @@ class ProjectLayoutChecks(unittest.TestCase):
         return status, json.loads(out.getvalue())["problems"]
 
     def test_missing_config_reports_path_and_init_without_creating_it(self):
-        with patch.dict(os.environ, RESEARCH_MEM_CONFIG=str(self.config_path)):
+        with patch.dict(os.environ, LABMEMO_CONFIG=str(self.config_path)):
             with redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(main(["check"]), 1)
             self.assertIn("missing config file", out.getvalue())
-            self.assertIn("research-mem init", out.getvalue())
+            self.assertIn("labmemo init", out.getvalue())
             self.assertNotIn("no problems", out.getvalue())
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(main(["--config", str(self.config_path), "check", "--records", "--json"]), 1)
@@ -62,8 +62,8 @@ class ProjectLayoutChecks(unittest.TestCase):
             self.config = {"language": language, "sources": []}
             status, problems = self.check()
             self.assertEqual(status, 1)
-            self.assertIn("research-mem add DIR", problems[0])
-            self.assertNotIn("research-mem init", problems[0])
+            self.assertIn("labmemo add DIR", problems[0])
+            self.assertNotIn("labmemo init", problems[0])
 
     def test_existing_notes_find_missing_files_and_wrong_heading(self):
         (self.thesis / "CLAUDE.md").write_text("# Thesis notes\n", encoding="utf-8")

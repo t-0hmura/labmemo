@@ -1,4 +1,4 @@
-"""`research-mem eval --scenes`: the share of a scene's operations that came after its required step, counted by
+"""`labmemo eval --scenes`: the share of a scene's operations that came after its required step, counted by
 replaying Claude Code transcripts and Codex rollouts (mem-tree D113)."""
 
 import contextlib
@@ -9,9 +9,9 @@ import tempfile
 import time
 import unittest
 
-from research_mem import comply
-from research_mem.cli import main
-from research_mem.core import Memory
+from labmemo import comply
+from labmemo.cli import main
+from labmemo.core import Memory
 
 OP, STEP = r"(^|[\s/])publish\b", r"(^|\s)check\b"
 
