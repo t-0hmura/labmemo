@@ -2,25 +2,27 @@
 
 English | [日本語](migrate.ja.md)
 
-This guide covers projects that already have notes, such as an `AGENTS.md` or `CLAUDE.md`, decision records, a changelog or a folder of papers. research-mem expects Markdown in a fixed format; each section below shows how to adapt one type of file. research-mem deletes nothing, but these steps modify your existing files, so work on a branch or keep a backup.
+This guide explains how to adapt existing project files—such as `AGENTS.md` or `CLAUDE.md`, decision records, a changelog, or a folder of papers—to the Markdown formats research-mem expects. research-mem never deletes files, but migration modifies existing ones, so work on a branch or keep a backup.
 
 ## Delegation to an agent
 
-Your agent can handle the migration for you. Paste a prompt like this one, using your own path:
+Your agent can handle the migration for you. Paste a prompt like this, substituting your own project path:
 
-> Read research-mem's docs/migrate.md and bring the project at ~/work/petase-md into research-mem. Keep my existing files and show me the plan before changing anything. For each decision, take the date and my original wording from the note where it was made. At the end, run `research-mem check --records` and show me the output.
+> Read research-mem's docs/migrate.md and migrate the project at ~/work/petase-md into research-mem. Keep my existing files and show me a plan before changing anything. For each decision, use the date and my original wording from the source note. Finally, run `research-mem check --records` and show me the output.
 
 ## Required files and config
 
-A project is a directory with three files in its root and one entry in the config.
+Each project requires a config entry and three files in its root directory:
 
-| File | What research-mem expects |
+| File | Expected content |
 |---|---|
-| `AGENTS.md` | The project track, containing `## Purpose`, `## State`, `## To-do` and `## Constraints`. |
+| `AGENTS.md` | Project track containing `## Purpose`, `## State`, `## To-do`, and `## Constraints`. |
 | `DECISIONS.md` | One line per decision under `## Decisions` or a topic heading: `D<n> YYYY-MM-DD · text · "words"`. |
 | `LOG.md` | One section per entry: `## YYYY-MM-DD title`. |
 
-`research-mem check` flags missing files, and `research-mem record` refuses to write a decision if `DECISIONS.md` does not exist. Run `research-mem add` to register the project in the config and create starter `DECISIONS.md` and `LOG.md` files with only their headings:
+See [records.md](records.md) for the full format specification.
+
+`research-mem check` flags missing files, and `research-mem record` refuses to write decisions without `DECISIONS.md`. Run `research-mem add` to register the project in the config and create heading-only starter `DECISIONS.md` and `LOG.md` files:
 
 ```bash
 research-mem add ~/work/petase-md
@@ -32,20 +34,16 @@ research-mem: wrote /home/you/work/petase-md/DECISIONS.md
 research-mem: wrote /home/you/work/petase-md/LOG.md
 ```
 
-By default, the project takes the directory name (override with `--name`). Existing files and the rest of the config are left untouched.
-
-Ask the agent to add alternative search terms to frequently used records with `research-mem record keywords ID "a, b"`.
-
-See [records.md](records.md) for the full format specification.
+The project name defaults to the directory name (override with `--name`); existing files and other config entries are left untouched. Ask your agent to add alternative search terms to frequently used ones with `research-mem record keywords ID "a, b"`.
 
 ## A track in another format
 
-**Projects with only `CLAUDE.md`.** Move your project notes into `AGENTS.md` and leave a single line, `@AGENTS.md`, in `CLAUDE.md`. Claude Code loads the track through that line, and Codex reads `AGENTS.md` directly.
+**Projects with only `CLAUDE.md`.** Move your project notes into `AGENTS.md` and leave a single `@AGENTS.md` line in `CLAUDE.md`. Claude Code loads `AGENTS.md` through that reference, while Codex reads it directly.
 
-**Custom headings.** The hook shows the sections for purpose, state, to-dos and constraints; sections with other headings remain in the file untouched. To have research-mem recognize your headings, choose one of two options:
+**Custom headings.** The hook includes the purpose, state, to-do, and constraints sections; any other sections in `AGENTS.md` remain untouched. To have research-mem recognize custom headings for those four sections, either:
 
-1. **Rename them** to `## Purpose`, `## State`, `## To-do` and `## Constraints`. Prefer this when your projects use different headings.
-2. **Map them in the config with `words`.** Because this mapping applies to every project in the config, use it when all your projects share the same headings:
+1. **Rename them** to `## Purpose`, `## State`, `## To-do`, and `## Constraints` (recommended when headings vary across projects).
+2. **Map them in the config with `words`**, which applies to every configured project (use this when all your projects share the same headings):
 
 ```json
 {
@@ -53,11 +51,11 @@ See [records.md](records.md) for the full format specification.
 }
 ```
 
-See [setup.md](setup.md#existing-notes) for the other `words` keys.
+See [setup.md](setup.md#existing-notes) for other `words` keys.
 
-**State entries.** Write each entry as a list item starting with its date, such as `- 2026-11-22: Three 200 ns production runs are done.` The hook shows the two newest entries.
+**State entries.** Format each entry as a dated list item, such as `- 2026-11-22: Three 200 ns production runs are done.` The hook includes the two most recent entries.
 
-**Constraints.** Prefix each constraint with an ID, such as `S1 Keep the production trajectories; other projects read them.` Constraints without an ID are flagged by `research-mem check --records`:
+**Constraints.** Prefix each constraint with an ID, such as `S1 Keep the production trajectories; other projects read them.` `research-mem check --records` flags constraints without an ID:
 
 ```text
 problem: ~/work/petase-md/AGENTS.md:13	Malformed line (Constraints)	- Keep the production trajectories; other projects read them.
@@ -65,16 +63,16 @@ problem: ~/work/petase-md/AGENTS.md:13	Malformed line (Constraints)	- Keep the p
 
 ## Decisions in notes, decision record files and chat logs
 
-Each decision becomes one line in `DECISIONS.md`: its ID, date, what was decided and your wording in quotation marks. The file where it was written can stay where it is.
+Each decision is a single line in `DECISIONS.md` containing an ID, date, summary, and your original wording in quotes. Source notes and decision files can stay where they are.
 
-**Past decisions.** Add them to `DECISIONS.md` in this form, oldest first, using their original dates. For a decision record file, take the date and title from the file and quote the sentence that states the rationale:
+**Past decisions.** Add existing decisions chronologically (oldest first) using their original dates. For a decision record file, use its date and title and quote the sentence stating the rationale:
 
 ```markdown
 ## Setup
 D1 2026-10-02 · Use ff14SB with TIP3P water (docs/adr/0001-force-field.md) · "the same setup as the earlier runs"
 ```
 
-**Replacement of an earlier decision.** Start the decision text with `replaces D<n>:` to mark the earlier decision inactive, then run the second command below to move the replaced line to `log/decisions_replaced.md`:
+**Replaced decisions.** Start the new decision text with `replaces D<n>:` to mark the earlier decision inactive. Then run `research-mem record index` with `--move-replaced` to archive superseded lines to `log/decisions_replaced.md`, and `research-mem history` to inspect the replacement chain:
 
 ```bash
 printf 'D2 2026-11-05 · replaces D1: Use ff19SB with OPC water · "ff19SB goes with OPC"\n' >> DECISIONS.md
@@ -82,9 +80,9 @@ research-mem record index petase-md --move-replaced
 research-mem history petase-md D2
 ```
 
-**Decisions in chat logs.** `research-mem sessions -q TEXT` searches what you said in past Claude Code and Codex sessions. Ask the agent to list the decisions it finds with their dates, and review the list before it writes them.
+**Decisions in chat logs.** `research-mem sessions -q TEXT` searches your messages in past Claude Code sessions. Add `--codex` to search Codex sessions. Ask your agent to list the decisions it finds with their dates, and review the list before the agent writes them to `DECISIONS.md`.
 
-**Future decisions.** Record new decisions with `research-mem record decide`. It assigns the next ID, dates the entry and shows active decisions under the same topic. A topic is a `##` heading in `DECISIONS.md`; add the heading before recording the first decision under it:
+**Future decisions.** Record new decisions with `research-mem record decide`, which assigns the next ID, adds the date, and shows active decisions under the same topic (`##` heading in `DECISIONS.md`). Add any new topic heading before recording its first decision:
 
 ```bash
 research-mem record decide petase-md "Run each production run for 200 ns" "200 ns for every run" --topic Setup
@@ -92,7 +90,7 @@ research-mem record decide petase-md "Run each production run for 200 ns" "200 n
 
 ## A changelog or a journal as `LOG.md`
 
-`LOG.md` holds one `##` section per entry, with each heading starting with the date. Reformat existing changelog or journal headings to match:
+`LOG.md` contains one `##` section per entry, with each heading starting with the date. Reformat existing changelog or journal headings to match:
 
 ```markdown
 ## 2026-11-01 Protonation states set
@@ -102,11 +100,11 @@ research-mem record decide petase-md "Run each production run for 200 ns" "200 n
 - PETase with a bound PET fragment.
 ```
 
-research-mem adds new entries at the top. `research-mem nightly` archives entries from earlier months to `log/YYYY-MM.md`, where `research-mem search` still finds them.
+research-mem inserts new entries at the top. `research-mem nightly --apply` archives entries from earlier months to `log/YYYY-MM.md`, where `research-mem search` continues to find them.
 
 ## Multiple projects
 
-Each project is an entry in `sources`, added via `research-mem add` or edited directly. Use `aliases` (`--alias` in `research-mem add`) for alternate names you use in prompts.
+Register each project under `sources` in the config, either via `research-mem add` or by editing the file directly. Use `aliases` (`--alias` in `research-mem add`) for alternate names used in prompts:
 
 ```json
 {
@@ -119,17 +117,23 @@ Each project is an entry in `sources`, added via `research-mem add` or edited di
 }
 ```
 
-By default, research-mem also reads `README.md` and reports inside dated working directories (such as `20261120_ts_scan/`) under a project root. Set `"dated": false` on a source to skip them.
+By default, research-mem also reads `README.md` and reports in dated working directories (such as `20261120_ts_scan/`) under each project root. Set `"dated": false` on a source to skip dated directories.
 
 ## Notes and papers
 
-**Notes and knowledge files.** A `markdown` source turns each `##` section of every `.md` file under its root into a record:
+**Notes and knowledge files.** A `markdown` source indexes each `##` section of every `.md` file under its root as a record:
 
 ```json
 {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"}
 ```
 
-**A shelf of papers.** A `bookshelf` source expects one directory per paper containing an `ABSTRACT.md`. The first heading provides the title, and lines such as `- Authors:` and `- Year:` populate the catalog:
+**A shelf of papers.** A `bookshelf` source expects one directory per paper, each containing an `ABSTRACT.md`:
+
+```json
+{"type": "bookshelf", "root": "~/papers"}
+```
+
+In `ABSTRACT.md`, the first heading provides the title, and metadata lines such as `- Authors:` and `- Year:` populate the catalog:
 
 ```markdown
 # MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields
@@ -142,15 +146,13 @@ By default, research-mem also reads `README.md` and reports inside dated working
 MACE is an equivariant message passing neural network that uses higher body order messages.
 ```
 
-```json
-{"type": "bookshelf", "root": "~/papers"}
-```
-
-- `research-mem shelf catalog` writes `CATALOG.tsv` in the shelf root. Once this file exists, only papers listed in it become records, so re-run the command after adding a paper (`research-mem nightly` also runs it).
-- `research-mem check --records` expects an `INDEX.md` listing the entries of each directory above the paper folders.
-- `research-mem papers --update` extracts text from PDF files for full-text search (requires `pypdf`).
+- `research-mem shelf catalog` writes `CATALOG.tsv` in the shelf root. Once `CATALOG.tsv` exists, only papers listed in it become records, so re-run the command after adding a paper (`research-mem nightly --apply` also runs it).
+- `research-mem check --records` expects an `INDEX.md` in each directory above the paper folders, listing its entries.
+- `research-mem papers --update` extracts text from PDFs for full-text search (requires `pypdf`).
 
 ## Verification
+
+Run the following commands to verify your migrated setup and records:
 
 ```bash
 research-mem check                      # projects, records and missing files
@@ -161,9 +163,9 @@ research-mem recall petase-md --task "cluster the trajectories"
 research-mem hook claude --dry-run --prompt "Cluster the trajectories of petase-md." --cwd ~
 ```
 
-`recall` prints what the hook injects for the project and refreshes the name index used for one-line references. Without it, the hook checks for changed files at most once every two minutes, so a newly added project or paper may be missing from the references in the next prompt.
+`recall` prints the context that the hook injects for a project and refreshes the name index used for one-line references. Without this refresh, a newly added project or paper may be missing from the next prompt’s references because the hook checks for changed files at most once every two minutes.
 
-The last command previews what a prompt naming the project receives:
+The last command previews what the hook injects when a prompt mentions the project:
 
 ```text
 research-mem: state of project petase-md (~/work/petase-md/AGENTS.md) · updated 2026-11-22
@@ -177,15 +179,15 @@ Run MD of PETase with a bound PET fragment.
 
 ## Removal
 
-Because research-mem stores records in your own files, they stay readable without it. To remove research-mem, clean up the locations below:
+Because research-mem stores records directly in your Markdown files, your notes remain readable without it. To remove research-mem, clean up the locations below:
 
 | Location | What research-mem wrote | How to undo it |
 |---|---|---|
-| Project | Lines added by `record` to `DECISIONS.md`, `LOG.md` and `AGENTS.md`, files under `log/`, and an empty `.record.lock` | The Markdown files can stay, or you can revert them with version control. |
+| Project | Lines added by `record` to `DECISIONS.md`, `LOG.md`, and `AGENTS.md`, files under `log/`, and an empty `.record.lock` | Keep the Markdown files or revert them with version control. |
 | Paper shelf | `CATALOG.tsv` | Delete it. |
-| Client | Hook entries in `~/.claude/settings.json` (or `~/.codex/hooks.json` plus `hooks = true` in `~/.codex/config.toml`) and the skill in `skills/research-mem` | Restore the `.bak` copy saved by `research-mem setup` next to each pre-existing settings file, or remove the entries running `research_mem hook`. Delete `skills/research-mem`. |
+| Client | Hook entries in `~/.claude/settings.json` (or `~/.codex/hooks.json` plus `hooks = true` in `~/.codex/config.toml`) and the skill in `skills/research-mem` | Restore the `.bak` backup saved by `research-mem setup` next to each pre-existing settings file, or remove the entries whose commands run `research_mem hook`. Delete `skills/research-mem`. |
 | Config | `~/.config/research-mem/config.json` | Delete it. |
 | Store | `~/.research-mem` (know-how and notes written with `research-mem note`) | Keep it if you want those notes, or delete it. |
-| Cache and state | `~/.local/state/research-mem` and `research-mem-*` directories under the system temporary directory | Delete them. research-mem rebuilds caches and indexes from your files. |
+| Cache and state | `~/.local/state/research-mem` and `research-mem-*` directories under the system temporary directory | Delete them. research-mem rebuilds caches and indexes from your files, but the saved statements and searches in the state directory are gone for good. |
 
 If you added a cron job for `research-mem nightly`, remove it as well.
