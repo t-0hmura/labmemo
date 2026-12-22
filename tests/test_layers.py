@@ -75,7 +75,7 @@ class LayersTest(unittest.TestCase):
         for i, start in enumerate((self.alpha, sub)):           # the session started in the project or below it
             for out in self.session(start, "n%d" % i):
                 with self.subTest(start=start):
-                    self.assertIn("project alpha の track（%s）は Claude Code の読み込み対象" % track, out)
+                    self.assertIn("project alpha の現状（%s）は Claude Code の読み込み対象" % track, out)
                     self.assertIn("有効な決定 ", out)
                     self.assertIn("Domain-only rule.", out)
                     self.assertNotIn("Compare the barrier with the mutant", out)
@@ -155,7 +155,7 @@ class LayersTest(unittest.TestCase):
         en = dict(self.cfg, language="en")
         with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.root, "CLAUDE_CONFIG_DIR": self.work}):
             out = self.prompt("alpha", cfg=en, session_id="en")
-        self.assertIn("Claude Code attaches the track of project alpha (%s) when a file in its directory is read"
+        self.assertIn("Claude Code attaches the status of project alpha (%s) when a file in its directory is read"
                       % os.path.join(self.alpha, "AGENTS.md"), out)
 
     def compact_track(self, rows):
@@ -539,8 +539,8 @@ class LayersTest(unittest.TestCase):
         self.prompt("alpha の結果を見て")
         out = self.prompt("md tool の設定と Lee 2021 barriers の論文、あと 10.1000/EXAMPLE.1 を見て")
         self.assertIn("- 知識 mdtool.md", out)
-        self.assertIn("- 本棚にある論文 Lee_2021_barriers", out)
-        self.assertIn("- 本棚にある論文 Smith_2020_rates", out)
+        self.assertIn("- 本棚の資料 Lee_2021_barriers", out)
+        self.assertIn("- 本棚の資料 Smith_2020_rates", out)
         self.assertEqual(self.prompt("MDTool はどう？"), "")        # in this context already
         self.assertEqual(key("Mace polar"), key("MACE-POLAR"))
         self.assertEqual([n["label"] for _, n in self.index().names_in("arXiv:2101.00001v2 を読む")], ["Lee_2021_barriers"])
@@ -554,7 +554,7 @@ class LayersTest(unittest.TestCase):
         )):
             with self.subTest(word=word):
                 out = self.prompt(f"{names} {word}", cfg=cfg, session_id=f"lit-{i}")
-                self.assertEqual("- 本棚にある論文 Lee_2021_barriers" in out, show_literature)
+                self.assertEqual("- 本棚の資料 Lee_2021_barriers" in out, show_literature)
                 self.assertEqual("- 本棚 enzymes" in out, show_literature)
                 self.assertIn("- skill jobs", out)
                 self.assertIn("- 知識 mdtool.md", out)
@@ -563,14 +563,14 @@ class LayersTest(unittest.TestCase):
         cfg = dict(self.cfg, hook={"layers": {"literature_words": []}})
         doi = self.prompt("10.1000/EXAMPLE.1", cfg=cfg)
         arxiv = self.prompt("2101.00001v2", cfg=cfg)
-        self.assertIn("- 本棚にある論文 Smith_2020_rates", doi)
-        self.assertIn("- 本棚にある論文 Lee_2021_barriers", arxiv)
+        self.assertIn("- 本棚の資料 Smith_2020_rates", doi)
+        self.assertIn("- 本棚の資料 Lee_2021_barriers", arxiv)
 
     def test_prompt_literature_words_can_be_replaced(self):
         cfg = dict(self.cfg, hook={"layers": {"literature_words": ["publication"]}})
         self.assertEqual(self.prompt("Lee_2021_barriers paper 論文", cfg=cfg), "")
         out = self.prompt("Lee_2021_barriers publication", cfg=cfg)
-        self.assertIn("- 本棚にある論文 Lee_2021_barriers", out)
+        self.assertIn("- 本棚の資料 Lee_2021_barriers", out)
 
     def test_a_name_inside_a_longer_name_is_left_out(self):
         write(os.path.join(self.root, "skills", "jobs-array", "SKILL.md"),
@@ -603,7 +603,7 @@ class LayersTest(unittest.TestCase):
             "- project beta": os.path.join(self.beta, "AGENTS.md"),
             "- 知識 mdtool.md": os.path.join(self.root, "knowledge", "tools", "mdtool.md"),
             "- skill jobs": os.path.join(self.root, "skills", "jobs", "SKILL.md"),
-            "- 本棚にある論文 Lee_2021_barriers": os.path.join(
+            "- 本棚の資料 Lee_2021_barriers": os.path.join(
                 self.root, "bookshelf", "enzymes", "kinetics", "Lee_2021_barriers", "ABSTRACT.md"),
         }
         stamp = datetime.datetime(2025, 8, 6, 12).timestamp()
@@ -702,7 +702,7 @@ class LayersTest(unittest.TestCase):
     def test_an_operation_gets_each_instruction_once_per_interval(self):
         cfg = self.deliver((r"^Write .*\.html$|^mcp__claude-artifacts__publish_", "*.html"))
         hk = self.hk(cfg=cfg)
-        short = "research-mem：場面「渡す」の規則の指示（全文は %s の「必須」）\n" % hk.scenes[-1]["file"] + \
+        short = "research-mem：「渡す」の作業の規則の指示（全文は %s の「必須」）\n" % hk.scenes[-1]["file"] + \
                 "渡す:1 渡す前に `check.py scan` を流す。\n渡す:2 図は 1 枚ずつ開く。開かずに渡すと崩れが残る → 開いてから渡す。\n" \
                 "渡す:3 公開は非公開のリンクで行う。"
         first = self.call(cfg, "Write", file_path="/w/a.html", content="x")
@@ -771,7 +771,7 @@ class LayersTest(unittest.TestCase):
         out = self.call(cfg, "Write", file_path="/w/b.md")
         self.assertIn("渡す:3 公開は非公開のリンクで行う。", out)               # the first is whole beyond op_max
         self.assertNotIn("Keep the twin short.", out)
-        self.assertTrue(out.endswith("research-mem：省いた場面の規則（必要時に参照）：双子:1（%s の「必須」 を参照）" % twin), out)
+        self.assertTrue(out.endswith("research-mem：省いた作業別の規則（必要時に参照）：双子:1（%s の「必須」 を参照）" % twin), out)
         roomy = dict(cfg, hook={"layers": {"op_max": 1000}})
         self.assertIn("双子:1 Keep the twin short.", self.call(roomy, "Write", file_path="/w/c.md"))
         plain = dict(cfg, hook={})                              # the default, 400
@@ -785,7 +785,7 @@ class LayersTest(unittest.TestCase):
                                                            **({"agent_id": agent} if agent else {}))
         refused = lambda out: out and json.loads(out)["hookSpecificOutput"].get("permissionDecision") == "deny"
         reason = json.loads(call("Write", file_path="/w/README.md", content="x"))["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertTrue(reason.startswith("research-mem：停止。この呼び出しは場面「渡す」の操作"), reason)
+        self.assertTrue(reason.startswith("research-mem：停止。この呼び出しは「渡す」の作業の操作"), reason)
         self.assertIn("`^Skill (write|proofread-(ja|en))\\b`", reason)
         self.assertIn("渡す:1 渡す前に `check.py scan` を流す。", reason)
         self.assertNotIn("渡す:3", reason)                                           # the row's rule numbers
@@ -1317,15 +1317,15 @@ class LayersTest(unittest.TestCase):
         link = os.path.join(state_dir, "linked.ledger.jsonl")
         os.symlink(keep[-1], link)
         with mock.patch.object(ledger.time, "time", return_value=now):
-            self.assertEqual(self.cli("statements"), (0, "発言の控え 3 件、計 12 バイト。最古 2026-01-06、"
+            self.assertEqual(self.cli("statements"), (0, "保存した発言 3 件、計 12 バイト。最古 2026-01-06、"
                                                       "最新 2026-02-11。30 日より古いファイル 1 件。\n", ""))
             self.assertTrue(os.path.isfile(old_path))
-            self.assertEqual(self.cli("statements", "--delete"), (0, "発言の控えを 1 件削除\n", ""))
+            self.assertEqual(self.cli("statements", "--delete"), (0, "保存した発言を 1 件削除\n", ""))
             self.assertFalse(os.path.exists(old_path))
             self.assertTrue(os.path.isfile(boundary_path))
             self.assertTrue(os.path.isfile(new_path))
             self.assertEqual(self.cli("statements", "--older-than", "0", "--delete"),
-                             (0, "発言の控えを 2 件削除\n", ""))
+                             (0, "保存した発言を 2 件削除\n", ""))
         self.assertFalse(os.path.exists(boundary_path))
         self.assertFalse(os.path.exists(new_path))
         self.assertTrue(os.path.islink(link))
@@ -1335,7 +1335,7 @@ class LayersTest(unittest.TestCase):
     def test_statements_uses_the_same_state_directory_override_as_the_hook(self):
         cfg = dict(self.cfg, language="en", hook={"state_dir": "custom-state"})
         self.assertEqual(self.cli("statements", cfg=cfg),
-                         (0, "0 statement files, 0 bytes total. Oldest: -. Newest: -. Older than 30 days: 0.\n", ""))
+                         (0, "0 files of saved messages, 0 bytes total. Oldest: -. Newest: -. Older than 30 days: 0.\n", ""))
         self.assertFalse(os.path.exists(os.path.join(self.work, "custom-state")))
         event = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": self.work, "prompt": "statement"}
         self.assertEqual(hook.main("claude", os.path.join(self.work, "config.json"),
@@ -1343,7 +1343,7 @@ class LayersTest(unittest.TestCase):
         state_path = os.path.join(self.work, "custom-state", "s1.ledger.jsonl")
         self.assertTrue(os.path.isfile(state_path))
         self.assertEqual(self.cli("statements", "--older-than", "0", "--delete", cfg=cfg),
-                         (0, "Statement files deleted: 1.\n", ""))
+                         (0, "Files of saved messages deleted: 1.\n", ""))
         self.assertFalse(os.path.exists(state_path))
 
     def test_statements_archives_only_ledgers_and_rejects_delete(self):
@@ -1357,7 +1357,7 @@ class LayersTest(unittest.TestCase):
         self.assertEqual(error.exception.code, 2)
         self.assertTrue(os.path.isfile(active))
         self.assertEqual(self.cli("statements", "--older-than", "0", "--archive"),
-                         (0, "発言の控えを 1 件アーカイブに移動\n", ""))
+                         (0, "保存した発言を 1 件アーカイブに移動\n", ""))
         archived = os.path.join(state_dir, "archive", "hook", "fixture.ledger.jsonl")
         with open(archived, encoding="utf-8") as f:
             self.assertEqual(f.read(), "ledger contents")

@@ -173,7 +173,7 @@ class HookTest(unittest.TestCase):
         with mock.patch.dict(hook.TOTAL, {"codex": 400}), redirect_stdout(io.StringIO()) as buf:
             self.assertEqual(hook.dry_run("codex", self.cfg, "alpha qsub", self.work), 0)
         text = buf.getvalue()
-        self.assertIn("research-mem：省いた状態（track を参照）：" + os.path.join(self.alpha, "AGENTS.md"), text)
+        self.assertIn("research-mem：省いた状態（project の現状の file を参照）：" + os.path.join(self.alpha, "AGENTS.md"), text)
         self.assertIn("## 字数で省いた項目", text)
         self.assertFalse(os.path.exists(self.cfg["state_dir"]))
 
@@ -182,32 +182,32 @@ class HookTest(unittest.TestCase):
     def test_scene_on_a_tool_call(self):
         out = json.loads(self.run_hook("PreToolUse", tool_name="Bash", tool_input={"command": "qsub run.pbs"}, cwd=self.alpha))
         ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("場面「ジョブ」", ctx)
-        self.assertIn("場面「研究のジョブ」", ctx)                  # alpha's field is 研究
+        self.assertIn("「ジョブ」の作業", ctx)
+        self.assertIn("「研究のジョブ」の作業", ctx)                  # alpha's field is 研究
         self.assertIn(" Point -o of the job script at the dated dir.", ctx)
         self.assertEqual(self.run_hook("PreToolUse", tool_name="Bash", tool_input={"command": "qsub b.pbs"}, cwd=self.alpha), "")
 
     def test_subagent_has_its_own_scene_state(self):
         call = dict(tool_name="Bash", tool_input={"command": "qsub run.pbs"}, cwd=self.beta)
-        self.assertIn("場面「ジョブ」", self.run_hook("PreToolUse", **call))
-        self.assertIn("場面「ジョブ」", self.run_hook("PreToolUse", agent_id="a1", **call))
+        self.assertIn("「ジョブ」の作業", self.run_hook("PreToolUse", **call))
+        self.assertIn("「ジョブ」の作業", self.run_hook("PreToolUse", agent_id="a1", **call))
         self.assertEqual(self.run_hook("PreToolUse", agent_id="a1", **call), "")
 
     def test_research_scene_not_outside_research(self):
         out = json.loads(self.run_hook("PreToolUse", tool_name="Write", tool_input={"file_path": "/x/run.pbs"}))
         ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("場面「ジョブ」", ctx)
+        self.assertIn("「ジョブ」の作業", ctx)
         self.assertNotIn("研究のジョブ", ctx)
 
     def test_codex_command_list_and_workdir(self):
         out = self.run_hook("PreToolUse", tool="codex", tool_name="exec_command", cwd="",
                             tool_input={"command": ["bash", "-lc", "qsub a.pbs"], "workdir": self.alpha})
-        self.assertIn("場面「研究のジョブ」", out)
+        self.assertIn("「研究のジョブ」の作業", out)
 
     def test_worker_request_already_carrying_a_block(self):
         brief = self.hk().brief(self.beta, "qsub を流す")
-        self.assertIn("場面「ジョブ」の規則", brief)
-        self.assertNotIn("場面「ジョブ」", self.prompt(brief + hook.CTX_END + "qsub を流して"))
+        self.assertIn("「ジョブ」の作業の規則", brief)
+        self.assertNotIn("「ジョブ」の作業", self.prompt(brief + hook.CTX_END + "qsub を流して"))
 
     def test_scene_log(self):
         out, err = io.BytesIO(), io.StringIO()
@@ -316,7 +316,7 @@ class HookTest(unittest.TestCase):
         self.assertNotIn("ωB97X-D", b)
         beta = self.hk().brief(self.beta, "qsub を流す")
         self.assertIn("S1 Generate the CLI reference", beta)
-        self.assertIn("場面「ジョブ」の規則", beta)
+        self.assertIn("「ジョブ」の作業の規則", beta)
         self.assertNotIn("研究のジョブ", beta)
         self.assertEqual(self.hk().brief(self.work), "")
 
@@ -325,7 +325,7 @@ class HookTest(unittest.TestCase):
         path = os.path.join(self.work, "c.json")
         write(path, json.dumps(self.cfg))
         self.assertEqual(hook.brief_main(self.alpha, True, path, io.BytesIO("qsub".encode()), out), 0)
-        self.assertIn("場面「研究のジョブ」", out.getvalue().decode())
+        self.assertIn("「研究のジョブ」の作業", out.getvalue().decode())
 
     # --- configuration and failure ---------------------------------------------------------------------------
     def test_config_scenes_and_core_rules(self):
