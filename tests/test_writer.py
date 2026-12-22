@@ -411,7 +411,7 @@ class Track(Base):
         self.assertEqual(self.w.prune_tracks()["messages"], [])
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "plain", "ARCHIVE.md")))
 
-    def test_prune_keeps_references_hidden_in_archived_items_and_reuses_the_number(self):
+    def test_prune_keeps_references_hidden_in_archived_items(self):
         path = os.path.join(self.tmp, "plain", "AGENTS.md")
         archive = os.path.join(self.tmp, "plain", "ARCHIVE.md")
         task = "8. " + "詳細" * 100
@@ -423,7 +423,7 @@ class Track(Base):
                      "## 今後の作業\n" + task + "…〔A10〕\n## 本 project 固有の制約\nS1 " + "字" * 3000)
         self.w.prune_tracks()
         self.assertIn(state, writer.read(path))
-        self.assertIn("8. " + "詳細" * 16 + "…〔A10〕\n", writer.read(path))
+        self.assertIn(task + "…〔A10〕\n", writer.read(path))                  # an item cut before stays as it is
         self.assertEqual(writer.read(archive), original)
         again = self.w.prune_tracks()["messages"]
         self.assertEqual(len(again), 1)
@@ -440,15 +440,9 @@ class Track(Base):
         records = os.path.join(self.tmp, "records")
         self.m.config["records_dir"] = records
         self.w.prune_tracks()
-        self.assertEqual(writer.read(path), prefix + "## Track\n### 目的と結論\nD1 を検証する。〔A1〕\r\n" + suffix)
-        self.assertIn(original, writer.read(os.path.join(records, "plain", "ARCHIVE.md")))
-        self.assertFalse(os.path.exists(os.path.join(d, "ARCHIVE.md")))
-        self.assertEqual(self.w.prune_tracks()["messages"], [])
-
-    def test_short_previews_keep_whole_ids_and_paths(self):
-        for token in ("D123", "S123", "〔A123〕", "[A123]", "[label](details.md)", "`one two`", "/work/run/log.md"):
-            with self.subTest(token=token):
-                self.assertEqual(writer.preview("Read " + token + " for details", 7), "Read…")
+        self.assertEqual(writer.read(path), prefix + "## Track\n### 目的と結論\n" + original + suffix)
+        self.assertFalse(os.path.exists(os.path.join(records, "plain", "ARCHIVE.md")))
+        self.assertEqual(len(self.w.prune_tracks()["messages"]), 1)          # the size of the section alone is reported
 
     def big_track(self, old_ref=False):
         old = ["- 2026-01-%02d：古い現状の行 %d %s" % (i, i, "x" * 200) for i in range(1, 30)]

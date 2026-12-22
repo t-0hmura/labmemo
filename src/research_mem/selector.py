@@ -331,8 +331,7 @@ def state_text(hk, t, budget, *, conflict=True):
             for line in lines[1:]:
                 if not line.strip():
                     continue
-                if line.strip() == lex.archive_note:        # how to read the items, not an item
-                    head += "\n" + line
+                if line.strip() == lex.archive_note:        # left in files by versions that cut the items
                     continue
                 if entries and (line[:1].isspace() or not re.match(r"\d+\.\s|[-*]\s", line)):
                     entries[-1] += "\n" + line
