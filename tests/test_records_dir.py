@@ -53,15 +53,15 @@ class RecordsDirTest(unittest.TestCase):
             code, out, err = self.cli(*args)
             self.assertEqual(code, 0, (args, err))
         self.assertEqual(self.files(self.repo), ["AGENTS.md"])                   # the project dir keeps its track only
-        self.assertEqual(self.files(self.records), ["ARCHIVE.md", "DECISIONS.md", "LOG.md", "log/decisions_replaced.md"])
+        self.assertEqual(self.files(self.records), ["DECISIONS.md", "LOG.md", "log/decisions_replaced.md"])
         self.assertIn("D2 ", (self.records / "DECISIONS.md").read_text(encoding="utf-8"))
         self.assertIn("D1 ", (self.records / "log" / "decisions_replaced.md").read_text(encoding="utf-8"))
         log = (self.records / "LOG.md").read_text(encoding="utf-8")
         self.assertIn("Moved the host", log)
         self.assertIn("1. Ask who pays for the domain.", log)
-        self.assertIn("mail relay", (self.records / "ARCHIVE.md").read_text(encoding="utf-8"))
-        self.assertIn("- 2026-12-01: Moved to the new host. [A1]", (self.repo / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertIn("mail relay", (self.repo / "AGENTS.md").read_text(encoding="utf-8"))     # no item is cut
 
+        (self.records / "ARCHIVE.md").write_text("# shop\n\n## A1 2026-12-02 State\n- The mail relay stays.\n", encoding="utf-8")   # by an older version
         m = Memory(config_path=str(self.config))
         m.refresh()
         self.assertEqual(m.projects["shop"]["records"], str(self.records))
