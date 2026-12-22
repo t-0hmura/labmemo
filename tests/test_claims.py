@@ -102,6 +102,69 @@ class ClaimsTest(Base):
         with self.assertRaises(WriteError):                                                 # the boundary stays certain
             self.decide("Use Y · %s for z" % self.v.quoted("y"))
 
+    def edit(self, old, new):
+        path = os.path.join(self.root, "atlas", "DECISIONS.md")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count(old), 1)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.replace(old, new))
+
+    def test_a_quotation_in_the_decision_is_refused_before_it_is_written(self):
+        self.decide("Ground")
+        before, q = self.text(), " · " + self.v.quoted("abc")
+        for k in ({"title": "Use" + q}, {"evidence": "report" + q}, {"rests_on": "D1", "title": "Use" + q}):
+            with self.assertRaises(WriteError):
+                self.decide("Use X", **k)
+        self.assertEqual(self.text(), before)
+        self.writer().decide("atlas", "Use%s as title" % q, "", by="agent", rests_on="D1")      # its last field is no quotation
+        self.assertTrue(self.marks("D2").premises)
+        self.writer().premises("atlas", "D2", "none")
+        self.assertFalse(self.marks("D2").premises)
+
+    def test_a_decision_that_starts_with_a_quotation_keeps_its_marks_in_place(self):
+        self.decide("Ground")
+        self.decide(self.v.quoted("Build") + " target", rests_on="D1")
+        self.writer().challenge("atlas", "D2", "leak")
+        line = self.line("D2")
+        self.assertLess(line.index("target"), line.index("leak"))
+        self.writer().premises("atlas", "D2", "none")
+        self.assertNotIn(self.v.premise_mark.split("%s")[0], self.line("D2"))
+
+    def test_a_challenge_behind_a_quotation_is_not_passed_over(self):
+        self.decide("One")
+        self.writer().challenge("atlas", "D1", "leak")
+        self.edit("One", "One · %s for x" % self.v.quoted("abc"))
+        before = self.text()
+        for args in (("decide", "atlas", "Two", "ok", "--rests-on", "D1"), ("challenge", "atlas", "D1", "again")):
+            out = self.cli("record", *args)
+            self.assertEqual(out[0], 2, out)
+        self.assertEqual(self.text(), before)
+
+    def test_the_users_words_stay_words_after_the_quotation_marks_change(self):
+        self.decide("One")
+        self.decide("Two", "no it never " + self.v.change_line.format(ids="D1", action=self.v.replace_reference, text="x"))
+        self.cfg["words"] = {"quote_open": "“", "quote_close": "”"}
+        self.save()
+        self.assertEqual(len(self.cli("decisions", "atlas")[1].splitlines()), 3)
+
+    def test_a_long_objection_leaves_the_related_row_and_a_hidden_project_shows_none(self):
+        self.decide("Freeze the catalytic histidine during sampling", project="borea")
+        self.writer().challenge("borea", "D1", "leak " * 90)
+        res = Writer(self.memory()).decide("atlas", "Freeze the catalytic histidine during sampling and heating", "ok")
+        self.assertTrue(any("borea D1" in x and self.v.challenge_tag.split("%s")[0] in x for x in res["related_lines"]), res["related_lines"])
+        self.decide("On it")
+        self.edit("On it", "On it, see borea:D1")
+        m = self.memory()
+        self.decide("Dependent", rests_on="D1")
+        self.writer().challenge("atlas", "D3", "secret reason")
+        m = self.memory()
+        m.refresh()
+        found = premises.dependents(m, {"atlas:D1": ""})
+        self.assertIn("secret reason", "".join(premises.rows(m, found)))
+        m.hidden_roots = [os.path.realpath(os.path.join(self.root, "atlas"))]
+        self.assertNotIn("secret reason", "".join(premises.rows(m, found) + premises.challenged(m)))
+
     def test_an_objection_replaces_nothing(self):
         self.decide("One")
         self.decide("Two")
@@ -182,7 +245,7 @@ class StepTest(Base):
         rules = os.path.join(self.root, "RULES.md")
         with open(rules, "w", encoding="utf-8") as f:
             f.write("# rules\n\n## %s\n- Check the draft first.\n" % self.v.must_heading)
-        self.cfg["scenes"] = [{"name": "submit", "operation": r"^Bash .*submit ", "step": r"stop:^Bash .*check\.sh ",
+        self.cfg["scenes"] = [{"name": "submit", "operation": r"^Bash .*submit ", "step": r"stop:^(?:Bash|exec_command) .*check\.sh ",
                                "projects": "*", "rules": rules}]
         RefIndex(Memory(self.cfg, self.config)).refresh()
 
@@ -209,6 +272,29 @@ class StepTest(Base):
         self.send("PreToolUse", **check)
         self.send("PostToolUseFailure", command="ls nothing")
         self.assertFalse(self.submit())                                                     # another call's failure
+
+    def test_every_form_of_a_file_name_takes_the_check_back(self):
+        many = " ".join("a%03d.md" % i for i in range(300))
+        for tool, command, name in (("Bash", "check.sh README v15.md", "README"), ("Bash", 'check.sh "my draft.md" v15.md', "my draft.md"),
+                                    ("Bash", 'check.sh "a=b.md" v15.md', "a=b.md"), ("Bash", "check.sh --in=v15.md", "v15.md"),
+                                    ("Bash", "check.sh %s v15.md" % many, "v15.md"), ("Bash", "bash -lc 'check.sh v15.md'", "v15.md"),
+                                    ("exec_command", None, "v15.md")):
+            i = {"command": command} if command else {"cmd": "check.sh v15.md"}
+            self.send("PreToolUse", name=tool, **i)
+            self.assertFalse(self.submit(), command)
+            self.send("PreToolUse", name=tool, **i)
+            self.send("PreToolUse", name="Edit", file_path=os.path.join(self.root, name), old_string="a", new_string="b")
+            self.assertTrue(self.submit(), command)
+
+    def test_a_check_kept_by_an_older_version_is_asked_for_again(self):
+        self.send("PreToolUse", command="check.sh v15.md")
+        path = os.path.join(self.root, "state", "hook", "s.json")
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        state["steps"] = {k: x[:2] for k, x in state["steps"].items()}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        self.assertTrue(self.submit())
 
     def test_the_latest_check_counts_by_whole_names_and_any_editing_tool(self):
         self.send("PreToolUse", command="check.sh a.md")

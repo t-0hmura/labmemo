@@ -1135,7 +1135,12 @@ def related(m, d, text, head, top=RELATED_TOP, limit=RELATED_MAX):
         rid = "%s:%s" % (pj, ident)
         row = "%s %s %s:%d" % (pj, ident, path, line)
         if not _hidden(m, path):
-            row += m.words.choice_tag(m.records.get(rid, {}).get("by")) + premises.tag(m.words, [], premises.Marks(t, m.words).open())
+            row += m.words.choice_tag(m.records.get(rid, {}).get("by"))
+            challenge = premises.Marks(t, m.words).open()
+            over = len(row + premises.tag(m.words, [], challenge)) - room
+            if challenge and over > 0:                      # the reason is cut before the row is dropped
+                challenge = challenge[:max(0, len(challenge) - over - 1)] + "…"
+            row += premises.tag(m.words, [], challenge)
             if room - len(row) - 3 >= 20:
                 row += " " + cut(DPREFIX.sub("", t), sorted(g, key=lambda u: -w[u]), room - len(row) - 3)
         rows.append(row)
