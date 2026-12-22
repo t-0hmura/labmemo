@@ -17,9 +17,7 @@ For running research projects autonomously, labmemo provides:
 
 labmemo includes a CLI, a skill, and hooks for Claude Code, Codex, and agy. It runs on Linux and macOS with Python 3.11 or later, using only the standard library.
 
-Two terms appear in configuration and output: a project's *track* is its `AGENTS.md`, and a *harness* is an existing multi-project workspace (see [docs/migrate.md](https://github.com/t-0hmura/labmemo/blob/main/docs/migrate.md) to migrate one).
-
-<img src="https://raw.githubusercontent.com/t-0hmura/labmemo/main/docs/figures/overview.svg" alt="You prompt the agent, and the agent asks you questions. A: the agent records decisions, rejections, log entries and incidents with labmemo record, and know-how and rule proposals with labmemo note. AGENTS.md holds project state, to-dos and constraints; DECISIONS.md holds decisions (with your exact words) and rejections; LOG.md holds the work log, incidents and finished to-dos; and the store holds know-how, rule proposals and notes. Every project has its own set of these files. A cross-project index combines them with shared resources: global or domain rules, skills with procedures, a bookshelf of papers and PDFs, and knowledge files with facts and notes. B: during a session, the hooks add project state at project start, one-line references when a record is mentioned, task rules before a tool call, and the state, rules and your verbatim prompts again after compaction. The agent runs recall, search and read for the rest." width="830">
+<img src="https://raw.githubusercontent.com/t-0hmura/labmemo/main/docs/figures/overview.svg" alt="You prompt the agent, and the agent asks you questions. The agent uses labmemo record for project decisions, rejections, log entries and incidents, and labmemo note for know-how and rule proposals in shared records. The index combines project files with shared rules, skills, a bookshelf of papers and other documents, and knowledge files. Hooks add project status at the start of work, one-line references when a record is mentioned, task rules before a tool call, and project status, rules and saved messages after compaction. The agent uses recall, search and read to look up other records." width="830">
 
 
 ## Examples
@@ -30,8 +28,8 @@ When a prompt mentions another project or a paper, a hook gives the agent a one-
 
 ```text
 labmemo: references (read the path before relying on one)
-- project petase-md · Run MD of PETase with a bound PET fragment. · named in the message, not the project in work; its track ~/work/petase-md/AGENTS.md · 2026-11-22
-- paper on the shelf Batatia_et_al_2022_mace · MACE: Higher Order Equivariant Message Passing Neural Networks for Fas · ~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22
+- project petase-md · Run MD of PETase with a bound PET fragment. · named in the message, not the project in work; its status file ~/work/petase-md/AGENTS.md · 2026-11-22
+- on the bookshelf Batatia_et_al_2022_mace · MACE: Higher Order Equivariant Message Passing Neural Networks for Fas · ~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22
 ```
 
 ---
@@ -50,6 +48,7 @@ Active decisions of other projects on the same subject (matched by words):
 mlip-bench D1 ~/work/mlip-bench/DECISIONS.md:4 Use ωB97M-V/def2-TZVPD for the reference · "the level of the training data"
 ```
 
+A decision can also carry its evidence, its scope and the condition for reconsidering it. With `--scope barrier`, labmemo first shows the active decisions of that scope and stops before writing, so that the agent notices a conflict. When new evidence speaks against a decision, `record challenge` marks it as challenged, and no other decision can rest on it until you decide.
 
 ## Installation
 
@@ -58,16 +57,16 @@ uv tool install labmemo        # or pipx install labmemo, or pip install labmemo
 labmemo init
 ```
 
-Next, connect the hooks and skill to your client: follow the six-step guide in [docs/quickstart.md](https://github.com/t-0hmura/labmemo/blob/main/docs/quickstart.md), see [docs/setup.md](https://github.com/t-0hmura/labmemo/blob/main/docs/setup.md) for plugin and manual setup, or ask your AI agent to "install https://github.com/t-0hmura/labmemo".
+Next, connect the hooks and skill to your client. Follow the six-step guide in [docs/quickstart.md](https://github.com/t-0hmura/labmemo/blob/main/docs/quickstart.md), see [docs/setup.md](https://github.com/t-0hmura/labmemo/blob/main/docs/setup.md) for plugin and manual setup, or ask your AI agent to "install https://github.com/t-0hmura/labmemo".
 
-After registering a project, run `labmemo check` to verify the setup. Set `"write_project_files": false` to save new decisions and incidents in the store instead of project files.
+After registering a project, run `labmemo check` to verify the setup. Set `"write_project_files": false` to save new decisions and incidents in shared records.
 
-These instructions apply to [0.3.0](https://github.com/t-0hmura/labmemo/blob/main/docs/reference.md#changes-in-030) (check your version with `labmemo --version`).
+These instructions apply to labmemo 0.1.0. Check your version with `labmemo --version`.
 
 
 ## Usage
 
-Restart your client, name the project in a prompt, and work as usual. Hooks automatically give the agent the project's state when work starts, applicable rules right before a tool call, and your earlier prompts after compaction.
+Restart your client, name the project in a prompt, and work as usual. Hooks automatically give the agent the project status when work starts, applicable task rules right before a tool call, and your earlier prompts after compaction.
 
 See [docs/quickstart.md](https://github.com/t-0hmura/labmemo/blob/main/docs/quickstart.md) for a sample project walkthrough, [docs/migrate.md](https://github.com/t-0hmura/labmemo/blob/main/docs/migrate.md) for migrating existing projects, and [docs/reference.md](https://github.com/t-0hmura/labmemo/blob/main/docs/reference.md) for all hooks and commands.
 
