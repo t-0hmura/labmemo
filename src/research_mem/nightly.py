@@ -7,6 +7,7 @@ either of those two can be turned off. The report goes to stdout and to <state_d
   log months       earlier months moved out of each LOG.md
   track state      the oldest state lines of each track over 8 KB moved to its LOG.md (with --apply)
   obsolete         lines of tracks, skills and rules that cite a replaced, corrected or retracted decision
+  changed premises active decisions that rest on a replaced, corrected or retracted one, or cite one changed this week
   replaced lines   decision lines that a later line replaces in its text but that are still in DECISIONS.md
   references       broken links, misplaced files, unreadable or malformed record lines
   record form      LOG line references, incidents without the line on what else they affect, file sizes
@@ -14,6 +15,7 @@ either of those two can be turned off. The report goes to stdout and to <state_d
   same-subject decisions  pairs of current decisions to compare
   similar incidents      groups of incident titles and causes to review
   shared across projects  current decisions and constraints that could become a shared rule
+  search misses    searches of the last 30 days that matched no record and still match none
   reconcile        number of records in the default reconciliation worklist
   shelf catalog    each shelf's CATALOG.tsv written again
   approved cases   approved incident rules that no longer reach their targets (judge.py)
@@ -33,7 +35,7 @@ from bisect import bisect_right
 from collections import defaultdict
 
 from .i18n import tx
-from . import refs
+from . import misses, premises, refs
 from .index import CHANGE
 from .text import units
 
@@ -77,6 +79,7 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
             step("log months", lambda: [l for p in logs for l in writer.rotate_pending(p, month, m.words)])
     step("track state", lambda: writer.Writer(m, related=False).prune_tracks(dry=not apply)["messages"])
     step("obsolete", lambda: refs.obsolete(m))
+    step("changed premises", lambda: premises.nightly(m, today))
     step("replaced lines", lambda: ["%s:%d\t%s -> D%s\tresearch-mem record index %s --move-replaced" % x for x in replaced(m)])
     step("references", lambda: refs.check(m))
     memo = []
@@ -90,6 +93,10 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
     step("same-subject decisions", lambda: same_subject_decisions(m))
     step("similar incidents", lambda: similar_incidents(m))
     step("shared across projects", lambda: shared_across_projects(m))
+    def missed():
+        m.refresh(search=True)
+        return misses.nightly(m, today, apply)
+    step("search misses", missed)
     step("reconcile", lambda: [m.words.reconcile_nightly % len(checks.reconcile(m, today=today))])
     if catalog:
         if apply:

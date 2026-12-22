@@ -1,0 +1,186 @@
+"""Which active decisions stand on a decision that was replaced, corrected or retracted.
+
+A decision line can name the decisions it rests on in a mark at the end of its text ("(rests on D12, atlas:D3)" /
+「（前提：D12、atlas:D3）」). When one of them changes, the decision is shown as one to check. Nothing is retracted by
+itself: a decision often still holds after its premise changed. A decision that only cites another by number, without
+the mark, is listed when the cited one changes, because older records have no marks.
+"""
+
+import datetime
+import os
+import re
+from functools import lru_cache
+
+from . import refs, sources
+from .words import EN, JA
+
+ID = r"(?:[^\s:：、,()（）]+:)?D\d+"
+SHOWN = 10                    # dependents printed after a write; `research-mem dependents` prints them all
+RECENT_DAYS = 7               # nightly lists the decisions citing one changed in the last days (agent's choice)
+
+
+def _pattern(v):
+    return _compiled(v.premise_mark)
+
+
+@lru_cache(maxsize=8)
+def _compiled(form):
+    forms = {form, EN.premise_mark, JA.premise_mark}
+    return re.compile(r"\s*(?:" + "|".join(re.escape(f.strip()).replace("%s", "(" + ID + r"(?:\s*[、,・]\s*" + ID + r")*)")
+                                           for f in sorted(forms)) + ")")
+
+
+def named(text, project, v):
+    """The ids a decision's mark names, with their project."""
+    out = []
+    for m in _pattern(v).finditer(text or ""):
+        for x in re.findall(ID, next(g for g in m.groups() if g)):
+            out.append(x if ":" in x else "%s:%s" % (project, x))
+    return list(dict.fromkeys(out))
+
+
+def strip(text, v):
+    """The text without the mark."""
+    return _pattern(v).sub("", text)
+
+
+def mark(ids, project, v):
+    own = project + ":"
+    return v.premise_mark % v.list_separator.join(x[len(own):] if x.startswith(own) else x for x in ids)
+
+
+def remark(line, ids, project, v):
+    """The decision line with its mark replaced (no mark when ids is empty). The user's words stay as they are."""
+    line = strip(line, v)
+    if not ids:
+        return line
+    cut = -1
+    if line.endswith(v.quote_close):
+        cut = line.rfind(" · " + v.quote_open)
+    elif sources.decision_by(line, v) == "agent":
+        cut = line.rfind(" · ")
+    new = mark(ids, project, v)
+    return line[:cut] + new + line[cut:] if cut >= 0 else line + new
+
+
+class Changes:
+    """The changed decisions of the projects, read once: id -> (state, [successors], date of the change)."""
+
+    def __init__(self, m):
+        self.m, self._by, self._other = m, {}, {}
+
+    def of(self, project):
+        if project not in self._by:
+            m = self.m
+            if project not in m.projects:
+                self._by[project] = ({}, set())
+                return self._by[project]
+            if m._only_projects is not None and project not in m._only_projects:
+                m._only_projects.add(project)                      # light(project=...) has not read this one's files
+                m.refresh()
+            recs, state, succ = refs._states(m, project)
+            dates = {r["id"]: r["date"] for r in recs}
+            out = {}
+            for r in recs:
+                if r["id"] in state:
+                    new = [x.split(" ", 1)[1] for x in succ.get(r["id"], []) if not x.startswith("retracts ")]
+                    date = refs._changed(r) if r["status"] != "active" else max((dates.get(x, "") for x in new), default="")
+                    out[r["id"]] = (state[r["id"]], new, date)
+            self._by[project] = (out, set(dates))
+        return self._by[project]
+
+    def get(self, rid):
+        return self.of(rid.split(":", 1)[0])[0].get(rid)
+
+    def known(self, rid):
+        return rid in self.of(rid.split(":", 1)[0])[1]
+
+
+def note(v, rid, change, project):
+    """"D12 replaced -> D20" for one changed premise."""
+    own = project + ":"
+
+    def short(x):
+        return x[len(own):] if x.startswith(own) else x
+    return "%s %s%s" % (short(rid), change[0], " -> " + ", ".join(map(short, change[1])) if change[1] else "")
+
+
+def to_check(changes, r, v):
+    """[note] for the changed premises a decision record names."""
+    if r["kind"] != "decision" or r["status"] != "active":
+        return []
+    out = []
+    for rid in named(r["text"], r["project"], v):
+        change = changes.get(rid)
+        if change:
+            out.append(note(v, rid, change, r["project"]))
+    return out
+
+
+def tag(v, notes):
+    return " " + v.premise_check % v.list_separator.join(notes) if notes else ""
+
+
+def _cited(r, names, known, scopes, v):
+    """The ids the decision's own text cites, without what it says it replaces and without the user's words."""
+    head, sep, _ = r["text"].rpartition(" · ")
+    text = re.sub(v.change_reference_pattern, "", head if sep else r["text"])
+    return set(refs.decision_refs(text, names, r["project"], known, scopes))
+
+
+def dependents(m, changed, partners=None, skip=()):
+    """[(record, id, "rests on" or "cites")] of the active decisions on the ids ``changed`` ({id: date of the change, or
+    "" for any date}), the marked ones first. A decision made after the change cites it as history and is left out.
+    ``partners`` maps a project to those whose decision numbers it shares."""
+    v, names = m.words, {}
+    for n, p in m.projects.items():
+        for x in [n, *p["aliases"]]:
+            names.setdefault(x.lower(), n)
+    known = {r["id"] for r in m.records.values() if r["kind"] == "decision"}
+    digits = {x.rsplit("D", 1)[1] for x in changed}
+    quick = re.compile(r"D(?:%s)(?!\d)" % "|".join(sorted(digits))) if digits else None
+    out = []
+    for r in m.records.values():
+        if not quick or r["kind"] != "decision" or r["status"] != "active" or r["id"] in skip or not quick.search(r["text"]):
+            continue
+        rests = set(named(r["text"], r["project"], v)) & changed.keys()
+        cites = _cited(r, names, known, (partners or {}).get(r["project"], ()), v) & changed.keys() - rests - {r["id"]}
+        out += [(r, x, "rests") for x in sorted(rests)]
+        out += [(r, x, "cites") for x in sorted(cites) if not changed[x] or (r["date"] or "") <= changed[x]]
+    current = {}
+    for r, _, _ in out:                                    # not a line a later one already replaces in its text
+        p = r["project"]
+        if p not in current:
+            current[p] = {x["id"] for x in refs.active_decisions(m, p)}
+    out = [x for x in out if x[0]["id"] in current[x[0]["project"]]]
+    return sorted(out, key=lambda x: (x[2] != "rests", x[0]["project"], int(re.sub(r"\D", "", x[0]["id"].rsplit(":", 1)[-1]) or 0), x[1]))
+
+
+def rows(m, found, limit=None):
+    """The printed lines of dependents(). A hidden project's decision gives only its id and place."""
+    from .selector import decision_title
+    v, out = m.words, []
+    for r, rid, how in found[:limit]:
+        path = os.path.realpath(r["source"]["path"])
+        title = "" if any(path.startswith(z + "/") for z in m.hidden_roots) else " " + decision_title(v, r["text"])
+        out.append("%s\t%s\t%s%s\t%s:%d" % (r["id"], (v.premise_rests if how == "rests" else v.premise_cites) % rid,
+                                              r["date"], title, r["source"]["path"], r["source"]["line"]))
+    return out
+
+
+def nightly(m, today):
+    """Every decision whose marked premise changed, then those citing one changed in the last RECENT_DAYS days, and the
+    number that cite one changed earlier."""
+    from .writer import Writer
+    changes = Changes(m)
+    changed = {rid: c[2] or "9999" for p in m.projects for rid, c in changes.of(p)[0].items()}
+    w, by_dir = Writer(m, related=False), {}
+    for n, p in m.projects.items():
+        by_dir.setdefault(os.path.realpath(p["root"]), n)
+    partners = {n: [by_dir[os.path.realpath(d)] for d in w._number_dirs(p["root"])[1:] if os.path.realpath(d) in by_dir]
+                for n, p in m.projects.items()}
+    found = dependents(m, changed, partners)
+    low = (datetime.date.fromisoformat(str(today)[:10]) - datetime.timedelta(days=RECENT_DAYS)).isoformat()
+    new = [x for x in found if x[2] == "rests" or low <= changed[x[1]] < "9999"]
+    old = len({x[0]["id"] for x in found} - {x[0]["id"] for x in new})
+    return rows(m, new) + ([m.words.premise_older % old] if old else [])

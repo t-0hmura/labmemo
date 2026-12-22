@@ -14,14 +14,16 @@ from .store import REVIEW_STATES, StoreError, sha
 
 
 def _print(obj, as_json, words):
+    from . import premises
     if as_json:
         print(json.dumps(obj, ensure_ascii=False, indent=1))
         return
     for r in obj.get("results", obj.get("records", [])):
-        print("%s  [%s/%s]%s %s" % (r["id"], r["kind"], r["status"], words.choice_tag(r.get("by")), r["title"]))
+        print("%s  [%s/%s]%s %s" % (r["id"], r["kind"], r["status"], words.choice_tag(r.get("by")) + premises.tag(words, r.get("check")),
+                                    r["title"]))
         print("    %s" % r.get("snippet", r.get("text", "")[:300]).replace("\n", " "))
         print("    %s%s" % (r["source"], ("  (" + r["why"] + ")") if r.get("why") else ""))
-    for k in ("total", "next_cursor", "note", "missing", "truncated"):
+    for k in ("total", "next_cursor", "note", "searched_before", "missing", "truncated"):
         if k in obj:
             print(tx("%s: %s") % (tx(k), obj[k]))
 
@@ -480,7 +482,13 @@ def _run(m, a, modules):
             return mod.run(m, a)
     try:
         if a.cmd == "search":
-            _print(m.search(a.query, a.projects, a.kinds, a.statuses, a.limit), a.json, m.words)
+            found = m.search(a.query, a.projects, a.kinds, a.statuses, a.limit)
+            if not found["total"] and a.query.strip() and not a.statuses:
+                from . import checks, misses
+                again = misses.note(m, a.query, [m.resolve(p) for p in a.projects or []], a.kinds, checks.local_today(m))
+                if again:
+                    found["searched_before"] = again
+            _print(found, a.json, m.words)
         elif a.cmd == "recall":                          # the text and the JSON hold the same records
             from . import hook, selector
             hk = hook.Hook(m, "claude")
@@ -494,12 +502,13 @@ def _run(m, a, modules):
             body = sys.stdin.read() if a.body == "-" else a.body
             print(json.dumps(m.record_from(dict(vars(a), body=body)), ensure_ascii=False, indent=1))
         elif a.cmd == "read":
+            from . import premises
             out = m.read(a.ids, a.history, full=True)
             if a.json:
                 print(json.dumps(out, ensure_ascii=False, indent=1))
             else:
                 for r in out["records"]:
-                    tag = m.words.choice_tag(r.get("by"))
+                    tag = m.words.choice_tag(r.get("by")) + premises.tag(m.words, r.get("check"))
                     print(tx("%s  [%s/%s]%s %s\n%s\n%s  revision %s\n") % (r["id"], r["kind"], r["status"], tag, r["title"],
                                                                        r["text"], r["source"], r["revision"]))
                 for k in ("note", "truncated"):

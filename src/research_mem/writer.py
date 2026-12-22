@@ -49,7 +49,7 @@ RECORD_FILES = ("AGENTS.md", "DECISIONS.md", "LOG.md", "ARCHIVE.md", "log")
 RELATED_TOP, RELATED_MAX = 3, 450
 RELATED_HEAD = JA.related_head
 ROTATE_DATE = re.compile(r"^## (\d{4}-\d{2}-\d{2})")
-ACTIONS = ("decide", "keywords", "retract", "done", "reject", "log", "incident", "rule", "attempt", "index", "archive")
+ACTIONS = ("decide", "premises", "keywords", "retract", "done", "reject", "log", "incident", "rule", "attempt", "index", "archive")
 COMMANDS = ("record", "rotate")
 TMP_SUFFIX = ".research-mem-tmp"
 INCIDENT_USAGE = JA.incident_usage
@@ -1017,7 +1017,8 @@ class Writer:
 
     # --- the operations -----------------------------------------------------------------------------
     def decide(self, project, text, words="", topic=None, replaces=None, corrects=None, session=None, title=None,
-               beside=None, *, by="user", keywords=None):
+               beside=None, *, by="user", keywords=None, rests_on=None):
+        from . import premises
         from .index import keyword_words
 
         v = self.v
@@ -1040,6 +1041,10 @@ class Writer:
             raise WriteError(v.keywords_no_table)
         action = "correct" if corrects else "replace" if replaces else None
         repl = split_ids(corrects or replaces) if action else []
+        grounds = ""
+        if rests_on is not None:
+            self._require_project_writes()
+            grounds = premises.mark(self._premises(name, rests_on, skip=["%s:%s" % (name, r) for r in repl]), name, v)
         if not action and not beside:                       # an active decision on the same subject: say which it is
             near = self._similar(name, text)
             if near:
@@ -1062,6 +1067,7 @@ class Writer:
             what = text
             if repl and not all(re.search(r"%s(?!\d)" % r, what) for r in repl):
                 what = v.change_line.format(ids=v.id_separator.join(repl), action=getattr(v, action + "_reference"), text=what)
+            what += grounds
             dash, newest_first = style(lines, DLINE)
             secs = decision_sections(lines)
             names = [heading for heading, _ in secs]
@@ -1105,8 +1111,84 @@ class Writer:
             added = self._write_keywords(table, res["id"], kws)
             if added:
                 res["messages"].append(v.keywords_written % (table, "%s\t%s" % (res["id"], ", ".join(added))))
+        if repl:
+            self._dependents(name, repl, res, skip=(res["id"],))
         res["related"], res["related_lines"] = self._related(name, d, out.get("wrote", ""))
         return res
+
+    def _premises(self, name, text, skip=()):
+        """The ids of a --rests-on list, each an active decision."""
+        from . import premises
+        v, ids = self.v, []
+        self.m.refresh()
+        changes = premises.Changes(self.m)
+        for x in split_ids(text):
+            project, _, d = x.rpartition(":")
+            if not re.fullmatch(r"D\d+", d):
+                raise WriteError(v.premise_unknown % x)
+            try:
+                rid = "%s:%s" % (self.m.resolve(project) if project else name, d)
+            except Exception:
+                raise WriteError(v.premise_unknown % x)
+            if not changes.known(rid):
+                raise WriteError(v.premise_unknown % x)
+            if changes.get(rid) or rid in skip:
+                raise WriteError(v.premise_inactive % (premises.note(v, rid, changes.get(rid), name) if changes.get(rid) else x))
+            if self.m.records[rid]["status"] != "active":              # pending
+                raise WriteError(v.premise_inactive % x)
+            if rid not in ids:
+                ids.append(rid)
+        if not ids:
+            raise WriteError(v.premises_usage)
+        return ids
+
+    def _dependents(self, name, ids, res, skip=()):
+        """Add to a write's messages the active decisions on the ones it changed. The write is done: a failure here is
+        a warning."""
+        from . import premises
+        v = self.v
+        try:
+            self.m.refresh()
+            if name not in self.m.projects:                 # a directory the configuration does not list
+                return
+            by_dir = {os.path.realpath(p["root"]): n for n, p in self.m.projects.items()}
+            partners = {}
+            for d in self._number_dirs(self.m.projects[name]["root"])[1:]:
+                if os.path.realpath(d) in by_dir:
+                    partners[by_dir[os.path.realpath(d)]] = [name]
+            found = premises.dependents(self.m, {"%s:%s" % (name, i): "" for i in ids}, partners, skip)
+            if found:
+                res["messages"].append("\n".join([v.premise_after % len(found)] + premises.rows(self.m, found, premises.SHOWN)))
+                if len(found) > premises.SHOWN:
+                    res["messages"].append(v.premise_more % (len(found) - premises.SHOWN, name, " ".join(ids)))
+            res["dependents"] = [{"id": r["id"], "on": x, "how": how} for r, x, how in found]
+        except Exception as e:
+            res["warnings"].append(v.premise_failed % (e, name, " ".join(ids)))
+
+    def premises(self, project, did, text):
+        """Set the premises of an active decision: its mark alone changes, never the decision or the user's words."""
+        from . import premises
+        v = self.v
+        self._require_project_writes()
+        name, d = self.project_dir(project)
+        did = did.strip()
+        if not re.fullmatch(r"D\d+", did) or not (text or "").strip():
+            raise WriteError(v.premises_usage)
+        rid = "%s:%s" % (name, did)
+        ids = [] if text.strip() == "none" else self._premises(name, text, skip=[rid])
+
+        def fn():
+            path, seen = self._decisions_file(d)
+            self._check(path)
+            lines = seen.split("\n")
+            hits = [i for i, l in enumerate(lines) if DLINE.match(l) and "D" + DLINE.match(l).group(2) == did]
+            if len(hits) != 1:
+                raise WriteError(v.decision_id_not_unique % did)
+            lines[hits[0]] = premises.remark(lines[hits[0]], ids, name, v)
+            replace_all([(path, seen, "\n".join(lines))])
+            return {"path": path, "written": [lines[hits[0]]], "messages": [v.premises_written % (path, lines[hits[0]])]}
+
+        return self._run(d, fn)
 
     def add_keywords(self, rid, text):
         from .index import keyword_id, keyword_words
@@ -1221,13 +1303,19 @@ class Writer:
             return {"path": history[0], "written": moved, "moved": moved,
                     "messages": [v.decision_retracted % (history[0], "\n".join(moved))]}
 
-        return self._run(d, fn)
+        res = self._run(d, fn)
+        self._dependents(name, ids, res)
+        return res
 
-    def reject(self, project, proposal, reason, session=None):
+    def reject(self, project, proposal, reason, session=None, *, reopen_when=None):
         v = self.v
-        proposal, reason = one_line(proposal), one_line(reason)
+        proposal, reason, reopen = one_line(proposal), one_line(reason), one_line(reopen_when)
+        if reopen_when is not None and not reopen:
+            raise WriteError(v.reject_usage)
         if not proposal or not reason:
             raise WriteError(v.reject_usage)
+        if reopen:
+            reason += " · " + v.reopen_when % reopen
         name, d = self.project_dir(project)
 
         def fn():
@@ -1677,15 +1765,15 @@ def register(sub):
 
 
 def _parse_decide(rest, v, extra):
-    """(the decision and the user's words), topic, replaces, corrects; --by, --title, --beside and --keywords go
-    into `extra`."""
+    """(the decision and the user's words), topic, replaces, corrects; --by, --title, --beside, --keywords and
+    --rests-on go into `extra`."""
     topic, repl, pos, action = None, None, [], None
     i = 0
     while i < len(rest):
         if rest[i] == "--topic" and i + 1 < len(rest):
             topic, i = rest[i + 1], i + 2
-        elif rest[i] in ("--title", "--beside", "--keywords") and i + 1 < len(rest):
-            extra[rest[i][2:]] = rest[i + 1]
+        elif rest[i] in ("--title", "--beside", "--keywords", "--rests-on") and i + 1 < len(rest):
+            extra[rest[i][2:].replace("-", "_")] = rest[i + 1]
             i += 2
         elif rest[i] == "--by" or rest[i].startswith("--by="):
             _, equals, by = rest[i].partition("=")
@@ -1752,9 +1840,20 @@ def run(memory, a):
                 raise WriteError(v.done_usage)
             res = w.done(pj, args[1])
         elif act == "reject":
+            reopen = None
+            if "--reopen-when" in args:
+                i = args.index("--reopen-when")
+                if i + 1 >= len(args):
+                    raise WriteError(v.reject_usage)
+                reopen = args[i + 1]
+                del args[i:i + 2]
             if len(args) != 3:
                 raise WriteError(v.reject_usage)
-            res = w.reject(pj, args[1], args[2])
+            res = w.reject(args[0], args[1], args[2], reopen_when=reopen)
+        elif act == "premises":
+            if len(args) != 3:
+                raise WriteError(v.premises_usage)
+            res = w.premises(pj, args[1], args[2])
         elif act == "log":
             if len(args) < 3:
                 raise WriteError(v.log_usage)

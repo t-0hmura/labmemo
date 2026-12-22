@@ -370,10 +370,27 @@ def moves_to(hk, p, text):
 # --- references ----------------------------------------------------------------------------------------
 
 def decision_title(lex, text):
+    from . import premises
     from .index import CHANGE, lead
 
+    text = premises.strip(text or "", lex)
     m = re.match(lex.decision_title_pattern, CHANGE.sub("", text or ""))
     return m.group(1) if m else lead(text or "")
+
+
+def premise_tag(hk, r):
+    """The mark on a decision whose named premise is no longer in force."""
+    from . import premises
+    from .index import LIVE
+
+    if r["kind"] != "decision" or r["status"] not in LIVE:
+        return ""
+    lex, notes = hk.lex, []
+    for rid in premises.named(r["text"], r["project"], lex):
+        ix = index(hk)                                      # it holds DECISIONS.md, where a changed decision no longer is
+        if not ix.get(rid) and ix.max_decision(rid.split(":", 1)[0]):
+            notes.append(premises.note(lex, rid, (lex.premise_gone, []), r["project"]))
+    return premises.tag(lex, notes)
 
 
 def record_ref(hk, r):
@@ -394,7 +411,7 @@ def record_ref(hk, r):
         title = lead(r["title"] or r["text"], 60)
     if r["status"] not in LIVE:
         label = lex.layer_inactive % label
-    label += lex.choice_tag(r.get("by"))
+    label += lex.choice_tag(r.get("by")) + premise_tag(hk, r)
     return lex.layer_ref % (kind, label, title, "%s:%d" % (H.show_path(r["path"]), r["line"]))
 
 
