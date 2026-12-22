@@ -26,7 +26,7 @@ from . import sources
 from .core import expand
 from .text import normalize, units
 
-VERSION = 12
+VERSION = 13
 CHECK_EVERY = 120                 # seconds between the source checks a hook asks for
 BULLET = re.compile(r"^\s*(?:[-*] |\d+\. |S\d+\s)")
 HEADING = re.compile(r"^(#{1,4})\s+(.*)$")
@@ -289,6 +289,7 @@ class RefIndex:
             if r["kind"] == "attempt":
                 names, what = r["files"], sources.attempt(r["title"])[2]
             elif r["kind"] == "incident":
+                out.append(dict(r))                         # found by recall like any record
                 names = sources.paths_in(r["title"] + "\n" + r["text"])
                 what = re.sub(r"^incident(?:\s*\(minor\)|（軽微）)?\s*[:：]\s*", "", r["title"], flags=re.I) or r["title"]
             else:

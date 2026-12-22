@@ -216,14 +216,6 @@ class PremisesTest(Base):
         self.assertEqual(self.cli("record", "decide", "atlas", "decision", "--rests-on")[0], 2)
         self.assertEqual(self.text(), before)
 
-    def test_a_shared_premise_is_not_a_shared_subject(self):
-        self.decide("Base one")
-        self.decide("Base two")
-        self.decide("Lighting", rests_on="D1, D2")
-        self.decide("Shipping", rests_on="D1, D2")
-        rows = {n: r for n, r, _ in nightly.nightly(self.memory())}["same-subject decisions"]
-        self.assertFalse([x for x in rows if "atlas:D3" in x], rows)
-
     def test_dependents_command(self):
         self.chain()
         code, out, _ = self.cli("dependents", "atlas", "D1")

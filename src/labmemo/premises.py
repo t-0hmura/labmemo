@@ -19,52 +19,86 @@ SHOWN = 10                    # dependents printed after a write; `labmemo depen
 RECENT_DAYS = 7               # nightly lists the decisions citing one changed in the last days (agent's choice)
 
 
-def _pattern(v):
-    return _compiled(v.premise_mark)
+class Marks:
+    """A decision's text in its parts. The marks stand between the decision and the user's words, in this order:
+    details "(evidence: …; scope: …; reopen when: …)", premises "(rests on …)", then each challenge "[challenged DATE:
+    reason]", with " -> kept DATE: words" in it once the user decided. The user's words are never read or changed."""
+
+    def __init__(self, text, v):
+        self.v, text = v, text or ""
+        cut, sep = -1, " · " + v.quote_open
+        if sources.decision_by(text, v) == "agent":
+            cut = text.rfind("·")
+            while cut > 0 and text[cut - 1] == " ":
+                cut -= 1
+        else:
+            at = [m.start() for m in re.finditer(re.escape(sep), text)]
+            if at:                                          # the decision itself may hold the separator: its marks tell
+                cut = next((k for k in at if any(p.search(text[:k]) for _, p in _patterns(v.premise_mark))), at[0])
+        self.base, self.tail = (text[:cut], text[cut:]) if cut >= 0 else (text, "")
+        self.details, self.premises, self.challenges = "", "", []
+        found = True
+        while found:
+            found = False
+            for kind, pattern in _patterns(v.premise_mark):
+                m = pattern.search(self.base)
+                if not m or (kind != "challenge" and getattr(self, kind)):
+                    continue
+                self.base, found = self.base[:m.start()], True
+                if kind == "challenge":
+                    self.challenges.insert(0, m[0])
+                else:
+                    setattr(self, kind, m[0])
+
+    def text(self):
+        return self.base + self.details + self.premises + "".join(self.challenges) + self.tail
+
+    def detail(self, name):
+        """The value of "evidence", "scope" or "reopen" ("" when the line has none)."""
+        labels = {getattr(w, "detail_" + name) for w in (self.v, EN, JA)}
+        for part in re.split(r"\s*[;；]\s*", self.details.strip()[1:-1]):
+            label, _, value = re.sub("：", ": ", part, count=1).partition(": ")
+            if label.strip() in labels:
+                return value.strip()
+        return ""
+
+    def scopes(self):
+        return {x for x in re.split(r"\s*[・,、]\s*", self.detail("scope")) if x}
+
+    def open(self):
+        """"DATE: reason" of the challenge the user has not decided yet, or ""."""
+        for c in reversed(self.challenges):
+            m = CHALLENGE.search(c)
+            if m and not m["kept"]:
+                return "%s: %s" % (m["date"], m["reason"].strip())
+        return ""
+
+
+DATE_ = r"\d{4}-\d{2}-\d{2}"
+CHALLENGE = re.compile(r"[〔\[](?:異議|challenged) (?P<date>%s)[:：]\s*(?P<reason>[^〔〕\[\]]*?)"
+                       r"(?:\s*(?:→|->)\s*(?P<kept>(?:維持|kept) %s[:：][^〔〕\[\]]*))?[〕\]]$" % (DATE_, DATE_))
 
 
 @lru_cache(maxsize=8)
-def _compiled(form):
-    forms = {form, EN.premise_mark, JA.premise_mark}
-    return re.compile(r"\s*(?:" + "|".join(re.escape(f.strip()).replace("%s", "(" + ID + r"(?:\s*[、,・]\s*" + ID + r")*)")
-                                           for f in sorted(forms)) + ")")
-
-
-def split(text, v):
-    """(the decision, its mark or "", the rest from " · " on): the rest is the user's words or the agent's marker, and is
-    never read or changed. The mark counts only at the end of the decision."""
-    cut, sep = -1, " · " + v.quote_open
-    if sources.decision_by(text, v) == "agent":
-        cut = text.rfind("·")
-        while cut > 0 and text[cut - 1] == " ":
-            cut -= 1
-    else:
-        at = [m.start() for m in re.finditer(re.escape(sep), text)]
-        if at:                                              # the decision itself may hold the separator: its mark tells
-            cut = next((k for k in at if _at_end(text[:k], v)), at[0])
-    head, tail = (text[:cut], text[cut:]) if cut >= 0 else (text, "")
-    m = _at_end(head, v)
-    return (head[:m.start()], m.group(0), tail) if m else (head, "", tail)
-
-
-def _at_end(head, v):
-    last = None
-    for last in _pattern(v).finditer(head):
-        pass
-    return last if last and last.end() == len(head) else None
+def _patterns(form):
+    labels = "|".join(re.escape(getattr(w, "detail_" + n)) for w in (EN, JA) for n in ("evidence", "scope", "reopen"))
+    premise = "|".join(re.escape(f.strip()).replace("%s", "(" + ID + r"(?:\s*[、,・]\s*" + ID + r")*)")
+                       for f in sorted({form, EN.premise_mark, JA.premise_mark}))
+    return (("challenge", re.compile(r"\s*" + CHALLENGE.pattern)), ("premises", re.compile(r"\s*(?:" + premise + r")$")),
+            ("details", re.compile(r"\s*(?:\((?:%s): [^()（）]*\)|（(?:%s)：[^()（）]*）)$" % (labels, labels))))
 
 
 def named(text, project, v):
-    """The ids a decision's mark names, with their project."""
-    m = _pattern(v).search(split(text or "", v)[1])
-    ids = re.findall(ID, next(g for g in m.groups() if g)) if m else []
+    """The ids a decision's premise mark names, with their project."""
+    mark_ = Marks(text, v).premises
+    ids = re.findall(ID, re.sub(r"^\s*[(（](?:rests on |前提：)?", "", mark_)) if mark_ else []
     return list(dict.fromkeys(x if ":" in x else "%s:%s" % (project, x) for x in ids))
 
 
 def strip(text, v):
-    """The text without the mark."""
-    head, _, tail = split(text, v)
-    return head + tail
+    """The text without its marks."""
+    m = Marks(text, v)
+    return m.base + m.tail
 
 
 def mark(ids, project, v):
@@ -73,9 +107,34 @@ def mark(ids, project, v):
 
 
 def remark(line, ids, project, v):
-    """The decision line with its mark replaced (no mark when ids is empty). The user's words stay as they are."""
-    head, _, tail = split(line, v)
-    return head + (mark(ids, project, v) if ids else "") + tail
+    """The decision line with its premise mark replaced (no mark when ids is empty)."""
+    m = Marks(line, v)
+    m.premises = mark(ids, project, v) if ids else ""
+    return m.text()
+
+
+def details(v, evidence="", scope="", reopen=""):
+    """The details mark, or "" without any."""
+    parts = [v.detail_form % (getattr(v, "detail_" + n), x) for n, x in (("evidence", evidence), ("scope", scope), ("reopen", reopen)) if x]
+    return v.details_mark % v.detail_separator.join(parts) if parts else ""
+
+
+def scope_table(m):
+    """{decision id: scopes} of the tables in the config's "scopes": for decisions recorded without --scope, whose lines
+    stay as they are (one line each: the id, a tab, the scopes)."""
+    from .index import keyword_rows
+    out = {}
+    for path in m.scope_paths():
+        for _, rid, words in keyword_rows(sources.read_lines(path) or []):
+            out.setdefault(rid, set()).update(words)
+    return out
+
+
+def scoped(m, project):
+    """[(record, scopes)] of the project's active decisions that have a scope, newest first."""
+    table = scope_table(m)
+    out = [(r, Marks(r["text"], m.words).scopes() | table.get(r["id"], set())) for r in refs.active_decisions(m, project)]
+    return sorted([x for x in out if x[1]], key=lambda x: -int(x[0]["id"].rsplit("D", 1)[1]))
 
 
 class Changes:
@@ -132,13 +191,14 @@ def to_check(changes, r, v):
     return out
 
 
-def tag(v, notes):
-    return " " + v.premise_check % v.list_separator.join(notes) if notes else ""
+def tag(v, notes, challenge=""):
+    return ((" " + v.challenge_tag % challenge if challenge else "") +
+            (" " + v.premise_check % v.list_separator.join(notes) if notes else ""))
 
 
 def _cited(r, names, known, scopes, v):
     """The ids the decision's own text cites, without what it says it replaces and without the user's words."""
-    text = re.sub(v.change_reference_pattern, "", split(r["text"], v)[0])
+    text = re.sub(v.change_reference_pattern, "", Marks(r["text"], v).base)
     return set(refs.decision_refs(text, names, r["project"], known, scopes))
 
 
@@ -180,6 +240,13 @@ def rows(m, found, limit=None):
         out.append("%s\t%s\t%s%s\t%s:%d" % (r["id"], (v.premise_rests if how == "rests" else v.premise_cites) % rid,
                                               r["date"], title, r["source"]["path"], r["source"]["line"]))
     return out
+
+
+def challenged(m):
+    """The active decisions with an open challenge, one line each."""
+    v = m.words
+    return ["%s\t%s\t%s:%d" % (r["id"], c, r["source"]["path"], r["source"]["line"])
+            for p in sorted(m.projects) for r in refs.active_decisions(m, p) for c in [Marks(r["text"], v).open()] if c]
 
 
 def nightly(m, today):

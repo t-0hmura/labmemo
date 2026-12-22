@@ -1547,24 +1547,13 @@ class LayersTest(unittest.TestCase):
                 self.cli(*args)
             self.assertEqual(error.exception.code, 2)           # argparse: invalid choice
 
-    def test_a_decision_with_a_title_and_the_check_for_one_on_the_same_subject(self):
-        cfg = dict(self.cfg, record={"confirm_similar": True})
-        text = "Use the ωB97X-D functional for single points, also for the mutant"
-        code, out, err = self.cli("record", "decide", "alpha", text, "同じでいい", "--topic", "計算", cfg=cfg)
-        self.assertNotEqual(code, 0)
-        self.assertIn("同じ話題の有効な決定あり", out + err)
-        self.assertIn("D2 2026-01-06", out + err)
-        code, out, err = self.cli("record", "decide", "alpha", text, "同じでいい", "--topic", "計算", "--beside", "D2",
-                                  "--title", "一点計算の汎関数", cfg=cfg)
+    def test_a_title_is_what_a_reference_shows(self):
+        code, out, err = self.cli("record", "decide", "alpha", "Use the ωB97X-D functional for single points", "同じでいい",
+                                  "--topic", "計算", "--title", "一点計算の汎関数")
         self.assertEqual(code, 0, err)
-        with open(os.path.join(self.alpha, "DECISIONS.md"), encoding="utf-8") as f:
-            self.assertIn("· 【一点計算の汎関数】Use the ωB97X-D functional", f.read())
         self.index().refresh()
         self.prompt("alpha の結果を見て")
         self.assertIn("一点計算の汎関数 ·", self.prompt("D5 は？"))
-        code, _, err = self.cli("record", "decide", "alpha", "Report barriers with zero-point corrections", "入れて",
-                                "--topic", "計算", cfg=cfg)
-        self.assertEqual(code, 0, err)                                                      # nothing like it: no question
 
 
 if __name__ == "__main__":

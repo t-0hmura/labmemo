@@ -17,7 +17,7 @@ from labmemo import checks, nightly, refs
 from labmemo.core import Memory
 
 STEPS = ["log months", "track state", "obsolete", "changed premises", "replaced lines", "references", "record form",
-         "incident review", "same-subject decisions", "similar incidents", "shared across projects", "search misses", "reconcile", "shelf catalog",
+         "incident review", "challenged decisions", "similar incidents", "shared across projects", "search misses", "reconcile", "shelf catalog",
          "statements", "approved cases", "stale records"]
 READ_ONLY = ["read only"] + [s for s in STEPS if s != "statements"]   # the default run reports and writes nothing
 WITHOUT_FILES = [s for s in STEPS if s not in ("log months", "shelf catalog")]   # --no-rotate --no-catalog
@@ -59,28 +59,6 @@ class NightlyTest(unittest.TestCase):
         rows, error = {name: (rows, error) for name, rows, error in sections}[name]
         self.assertEqual(error, "")
         return rows
-
-    def test_same_subject_decisions_use_active_text_and_mark_agent_choices(self):
-        alpha = self.append("alpha", "DECISIONS.md", """
-## バックアップ
-D4 2026-12-05 · 旧手順では計算結果のバックアップを圧縮して保管する
-D5 2026-12-05 · D4 を置き換え：計算結果のバックアップを圧縮して保管する · （agent が選択）
-D6 2026-12-05 · 計算結果のバックアップを圧縮して保管する
-D7 2026-12-05 · 〔保留〕計算結果のバックアップを圧縮して保管する
-D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配置を検査する
-""")
-        beta = self.append("beta", "DECISIONS.md", "D2 2026-12-05 · 計算結果のバックアップを圧縮して保管する\n")
-        rows = self.candidates("same-subject decisions")
-        self.assertEqual(len(rows), 3, rows)
-        self.assertTrue(any("`labmemo read alpha:D5 alpha:D6`" in row for row in rows), rows)
-        across = next(row for row in rows if "`labmemo read alpha:D5 beta:D2`" in row)
-        self.assertIn("alpha:D5 ［agent が選択］ (%s:16)" % alpha, across)
-        self.assertIn("beta:D2 (%s:5)" % beta, across)
-        self.assertIn("共通する語：", across)
-        self.assertIn("圧縮", across)
-        self.assertNotIn("alpha:D4", "\n".join(rows))
-        self.assertNotIn("alpha:D7", "\n".join(rows))
-        self.assertNotIn("alpha:D8", "\n".join(rows))
 
     def test_incidents_need_a_group_and_use_the_title_and_cause(self):
         alpha = self.append("alpha", "LOG.md", "\n## 2026-12-01 incident：Lost checkpoint symlinks\n"
@@ -127,7 +105,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
                 self.append(project, "LOG.md", "\n## 2026-12-05 incident：checkpoint%d symlink%d\n" % (i, i))
         sections = nightly.nightly(self.m, rotate=False, catalog=False)
         lines = nightly.report(sections, "now")
-        for name in STEPS[8:11]:
+        for name in ("similar incidents", "shared across projects"):
             self.assertIn("## %s：%d" % (tx(name), nightly.CANDIDATE_LIMIT), lines)
 
     def test_steps_and_report(self):
@@ -167,7 +145,7 @@ D8 2026-12-05 · 計算結果の集計時には原子座標と溶媒分子の配
             sections = nightly.nightly(self.m, rotate=False, catalog=False, apply=True)
         result = {name: (rows, error) for name, rows, error in sections}
         self.assertEqual(result["similar incidents"], ([], "OSError: disk"))
-        self.assertTrue(result["same-subject decisions"][0])
+        self.assertEqual(result["challenged decisions"], ([], ""))
         self.assertTrue(result["shared across projects"][0])
 
     def test_the_default_run_changes_no_file(self):

@@ -12,7 +12,7 @@ either of those two can be turned off. The report goes to stdout and to <state_d
   references       broken links, misplaced files, unreadable or malformed record lines
   record form      LOG line references, incidents without the line on what else they affect, file sizes
   incident review  whether the periodic review of incidents is due
-  same-subject decisions  pairs of current decisions to compare
+  challenged decisions    decisions with an objection the user has not decided
   similar incidents      groups of incident titles and causes to review
   shared across projects  current decisions and constraints that could become a shared rule
   search misses    searches of the last 30 days that matched no record and still match none
@@ -20,7 +20,7 @@ either of those two can be turned off. The report goes to stdout and to <state_d
   shelf catalog    each shelf's CATALOG.tsv written again
   approved cases   approved incident rules that no longer reach their targets (judge.py)
   stale records    decisions and incident rules on files gone or changed by 3 or more commits since (judge.py)
-  rule drafts, relations, incident groups  the lightweight model's proposals, when the config sets "judge"
+  rule drafts, incident groups  the lightweight model's proposals, when the config sets "judge"
 """
 
 import datetime
@@ -42,7 +42,6 @@ from .text import units
 COMMANDS = ("nightly",)
 
 # Provisional thresholds and output cap for the nightly candidate lists.
-SUBJECT_MIN = 0.45
 INCIDENT_MIN = 0.55
 SHARED_MIN = 0.72
 RULE_COVERAGE_MIN = 0.65
@@ -90,7 +89,7 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
         return memo[0]
     step("record form", lambda: [x for x in checks.records(m, today) if x not in due()])  # the review is the next step's
     step("incident review", due)
-    step("same-subject decisions", lambda: same_subject_decisions(m))
+    step("challenged decisions", lambda: premises.challenged(m))
     step("similar incidents", lambda: similar_incidents(m))
     step("shared across projects", lambda: shared_across_projects(m))
     step("search misses", lambda: misses.nightly(m, today, apply))
@@ -111,7 +110,6 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
     step("stale records", lambda: judge.stale_records(m))
     if judge.configured(m):                         # the model's proposals: numbered for `labmemo judge approve`
         step("rule drafts", lambda: judge.draft_rules(m))
-        step("relations", lambda: judge.relations(m))
         step("incident groups", lambda: judge.incident_groups(m))
     return out
 
@@ -196,28 +194,6 @@ def _decision_label(r, v):
 def _candidate_row(v, labels, shared, index, action):
     words = sorted(shared, key=lambda u: (-index.weights[u], u))
     return v.nightly_candidate % (v.list_separator.join(labels), v.list_separator.join(words), action)
-
-
-def _subject_pairs(m):
-    v = m.words
-    records = sorted(_active_decisions(m), key=lambda r: r["id"])
-    index = _Overlap(_content(r, v) for r in records)
-    pairs = ((-round(score, 6), i, j, shared) for i in range(len(records))
-             for score, j, shared in index.matches(i, SUBJECT_MIN, identical_limit=CANDIDATE_LIMIT))
-    for _, i, j, shared in heapq.nsmallest(CANDIDATE_LIMIT, pairs, key=lambda row: row[:3]):
-        yield (records[i], records[j]), shared, index
-
-
-def subject_pairs(m):
-    """The pairs of current decisions on the same subject (the candidates of same_subject_decisions)."""
-    return [pair for pair, _, _ in _subject_pairs(m)]
-
-
-def same_subject_decisions(m):
-    v = m.words
-    for pair, shared, index in _subject_pairs(m):
-        command = "`labmemo read %s`" % " ".join(shlex.quote(r["id"]) for r in pair)
-        yield _candidate_row(v, [_decision_label(r, v) for r in pair], shared, index, command)
 
 
 def _groups(index, floor, projects=None):

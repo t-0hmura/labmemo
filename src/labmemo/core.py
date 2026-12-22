@@ -473,6 +473,10 @@ class Memory:
             self._load_hidden()
             self.projects = self._projects()
 
+    def scope_paths(self):
+        paths = self.config.get("scopes") or []
+        return [expand(str(p), self.base) for p in ([paths] if isinstance(paths, str) else paths)]
+
     def keyword_paths(self):
         paths = self.config.get("keywords") or []
         return [expand(str(p), self.base) for p in ([paths] if isinstance(paths, str) else paths)]
@@ -781,6 +785,10 @@ class Memory:
             notes = premises.to_check(changes, self.records[item["id"]], self.words)
             if notes:
                 item["check"] = notes
+            if item["kind"] == "decision":
+                challenge = premises.Marks(self.records[item["id"]]["text"], self.words).open()
+                if challenge:
+                    item["challenge"] = challenge
 
     def _shared_applies(self, r, names):
         """Whether a record's scope reaches any of the projects ``names`` (its own project always does)."""

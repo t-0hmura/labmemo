@@ -392,7 +392,7 @@ def premise_tag(hk, r):
             continue                                        # a project this index does not hold
         if not index(hk).in_force(project, did, lex):
             notes.append(premises.note(lex, rid, (lex.premise_gone, []), r["project"]))
-    return premises.tag(lex, notes)
+    return premises.tag(lex, notes, premises.Marks(r["text"], lex).open())
 
 
 def record_ref(hk, r):
@@ -409,6 +409,9 @@ def record_ref(hk, r):
             title = (r["date"] + " " + title).strip()
     elif r["kind"] == "rule":
         label, title = r["title"] or os.path.basename(r["path"]), lead(r["text"], 40)
+    elif r["kind"] == "incident":                           # what happened, not the word before the colon
+        title = re.sub(r"^incident(?:\s*\(minor\)|（軽微）)?\s*[:：]\s*", "", r["title"], flags=re.I)[:90] or r["title"]
+        title = ((r["date"] or "") + " " + title).strip()
     else:
         title = lead(r["title"] or r["text"], 60)
     if r["status"] not in LIVE:
@@ -498,8 +501,19 @@ def mark_steps(hk, sub, text):
     steps = sub.setdefault("steps", {})
     for s in step_rows(hk):
         if s["_step"].search(text) and step_key(s) not in steps:
-            steps[step_key(s)] = time.strftime("%Y-%m-%dT%H:%M:%S")
+            steps[step_key(s)] = [time.strftime("%Y-%m-%dT%H:%M:%S"), text[:2000]]
             hk.dirty = True
+
+
+def unmark_steps(hk, sub, gone):
+    """Takes back the steps whose call ``gone`` (a test of the call's text) names."""
+    steps = sub.get("steps") or {}
+    for k in [k for k, x in steps.items() if isinstance(x, list) and gone(x[1])]:
+        del steps[k]
+        hk.dirty = True
+
+
+EDITS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 
 
 SKILL_WHOLE, SKILLS_KEPT = 5000, 25000   # tokens of one skill and of all skills Claude Code attaches again after a compaction
@@ -548,7 +562,7 @@ def step_event(hk, ev, h, st):
 
 def step_gate(hk, h, st):
     """Before a tool call: the call is marked as the step it is, then refused when it is the operation of an enforced
-    row whose step has not come in its context (with `each:`, since that row's previous operation), with the step and
+    row whose step has not come in its context, failed, or ran on a file edited since (with `each:`, since that row's previous operation), with the step and
     the scene's rules. A call that is both takes the step first. Nothing is refused for a row whose projects are not
     in play."""
     from . import hook as H
@@ -560,6 +574,10 @@ def step_gate(hk, h, st):
                               h.get("cwd") or (t0.get("workdir") if isinstance(t0.get("workdir"), str) else ""))
     text = texts[0]
     sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
+    edited = os.path.basename(str(t0.get("file_path") or t0.get("notebook_path") or "")) if h.get("tool_name") in EDITS else ""
+    if edited:                                              # a check that ran on the file no longer speaks for it
+        unmark_steps(hk, sub, lambda call: call.startswith("Bash ") and re.search(
+            r"(?<![\w.-])" + re.escape(edited) + r"(?![\w-])", call))
     mark_steps(hk, sub, text)
     steps, missing = sub.setdefault("steps", {}), []
     for s in rows:
@@ -1621,6 +1639,12 @@ def on_failure(hk, h, st):
     own files and directories (paths that only appear in the error's text are not matched: a failed grep or test prints
     any path). A rule shown before the call can come once more here; each once per context, at most FAIL_RULES."""
     from . import hook as H
+    own = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
+    if step_rows(hk):                                       # a step that failed was not taken
+        i = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
+        call = H.operation_texts(h.get("tool_name"), h.get("tool_input"),
+                                 h.get("cwd") or (i.get("workdir") if isinstance(i.get("workdir"), str) else ""))[0][:2000]
+        unmark_steps(hk, own, lambda x: x == call)
     if h.get("is_interrupt"):
         return ""
     err = str(h.get("error") or "")[:ERROR_MAX]

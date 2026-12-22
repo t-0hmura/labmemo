@@ -4,11 +4,9 @@ with them.
 The model is any command that reads a prompt on stdin and writes an answer holding one JSON object on stdout, set in
 the config as "judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120}. Without it the model steps
 are skipped. A model's answer never changes a record by itself: drafts and groupings are proposals that a person
-approves (`labmemo judge approve N`), and relations between records are listed for a person to check.
+approves (`labmemo judge approve N`).
 
   rule drafts      a rule (instruction and targets) for incidents that name paths but have none
-  relations        whether a pair of decisions on the same subject is the same, a replacement, a refinement, a
-                   contradiction or unrelated
   incident groups  whether a group of similar incidents shares a cause, and one rule for them, as a diff of their
                    rule lines
   approved cases   approved rules that no longer reach their targets (a regression check, no model)
@@ -30,7 +28,6 @@ RULE_MAX = 120          # characters of a drafted rule
 DRAFT_LIMIT = 20        # incidents drafted in one run
 STALE_COMMITS = 3       # commits to a file after a record that make the record worth a check (PROJECTMEM)
 STALE_LIMIT = 20        # lines of the stale-records list
-RELATIONS = ("same", "supersedes", "refines", "contradicts", "unrelated")
 
 
 def configured(m):
@@ -186,45 +183,6 @@ def draft_rules(m, project=None, limit=DRAFT_LIMIT, out=None):
         lines.append(v.judge_skipped % ", ".join("%s %d" % kv for kv in sorted(skipped.items())))
     if len(todo) > limit:
         lines.append(v.judge_more % (len(todo) - limit))
-    return lines
-
-
-# --- relations between decisions ---------------------------------------------------------------------------
-
-RELATION_PROMPT = """Two decisions of research projects, older first:
-
-A (%s, %s): %s
-
-B (%s, %s): %s
-
-How does B relate to A? Answer with one JSON object and nothing else:
-{"relation": "same" | "supersedes" | "refines" | "contradicts" | "unrelated", "confidence": 0.0-1.0, "evidence": "the words of B, copied exactly, that show it"}
-- same: B says what A says. supersedes: B replaces A, so A no longer holds. refines: B narrows or adds to A, and A still holds. contradicts: both hold and cannot both be followed. unrelated: neither."""
-
-
-def relations(m):
-    """Report lines for the pairs of same-subject decisions whose relation is not 'unrelated' (a missing or
-    invalid answer is 'uncertain' and authorizes nothing)."""
-    import shlex
-
-    from .nightly import subject_pairs
-    v = m.words
-    lines = []
-    for a, b in subject_pairs(m):
-        a, b = sorted((a, b), key=lambda r: (r["date"], r["id"]))
-        ans = ask(m, RELATION_PROMPT % (a["id"], a["date"], _flat(a["text"]), b["id"], b["date"], _flat(b["text"])))
-        ans = ans if isinstance(ans, dict) else {}
-        rel = ans.get("relation")
-        if rel not in RELATIONS or (rel != "unrelated" and _flat(ans.get("evidence")) not in _flat(b["text"])):
-            rel = "uncertain"
-        if rel == "unrelated":
-            continue
-        try:
-            conf = float(ans.get("confidence") or 0)
-        except (TypeError, ValueError):
-            conf = 0.0
-        lines.append(v.judge_relation % (a["id"], b["id"], getattr(v, "judge_rel_" + rel), conf,
-                                         "labmemo read %s %s" % (shlex.quote(a["id"]), shlex.quote(b["id"]))))
     return lines
 
 

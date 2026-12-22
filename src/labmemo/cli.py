@@ -19,7 +19,7 @@ def _print(obj, as_json, words):
         print(json.dumps(obj, ensure_ascii=False, indent=1))
         return
     for r in obj.get("results", obj.get("records", [])):
-        print("%s  [%s/%s]%s %s" % (r["id"], r["kind"], r["status"], words.choice_tag(r.get("by")) + premises.tag(words, r.get("check")),
+        print("%s  [%s/%s]%s %s" % (r["id"], r["kind"], r["status"], words.choice_tag(r.get("by")) + premises.tag(words, r.get("check"), r.get("challenge")),
                                     r["title"]))
         print("    %s" % r.get("snippet", r.get("text", "")[:300]).replace("\n", " "))
         print("    %s%s" % (r["source"], ("  (" + r["why"] + ")") if r.get("why") else ""))
@@ -29,8 +29,8 @@ def _print(obj, as_json, words):
 
 
 def _new_config(store="~/.labmemo", language="en"):
-    return {"store": store, "keywords": os.path.join(store, "keywords.tsv"), "language": language,
-            "record": {"confirm_similar": True}, "sources": []}
+    return {"store": store, "keywords": os.path.join(store, "keywords.tsv"),
+            "scopes": os.path.join(store, "scopes.tsv"), "language": language, "sources": []}
 
 
 def cmd_init(a):
@@ -508,7 +508,7 @@ def _run(m, a, modules):
                 print(json.dumps(out, ensure_ascii=False, indent=1))
             else:
                 for r in out["records"]:
-                    tag = m.words.choice_tag(r.get("by")) + premises.tag(m.words, r.get("check"))
+                    tag = m.words.choice_tag(r.get("by")) + premises.tag(m.words, r.get("check"), r.get("challenge"))
                     print(tx("%s  [%s/%s]%s %s\n%s\n%s  revision %s\n") % (r["id"], r["kind"], r["status"], tag, r["title"],
                                                                        r["text"], r["source"], r["revision"]))
                 for k in ("note", "truncated"):
