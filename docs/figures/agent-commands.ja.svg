@@ -39,7 +39,7 @@
 <circle cx="68" cy="202" r="0.95" fill="#5b6e85"/>
 <circle cx="68" cy="205" r="0.95" fill="#5b6e85"/>
 <circle cx="68" cy="208" r="0.95" fill="#5b6e85"/>
-<text x="65" y="221" font-size="11.28" fill="#5b6e85">labmemo：場面「sbatch」の規則の指示（…）</text>
+<text x="65" y="221" font-size="11.28" fill="#5b6e85">labmemo：「sbatch」の作業の規則の指示（…）</text>
 <text x="65" y="235" font-size="11.28" fill="#5b6e85">sbatch:1 sbatch の前に model の電荷とスピンを確認する。</text>
 <circle cx="68" cy="241" r="0.95" fill="#5b6e85"/>
 <circle cx="68" cy="244" r="0.95" fill="#5b6e85"/>
@@ -61,7 +61,7 @@
 <path d="M462,179.5 L469.52,176.34 L469.52,182.66 Z" fill="#24344c"/>
 <text x="479" y="174.5" font-size="11.28" fill="#24344c" text-anchor="middle">読む</text>
 <text x="508" y="183.5" font-size="11.28" fill="#5b6e85">プロジェクトの状態、</text>
-<text x="508" y="196" font-size="11.28" fill="#5b6e85">コマンドが該当する場面の規則、</text>
+<text x="508" y="196" font-size="11.28" fill="#5b6e85">コマンドに当たる作業別の規則、</text>
 <text x="508" y="208.5" font-size="11.28" fill="#5b6e85">作業に関連する記録への1行の参照</text>
 <text x="6" y="355" font-size="11.98" fill="#24344c" font-weight="700">記録する</text>
 <text x="62.67" y="355" font-size="11.28" fill="#5b6e85">出来事と同じturn内に</text>

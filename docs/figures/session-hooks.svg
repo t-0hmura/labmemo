@@ -77,9 +77,9 @@
 <rect x="60" y="275.5" width="386" height="106.5" rx="4" fill="#eef7f6" stroke="#128b87" stroke-width="1.27"/>
 <text x="68" y="290.5" font-size="11.28" fill="#0e6f6c">labmemo: references (read the path before relying on one)</text>
 <text x="68" y="304.5" font-size="11.28" fill="#0e6f6c">- project petase-md · Run MD of PETase with a bound PET fragment. ·</text>
-<text x="68" y="318.5" font-size="11.28" fill="#0e6f6c">named in the message, not the project in work; its track</text>
+<text x="68" y="318.5" font-size="11.28" fill="#0e6f6c">named in the message, not the project in work; its status file</text>
 <text x="68" y="332.5" font-size="11.28" fill="#0e6f6c">~/work/petase-md/AGENTS.md · 2026-11-22</text>
-<text x="68" y="346.5" font-size="11.28" fill="#0e6f6c">- paper on the shelf Batatia_et_al_2022_mace · MACE: Higher Order</text>
+<text x="68" y="346.5" font-size="11.28" fill="#0e6f6c">- on the bookshelf Batatia_et_al_2022_mace · MACE: Higher Order</text>
 <text x="68" y="360.5" font-size="11.28" fill="#0e6f6c">Equivariant Message Passing Neural Networks for Fas ·</text>
 <text x="68" y="374.5" font-size="11.28" fill="#0e6f6c">~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22</text>
 <rect x="474" y="212" width="222" height="125.5" rx="5" fill="#ffffff" stroke="#8592a5" stroke-width="1.27"/>
@@ -121,7 +121,7 @@
 <rect x="60" y="418" width="386" height="64.5" rx="4" fill="#eef7f6" stroke="#128b87" stroke-width="1.27"/>
 <text x="68" y="433" font-size="11.28" fill="#0e6f6c">labmemo: already on the shelf or in the knowledge files (read</text>
 <text x="68" y="447" font-size="11.28" fill="#0e6f6c">before fetching)</text>
-<text x="68" y="461" font-size="11.28" fill="#0e6f6c">- paper on the shelf Batatia_et_al_2022_mace · MACE: Higher Order</text>
+<text x="68" y="461" font-size="11.28" fill="#0e6f6c">- on the bookshelf Batatia_et_al_2022_mace · MACE: Higher Order</text>
 <text x="68" y="475" font-size="11.28" fill="#0e6f6c">Equivariant Message Passing Neural Networks for Fas · … · 2026-11-22</text>
 <rect x="474" y="376.5" width="222" height="78.5" rx="5" fill="#ffffff" stroke="#8592a5" stroke-width="1.27"/>
 <text x="483" y="392.5" font-size="11.98" fill="#24344c" font-weight="700">PreToolUse</text>
@@ -196,7 +196,7 @@
 <path d="M40.2,792.1 V798.4 a3.3,3.3 0 0 1 -6.6,0 V796.7" fill="none" stroke="#128b87" stroke-width="1.84" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="40.2" cy="791.1" r="1.5" fill="#128b87"/>
 <rect x="60" y="785.5" width="386" height="64.5" rx="4" fill="#eef7f6" stroke="#128b87" stroke-width="1.27"/>
-<text x="68" y="800.5" font-size="11.28" fill="#0e6f6c">labmemo: rules for the scene sbatch, instructions only (full text in</text>
+<text x="68" y="800.5" font-size="11.28" fill="#0e6f6c">labmemo: rules for sbatch work, instructions only (full text in</text>
 <text x="68" y="814.5" font-size="11.28" fill="#0e6f6c">the "Required rules" section of …/RULES.md under "Jobs")</text>
 <text x="68" y="828.5" font-size="11.28" fill="#0e6f6c">sbatch:1 Check the charge and spin of the model before sbatch.</text>
 <text x="68" y="842.5" font-size="11.28" fill="#0e6f6c">sbatch:2 Pass the frozen-atom list to every job.</text>
@@ -205,10 +205,10 @@
 <rect x="483" y="765.9" width="47.47" height="15" rx="2.5" fill="#eef1f5" stroke="#5b6e85" stroke-width="0.85"/>
 <text x="487" y="777.5" font-size="11.28" fill="#24344c" font-weight="700">detects</text>
 <text x="536.47" y="777.5" font-size="11.28" fill="#24344c">a command of</text>
-<text x="536.47" y="791.5" font-size="11.28" fill="#24344c">the scene "sbatch"</text>
+<text x="536.47" y="791.5" font-size="11.28" fill="#24344c">"sbatch" work</text>
 <rect x="483" y="798.9" width="34.31" height="15" rx="2.5" fill="#eef7f6" stroke="#128b87" stroke-width="1.27"/>
 <text x="487" y="810.5" font-size="11.28" fill="#0e6f6c" font-weight="700">adds</text>
-<text x="523.31" y="810.5" font-size="11.28" fill="#24344c">the scene's required rules,</text>
+<text x="523.31" y="810.5" font-size="11.28" fill="#24344c">the required rules for it,</text>
 <text x="523.31" y="824.5" font-size="11.28" fill="#24344c">once per conversation</text>
 <path d="M483,833 L614.05,833 L620.05,839 L620.05,852 L483,852 Z" fill="#eef1f5" stroke="#5b6e85" stroke-width="1.06" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M614.05,833 L614.05,839 L620.05,839" fill="none" stroke="#5b6e85" stroke-width="1.06" stroke-linecap="round" stroke-linejoin="round"/>
