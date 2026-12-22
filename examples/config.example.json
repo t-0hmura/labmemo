@@ -2,7 +2,6 @@
   "store": "~/.labmemo",
   "language": "en",
   "keywords": "~/.labmemo/keywords.tsv",
-  "scopes": "~/.labmemo/scopes.tsv",
   "sources": [
     {"type": "project", "name": "search-api", "root": "~/work/search-api", "aliases": ["the search service"], "domains": ["service"]},
     {"type": "project", "name": "docs-site", "root": "~/work/docs-site", "domains": ["service"]},

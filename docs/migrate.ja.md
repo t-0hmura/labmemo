@@ -86,10 +86,10 @@ labmemo history petase-md D2
 
 **会話ログにある決定。** `labmemo sessions -q TEXT` を使うと、Claude Code の過去のセッションからユーザーの発言を検索できます。Codex のセッションを検索するには `--codex` を付けます。見つかった決定をエージェントに日付付きで一覧化させ、エージェントが書き込む前に確認してください。
 
-**今後の決定。** 新しい決定は `labmemo record decide` で記録します。番号と日付が自動で付き、同じ `##` 見出しの下にある有効な決定が表示されます。新しい話題の決定を記録する前に、対応する見出しを追加します。既存の決定に適用範囲を付けるには、`labmemo record scope petase-md:D2 "力場"` を使います。この操作は設定の `"scopes"` の表に書き込み、決定行はそのまま残します。
+**今後の決定。** 新しい決定は `labmemo record decide` で記録します。番号と日付が自動で付き、同じ `##` 見出しの下にある有効な決定が表示されます。新しい話題の決定を記録する前に、対応する見出しを追加します。
 
 ```bash
-labmemo record decide petase-md "本計算は 1 本 200 ns 流す" "毎回 200 ns まで流して" --topic 設定 --scope "本計算の長さ"
+labmemo record decide petase-md "本計算は 1 本 200 ns 流す" "毎回 200 ns まで流して" --topic 設定
 ```
 
 ## changelog や日誌から `LOG.md` への移行

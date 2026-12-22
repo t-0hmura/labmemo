@@ -58,7 +58,7 @@ JSON では、決定の `by` 欄に `user` または `agent` が入ります。
 
 ## プロジェクトのファイルへの書き込み
 
-`"write_project_files": false` の場合、`record decide` と `record incident`（`--minor` を含む）は記録を共通の記録に保存し、その ID とパスを表示します。保存した記録は `search` と `read ID` で参照できます。一方、`decisions` の一覧はプロジェクトのファイルにある決定だけを対象とします。`decide --topic`、`--replaces`、`--corrects` や、`--evidence`・`--scope`・`--reopen-when` で決定の詳細を付けるなど、プロジェクトのファイルを使う操作は書き込み前に停止します。`--keywords` で指定したキーワードは、引き続き設定のキーワード表に保存します。この設定は `record` にのみ適用され、`add`、`rotate`、`nightly --apply` はプロジェクトのファイルを変更できます。
+`"write_project_files": false` の場合、`record decide` と `record incident`（`--minor` を含む）は記録を共通の記録に保存し、その ID とパスを表示します。保存した記録は `search` と `read ID` で参照できます。一方、`decisions` の一覧はプロジェクトのファイルにある決定だけを対象とします。`decide --topic`、`--replaces`、`--corrects` や、`--evidence`・`--reopen-when` で決定の詳細を付けるなど、プロジェクトのファイルを使う操作は書き込み前に停止します。`--keywords` で指定したキーワードは、引き続き設定のキーワード表に保存します。この設定は `record` にのみ適用され、`add`、`rotate`、`nightly --apply` はプロジェクトのファイルを変更できます。
 
 既定では、`labmemo record decide|premises|scope|challenge|resolve|keywords|reject|retract|done|log|incident|rule|attempt|index` は、labmemo が読み込む書式で行を書き込みます。
 
@@ -68,8 +68,7 @@ JSON では、決定の `by` 欄に `user` または `agent` が入ります。
   - 前の決定を変更するときは、本文を `replaces D3:` または `corrects D3:` で始められます。`--replaces` または `--corrects` を指定すると、変更前の行を `log/decisions_replaced.md` へ移します。本文に `replaces D3:` や `corrects D3:` と書いただけで残っている変更前の行は、`nightly` が一覧表示します。`record index PROJECT --move-replaced` を実行すると、後継の決定の日付と番号を含む見出しの下へ、それらの行を原文のまま移します（`--dry-run` は一覧表示のみ）。
   - `--rests-on "D3, other-project:D5"` を指定すると、この決定の前提となる有効な決定が記録され、ユーザーの言葉の前に ` (rests on D3, other-project:D5)`（日本語では `（前提：D3、other-project:D5）`）が入ります。前提には、変更されたときにこの決定の見直しが必要になる決定だけを挙げます。前提が変わると、この決定は有効なまま `[check: premise …]`（日本語では `［要確認：前提 …］`）の印が付きます。成り立たなくなった場合は決定を置き換え、引き続き成り立つ場合は `record premises PROJECT D<n> "D7, other-project:D5"` で前提を更新します。前提の一覧全体を置き換えるため、変わっていない前提も指定します（`none` ですべて削除）。
   - `--replaces`・`--corrects`・`retract` の実行後には、変更した決定を前提とするか引用している有効な決定を 10 件まで一覧表示します。全件は `labmemo dependents PROJECT D<n>` で出力します。`--rests-on` を付けずに記録された決定も、本文で引用している番号から検出します。
-  - `--evidence PATH` で根拠を、`--scope "範囲, 範囲"` で適用範囲を、`--reopen-when "条件"` で見直す条件を記録します。プロジェクト内に同じ範囲の有効な決定があれば、該当する決定を表示し、書き込み前に停止します。表示された決定を読み、置き換えは `--replaces`、訂正は `--corrects` を指定し、食い違いがなければ `--checked` を付けて記録し直します。範囲付きの有効な決定が一つでもあるプロジェクトでは、範囲を指定します。範囲が不要な決定には `--scope none` を指定します。
-- `record scope petase-path:D12 "障壁, 基底関数"` は、既存の決定行を書き換えず、[`"scopes"` の表](setup.ja.md#設定)に適用範囲を登録します。`labmemo decisions petase-path --scope 障壁` でその範囲の有効な決定を一覧表示します。
+  - `--evidence PATH` で根拠を、`--reopen-when "条件"` で見直す条件を記録します。
 - `record challenge PROJECT D<n> "理由" [--evidence PATH]` は、決定に異議を記録します。決定は有効な一覧に残りますが、ユーザーの判断を待つよう表示され、新しい前提には使えません。ユーザーが維持すると決めたら `record resolve PROJECT D<n> "ユーザーの言葉"`、置き換える場合は `record decide … --replaces D<n>` で記録します。
 - `reject` は、`DECISIONS.md` の `## Rejected` の下に、`× YYYY-MM-DD · proposal · reason` の形式で却下を追加します。`--reopen-when "条件"` を指定すると、行末に ` · reopen when: 条件`（日本語では ` · 再検討の条件：条件`）が付きます。
 - `log` は、`LOG.md` に `## YYYY-MM-DD title` の項目を追加します。client の session が分かる場合は、末尾にその session を示す `session:` 行が付きます。
