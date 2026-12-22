@@ -17,9 +17,7 @@
 
 Claude Code・Codex・agyのhook、コマンド、skillからなり、LinuxとmacOSのPython 3.11以降があれば標準ライブラリのみで動作します。
 
-設定や出力には2つの用語が登場します。*track*は各プロジェクトの`AGENTS.md`、*harness*は複数のプロジェクトを束ねる既存の作業環境を指します。既存環境の移行手順は[docs/migrate.ja.md](docs/migrate.ja.md)を参照してください。
-
-<img src="docs/figures/overview.ja.svg" alt="ユーザーがエージェントに指示し、エージェントはユーザーに質問する。A：エージェントは labmemo record で決定・却下・LOG項目・incidentを、labmemo note でノウハウと規則の案を記録する。AGENTS.md には現状・今後の作業・制約、DECISIONS.md には決定・ユーザーの言葉・却下した案、LOG.md には作業の経緯・incident・完了した作業、store にはノウハウ・規則の案・メモが入る。これらのファイルはプロジェクトごとにある。プロジェクト横断の索引は、これらのファイルと、プロジェクト共通の規則（全体・分野別）・skill（作業手順）・bookshelf（論文とPDF）・知識（知見とメモ）から作られる。B：1つのセッション内で、hookは作業開始時にプロジェクトの状態を、記録への言及時に1件1行の参照を、ツールを使う直前に作業の規則を追加する。会話の圧縮後には、想起済みの状態・規則とユーザー発言の原文を再度追加する。それ以外は、エージェントが recall、search、read で調べる。" width="830">
+<img src="docs/figures/overview.ja.svg" alt="ユーザーがエージェントに指示し、エージェントはユーザーに質問する。エージェントは labmemo record で project の決定・却下・経緯・incident を、labmemo note で共通の記録にノウハウと規則の案を記録する。索引は各 project のファイルと、共通の規則・skill・本棚（論文と資料）・知識から作られる。hook は作業開始時に project の現状を、記録への言及時に 1 行の参照を、道具を使う直前に作業別の規則を、会話の圧縮後に project の現状・規則・保存した発言を追加する。ほかの記録はエージェントが recall、search、read で調べる。" width="830">
 
 
 ## 使用例
@@ -30,8 +28,8 @@ Claude Code・Codex・agyのhook、コマンド、skillからなり、Linuxとma
 
 ```text
 labmemo：参照（使用前に path を参照）
-- project petase-md · PET の断片が結合した PETase の MD を流す · 発言に名前が出た別の project。track ~/work/petase-md/AGENTS.md · 2026-11-22
-- 本棚にある論文 Batatia_et_al_2022_mace · MACE: Higher Order Equivariant Message Passing Neural Networks for Fas · ~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22
+- project petase-md · PET の断片が結合した PETase の MD を流す · 発言に名前が出た別の project。現状の file ~/work/petase-md/AGENTS.md · 2026-11-22
+- 本棚の資料 Batatia_et_al_2022_mace · MACE: Higher Order Equivariant Message Passing Neural Networks for Fas · ~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22
 ```
 
 ---
@@ -50,6 +48,7 @@ D3 2026-11-28 · 障壁は ωB97M-V/def2-TZVPD の一点計算で出す · 「�
 mlip-bench D1 ~/work/mlip-bench/DECISIONS.md:4 参照の計算の水準は ωB97M-V/def2-TZVPD にする · 「学習データと同じ水準で」
 ```
 
+決定には、根拠・範囲・見直す条件も付けられます。`--scope 障壁`を指定すると、labmemoは同じ範囲の有効な決定を先に示し、書き込み前に一度停止するため、エージェントが食い違いに気づけます。決定に反する証拠が出たときは、`record challenge`で異議を付けます。ユーザーが判断するまで、その決定をほかの決定の前提にはできません。
 
 ## インストール方法
 
@@ -60,12 +59,14 @@ labmemo init --language ja
 
 続いて、hookとskillをクライアントに接続します。6ステップの導入ガイドは[docs/quickstart.ja.md](docs/quickstart.ja.md)、プラグインや手動での設定手順は[docs/setup.ja.md](docs/setup.ja.md)を参照してください。また、AIエージェントに「https://github.com/t-0hmura/labmemo をインストールして」と指示して導入することもできます。
 
-この手順は[0.3.0](docs/reference.ja.md#030-の変更点)向けです。インストール済みのバージョンは`labmemo --version`で確認できます。プロジェクトを登録したら`labmemo check`を実行してください。なお、`"write_project_files": false`に設定すると、新しい決定とincidentはstoreに保存されます。
+プロジェクトを登録したら`labmemo check`を実行してください。`"write_project_files": false`に設定すると、新しい決定とincidentは共通の記録に保存されます。
+
+この手順はlabmemo 0.1.0向けです。インストール済みのバージョンは`labmemo --version`で確認できます。
 
 
 ## 使い方
 
-クライアントを再起動し、プロンプトにプロジェクト名を入れて、いつもどおり作業してください。hookが作業開始時にプロジェクトの状態を、ツールを使う直前に作業の規則を、会話の圧縮後にユーザーの発言を渡します。
+クライアントを再起動し、プロンプトにプロジェクト名を入れて、いつもどおり作業してください。hookが作業開始時にproject の現状を、ツールを使う直前に作業別の規則を、会話の圧縮後にユーザーの発言を渡します。
 
 サンプルプロジェクトで試す手順は[docs/quickstart.ja.md](docs/quickstart.ja.md)、既存プロジェクトの移行は[docs/migrate.ja.md](docs/migrate.ja.md)、hookとコマンドの一覧は[docs/reference.ja.md](docs/reference.ja.md)を参照してください。
 

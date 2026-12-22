@@ -23,14 +23,14 @@ labmemo init                      # ~/.config/labmemo/config.json（または $L
 
 ## 設定
 
-設定ファイルにプロジェクトを追加します（設定例は [examples/config.example.json](../examples/config.example.json)）。
+設定ファイルにプロジェクトなどの読み込み元を追加します。`"store"` には共通の記録の保存先を指定します。
 
 ```json
 {
   "store": "~/.labmemo",
   "keywords": "~/.labmemo/keywords.tsv",
   "language": "en",
-  "record": {"confirm_similar": true},
+  "scopes": "~/.labmemo/scopes.tsv",
   "sources": [
     {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path"], "domains": ["research"]},
     {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"},
@@ -46,7 +46,7 @@ source の種類によっては、次の項目も指定できます。
 
 - `project`：`"dated": false` にすると、日付付きの作業ディレクトリを読み込まない。
 - `bookshelf`：`"pages"` で、PDF から抽出した本文の保存先を指定する。
-- `harness`：`"decisions_project"` で、harness 自身の skill や規則が `D12` のように番号だけで参照する決定を、どのプロジェクトのものとして扱うかを指定する。
+- `"harness"`：`"decisions_project"` で、既存の作業環境の skill や規則が `D12` のように番号だけで参照する決定を、どのプロジェクトのものとして扱うかを指定する。
 
 設定内の相対パスは、設定ファイルのあるディレクトリを基準に解決されます。最上位のキーはすべて省略可能です。
 
@@ -54,34 +54,28 @@ source の種類によっては、次の項目も指定できます。
 |---|---|---|
 | `language` | `"en"` | 記録の書式、出力、通知、コマンドのヘルプに使う言語。日本語で記録する場合は `"ja"` を指定する（`labmemo init --language ja` で設定される）。 |
 | `words` | `{}` | 選択したプリセットの語を個別に置き換える。 |
-| `write_project_files` | `true` | `false` の場合、`record decide` と `record incident` は新しい記録を [store](records.ja.md#store) に保存し、`record` はプロジェクトの記録を編集する操作を拒否する。なお、`note` は設定にかかわらず `knowhow`、`rule`、`note` を store に保存する。 |
-| `timezone` | システムの時間帯（`harness` source があれば `Asia/Tokyo`） | プロジェクトのファイルに記録する日付を決める時間帯。 |
+| `write_project_files` | `true` | `false` の場合、`record decide` と `record incident` は新しい記録を [共通の記録](records.ja.md#共通の記録) に保存し、`record` はプロジェクトの記録を編集する操作を拒否する。なお、`note` は設定にかかわらず `knowhow`、`rule`、`note` を共通の記録に保存する。 |
+| `timezone` | システムの時間帯（種類が `"harness"` の source があれば `Asia/Tokyo`） | プロジェクトのファイルに記録する日付を決める時間帯。 |
 | `state_dir` | `$XDG_STATE_HOME/labmemo`（`~/.local/state/labmemo`） | hook の状態と報告を置くディレクトリ（キャッシュの既定の保存先でもある）。 |
 | `cache_dir` | `state_dir` | 解析済みの記録と語数のキャッシュ（および `index_dir` 未設定時の参照用索引）を置くディレクトリ。環境変数 `LABMEMO_CACHE_DIR` がこのキーより優先される。`state_dir` がネットワーク上のファイルシステムにある場合は、`cache_dir` をローカルディスクに置く。 |
-| `records_dir` | 各プロジェクトの `root` | 全プロジェクトの記録をプロジェクト外にまとめて置くディレクトリ。たとえばプロジェクト `petase-path` の `DECISIONS.md`・`LOG.md`・`log/`・`ARCHIVE.md` は `<records_dir>/petase-path/` で読み書きされる。`AGENTS.md` はクライアントが読み込むため、プロジェクトの `root` に残る。このキーを設定する際は、既存のファイルを対応するディレクトリへ移動する。 |
-| `projects` | — | 設定済みのプロジェクト（`harness` source が列挙するものなど）に追加する `aliases` や `domains`（例：`{"petase-path": {"aliases": ["PETase path"]}}`）。 |
+| `records_dir` | 各プロジェクトの `root` | 全プロジェクトの記録をプロジェクト外にまとめて置くディレクトリ。たとえばプロジェクト `petase-path` では、`DECISIONS.md`・`LOG.md`・`log/` と、既存の `ARCHIVE.md` があればそれも `<records_dir>/petase-path/` 配下に置く。`AGENTS.md` はクライアントが読み込むため、プロジェクトの `root` に残る。このキーを設定する際は、既存のファイルを対応するディレクトリへ移動する。 |
+| `projects` | — | 設定済みのプロジェクト（既存の作業環境から読み込むものを含む）に追加する `aliases` や `domains`（例：`{"petase-path": {"aliases": ["PETase path"]}}`）。 |
 | `hook` | — | hook の動作、上限、状態の保存先（各項目は表の下を参照）。 |
-| `record` | — | `record` 実行時の類似した決定の確認と、track 項目の原文の `ARCHIVE.md` への移動（各項目は表の下を参照）。 |
+| `scopes` | `"store"` 配下の `scopes.tsv`（`labmemo init` が設定） | 既存の決定の適用範囲を記した表のパス（複数の場合はリスト）。1 行に決定 ID、タブ、コンマ区切りの範囲を記す。`record scope` は最初の表に書き込む。 |
 | `index_dir` | `cache_dir` の指定時はその場所、未指定時はシステムの一時ディレクトリ配下のユーザーごとのディレクトリ | 参照用の索引（記録から作成する SQLite ファイル）を置くディレクトリ。ローカルディスクに置く。 |
 | `sessions` | `~/.claude`、`~/.codex` | labmemo が過去のセッションを探すクライアントごとのディレクトリ（Claude Code は `projects/`、Codex は `sessions/` の下を探す）。キーは `claude` と `codex`。 |
-| `scenes`、`domain_rules`、`core_rules` | — | hook の規則（[hook](reference.ja.md#hook) を参照）。 |
+| `scenes`、`domain_rules`、`core_rules` | — | hook の規則（[作業別の規則と共通の規則](reference.ja.md#作業別の規則と共通の規則)を参照）。 |
 | `judge` | — | 判定に使うモデルのコマンド。`{"command": [...], "timeout": 120}` の形で指定する（[設定](reference.ja.md#設定) を参照）。 |
-| `keywords` | `store` 内の `keywords.tsv`（`labmemo init` が設定） | キーワード表のパス（複数の場合はパスのリスト）。キーワードは記録の検索と [hook](reference.ja.md#hook) での呼び出しに使う。 |
+| `keywords` | `"store"` 配下の `keywords.tsv`（`labmemo init` が設定） | キーワード表のパス（複数の場合はパスのリスト）。キーワードは記録の検索と [hook](reference.ja.md#hook) での呼び出しに使う。 |
 
 `hook` には次の項目があります。
 
 - `layers`：hook の文字数の上限、閾値、および文献に関する語。`hook.layers.literature_words` に `["paper", "論文"]` のようなリストを設定すると、英語と日本語の既定語を置き換える。DOI と arXiv ID は設定にかかわらず判定に使われる。
-- `native_track`（既定は `"auto"`）：Claude Code 自身が読み込む track の状態を出力から省く（[hook](reference.ja.md#hook)）。`"off"` にすると通常どおり状態を出力する。
+- `native_track`（既定は `"auto"`）：Claude Code 自身が読み込む project の現状を出力から省く（[hook](reference.ja.md#hook)）。`"off"` にすると通常どおり状態を出力する。
 - `ledger`（既定は `true`）：`false` にすると発言の保存と再表示を停止する。
 - `recall_words`：hook に状態を再出力させるプロンプトに一致する正規表現。
 - `startup_track`：[hook](reference.ja.md#hook) を参照。
 - `state_dir` と `scene_log`：それぞれ hook の状態と、出力した規則の記録の保存先。
-
-`record` には次の項目があります。
-
-- `confirm_similar`（`labmemo init` 実行時は `true` に設定）：同じ話題の有効な決定がすでにプロジェクトにある場合、`record decide` を停止する。
-- `similar_min`（既定は `0.5`）：新しい決定の語のうち、既存の決定にも含まれる割合の下限。この値以上で `confirm_similar` が働く。
-- `archive`（既定は `false`）：`true` にすると、`record` で書き込むたびに track の現状と今後の作業の各項目に先頭の 1 文のみを残し、原文を `ARCHIVE.md` へ移動する（`record archive` と同じ動作）。
 
 ### 既存の記録
 
@@ -89,13 +83,13 @@ source の種類によっては、次の項目も指定できます。
 
 各プロジェクトは次のように構成します。
 
-- プロジェクトのルートに、track を記す `AGENTS.md` と経緯を記す `LOG.md` を置く。
+- プロジェクトのルートに、project の現状を記す `AGENTS.md` と経緯を記す `LOG.md` を置く。
 - `DECISIONS.md` では、既定の見出し `## Decisions` を使うか、話題ごとに `##` 見出しを設けて決定の記録時に `--topic` で指定する。
 - `## Constraints` では、各制約の先頭（箇条書きでは記号の直後）に `S1` や `S2` のような番号を付ける。
 
 Claude Code の v2.1.277 以降は、作業ディレクトリおよびその上位ディレクトリに `CLAUDE.md` がなければ、Claude Code 自身が `AGENTS.md` を読み込みます。`CLAUDE.md` があるプロジェクトや、それより前のバージョンでは、`CLAUDE.md` に `@AGENTS.md` の行を追加します。
 
-既存の記録でプリセットと異なる見出しを使っている場合は、`words` を設定します。たとえば次の設定では、track の `## Current state` と `## To do` を読み込み、`record done` は後者を使います。
+既存の記録でプリセットと異なる見出しを使っている場合は、`words` を設定します。たとえば次の設定では、project の現状の `## Current state` と `## To do` を読み込み、`record done` は後者を使います。
 
 ```json
 {
@@ -156,7 +150,7 @@ codex plugin add labmemo@labmemo
 
 ### `labmemo setup`
 
-`labmemo setup claude`、`labmemo setup codex`、`labmemo setup agy` のいずれかを実行すると、hook の設定と skill のインストール内容を確認できます。`--apply` を付けると変更を実際に適用します。agy では、`~/.gemini/config/hooks.json` に `labmemo` という名前の hook を、`~/.gemini/config/skills/` に skill を書き込みます。setup は実行に使った Python で labmemo を起動するコマンド（`python -m labmemo`）を登録するため、仮想環境が `PATH` になくてもクライアントから labmemo を実行できます。既存の hook 設定は保持し、設定ファイルを初めて変更する際にはバックアップ（`.bak`）を作成します。`--config PATH` を指定すると、hook に labmemo の設定ファイルを渡せます。以前のバージョンで MCP サーバーを登録していた場合は、setup が解除方法を表示します。
+`labmemo setup claude`、`labmemo setup codex`、`labmemo setup agy` のいずれかを実行すると、hook の設定と skill のインストール内容を確認できます。`--apply` を付けると変更を実際に適用します。agy では、`~/.gemini/config/hooks.json` に `labmemo` という名前の hook を、`~/.gemini/config/skills/` に skill を書き込みます。setup は実行に使った Python で labmemo を起動するコマンド（`python -m labmemo`）を登録するため、仮想環境が `PATH` になくてもクライアントから labmemo を実行できます。既存の hook 設定は保持し、設定ファイルを初めて変更する際にはバックアップ（`.bak`）を作成します。`--config PATH` を指定すると、hook に labmemo の設定ファイルを渡せます。
 
 変更を反映するにはクライアントを再起動してください。Codex で確認画面が表示された場合は、新しい hook の内容を確認してください。
 
