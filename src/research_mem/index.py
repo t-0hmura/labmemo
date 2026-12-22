@@ -643,6 +643,15 @@ class RefIndex:
                               "ORDER BY status IN ('active', 'trial') DESC LIMIT 1", (rid,)).fetchone()
         return self._row(row) if row else None
 
+    def in_force(self, project, did, v):
+        """Whether DECISIONS.md still holds a decision and no other line of it says it replaces or corrects that one."""
+        if not self.get("%s:%s" % (project, did)):
+            return False
+        rows = self.db.execute("SELECT id, text FROM rec WHERE project=? AND kind='decision' AND status='active' "
+                               "AND text LIKE ?", (project, "%" + did + "%"))
+        return not any(did in re.findall(r"D\d+", g["ids"]) for rid, text in rows if rid != "%s:%s" % (project, did)
+                       for g in sources.change_references(text, v))
+
     def of_kind(self, kind):
         """The records of one kind in use (active, or on trial)."""
         if not self.open():

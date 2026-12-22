@@ -63,8 +63,8 @@ JSON では決定の `by` 欄に `user` または `agent` が入ります。
   - `--by agent` を指定すると、引用の位置に `(agent's choice)`（日本語では `（agent が選択）`）が入ります。ユーザーの決定にはユーザーの言葉を指定します。`--by user` は省略できます。
   - 決定本文の先頭に `[Pending]` を付けると、有効な決定の索引から除外します。`--title T` を指定すると、本文の前に短い題が `[T] ` の形で入り、hook の 1 行参照にはこの題が表示されます。
   - 前の決定を変更するときは、本文を `replaces D3:` または `corrects D3:` で始められます。`--replaces` または `--corrects` を指定すると、前の行を `log/decisions_replaced.md` へ移します。本文に `replaces D3:` または `corrects D3:` と書いただけで残った前の行は、`nightly` が一覧にします。`record index PROJECT --move-replaced` を実行すると、置き換えた決定の日付と番号を含む見出しの下へ、前の行を原文のまま移します（`--dry-run` は一覧表示のみ）。
-  - `--rests-on "D3, other-project:D5"` を指定すると、この決定の前提になる有効な決定を記録し、ユーザーの言葉の前に ` (rests on D3, other-project:D5)`（日本語では `（前提：D3、other-project:D5）`）が入ります。前提には、変わったときにこの決定の見直しが必要になる決定だけを挙げます。前提が変わると、決定は有効なまま `[check: premise …]`（日本語では `［要確認：前提 …］`）の印が付きます。成り立たなくなった場合は決定を置き換え、まだ成り立つ場合は `record premises PROJECT D<n> "D7"` で前提を更新します（`none` で前提を削除）。
-  - `--replaces`・`--corrects`・`retract` の後には、変更した決定を前提または引用とする有効な決定を一覧にします。`--rests-on` を付けずに記録した決定は、本文で引用した番号から探します。
+  - `--rests-on "D3, other-project:D5"` を指定すると、この決定の前提になる有効な決定を記録し、ユーザーの言葉の前に ` (rests on D3, other-project:D5)`（日本語では `（前提：D3、other-project:D5）`）が入ります。前提には、変わったときにこの決定の見直しが必要になる決定だけを挙げます。前提が変わると、決定は有効なまま `[check: premise …]`（日本語では `［要確認：前提 …］`）の印が付きます。成り立たなくなった場合は決定を置き換え、まだ成り立つ場合は `record premises PROJECT D<n> "D7, other-project:D5"` で前提を更新します。前の一覧と置き換わるため、変わっていない前提も含めて指定します（`none` で全部を削除）。
+  - `--replaces`・`--corrects`・`retract` の後には、変更した決定を前提とする、または引用する有効な決定を 10 件まで一覧にします。全件は `research-mem dependents PROJECT D<n>` で出力します。`--rests-on` を付けずに記録した決定は、本文で引用した番号から探します。
   - `"record": {"confirm_similar": true}` の設定では、新しい決定の語を半分以上含む有効な決定がプロジェクト内にある場合、`record decide` はその決定を示して停止します。`--replaces`・`--corrects`・`--beside D<n>`（並べて残す）のいずれかを指定して記録し直します。
 - `reject` は、`DECISIONS.md` の `## Rejected` の下に、`× YYYY-MM-DD · proposal · reason` の形で却下を追加します。`--reopen-when "条件"` を指定すると、行の末尾に ` · reopen when: 条件`（日本語では ` · 再検討の条件：条件`）が付きます。
 - `log` は、`LOG.md` に `## YYYY-MM-DD title` の項目を追加します。client の session が分かれば、末尾にその session を示す `session:` 行が付きます。

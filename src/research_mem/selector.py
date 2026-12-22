@@ -387,8 +387,11 @@ def premise_tag(hk, r):
         return ""
     lex, notes = hk.lex, []
     for rid in premises.named(r["text"], r["project"], lex):
-        ix = index(hk)                                      # it holds DECISIONS.md, where a changed decision no longer is
-        if not ix.get(rid) and ix.max_decision(rid.split(":", 1)[0]):
+        project, _, did = rid.partition(":")
+        p = hk.m.projects.get(project)
+        if not p or hk.m._excluded(os.path.join(p["records"], "DECISIONS.md")):
+            continue                                        # a project this index does not hold
+        if not index(hk).in_force(project, did, lex):
             notes.append(premises.note(lex, rid, (lex.premise_gone, []), r["project"]))
     return premises.tag(lex, notes)
 

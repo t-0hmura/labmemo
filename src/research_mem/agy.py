@@ -11,7 +11,7 @@ a tool call the hook does not refuse gets no output, so agy's own approval appli
 Two things agy does not say in an event are read from its transcript (JSON lines with type and created_at): a CHECKPOINT
 line is a compaction, after which the state and the user's statements are given again; and a turn that a background
 task's notification starts carries the previous prompt again as lastUserInput, which is a new prompt only when a
-USER_INPUT line came after the one already seen.
+USER_INPUT line came after the one that belongs to the prompt already seen.
 """
 import hashlib
 import json
@@ -100,7 +100,7 @@ REREAD = 256 << 10            # bytes read again at each call before the place i
 
 
 def progress(st, path):
-    """(whether a compaction came since the last call, the time of the newest user input) from the transcript, read from
+    """(whether a compaction came since the last call, the newest user input's step and time) from the transcript, read from
     where the last call left off. The first call of a session only takes its place, whatever came before."""
     seen = st.get("agy_tx")
     first = not isinstance(seen, dict) or seen.get("path") != path
@@ -128,25 +128,28 @@ def progress(st, path):
         if r.get("type") == "CHECKPOINT":
             compacted = True
         elif r.get("type") == "USER_INPUT":
-            newest = max(newest, str(r.get("created_at") or "")[:19])
+            newest = "%s %s" % (r.get("step_index"), r.get("created_at"))
     if first or compacted or len(data) > REREAD:
         st["agy_tx"] = {"path": path, "off": off + len(data), "input": newest}
     return compacted and not first, newest
 
 
-def repeated(st, prompt, newest, stamp):
-    """Whether a turn's prompt is the last one again, with no user input since; a new one is remembered."""
+def repeated(st, prompt, newest):
+    """Whether a turn's prompt is the last one again, with no user input since; a new one is remembered with its input
+    line. The line may reach the transcript only after the hook ran: the first line that comes then belongs to it."""
     digest = hashlib.sha256(prompt.encode("utf-8", "replace")).hexdigest()[:16]
-    last = st.get("agy_prompt") or ["", ""]
-    if last[0] == digest and newest <= last[1]:
+    last = st.get("agy_prompt") or {"digest": "", "input": "", "late": False}
+    if last["digest"] == digest and (newest == last["input"] or last["late"]):
+        if newest != last["input"]:
+            st["agy_prompt"] = {"digest": digest, "input": newest, "late": False}
         return True
-    st["agy_prompt"] = [digest, stamp]
+    st["agy_prompt"] = {"digest": digest, "input": newest, "late": newest == last["input"]}
     return False
 
 
 def run(hk, d):
     """One agy event: the stdout text for agy ('' for none)."""
-    from . import hook, selector
+    from . import selector
     ev = str(d.get("hookEventName") or "")
     h = base(d)
     if ev == "Stop":
@@ -189,13 +192,15 @@ def run(hk, d):
                 source = "resume" if "work" in st else "startup"
                 hk.want_refresh = selector.index(hk).stale()
                 texts.append(context(hk.event("SessionStart", dict(h, hook_event_name="SessionStart", source=source), st)))
-            elif (not sub_ctx and d.get("invocationNum") == 0 and d.get("lastUserInput")
-                  and not repeated(st, str(d["lastUserInput"]), newest, hook.now())):
-                hk.dirty = True
-                logged = "UserPromptSubmit"                 # the first model call of a turn: the user's prompt
-                hk.want_refresh = selector.index(hk).stale()
-                texts.append(context(hk.event("UserPromptSubmit", dict(h, hook_event_name="UserPromptSubmit",
-                                                                       prompt=str(d["lastUserInput"])), st)))
+            elif not sub_ctx and d.get("invocationNum") == 0 and d.get("lastUserInput"):
+                before, again = st.get("agy_prompt"), repeated(st, str(d["lastUserInput"]), newest)
+                if st.get("agy_prompt") != before:
+                    hk.dirty = True
+                if not again:
+                    logged = "UserPromptSubmit"                 # the first model call of a turn: the user's prompt
+                    hk.want_refresh = selector.index(hk).stale()
+                    texts.append(context(hk.event("UserPromptSubmit", dict(h, hook_event_name="UserPromptSubmit",
+                                                                           prompt=str(d["lastUserInput"])), st)))
             queued = sub.pop("agy_queue", None)
             if queued:
                 hk.dirty = True

@@ -965,7 +965,7 @@ def decisions(m, project, offset=0, limit_chars=10000):
         if check:
             item["check"] = check
         row = _decision_row(v, item)
-        if size + len(row) > limit_chars - PAGE:
+        if out and size + len(row) > limit_chars - PAGE:    # one row at least, so that the next page moves on
             break
         out.append(item)
         size += len(row) + 1
@@ -1362,7 +1362,8 @@ def run(m, a):
             if not all(re.fullmatch(r"D\d+", x) for x in a.decisions):
                 raise ValueError(tx("give the decision as D<n>"))
             ids = ["%s:%s" % (p, x) for x in a.decisions]
-            missing = [x for x in ids if not premises.Changes(m).known(x)]
+            changes = premises.Changes(m)
+            missing = [x for x in ids if not changes.known(x)]
             if missing:
                 raise ValueError(tx("no such decision: ") + ", ".join(missing))
             roots = {os.path.realpath(q["root"]): n for n, q in m.projects.items()}

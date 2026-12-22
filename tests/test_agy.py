@@ -124,6 +124,16 @@ class AgyHookTest(unittest.TestCase):
         self.send("PreInvocation", lastUserInput="次に進んで", **turn)
         self.assertEqual(self.said(), ["続けて", "続けて", "次に進んで"])
 
+    def test_an_input_line_written_late_is_still_the_same_prompt(self):
+        turn = dict(cwd=self.work, invocationNum=0, lastUserInput="続けて")
+        self.send("PreInvocation", **turn)
+        self.transcript(("USER_INPUT", "2099-01-01T00:00:00Z"), ("SYSTEM_MESSAGE", "2099-01-01T00:00:01Z"))
+        self.send("PreInvocation", **turn)
+        self.assertEqual(self.said(), ["続けて"])
+        self.transcript(("USER_INPUT", "2000-01-01T00:00:00Z"))           # whatever the clocks say
+        self.send("PreInvocation", **turn)
+        self.assertEqual(self.said(), ["続けて", "続けて"])
+
     def test_a_missing_transcript_stops_nothing(self):
         for text in ("alpha を見て", "beta を見て"):
             self.send("PreInvocation", cwd=self.work, invocationNum=0, lastUserInput=text)

@@ -30,18 +30,41 @@ def _compiled(form):
                                            for f in sorted(forms)) + ")")
 
 
+def split(text, v):
+    """(the decision, its mark or "", the rest from " · " on): the rest is the user's words or the agent's marker, and is
+    never read or changed. The mark counts only at the end of the decision."""
+    cut, sep = -1, " · " + v.quote_open
+    if sources.decision_by(text, v) == "agent":
+        cut = text.rfind("·")
+        while cut > 0 and text[cut - 1] == " ":
+            cut -= 1
+    else:
+        at = [m.start() for m in re.finditer(re.escape(sep), text)]
+        if at:                                              # the decision itself may hold the separator: its mark tells
+            cut = next((k for k in at if _at_end(text[:k], v)), at[0])
+    head, tail = (text[:cut], text[cut:]) if cut >= 0 else (text, "")
+    m = _at_end(head, v)
+    return (head[:m.start()], m.group(0), tail) if m else (head, "", tail)
+
+
+def _at_end(head, v):
+    last = None
+    for last in _pattern(v).finditer(head):
+        pass
+    return last if last and last.end() == len(head) else None
+
+
 def named(text, project, v):
     """The ids a decision's mark names, with their project."""
-    out = []
-    for m in _pattern(v).finditer(text or ""):
-        for x in re.findall(ID, next(g for g in m.groups() if g)):
-            out.append(x if ":" in x else "%s:%s" % (project, x))
-    return list(dict.fromkeys(out))
+    m = _pattern(v).search(split(text or "", v)[1])
+    ids = re.findall(ID, next(g for g in m.groups() if g)) if m else []
+    return list(dict.fromkeys(x if ":" in x else "%s:%s" % (project, x) for x in ids))
 
 
 def strip(text, v):
     """The text without the mark."""
-    return _pattern(v).sub("", text)
+    head, _, tail = split(text, v)
+    return head + tail
 
 
 def mark(ids, project, v):
@@ -51,23 +74,15 @@ def mark(ids, project, v):
 
 def remark(line, ids, project, v):
     """The decision line with its mark replaced (no mark when ids is empty). The user's words stay as they are."""
-    line = strip(line, v)
-    if not ids:
-        return line
-    cut = -1
-    if line.endswith(v.quote_close):
-        cut = line.rfind(" · " + v.quote_open)
-    elif sources.decision_by(line, v) == "agent":
-        cut = line.rfind(" · ")
-    new = mark(ids, project, v)
-    return line[:cut] + new + line[cut:] if cut >= 0 else line + new
+    head, _, tail = split(line, v)
+    return head + (mark(ids, project, v) if ids else "") + tail
 
 
 class Changes:
     """The changed decisions of the projects, read once: id -> (state, [successors], date of the change)."""
 
     def __init__(self, m):
-        self.m, self._by, self._other = m, {}, {}
+        self.m, self._by = m, {}
 
     def of(self, project):
         if project not in self._by:
@@ -123,8 +138,7 @@ def tag(v, notes):
 
 def _cited(r, names, known, scopes, v):
     """The ids the decision's own text cites, without what it says it replaces and without the user's words."""
-    head, sep, _ = r["text"].rpartition(" · ")
-    text = re.sub(v.change_reference_pattern, "", head if sep else r["text"])
+    text = re.sub(v.change_reference_pattern, "", split(r["text"], v)[0])
     return set(refs.decision_refs(text, names, r["project"], known, scopes))
 
 
@@ -177,10 +191,14 @@ def nightly(m, today):
     w, by_dir = Writer(m, related=False), {}
     for n, p in m.projects.items():
         by_dir.setdefault(os.path.realpath(p["root"]), n)
-    partners = {n: [by_dir[os.path.realpath(d)] for d in w._number_dirs(p["root"])[1:] if os.path.realpath(d) in by_dir]
-                for n, p in m.projects.items()}
+    partners = {}
+    for n, p in m.projects.items():                         # two projects that share their decision numbers
+        other = by_dir.get(os.path.realpath(w._shared_partner(p["root"]) or ""))
+        if other and other != n:
+            partners.setdefault(n, []).append(other)
+            partners.setdefault(other, []).append(n)
     found = dependents(m, changed, partners)
-    low = (datetime.date.fromisoformat(str(today)[:10]) - datetime.timedelta(days=RECENT_DAYS)).isoformat()
+    low = (datetime.date.fromisoformat(str(today)[:10]) - datetime.timedelta(days=RECENT_DAYS - 1)).isoformat()
     new = [x for x in found if x[2] == "rests" or low <= changed[x[1]] < "9999"]
     old = len({x[0]["id"] for x in found} - {x[0]["id"] for x in new})
     return rows(m, new) + ([m.words.premise_older % old] if old else [])
