@@ -1120,6 +1120,7 @@ def _nearest(docs, text):
 def related(m, d, text, head, top=RELATED_TOP, limit=RELATED_MAX):
     """Up to ``top`` active decisions of projects other than the one at directory ``d`` on the subject of ``text``,
     as ``head`` and one row each within ``limit`` characters: ([head, rows…] or [], [record ids])."""
+    from . import premises
     docs = line_records(m, ("D",))
     d = os.path.realpath(d)
     own = {p for p, v in m.projects.items() if os.path.realpath(v["root"]) == d}
@@ -1134,7 +1135,7 @@ def related(m, d, text, head, top=RELATED_TOP, limit=RELATED_MAX):
         rid = "%s:%s" % (pj, ident)
         row = "%s %s %s:%d" % (pj, ident, path, line)
         if not _hidden(m, path):
-            row += m.words.choice_tag(m.records.get(rid, {}).get("by"))
+            row += m.words.choice_tag(m.records.get(rid, {}).get("by")) + premises.tag(m.words, [], premises.Marks(t, m.words).open())
             if room - len(row) - 3 >= 20:
                 row += " " + cut(DPREFIX.sub("", t), sorted(g, key=lambda u: -w[u]), room - len(row) - 3)
         rows.append(row)
@@ -1164,6 +1165,7 @@ def history(m, project, did):
     """The decisions linked to ``did`` by replacement, correction or retraction, in either direction:
     {"project", "nodes": [{"id", "date", "state", "text", "source"}] (by id), "edges": [{"date", "rel", "from", "to"}]}.
     A node without a line has state None; dates the records do not give are ""."""
+    from . import premises
     v = m.words
     p = m.resolve(project)
     recs, state, succ = _states(m, p)
@@ -1202,6 +1204,9 @@ def history(m, project, did):
             item = {"id": k, "date": date or "", "state": st, "text": text, "source": "%s:%d" % (path, line)}
             if record and "by" in record:
                 item["by"] = record["by"]
+            challenge = premises.Marks(record["text"], v).open() if record and record["status"] == "active" else ""
+            if challenge:
+                item["challenge"] = challenge
             out["nodes"].append(item)
         else:
             out["nodes"].append({"id": k, "date": "", "state": None, "text": "", "source": ""})
@@ -1384,7 +1389,9 @@ def run(m, a):
                 if not re.fullmatch(r"D\d+", a.decision):
                     raise ValueError(tx("give the decision as D<n>"))
                 res = history(m, a.project, a.decision)
-                _say(["%s\t%s\t%s%s\t%s\t%s" % (x["id"], x["date"] or "-", x["state"] or "-", v.choice_tag(x.get("by")),
+                from . import premises
+                _say(["%s\t%s\t%s%s\t%s\t%s" % (x["id"], x["date"] or "-", x["state"] or "-",
+                                                 v.choice_tag(x.get("by")) + premises.tag(v, [], x.get("challenge")),
                                                  first_line(x["text"]), x["source"])
                       for x in res["nodes"]] +
                      ["%s\t%s\t%s -> %s" % (e["date"] or "-", e["rel"], e["from"], e["to"]) for e in res["edges"]])

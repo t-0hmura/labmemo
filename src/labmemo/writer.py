@@ -339,7 +339,9 @@ def same_topic(lines, h, s, e, top=15, width=100, v=JA):
         return [head + v.topic_empty]
     out = [head + v.topic_total % len(ds)]
     for line in ds[:top]:
-        tag = v.choice_tag(sources.decision_by(sources.D_LINE.match(line)[3], v))
+        from . import premises
+        body = sources.D_LINE.match(line)[3]
+        tag = v.choice_tag(sources.decision_by(body, v)) + premises.tag(v, [], premises.Marks(body, v).open())
         out.append("  " + (line[:width] + "…" if len(line) > width else line) + tag)
     if len(ds) > top:
         out.append(v.topic_more % (len(ds) - top))
@@ -822,12 +824,12 @@ class Writer:
         return {"id": rid, "path": path, "written": body.splitlines(),
                 "messages": [tx("stored %s in %s") % (rid, path)]}
 
-    def _run(self, d, fn, dry_run=False, partners=False):
+    def _run(self, d, fn, dry_run=False, partners=False, also=()):
         if dry_run and not self.m.config.get("write_project_files", True):
             return fn()  # Preview without creating a project lock file.
         self._require_project_writes()
         v = self.v
-        with locked(d, also=self._locks(d, partners), v=v):
+        with locked(d, also=self._locks(d, partners) + [x for x in also if x != d], v=v):
             try:
                 res = fn()
             except Changed:
@@ -873,6 +875,8 @@ class Writer:
         text, words, topic, title = one_line(text), one_line(words), one_line(topic) or None, one_line(title)
         if not text or (by == "user" and not words):
             raise WriteError(v.decide_usage)
+        if " · " + v.quote_open in text:                    # it would be read as the start of the user's words
+            raise WriteError(v.decide_separator % (" · " + v.quote_open))
         attribution = v.agent_choice_marker if by == "agent" else v.quoted(words)
         name, d = self.project_dir(project)
         if topic or replaces or corrects:
@@ -900,6 +904,8 @@ class Writer:
         out = {}
 
         def fn():
+            if rests_on is not None:                        # again under the locks: a premise may have changed meanwhile
+                self._premises(name, rests_on, skip=["%s:%s" % (name, r) for r in repl])
             path, seen = self._decisions_file(d)
             self._check(path, os.path.join(self._records(d), "log", "decisions_replaced.md"))
             lines = seen.split("\n")
@@ -945,7 +951,7 @@ class Writer:
             return {"path": path, "written": [new], "shown": shown, "messages": msgs, "moved": moved, "id": "%s:D%d" % (name, n)}
 
         if self.m.config.get("write_project_files", True):
-            res = self._run(d, fn, partners=True)
+            res = self._run(d, fn, partners=True, also=self._premise_dirs(name, rests_on))
         else:
             body = "%s · %s" % (text, attribution)
             res = self._store(name, "decision", title or text, body)
@@ -966,6 +972,19 @@ class Writer:
         if re.search(r"[()（）;；]", value):
             raise WriteError(self.v.detail_invalid % value)
         return value
+
+    def _premise_dirs(self, name, text):
+        """The directories of the other projects a --rests-on list names, to lock with the project's own."""
+        out = []
+        for x in split_ids(text or ""):
+            project = x.rpartition(":")[0]
+            if project:
+                try:
+                    root = self.m.projects[self.m.resolve(project)]["root"]
+                except Exception:                           # named wrongly: _premises says so
+                    continue
+                out += [root] + self._locks(root)
+        return list(dict.fromkeys(out))
 
     def _premises(self, name, text, skip=()):
         """The ids of a --rests-on list, each an active decision."""
@@ -1029,10 +1048,13 @@ class Writer:
         if not re.fullmatch(r"D\d+", did) or not (text or "").strip():
             raise WriteError(v.premises_usage)
         rid = "%s:%s" % (name, did)
-        ids = [] if text.strip() == "none" else self._premises(name, text, skip=[rid])
-        return self._remark(d, did, lambda line: premises.remark(line, ids, name, v), v.premises_written)
+        none = text.strip() == "none"
+        if not none:
+            self._premises(name, text, skip=[rid])
+        return self._remark(d, did, lambda line: premises.remark(line, [] if none else self._premises(name, text, skip=[rid]), name, v),
+                            v.premises_written, also=() if none else self._premise_dirs(name, text))
 
-    def _remark(self, d, did, change, message):
+    def _remark(self, d, did, change, message, also=()):
         """Rewrite the marks of one active decision line with ``change`` (it raises WriteError to refuse)."""
         v = self.v
 
@@ -1047,7 +1069,7 @@ class Writer:
             replace_all([(path, seen, "\n".join(lines))])
             return {"path": path, "written": [lines[hits[0]]], "messages": [message % (path, lines[hits[0]])]}
 
-        return self._run(d, fn)
+        return self._run(d, fn, also=also)
 
     def challenge(self, project, did, reason, evidence=None):
         """Object to an active decision, on the user's or the agent's own account: until the user decides, it is shown
@@ -1057,15 +1079,20 @@ class Writer:
         self._require_project_writes()
         name, d = self.project_dir(project)
         reason, evidence = one_line(reason), one_line(evidence)
-        text = reason + (v.challenge_evidence % evidence if evidence else "")
+        w = premises.wording(v)
+        text = reason + (w.challenge_evidence % evidence if evidence else "")
         if not re.fullmatch(r"D\d+", did.strip()) or not reason or re.search(r"[\[\]〔〕]", text):
             raise WriteError(v.challenge_usage)
 
         def change(line):
             m = premises.Marks(line, v)
+            if not active(line, v):
+                raise WriteError(v.challenge_inactive % did.strip())
             if m.open():
                 raise WriteError(v.challenge_open % (did.strip(), m.open()))
-            m.challenges.append(v.challenge_mark % (self.today(), text))
+            m.challenges.append(w.challenge_mark % (self.today(), text))
+            if premises.Marks(m.text(), v).open() != "%s: %s" % (self.today(), text):
+                raise WriteError(v.challenge_usage)         # a reason that would not be read back as it was written
             return m.text()
         res = self._remark(d, did.strip(), change, v.challenge_written)
         self._dependents(name, [did.strip()], res)
@@ -1087,7 +1114,11 @@ class Writer:
             if not m.open():
                 raise WriteError(v.challenge_none % did.strip())
             k = next(i for i in range(len(m.challenges) - 1, -1, -1) if not premises.CHALLENGE.search(m.challenges[i])["kept"])
-            m.challenges[k] = m.challenges[k][:-1] + v.challenge_kept % (self.today(), v.quoted(words)) + m.challenges[k][-1]
+            before = len(m.challenges)
+            m.challenges[k] = m.challenges[k][:-1] + premises.wording(v).challenge_kept % (self.today(), v.quoted(words)) + m.challenges[k][-1]
+            after = premises.Marks(m.text(), v)
+            if after.open() or len(after.challenges) != before:
+                raise WriteError(v.resolve_usage)
             return m.text()
         return self._remark(d, did.strip(), change, v.resolve_written)
 
@@ -1688,8 +1719,10 @@ def run(memory, a):
             res = w.reject(args[0], args[1], args[2], reopen_when=reopen)
         elif act == "challenge":
             proof = None
-            if "--evidence" in args[:-1]:
+            if "--evidence" in args:
                 i = args.index("--evidence")
+                if i + 1 >= len(args):
+                    raise WriteError(v.challenge_usage)
                 proof = args[i + 1]
                 del args[i:i + 2]
             if len(args) != 3:

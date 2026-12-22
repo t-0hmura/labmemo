@@ -57,7 +57,7 @@ In JSON output, decision records include a `by` field set to `user` or `agent`.
 
 ## Project file updates
 
-By default, `labmemo record decide|premises|scope|challenge|resolve|keywords|reject|retract|done|log|incident|rule|attempt|index` writes entries in the formats labmemo reads:
+By default, `labmemo record decide|premises|challenge|resolve|keywords|reject|retract|done|log|incident|rule|attempt|index` writes entries in the formats labmemo reads:
 
 - `decide` appends `D<n> YYYY-MM-DD · text · "words"` under `## Decisions` (or the topic's `##` heading) in `DECISIONS.md`, using the next number after the highest `D<n>` across the project's decision and log files.
   - Pass `--by agent` to write `(agent's choice)` instead of quoted words. For a user decision, supply the user's words, with or without `--by user`.

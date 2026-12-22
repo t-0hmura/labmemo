@@ -16,6 +16,7 @@ An ordinary prompt gets nothing. A project that is only named is a one-line refe
 """
 
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -500,20 +501,32 @@ def mark_steps(hk, sub, text):
     """Marks, in a context's state sub, the enforced rows whose step the call text is."""
     steps = sub.setdefault("steps", {})
     for s in step_rows(hk):
-        if s["_step"].search(text) and step_key(s) not in steps:
-            steps[step_key(s)] = [time.strftime("%Y-%m-%dT%H:%M:%S"), text[:2000]]
+        if s["_step"].search(text):                         # the latest call counts: an earlier one was on something else
+            steps[step_key(s)] = [time.strftime("%Y-%m-%dT%H:%M:%S"), digest(text), names_in_call(text)]
             hk.dirty = True
 
 
+def digest(text):
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def names_in_call(text):
+    """The file names among the words of a shell call ([] for another tool)."""
+    if not text.startswith("Bash "):
+        return []
+    words = re.findall(r"[^\s'\"`;|&<>()=]+", text[5:])
+    return sorted({os.path.basename(w) for w in words if "." in os.path.basename(w) or "/" in w})[:200]
+
+
 def unmark_steps(hk, sub, gone):
-    """Takes back the steps whose call ``gone`` (a test of the call's text) names."""
+    """Takes back the steps for which ``gone`` (a test of the call's digest and file names) holds."""
     steps = sub.get("steps") or {}
-    for k in [k for k, x in steps.items() if isinstance(x, list) and gone(x[1])]:
+    for k in [k for k, x in steps.items() if isinstance(x, list) and len(x) == 3 and gone(x[1], x[2])]:
         del steps[k]
         hk.dirty = True
 
 
-EDITS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
+EDITS = {"Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"}
 
 
 SKILL_WHOLE, SKILLS_KEPT = 5000, 25000   # tokens of one skill and of all skills Claude Code attaches again after a compaction
@@ -574,10 +587,9 @@ def step_gate(hk, h, st):
                               h.get("cwd") or (t0.get("workdir") if isinstance(t0.get("workdir"), str) else ""))
     text = texts[0]
     sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
-    edited = os.path.basename(str(t0.get("file_path") or t0.get("notebook_path") or "")) if h.get("tool_name") in EDITS else ""
-    if edited:                                              # a check that ran on the file no longer speaks for it
-        unmark_steps(hk, sub, lambda call: call.startswith("Bash ") and re.search(
-            r"(?<![\w.-])" + re.escape(edited) + r"(?![\w-])", call))
+    if h.get("tool_name") in EDITS:                         # a check that ran on the file no longer speaks for it
+        edited = {os.path.basename(p) for p in write_paths(h, h["tool_name"], t0, "")}
+        unmark_steps(hk, sub, lambda _, names: edited & set(names))
     mark_steps(hk, sub, text)
     steps, missing = sub.setdefault("steps", {}), []
     for s in rows:
@@ -1643,8 +1655,8 @@ def on_failure(hk, h, st):
     if step_rows(hk):                                       # a step that failed was not taken
         i = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else {}
         call = H.operation_texts(h.get("tool_name"), h.get("tool_input"),
-                                 h.get("cwd") or (i.get("workdir") if isinstance(i.get("workdir"), str) else ""))[0][:2000]
-        unmark_steps(hk, own, lambda x: x == call)
+                                 h.get("cwd") or (i.get("workdir") if isinstance(i.get("workdir"), str) else ""))[0]
+        unmark_steps(hk, own, lambda x, _: x == digest(call))
     if h.get("is_interrupt"):
         return ""
     err = str(h.get("error") or "")[:ERROR_MAX]
