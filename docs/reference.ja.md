@@ -14,7 +14,7 @@
 
 <img src="figures/session-hooks.ja.svg" alt="chat の画面で表した 1 つの session。プロジェクト名が出た prompt にはその状態を、別のプロジェクトに触れたり論文について尋ねたりする prompt には 1 行の参照を、本棚にある論文の web 検索には本棚の写しを加え、通常の prompt には何も加えない。sbatch のコマンドには場面の規則を加える。tool の呼び出しが拒否された turn は 1 回差し戻し、incident の記録を求める。圧縮の後には、状態、ユーザーの発言、session で記録した決定を戻す。" width="830">
 
-hook は、エージェントが tool を呼ばなくても会話に context を追加します。各ブロックは `research-mem：` で始まります。通常の prompt には何も追加しません。hook は、参照の索引（`index_dir` の SQLite ファイル）から名前を引きます。記録が変わると、`research-mem` のコマンドや、hook が切り離して起動する子プロセスが索引を再構築します。
+hook は、エージェントが tool を呼ばなくても会話に context を追加します。各ブロックは `labmemo：` で始まります。通常の prompt には何も追加しません。hook は、参照の索引（`index_dir` の SQLite ファイル）から名前を引きます。記録が変わると、`labmemo` のコマンドや、hook が切り離して起動する子プロセスが索引を再構築します。
 
 ### hook が追加する context
 
@@ -25,14 +25,14 @@ hook は、エージェントが tool を呼ばなくても会話に context を
   - 段の一覧：track の今後の作業が指す `PLAN.md` は、session が書き込んだプロジェクトについてのみ、context ごとに 1 回出力します。session の開始時と compaction の後に表示履歴をリセットし、resume では履歴を保持します。
 - **規則**：tool の呼び出しが場面の条件に該当すると、その呼び出しの直前に、場面の `## 必須` 見出し下にある各行の指示（矢印より後の部分。日付と引用は除く）と全文のパスを出力します。出力は context ごとに 1 回で、compaction の後は該当する次の tool 呼び出しの直前に再出力します。
   - 後の呼び出し：場面の `operation` に一致すると、直前の compaction 以降にまだ示していない指示だけを短縮版で出力します。短縮版は 1 規則 1 行で指示のみを出力します（「起きたこと → 対処」形式の incident の行は矢印より後だけとし、日付を含む括弧は除きます）。1 回の呼び出しで出力する短縮版は、合計 `op_max` 字（既定は 400 字）までです。
-  - きっかけと subagent：prompt が場面の `prompt` に一致したときは、次の tool 呼び出しの直前に規則を出力します。新しい subagent への依頼（Claude Code の `Agent`。context を共有する fork は除く）が場面に該当したときは、規則を示して依頼を 1 回だけ差し戻すため、エージェントは該当する内容を依頼文に含めて出し直します。シェルの呼び出しでプロジェクト名を照合するときは、実行コマンド名の `research-mem` を除き、引数をそのまま使います。
+  - きっかけと subagent：prompt が場面の `prompt` に一致したときは、次の tool 呼び出しの直前に規則を出力します。新しい subagent への依頼（Claude Code の `Agent`。context を共有する fork は除く）が場面に該当したときは、規則を示して依頼を 1 回だけ差し戻すため、エージェントは該当する内容を依頼文に含めて出し直します。シェルの呼び出しでプロジェクト名を照合するときは、実行コマンド名の `labmemo` を除き、引数をそのまま使います。
 - **参照**：prompt が別のプロジェクト、知識のファイル、skill、決定の番号（`D12`、`petase-path:D12`）に触れると、参照先のパスを添えて 1 件 1 行で出力します（5 行・600 字まで）。決定には記録の日付を表示します。ファイルには、最終更新日が判明しており、選択された参照全体が上限に収まる場合に日付を添えます。
   - 論文と本棚：論文や本棚の参照は、prompt に「論文」や `paper` などの語、DOI、arXiv ID のいずれかが含まれるときに出力します。論文は記録の名前、題の固有の語、DOI、arXiv ID で特定します。Web の検索・取得やダウンロードのコマンドが本棚にある論文を指すときも、実行前に同じ行を出力します。
-  - キーワードの表：キーワードの表（設定の `"keywords"`）がある場合、prompt や subagent への依頼に記録のキーワードが含まれるときも、その記録の行を出力します。表は 1 記録 1 行とし、記録の ID（`petase-path:D12`、`skill:sbatch`、または `research-mem search` が表示する ID）、タブ、コンマ区切りのキーワードの順に書きます。`project:petase-md` の行に一致すると、hook はそのプロジェクトを指す 1 行の参照を出力し、そのプロジェクトを作業中にはしません。プロジェクトの決定と制約は、そのプロジェクトが作業中のときだけ出力します。既定ではキーワード 1 つの一致で出力されますが、`hook.layers` の `keyword_hits` に数を指定すると、その数のキーワードが含まれるときだけ出力します（記録の種類ごとに指定する場合は `{"skill": 1, "project": 1, "*": 2}`）。新しい決定の行は `record decide … --keywords "a, b"` で追加できます（そのプロジェクトの行がある表、なければ最初の表に追加されます）。
-- **過去の失敗**：tool の呼び出しで変更するファイルや実行するスクリプトに、失敗または一部成功した試行の記録がある場合、ファイルごとに件数と最新の 1 件を 1 行で出力します（context ごとに 1 回。件数や最新の記録が変わったときは再出力）。research-mem 自身を実行する呼び出しでは、その実行ファイルと引数については出力しません。全件は `research-mem precheck FILE` で確認できます。
-- **incident の指示**：tool の呼び出しで書き込み・実行するファイルやディレクトリ、またはその作業ディレクトリが incident の指示の対象（`対象：` の行）に当たると、指示（`指示：` の行）を対象と記録の ID とともに出力します（context ごとに 1 回）。読み取り専用の呼び出し（Read・Grep・Glob や、`cat`・`grep`・`ls`・`git log` などのみのシェルコマンド）の前には出力しません。ファイルへの指示を優先し、次に上位ディレクトリへの指示を出力します。同じ日付ディレクトリ（`YYYYMMDD_…`）内の別のファイルへの指示は `precheck` でのみ表示します。2 つ以上のプロジェクトを含むディレクトリへの指示は、配下のパスには適用されません。1 回に出力する指示は `ref_lines` 件（既定は 5 件）までで、合計 `rule_max` 字に収めます。収まらない指示は件数のみを示し、一覧を表示する `research-mem precheck` のコマンドを添えます。
+  - キーワードの表：キーワードの表（設定の `"keywords"`）がある場合、prompt や subagent への依頼に記録のキーワードが含まれるときも、その記録の行を出力します。表は 1 記録 1 行とし、記録の ID（`petase-path:D12`、`skill:sbatch`、または `labmemo search` が表示する ID）、タブ、コンマ区切りのキーワードの順に書きます。`project:petase-md` の行に一致すると、hook はそのプロジェクトを指す 1 行の参照を出力し、そのプロジェクトを作業中にはしません。プロジェクトの決定と制約は、そのプロジェクトが作業中のときだけ出力します。既定ではキーワード 1 つの一致で出力されますが、`hook.layers` の `keyword_hits` に数を指定すると、その数のキーワードが含まれるときだけ出力します（記録の種類ごとに指定する場合は `{"skill": 1, "project": 1, "*": 2}`）。新しい決定の行は `record decide … --keywords "a, b"` で追加できます（そのプロジェクトの行がある表、なければ最初の表に追加されます）。
+- **過去の失敗**：tool の呼び出しで変更するファイルや実行するスクリプトに、失敗または一部成功した試行の記録がある場合、ファイルごとに件数と最新の 1 件を 1 行で出力します（context ごとに 1 回。件数や最新の記録が変わったときは再出力）。labmemo 自身を実行する呼び出しでは、その実行ファイルと引数については出力しません。全件は `labmemo precheck FILE` で確認できます。
+- **incident の指示**：tool の呼び出しで書き込み・実行するファイルやディレクトリ、またはその作業ディレクトリが incident の指示の対象（`対象：` の行）に当たると、指示（`指示：` の行）を対象と記録の ID とともに出力します（context ごとに 1 回）。読み取り専用の呼び出し（Read・Grep・Glob や、`cat`・`grep`・`ls`・`git log` などのみのシェルコマンド）の前には出力しません。ファイルへの指示を優先し、次に上位ディレクトリへの指示を出力します。同じ日付ディレクトリ（`YYYYMMDD_…`）内の別のファイルへの指示は `precheck` でのみ表示します。2 つ以上のプロジェクトを含むディレクトリへの指示は、配下のパスには適用されません。1 回に出力する指示は `ref_lines` 件（既定は 5 件）までで、合計 `rule_max` 字に収めます。収まらない指示は件数のみを示し、一覧を表示する `labmemo precheck` のコマンドを添えます。
   - 失敗の直後：Claude Code では、tool の呼び出しが失敗した直後に、指示を 4 件まで出力します。記録されたエラー文（`エラー文：`）がエラー出力に含まれる指示を優先し、次に呼び出し対象のパスへの指示を出力します（エラー出力にのみ現れるパスは照合しません）。呼び出し前に出力した指示も、ここで再度出力されることがあります。中断された呼び出しには出力しません。
-- **発言**：既定では、prompt と質問への回答を session の状態ファイルと同じディレクトリ（`<state_dir>/hook/<session>.ledger.jsonl`）に控えます（1 件 4,000 字まで）。発言の控えと過去の session のキャッシュでは、検出した認証情報を `[REDACTED]` に置き換えます。`ledger.redact` を `false` にすると置き換えを停止します。検出する認証情報の正規表現は `ledger.redact_patterns` に追加できます（既定は `[]`）。`research-mem nightly --apply` で発言の控えと session のキャッシュを `<state_dir>/archive/` に移すまでの日数（最終更新からの経過日数）は、`ledger.keep_days` で指定します（既定の `0` ではすべて元の場所に残します）。compaction の後には、未完了の turn の発言（Codex 以外では前回の compaction 以降の発言も含む）と、すべての質問への回答（同じ質問を再度尋ねたときは最新の回答）を古い順に出力します（4,000 字まで。収まらないときは新しい発言を優先）。あわせて、要約内の承認や回答は、ここに出力した発言・回答または記録済みの決定にあるときだけ根拠にするよう求める 1 行と、その session で記録した決定の ID を示します。`"hook": {"ledger": false}` で発言の保存と再表示を停止します。Claude Code では、compaction の前に、常時の規則にある Compact Instructions を要約の指示に追加します。
+- **発言**：既定では、prompt と質問への回答を session の状態ファイルと同じディレクトリ（`<state_dir>/hook/<session>.ledger.jsonl`）に控えます（1 件 4,000 字まで）。発言の控えと過去の session のキャッシュでは、検出した認証情報を `[REDACTED]` に置き換えます。`ledger.redact` を `false` にすると置き換えを停止します。検出する認証情報の正規表現は `ledger.redact_patterns` に追加できます（既定は `[]`）。`labmemo nightly --apply` で発言の控えと session のキャッシュを `<state_dir>/archive/` に移すまでの日数（最終更新からの経過日数）は、`ledger.keep_days` で指定します（既定の `0` ではすべて元の場所に残します）。compaction の後には、未完了の turn の発言（Codex 以外では前回の compaction 以降の発言も含む）と、すべての質問への回答（同じ質問を再度尋ねたときは最新の回答）を古い順に出力します（4,000 字まで。収まらないときは新しい発言を優先）。あわせて、要約内の承認や回答は、ここに出力した発言・回答または記録済みの決定にあるときだけ根拠にするよう求める 1 行と、その session で記録した決定の ID を示します。`"hook": {"ledger": false}` で発言の保存と再表示を停止します。Claude Code では、compaction の前に、常時の規則にある Compact Instructions を要約の指示に追加します。
 - **引き継ぎ**：Claude Code では、compaction 後の各 prompt で、transcript から tool の呼び出し回数と不具合（guard の拒否、ユーザーの拒否、incident の記録）の件数を数えます。次のいずれかに該当すると、compaction で区切られた区間ごとに 1 回、track と日付ディレクトリの README に引き継ぎを書き、新しい session で続けることをユーザーに提案するようエージェントに求めます。1 つ目は、区間の不具合発生率が session 全体の `clear_ratio` 倍（既定は 1.5 倍）以上で、区間内の呼び出しが `clear_calls` 回（既定は 30 回）以上、不具合が `clear_events` 件（既定は 3 件）以上あるときです。2 つ目は、作業の区切り（「ありがとう」「ここまで」などの締めの言葉や、別のプロジェクトへの移動）です。あわせて、compaction の後に track に書き込んだかどうかも示します。
 - **未記録の失敗**：失敗の兆候（guard に拒否された tool の呼び出しや、誤りを認めるエージェント自身の発言）があり、incident を記録しないまま Claude の turn が終わると、incident を記録するか該当しない理由を述べるようエージェントに 1 回求めます。
 
@@ -40,9 +40,9 @@ hook は、エージェントが tool を呼ばなくても会話に context を
 
 - **開始時の track**：作業ディレクトリを含むプロジェクトの状態は、開始時には出力しません。client がそのプロジェクトの `AGENTS.md` を自身で読み込むためです（Claude Code の v2.1.277 以降は、作業ディレクトリとその上位に `CLAUDE.md` がなければ直接読み込み、あれば `@AGENTS.md` の行から読み込みます）。開始時にも出力する場合は、設定に `"hook": {"startup_track": true}` を指定します。
 - **上限**：`"hook": {"layers": {…}}` で、各出力の上限（`state_max`、`state_entries`、`compact_state_max`、`rule_max`、`op_max`、`ref_lines`、`ref_max`、`ledger_max`）と引き継ぎの基準（`clear_ratio`、`clear_calls`、`clear_events`）を変更できます。
-- **キャッシュの置き場**：`"cache_dir"`（環境変数 `RESEARCH_MEM_CACHE_DIR` が優先、既定は `state_dir`）で、解析済みの記録と語数キャッシュの保存先を指定します。hook の状態、発言の控え、報告は `state_dir` に残ります。
-- **判定のモデル**：`"judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120}` で、prompt を標準入力から読み取り JSON を 1 つ出力するコマンドを指定します。`research-mem judge` と `nightly` が、指示の下書き作成と記録の判定にこのモデルを使います。hook はこのモデルを呼びません。指定がないときは、これらの手順を省きます。
-- **harness source**：`harness` source を使うときは、harness 自身の hook と research-mem の hook のどちらか一方だけを有効にしてください。
+- **キャッシュの置き場**：`"cache_dir"`（環境変数 `LABMEMO_CACHE_DIR` が優先、既定は `state_dir`）で、解析済みの記録と語数キャッシュの保存先を指定します。hook の状態、発言の控え、報告は `state_dir` に残ります。
+- **判定のモデル**：`"judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120}` で、prompt を標準入力から読み取り JSON を 1 つ出力するコマンドを指定します。`labmemo judge` と `nightly` が、指示の下書き作成と記録の判定にこのモデルを使います。hook はこのモデルを呼びません。指定がないときは、これらの手順を省きます。
+- **harness source**：`harness` source を使うときは、harness 自身の hook と labmemo の hook のどちらか一方だけを有効にしてください。
 - **agy**：agy の hook には prompt や compaction のイベントがなく、tool の呼び出し時に context を追加することもできません。そのため hook は、turn の最初のモデル呼び出し（`PreInvocation`）の前に prompt を読み取って context を渡し、tool 呼び出しに伴う context は次のモデル呼び出しの前に渡します。圧縮や、ユーザーの発言ではなく通知で始まった turn は、agy の履歴ファイルから判別します。止めるべき tool の呼び出しには理由とともに `"decision": "deny"` を返し、それ以外の呼び出しには何も出力しないため、agy 自身の承認が適用されます。
 
 ### client 自身のメモリ
@@ -50,7 +50,7 @@ hook は、エージェントが tool を呼ばなくても会話に context を
 - **Claude Code が読み込む track**：Claude Code（v2.1.277 以降）は、session を開始したディレクトリとその上位ディレクトリの `AGENTS.md` を自身で読み込み、compaction の後にも読み直します。このような track に対して、hook は状態の代わりに、ファイルを示す 1 行、決定の引き方、分野の規則だけを出力します。判定はファイルに基づいて行います。track が session を開始したディレクトリかその上位にあり、そこから上位に `CLAUDE.md`・`.claude/CLAUDE.md`・`CLAUDE.local.md` がないことが条件です（ユーザーの `~/.claude/CLAUDE.md` は対象外です。プロジェクトディレクトリの `CLAUDE.md` が `@AGENTS.md` を取り込んでいれば、track は読み込まれます）。
 - **session のディレクトリより下のプロジェクト**：session を開始したディレクトリより下位にあるプロジェクトの track は、エージェントがそのプロジェクトのファイルを読んだときに Claude Code が読み込みます。このような track に対して、hook は状態の代わりにその旨を伝える 1 行、決定の引き方、分野の規則を出力し、compaction の後には短い状態を出力します。プロジェクトのディレクトリ、および session を開始したディレクトリとその上位に、`CLAUDE.md`・`.claude/CLAUDE.md`・`CLAUDE.local.md` が代わりに置かれていないことが条件です。
 - **例外と Codex**：Claude Code の `claudeMdExcludes` が指す track には状態を出力します。古い Claude Code を使う場合や **Project instructions** の設定を変更している場合は、`"hook": {"native_track": "off"}` を指定して状態を出力させてください。Codex と agy の session には通常の状態を出力します。
-- **auto memory**：Claude Code の auto memory は、エージェントが書いたメモをリポジトリおよび端末ごとに `~/.claude/projects/<project>/memory/` に保存し、有効な場合は `MEMORY.md` の先頭から 200 行または 25 KB（先に達した方）までを読み込みます。Codex のメモリは `$CODEX_HOME` に生成され、既定では無効です。research-mem はどちらのメモリも読み書きしません。守るべき決定や規則は、`research-mem record` を使い、決定としてプロジェクトのファイルに残してください。
+- **auto memory**：Claude Code の auto memory は、エージェントが書いたメモをリポジトリおよび端末ごとに `~/.claude/projects/<project>/memory/` に保存し、有効な場合は `MEMORY.md` の先頭から 200 行または 25 KB（先に達した方）までを読み込みます。Codex のメモリは `$CODEX_HOME` に生成され、既定では無効です。labmemo はどちらのメモリも読み書きしません。守るべき決定や規則は、`labmemo record` を使い、決定としてプロジェクトのファイルに残してください。
 
 ### 場面と共通の規則
 
@@ -66,18 +66,18 @@ hook は、エージェントが tool を呼ばなくても会話に context を
 - `paths`：tool が読み書きするファイル名またはパス全体と照合する glob。
 - `rules`：規則ファイルのパス。末尾に `#` と、`必須` の見出しを含む節の題を続けられます。
 - `operation`（`scenes.tsv` では `操作`）：`[n,…:]正規表現`。tool 呼び出しごとの 1 行 `<tool 名> <対象>` と照合します。対象はシェルのコマンド、ファイルのパス、`Agent <種類> <説明>`、`Skill <名前>`、または検索語や URL です。先頭の番号で、短縮版として出力する規則を選べます（省略時はすべて）。操作の組ごとに、同じ名前と規則ファイルで場面を複数定義できます。
-- `step`（`手順`）：`[stop:][each:|context:]正規表現`。同じ 1 行と照合し、操作の前に必要な手順を表します。`research-mem eval --scenes` で集計します。`context`（既定）では同じ context 内のそれより前に、`each:` では操作のたびにその前に手順が実行されていれば、手順を守ったと数えます。`stop:` を付けると、hook は手順を踏んでいない操作を止め、必要な手順と場面の規則を理由として示します。compaction の後や新しい context では、手順が再度必要になります。ただし Claude Code の compaction 後、client が全文を再添付する skill（1 つ 5,000 token、合計 25,000 token まで、新しい順）の手順は完了扱いのまま維持されます。skill を起動する prompt（`/write …`）は、手順 `Skill write` として数えます。
+- `step`（`手順`）：`[stop:][each:|context:]正規表現`。同じ 1 行と照合し、操作の前に必要な手順を表します。`labmemo eval --scenes` で集計します。`context`（既定）では同じ context 内のそれより前に、`each:` では操作のたびにその前に手順が実行されていれば、手順を守ったと数えます。`stop:` を付けると、hook は手順を踏んでいない操作を止め、必要な手順と場面の規則を理由として示します。compaction の後や新しい context では、手順が再度必要になります。ただし Claude Code の compaction 後、client が全文を再添付する skill（1 つ 5,000 token、合計 25,000 token まで、新しい順）の手順は完了扱いのまま維持されます。skill を起動する prompt（`/write …`）は、手順 `Skill write` として数えます。
 - `projects`：`*`、コンマ区切りのプロジェクト名、または `domain=<name>`。プロジェクト名を指定した場面は、そのプロジェクト（prompt で名前が出たもの、session 内で先に出たもの、操作対象のファイルを含むもの）にのみ適用されます。
 
 分野の共通の規則は `"domain_rules": {"<domain>": "<file>"}`（harness では研究分野の `RESEARCH.md`）から、常時の規則は `"core_rules": "<file>"`（harness の `AGENTS.md`）から読み込みます。
 
 ### 作業役への context
 
-作業役のエージェントにプロジェクトの context を渡すときは、依頼文を stdin から `research-mem brief <dir> -` に入力し、その出力を依頼文の前に付けます。出力には、プロジェクトの制約、決定の引き方、依頼文に該当する場面の規則が含まれます。
+作業役のエージェントにプロジェクトの context を渡すときは、依頼文を stdin から `labmemo brief <dir> -` に入力し、その出力を依頼文の前に付けます。出力には、プロジェクトの制約、決定の引き方、依頼文に該当する場面の規則が含まれます。
 
 ## コマンド
 
-<img src="figures/agent-commands.ja.svg" alt="エージェントが実行するコマンド。research-mem search と recall で記録を調べる。research-mem record の decide、incident、done で、ユーザーの言葉を付けた決定、エージェント自身の選択、incident、完了した作業をプロジェクトのファイルに書く。research-mem reconcile は、ファイルと照合する記録を一覧にする。research-mem note rule で共通の規則を提案し、ユーザーが research-mem review で承認する。" width="830">
+<img src="figures/agent-commands.ja.svg" alt="エージェントが実行するコマンド。labmemo search と recall で記録を調べる。labmemo record の decide、incident、done で、ユーザーの言葉を付けた決定、エージェント自身の選択、incident、完了した作業をプロジェクトのファイルに書く。labmemo reconcile は、ファイルと照合する記録を一覧にする。labmemo note rule で共通の規則を提案し、ユーザーが labmemo review で承認する。" width="830">
 
 主に人が実行するコマンドは、導入用の `init`・`add`・`setup`・`check`、エージェントの提案を承認する `review`・`judge approve`、毎日の保守を行う `nightly` の 7 つです。残りはエージェントが skill 経由で実行しますが（主に `recall`・`search`・`read`・`precheck`・`record`）、どのコマンドも人が直接実行できます。
 
@@ -117,7 +117,7 @@ hook は、エージェントが tool を呼ばなくても会話に context を
 
 | コマンド | 説明 |
 |---|---|
-| `nightly [--apply] [--no-rotate] [--no-catalog] [--out FILE]` | 毎日の点検を一括で実行する。`--apply` を付けない限り記録は変更しない。`--apply` を付けると、各 `LOG.md` から前月以前の項目を移し、8 KB を超えた track の現状行も古い順にその `LOG.md` へ移す。あわせて、各本棚の `CATALOG.tsv` の書き出し、`ledger.keep_days` より古い発言の控えと session のキャッシュのアーカイブへの移動、30 日より古い検索語記録の削除を行う。点検は `--apply` の有無にかかわらず実行し、後の決定が本文で置き換え・訂正したのに `DECISIONS.md` に残っている決定の行、置き換え済みの決定への参照、前提が変わった有効な決定、直近 7 日間に変わった決定を引用する有効な決定、直近 30 日間の検索のうち今も該当する記録がないもの、壊れた参照、記録の形式の問題、incident の総ざらいの期限を報告する。また、承認済みの指示のうち、指示の変更・削除や対象の消失で hook がその対象に対して出力しなくなったものや、消えたファイル・記録日より後に 3 回以上の commit で変わったファイルを挙げている決定および incident の指示も報告する。さらに語の重なりから、同じ主題の有効な決定の組、似た incident のまとまり、複数のプロジェクトに共通する決定・制約（共通の規則の候補）と、`research-mem reconcile` を既定の引数で実行した場合の候補件数も示す。判定のモデルを指定している場合は、指示の下書き、同じ主題の決定の組の関係、原因が共通する incident の束とその指示行の差分も加える。報告は `<state_dir>/nightly.txt`（`--out` 指定時はそのファイル）にも書き出す。なお、題が `incident review` の LOG 項目（`research-mem record log PROJECT "incident review" …`）が総ざらいの記録となる。 |
+| `nightly [--apply] [--no-rotate] [--no-catalog] [--out FILE]` | 毎日の点検を一括で実行する。`--apply` を付けない限り記録は変更しない。`--apply` を付けると、各 `LOG.md` から前月以前の項目を移し、8 KB を超えた track の現状行も古い順にその `LOG.md` へ移す。あわせて、各本棚の `CATALOG.tsv` の書き出し、`ledger.keep_days` より古い発言の控えと session のキャッシュのアーカイブへの移動、30 日より古い検索語記録の削除を行う。点検は `--apply` の有無にかかわらず実行し、後の決定が本文で置き換え・訂正したのに `DECISIONS.md` に残っている決定の行、置き換え済みの決定への参照、前提が変わった有効な決定、直近 7 日間に変わった決定を引用する有効な決定、直近 30 日間の検索のうち今も該当する記録がないもの、壊れた参照、記録の形式の問題、incident の総ざらいの期限を報告する。また、承認済みの指示のうち、指示の変更・削除や対象の消失で hook がその対象に対して出力しなくなったものや、消えたファイル・記録日より後に 3 回以上の commit で変わったファイルを挙げている決定および incident の指示も報告する。さらに語の重なりから、同じ主題の有効な決定の組、似た incident のまとまり、複数のプロジェクトに共通する決定・制約（共通の規則の候補）と、`labmemo reconcile` を既定の引数で実行した場合の候補件数も示す。判定のモデルを指定している場合は、指示の下書き、同じ主題の決定の組の関係、原因が共通する incident の束とその指示行の差分も加える。報告は `<state_dir>/nightly.txt`（`--out` 指定時はそのファイル）にも書き出す。なお、題が `incident review` の LOG 項目（`labmemo record log PROJECT "incident review" …`）が総ざらいの記録となる。 |
 | `judge rules [-p PROJECT] [--limit N]`、`judge groups`、`judge approve N [--rule R] [--on PATH]…`、`judge cases`、`judge stale` | 実在するパスを挙げているが指示のない incident について、判定のモデルで指示を下書きする（下書きには、incident から写した文と実在する対象が必要）。原因が共通する incident の束についても指示を下書きし、番号を付ける。`approve` は提案された指示を（`--rule`・`--on` で修正した場合はその形で）incident に書き込み、承認済みの例として控える。`cases` は、指示の変更・削除や対象の消失により hook がその対象に対して出力しなくなった承認済みの指示を、`stale` は、記録後に消えたファイルか、記録後に 3 回以上の commit で変わったファイルを挙げている記録を一覧表示する。 |
 | `reconcile [PROJECT] [--limit N] [--json]` | 有効な記録のうち、元のファイルと照合すべき候補を、記録を変更せずに一覧表示する。`PROJECT` を省略すると設定済みの全プロジェクトを対象とする。対象は有効な決定、制約、track の現状と今後の作業の項目で、LOG、日付ディレクトリの記録、置き換え済みの決定は経緯として除外する。存在しないパスを指す記録、指しているファイル（設定済みのプロジェクトまたはホーム内）が記録日より後に更新された記録、記録日から 180 日を超えた有効な決定を、この優先順（同条件なら日付の古い順）で既定 20 件まで表示する。各行には ID・日付・理由・記録のファイルと行番号を示す。原文に番号がない現状・今後の作業も、表示された ID で該当する節を開ける。`--json` では同じ項目を持つオブジェクトの一覧を返す。 |
 | `statements [--older-than DAYS] [--archive] [--delete]` | 発言の控えの件数、合計バイト数、最古・最新の更新日、`DAYS` 日（既定は 30 日）より古いファイルの件数を表示する。`--archive` は該当ファイルを `<state_dir>/archive/hook/` に移し、`--delete` は削除する（いずれか一方のみ指定可能）。`--older-than 0` は発言の控えをすべて対象とする。 |
@@ -128,9 +128,9 @@ hook は、エージェントが tool を呼ばなくても会話に context を
 
 ## 評価
 
-**検索の事例**　`research-mem eval cases.json` は、`[{"query": "IRC", "projects": ["petase-path"], "expect": ["petase-path:D12"]}]` のような JSON に並べた検索事例を実行します。期待する ID のいずれかが上位の結果（既定は 5 件。`-k` で変更できます）に含まれていれば合格です。`expect` が空の事例では query の結果がないことを期待し、結果が 1 件でも出れば誤検出として数えます。
+**検索の事例**　`labmemo eval cases.json` は、`[{"query": "IRC", "projects": ["petase-path"], "expect": ["petase-path:D12"]}]` のような JSON に並べた検索事例を実行します。期待する ID のいずれかが上位の結果（既定は 5 件。`-k` で変更できます）に含まれていれば合格です。`expect` が空の事例では query の結果がないことを期待し、結果が 1 件でも出れば誤検出として数えます。
 
-**場面の手順の遵守**　`research-mem eval --scenes` は、記録された session を再生し、`operation` と `step` の両方を持つ場面の行ごとに、手順の後に実行された操作の数を報告します。解析対象は指定した FILE で、指定がない場合は `sessions` ディレクトリから直近 N 日間（既定は 7 日間）の transcript（Claude Code の session とその subagent、`--codex` では Codex の rollout）を読み込みます。tool の呼び出しは hook と同じ形式で読み取り、transcript 1 本を 1 つの context として扱い、compaction で新しい context に切り替えます。出力では、行ごとに場面、操作のパターン、操作の数、手順の後に実行された数、割合、transcript の数を示し、手順がなかった操作を K 件まで（既定は 3 件）`file:line` と操作内容で示します。`--json` では各行をオブジェクトで返します。リリース前に `research-mem eval --scenes --days 7` を実行し、前回のリリースと割合を比較します。
+**場面の手順の遵守**　`labmemo eval --scenes` は、記録された session を再生し、`operation` と `step` の両方を持つ場面の行ごとに、手順の後に実行された操作の数を報告します。解析対象は指定した FILE で、指定がない場合は `sessions` ディレクトリから直近 N 日間（既定は 7 日間）の transcript（Claude Code の session とその subagent、`--codex` では Codex の rollout）を読み込みます。tool の呼び出しは hook と同じ形式で読み取り、transcript 1 本を 1 つの context として扱い、compaction で新しい context に切り替えます。出力では、行ごとに場面、操作のパターン、操作の数、手順の後に実行された数、割合、transcript の数を示し、手順がなかった操作を K 件まで（既定は 3 件）`file:line` と操作内容で示します。`--json` では各行をオブジェクトで返します。リリース前に `labmemo eval --scenes --days 7` を実行し、前回のリリースと割合を比較します。
 
 ## 開発
 

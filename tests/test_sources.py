@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 
 from helpers import harness_copy
-from research_mem import sources
-from research_mem.words import EN, JA
+from labmemo import sources
+from labmemo.words import EN, JA
 
 
 class HarnessLayout(unittest.TestCase):

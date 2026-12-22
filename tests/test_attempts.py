@@ -11,10 +11,10 @@ import unittest
 from unittest import mock
 
 from helpers import harness_copy, workdir
-from research_mem import CONSOLE_SCRIPT, cli, hook, selector, sources
-from research_mem.core import Memory
-from research_mem.index import RefIndex
-from research_mem.writer import Writer
+from labmemo import CONSOLE_SCRIPT, cli, hook, selector, sources
+from labmemo.core import Memory
+from labmemo.index import RefIndex
+from labmemo.writer import Writer
 
 
 def write(path, text, mode="w"):
@@ -186,7 +186,7 @@ class AttemptsTest(unittest.TestCase):
                 self.assertIn(line, self.tool("Bash", session="run-%d" % i, cwd=cwd, command=command))
         self.assertIn(line, self.tool("Bash", cwd=self.alpha, command="cd 20261101_trial && ./run_irc.sh"))
 
-    def test_a_research_mem_call_gets_no_failure_line_of_its_own(self):
+    def test_a_labmemo_call_gets_no_failure_line_of_its_own(self):
         console = os.path.join(self.alpha, "bin", CONSOLE_SCRIPT)
         write(console, "#!/bin/sh\n")
         self.attempt(console, "the tool's own upkeep", "failed")
@@ -196,17 +196,17 @@ class AttemptsTest(unittest.TestCase):
         script, tool = "- " + self.script + "：失敗 1", "- " + console + "："
         self.assertIn(tool, self.tool("Edit", session="edit", file_path=console))      # a write to it still counts
         for i, command in enumerate((
-                "research-mem record --help", console + " record --help", "env LANG=C %s record --help" % console,
-                "python %s record --help" % console, "cd .. && bin/research-mem record --help",
-                "python -m research_mem record --help", "PYTHONPATH=src python3 -m research_mem read alpha:D1",
+                "labmemo record --help", console + " record --help", "env LANG=C %s record --help" % console,
+                "python %s record --help" % console, "cd .. && bin/labmemo record --help",
+                "python -m labmemo record --help", "PYTHONPATH=src python3 -m labmemo read alpha:D1",
                 '%s record attempt alpha run_irc.sh "x" failed' % console)):
             with self.subTest(command=command):
                 text = self.tool("Bash", session="own-%d" % i, cwd=cwd, command=command)
                 self.assertNotIn(tool, text)
                 self.assertNotIn(script, text)                                          # an argument does not count
         for i, command in enumerate((
-                "research-mem read X && python run_irc.sh", "%s read X; ./run_irc.sh" % console,
-                "research-mem read X | python run_irc.sh", "python -m research_mem read X\nbash run_irc.sh",
+                "labmemo read X && python run_irc.sh", "%s read X; ./run_irc.sh" % console,
+                "labmemo read X | python run_irc.sh", "python -m labmemo read X\nbash run_irc.sh",
                 '%s record attempt alpha run_irc.sh "x" failed && ./run_irc.sh' % console)):
             with self.subTest(command=command):
                 text = self.tool("Bash", session="rest-%d" % i, cwd=cwd, command=command)
@@ -364,7 +364,7 @@ class AttemptsTest(unittest.TestCase):
             self.incident("対象 %d" % i, "対象 %d を確認する。" % i, [path])
         self.index()
         text = self.tool("Bash", command="tee " + shlex.join(files))
-        targets = shlex.split(text.split("research-mem precheck ")[1].splitlines()[0])
+        targets = shlex.split(text.split("labmemo precheck ")[1].splitlines()[0])
         self.assertEqual(len(targets), 2)
         out = self.cli("precheck", *targets)[1]
         for i in range(7):
@@ -387,7 +387,7 @@ class AttemptsTest(unittest.TestCase):
         self.index()
         text = self.tool("Edit", cwd=self.work, file_path=self.script)
         self.assertEqual(text.count("を守る。"), 5)
-        self.assertIn("- ほか 3 件：research-mem precheck %s" % self.script, text)
+        self.assertIn("- ほか 3 件：labmemo precheck %s" % self.script, text)
         rc, out = self.cli("precheck", self.script)
         self.assertEqual(out.count("指示：この script では手順"), 8)
         rc, out = self.cli("precheck", "--json", self.script)

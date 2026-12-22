@@ -1,4 +1,4 @@
-"""The hook records that it ran, and `research-mem check` reports a failure or a long silence."""
+"""The hook records that it ran, and `labmemo check` reports a failure or a long silence."""
 
 import argparse
 import datetime
@@ -12,8 +12,8 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from helpers import harness_copy
-from research_mem import checks, cli, hook
-from research_mem.core import Memory
+from labmemo import checks, cli, hook
+from labmemo.core import Memory
 
 
 class HookHealthTest(unittest.TestCase):

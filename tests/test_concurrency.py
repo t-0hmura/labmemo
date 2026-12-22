@@ -7,8 +7,8 @@ import tempfile
 import unittest
 
 from helpers import harness_copy
-from research_mem.core import Memory
-from research_mem.store import REVIEW_LINE, Store, locked_append
+from labmemo.core import Memory
+from labmemo.store import REVIEW_LINE, Store, locked_append
 
 N, EACH = 6, 25
 
@@ -75,7 +75,7 @@ class Concurrency(unittest.TestCase):
         self.run_all(_review, lambda k: (store, rid, k))
         with open(os.path.join(store, "reviews.md"), encoding="utf-8") as f:
             text = f.read()
-        self.assertEqual(text.count("# research-mem"), 1)       # one header, in the language of the process that wrote it
+        self.assertEqual(text.count("# labmemo"), 1)       # one header, in the language of the process that wrote it
         self.assertEqual(len([l for l in text.split("\n") if REVIEW_LINE.match(l)]), N * EACH)
 
 

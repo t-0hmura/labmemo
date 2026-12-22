@@ -1,4 +1,4 @@
-"""`research-mem hook claude|codex|agy` and `research-mem brief <dir> [-]`: what the client shows the agent without a tool call.
+"""`labmemo hook claude|codex|agy` and `labmemo brief <dir> [-]`: what the client shows the agent without a tool call.
 
 Claude Code, Codex and agy run the hook with the hook's JSON on stdin. selector.py (the layered hook) decides what enters
 the context, when and in which form; this module reads the configuration, the map and the per-session state, gives it
@@ -12,7 +12,7 @@ each event and keeps the budgets (characters):
 - Stop: a turn with a sign of a failure (a hook refused a tool call, a deploy was refused, the agent admitted an error)
   and no incident recorded is sent back once with {"decision": "block"}.
 
-`research-mem brief <dir> [-]` prints, for a worker's request, the project's constraints, the decision lookup line, the
+`labmemo brief <dir> [-]` prints, for a worker's request, the project's constraints, the decision lookup line, the
 domain's moved rules and (with the request text on stdin) the scene rules the text hits.
 
 Only a few files are read: the hook does not build the search index. Every file goes through the configuration's
@@ -38,7 +38,7 @@ from .store import fcntl, local_lock, private_local_dir, wait_for_lock
 from .words import JA
 
 COMMANDS = ("hook", "brief")
-# characters: Claude moves hook output over 10,000 characters to a file; `research-mem setup codex` sets
+# characters: Claude moves hook output over 10,000 characters to a file; `labmemo setup codex` sets
 # additionalContextLimit to 8000 tokens (Codex's default is about 2,500)
 TOTAL, TRACK_MAX = {"claude": 9500, "codex": 7000, "agy": 9500}, 9000
 TOOL_MAX = {"claude": 4000, "codex": 2000, "agy": 4000}       # scene rules on a tool call
@@ -47,7 +47,7 @@ STATE_LOCK_WAIT, MAX_LOG_WRITERS = 2, 4
 RECALL = re.compile(JA.hook_recall, re.I)
 NOTE = re.compile(r"\s*(<(task-notification|teammate-message|agent-message)\b|Another Claude session sent a message:|\[jobwait )")
 CTX_END = "\n\n---\n\n"                                         # a worker's brief ends here, its task follows
-WORKER_ENV = ("RESEARCH_MEM_WORKER",)              # set in a worker agent's environment (a setup may add its own)
+WORKER_ENV = ("LABMEMO_WORKER",)              # set in a worker agent's environment (a setup may add its own)
 QUIET_ENV = ()                                # also skip the Stop check when one of these is set
 
 MORE = JA.hook_more
@@ -321,11 +321,11 @@ def plan_parse(text, lex=JA):
 
 def plan_describe(path, stages, problem="", lex=JA):
     if problem:
-        return [tx("research-mem: plan %s cannot be read (%s)") % (path, problem)]
+        return [tx("labmemo: plan %s cannot be read (%s)") % (path, problem)]
     finished = {lex.plan_passed, lex.plan_done, lex.plan_cancelled}
     cur = next((i for i, s in enumerate(stages) if s[lex.plan_state] not in finished), None)
     if cur is None:
-        return [tx("research-mem: plan %s: every stage is done") % path]
+        return [tx("labmemo: plan %s: every stage is done") % path]
     s = stages[cur]
     out = [lex.plan_current % (path, s[lex.plan_stage], s[lex.plan_content], s[lex.plan_state], s[lex.plan_criteria])]
     gate = next((x for x in stages[cur + 1:] if x[lex.plan_approval] == lex.plan_approval_needed and x[lex.plan_state] != lex.plan_approved), None)
@@ -656,7 +656,7 @@ class Hook:
         try:
             stop = selector.step_gate(self, h, st)
         except Exception as e:                              # a broken check never stops a tool call
-            sys.stderr.write(tx("research-mem hook: step check ignored: %r\n") % (e,))
+            sys.stderr.write(tx("labmemo hook: step check ignored: %r\n") % (e,))
             stop = ""
         if stop:
             return stop
@@ -667,7 +667,7 @@ class Hook:
         try:
             return selector.on_tool(self, h, st)
         except Exception as e:                              # the layered parts never stop a tool call: the rules alone
-            sys.stderr.write(tx("research-mem hook: layered tool hook ignored: %r\n") % (e,))
+            sys.stderr.write(tx("labmemo hook: layered tool hook ignored: %r\n") % (e,))
             st.clear()                                      # a rule it had marked as shown was not shown
             st.update(before)
         texts = self.scene_texts(h, st, TOOL_MAX[self.tool])
@@ -987,7 +987,7 @@ def _writer_slot():
         return None
     try:
         # All hook configurations on the host share the same per-user cap.
-        root = private_local_dir("/tmp", "research-mem-hook-writers")
+        root = private_local_dir("/tmp", "labmemo-hook-writers")
         for i in range(MAX_LOG_WRITERS):
             try:
                 return local_lock(root / ("%d.lock" % i), wait=False)
@@ -1384,7 +1384,7 @@ def note_health(m, tool, event, error=""):
 
 
 def main(tool, config_path=None, stdin=None, stdout=None):
-    """`research-mem hook claude|codex|agy`: the hook's JSON on stdin, the output on stdout; always 0."""
+    """`labmemo hook claude|codex|agy`: the hook's JSON on stdin, the output on stdout; always 0."""
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout.buffer
     hk, event, failed = None, "", ""
@@ -1404,12 +1404,12 @@ def main(tool, config_path=None, stdin=None, stdout=None):
             stdout.flush()
     except Exception as e:                                  # never break the prompt or the tool call
         failed = "%r" % (e,)
-        sys.stderr.write(tx("research-mem hook: ignored an internal error: %r\n") % (e,))
+        sys.stderr.write(tx("labmemo hook: ignored an internal error: %r\n") % (e,))
     if hk is not None:
         try:
             hk.flush_log(detach=stdout is sys.stdout.buffer)
         except Exception as e:
-            sys.stderr.write(tx("research-mem hook: scene log ignored: %r\n") % (e,))
+            sys.stderr.write(tx("labmemo hook: scene log ignored: %r\n") % (e,))
         with suppress(Exception):
             note_health(hk.m, tool, event, failed)
     return 0
@@ -1428,7 +1428,7 @@ def dry_run(tool, config_path, prompt, cwd, tool_command=None):
             from . import agy                               # reads both a refusal and plain context
             events.append(("PreToolUse", agy.denial(out) or agy.context(out)))
     except (OSError, ValueError) as e:
-        print(tx("research-mem hook: %s") % e, file=sys.stderr)
+        print(tx("labmemo hook: %s") % e, file=sys.stderr)
         return 2
     for _, ids, _, how, _ in hk.entries:
         hk.trace["Matched rules"].update(ids)
@@ -1448,7 +1448,7 @@ def dry_run(tool, config_path, prompt, cwd, tool_command=None):
 
 
 def brief_main(d, with_text=False, config_path=None, stdin=None, stdout=None):
-    """`research-mem brief <dir> [-]`: the brief for a worker's request (with -, the request text on stdin); always 0."""
+    """`labmemo brief <dir> [-]`: the brief for a worker's request (with -, the request text on stdin); always 0."""
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout.buffer
     hk = None
@@ -1460,12 +1460,12 @@ def brief_main(d, with_text=False, config_path=None, stdin=None, stdout=None):
             stdout.write((s + "\n").encode("utf-8"))
             stdout.flush()
     except Exception as e:                                  # never break the worker's request
-        sys.stderr.write(tx("research-mem brief: ignored an internal error: %r\n") % (e,))
+        sys.stderr.write(tx("labmemo brief: ignored an internal error: %r\n") % (e,))
     if hk is not None:
         try:
             hk.flush_log(detach=stdout is sys.stdout.buffer)
         except Exception as e:
-            sys.stderr.write(tx("research-mem brief: scene log ignored: %r\n") % (e,))
+            sys.stderr.write(tx("labmemo brief: scene log ignored: %r\n") % (e,))
     return 0
 
 

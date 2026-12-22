@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from research_mem import fulltext, refs, writer
-from research_mem.core import Memory, MemoryError_
+from labmemo import fulltext, refs, writer
+from labmemo.core import Memory, MemoryError_
 
 
 def put(path, text):
@@ -92,7 +92,7 @@ class Writes(Base):
         self.assertIsNone(why)
         try:
             self.assertTrue(os.path.exists(os.path.join(b, ".record.lock")))
-            code = "from research_mem import writer; held, why = writer.take_locks(%r, wait=0.3); print(held is None)" % b
+            code = "from labmemo import writer; held, why = writer.take_locks(%r, wait=0.3); print(held is None)" % b
             r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
                                env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)))
             self.assertEqual(r.stdout.strip(), "True", r.stderr)         # another process cannot take b's lock
@@ -168,7 +168,7 @@ if __name__ == "__main__":
 class CommonWords(unittest.TestCase):
     def test_a_word_in_most_records_is_still_found(self):
         """A small store whose main subject is in most records: the only query unit is "common" but still counts."""
-        from research_mem.text import Index
+        from labmemo.text import Index
         idx = Index()
         for i in range(8):
             idx.add("r%d" % i, "rollback step %d" % i if i < 6 else "unrelated note %d" % i)
@@ -181,7 +181,7 @@ class OneCharacterTerms(unittest.TestCase):
     """A one-character kanji is a term of its own, used when the query has no longer one."""
 
     def index(self):
-        from research_mem.text import Index
+        from labmemo.text import Index
         idx = Index()
         idx.add("a", "層の数を増やした実験の記録")
         idx.add("b", "鍵の受け渡しを手で行った")

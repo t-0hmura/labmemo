@@ -24,7 +24,7 @@ TOOLS = {"run_command": "Bash", "read_file": "Read", "view_file": "Read", "view_
          "str_replace_editor": "Edit", "grep_search": "Grep", "find_by_name": "Glob", "list_dir": "Glob",
          "invoke_subagent": "Agent", "read_url_content": "WebFetch", "search_web": "WebSearch",
          "ask_question": "AskUserQuestion"}
-# the PreToolUse matcher of `research-mem setup agy`; a question is seen only after it, for its answers
+# the PreToolUse matcher of `labmemo setup agy`; a question is seen only after it, for its answers
 MATCHER = "|".join(t for t in TOOLS if t != "ask_question")
 # argument names of agy's tools as the hook's own
 ARGS = {"CommandLine": "command", "Path": "file_path", "TargetFile": "file_path", "AbsolutePath": "file_path",

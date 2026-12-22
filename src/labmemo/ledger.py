@@ -243,7 +243,7 @@ def add(path, kind, text, stamp, question="", *, config=None):
     try:
         patterns = redaction_patterns(config)
     except ValueError as e:
-        print(tx("research-mem: %s") % e, file=sys.stderr)
+        print(tx("labmemo: %s") % e, file=sys.stderr)
         return False
     text = redact(text, patterns)
     row = {"t": stamp, "kind": kind, "text": text[:MAX_ENTRY] + ("…" if len(text) > MAX_ENTRY else "")}

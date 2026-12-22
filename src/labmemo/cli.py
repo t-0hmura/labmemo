@@ -1,4 +1,4 @@
-"""The research-mem command line: what an agent calls from its shell, the hook's entry, and the owner's `review`."""
+"""The labmemo command line: what an agent calls from its shell, the hook's entry, and the owner's `review`."""
 
 import argparse
 import collections
@@ -28,18 +28,18 @@ def _print(obj, as_json, words):
             print(tx("%s: %s") % (tx(k), obj[k]))
 
 
-def _new_config(store="~/.research-mem", language="en"):
+def _new_config(store="~/.labmemo", language="en"):
     return {"store": store, "keywords": os.path.join(store, "keywords.tsv"), "language": language,
             "record": {"confirm_similar": True}, "sources": []}
 
 
 def cmd_init(a):
-    path = expand(a.config or os.environ.get("RESEARCH_MEM_CONFIG") or DEFAULT_CONFIG)
+    path = expand(a.config or os.environ.get("LABMEMO_CONFIG") or DEFAULT_CONFIG)
     cfg = _new_config(a.store, a.language)
     kept = []
     if os.path.exists(path):
         if not a.force:
-            print(tx("research-mem: %s exists (use --force to overwrite)") % path, file=sys.stderr)
+            print(tx("labmemo: %s exists (use --force to overwrite)") % path, file=sys.stderr)
             return 2
         try:
             previous, _ = load_config(path)
@@ -63,9 +63,9 @@ def cmd_init(a):
         f.write("\n")
     store = expand(a.store, os.path.dirname(path))
     os.makedirs(store, exist_ok=True)
-    print(tx("research-mem: wrote %s (store %s)") % (path, store))
+    print(tx("labmemo: wrote %s (store %s)") % (path, store))
     if kept:
-        print(tx("research-mem: kept config keys %s") % ", ".join(kept))
+        print(tx("labmemo: kept config keys %s") % ", ".join(kept))
     return 0
 
 
@@ -128,25 +128,25 @@ def cmd_add(a):
         m = Memory(cfg, path)
         known = m._projects()
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-        print(tx("research-mem: %s") % e, file=sys.stderr)
+        print(tx("labmemo: %s") % e, file=sys.stderr)
         return 2
     root = expand(a.dir)
     if not os.path.isdir(root):
-        print(tx("research-mem: %s is not a directory") % root, file=sys.stderr)
+        print(tx("labmemo: %s is not a directory") % root, file=sys.stderr)
         return 2
     name = a.name or os.path.basename(os.path.realpath(root))
     if not re.fullmatch(r"[\w.-]+", name):
-        print(tx("research-mem: the name %r has characters other than letters, digits, '.', '_' and '-'; give one with --name") % name,
+        print(tx("labmemo: the name %r has characters other than letters, digits, '.', '_' and '-'; give one with --name") % name,
               file=sys.stderr)
         return 2
     same = next((n for n, p in known.items() if os.path.realpath(p["root"]) == os.path.realpath(root)), None)
     if same:
         name = same
-        print(tx("research-mem: %s is already registered as %s") % (root, name))
+        print(tx("labmemo: %s is already registered as %s") % (root, name))
     else:
         taken = next((n for n, p in known.items() if name == n or name in p["aliases"]), None)
         if taken:
-            print(tx("research-mem: the name %s is taken by %s; give another with --name") % (name, known[taken]["root"]), file=sys.stderr)
+            print(tx("labmemo: the name %s is taken by %s; give another with --name") % (name, known[taken]["root"]), file=sys.stderr)
             return 2
         entry = {"type": "project", "name": name, "root": root}
         if a.aliases:
@@ -159,7 +159,7 @@ def cmd_add(a):
             f.write(_with_source(text, cfg, entry))
         os.replace(tmp, path)
         os.makedirs(m.store.root, exist_ok=True)
-        print(tx("research-mem: registered %s as %s in %s") % (root, name, path))
+        print(tx("labmemo: registered %s as %s in %s") % (root, name, path))
     v = m.words
     rd = os.path.join(expand(cfg["records_dir"], m.base), name) if cfg.get("records_dir") else root
     os.makedirs(rd, exist_ok=True)
@@ -167,11 +167,11 @@ def cmd_add(a):
                         ("LOG.md", "# %s — %s\n" % (name, v.log_title))):
         f = os.path.join(rd, fname)
         if os.path.lexists(f):
-            print(tx("research-mem: kept %s") % f)
+            print(tx("labmemo: kept %s") % f)
             continue
         with open(f, "x", encoding="utf-8") as w:
             w.write(body)
-        print(tx("research-mem: wrote %s") % f)
+        print(tx("labmemo: wrote %s") % f)
     track = os.path.join(root, "AGENTS.md")
     try:
         with open(track, "x", encoding="utf-8") as w:
@@ -186,7 +186,7 @@ def cmd_add(a):
     except FileExistsError:
         pass
     else:
-        print(tx("research-mem: wrote %s") % track)
+        print(tx("labmemo: wrote %s") % track)
     return 0
 
 
@@ -211,9 +211,9 @@ def cmd_check(m, a):
         if rid not in m.records:
             problems.append(tx("reviews.md: %s is not a known record") % rid)
     if m.config_path and not os.path.isfile(m.config_path):
-        problems.insert(0, tx("missing config file %s: create it with `research-mem init`") % m.config_path)
+        problems.insert(0, tx("missing config file %s: create it with `labmemo init`") % m.config_path)
     elif not m.projects:
-        problems.insert(0, tx("no project configured: register one with `research-mem add DIR`"))
+        problems.insert(0, tx("no project configured: register one with `labmemo add DIR`"))
     out = {"config": m.config_path, "projects": len(m.projects), "records": len(m.records),
            "by_project_and_kind": {"%s/%s" % k: v for k, v in sorted(by.items())}, "problems": problems}
     if a.json:
@@ -232,24 +232,24 @@ def cmd_review(m, a):
     m.refresh()
     r = m.records.get(a.id)
     if r is None or not r.get("store"):
-        print(tx("research-mem: %s is not a record of the store (only store records are reviewed)") % a.id, file=sys.stderr)
+        print(tx("labmemo: %s is not a record of the store (only store records are reviewed)") % a.id, file=sys.stderr)
         return 2
     scope = a.scope or ("project" if r["project"] else "global")
     if scope.startswith("project:"):
         try:
             scope = "project:" + m.resolve(scope[8:])
         except MemoryError_ as e:
-            print(tx("research-mem: %s") % e, file=sys.stderr)
+            print(tx("labmemo: %s") % e, file=sys.stderr)
             return 2
     elif scope.startswith("domain:"):
         known = sorted({d for p in m.projects.values() for d in p["domains"]})
         if scope[7:] not in known:
-            print(tx("research-mem: unknown domain %r (known: %s)") % (scope[7:], ", ".join(known)), file=sys.stderr)
+            print(tx("labmemo: unknown domain %r (known: %s)") % (scope[7:], ", ".join(known)), file=sys.stderr)
             return 2
     try:
         line = m.store.review(a.id, a.state, scope, sha(r["title"] + "\n" + r["text"]), a.note)
     except StoreError as e:
-        print(tx("research-mem: %s") % e, file=sys.stderr)
+        print(tx("labmemo: %s") % e, file=sys.stderr)
         return 2
     print(line)
     return 0
@@ -303,7 +303,7 @@ def cmd_eval_scenes(m, a):
     from . import comply
     rows, read, problems = comply.evaluate(m, a.scenes or None, a.codex, a.days, a.examples)
     for e in problems:
-        print(tx("research-mem: %s") % e, file=sys.stderr)
+        print(tx("labmemo: %s") % e, file=sys.stderr)
     if a.json:
         print(json.dumps(rows, ensure_ascii=False, indent=1))
     else:
@@ -366,11 +366,11 @@ def main(argv=None):
     language = _language(argv)
     set_language(language)
     p = argparse.ArgumentParser(prog=CONSOLE_SCRIPT, description=tx("Decisions, rules and know-how across projects, for coding agents."))
-    p.add_argument("--config", help=tx("config file (default $RESEARCH_MEM_CONFIG or %s)") % DEFAULT_CONFIG)
-    p.add_argument("--version", action="version", version="research-mem " + __version__)
+    p.add_argument("--config", help=tx("config file (default $LABMEMO_CONFIG or %s)") % DEFAULT_CONFIG)
+    p.add_argument("--version", action="version", version="labmemo " + __version__)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("init", help=tx("write a config file"))
-    s.add_argument("--store", default="~/.research-mem", help=tx("where new records go (default ~/.research-mem)"))
+    s.add_argument("--store", default="~/.labmemo", help=tx("where new records go (default ~/.labmemo)"))
     s.add_argument("--harness", help=tx("read an existing harness (its desk/projects.tsv, tracks, decisions, logs)"))
     s.add_argument("--language", choices=("en", "ja"), default="en", help=tx("the language of the records, the output and the help (default en)"))
     s.add_argument("--force", action="store_true",
@@ -466,7 +466,7 @@ def main(argv=None):
         cfg, path = load_config(a.config)
         m = Memory(cfg, path)
     except (OSError, ValueError) as e:
-        print(tx("research-mem: %s") % e, file=sys.stderr)
+        print(tx("labmemo: %s") % e, file=sys.stderr)
         return 2
     try:
         return _run(m, a, modules)
@@ -527,7 +527,7 @@ def _run(m, a, modules):
             try:
                 rows = checks.reconcile(m, a.project, limit)
             except OSError as e:
-                print(tx("research-mem reconcile: %s") % e, file=sys.stderr)
+                print(tx("labmemo reconcile: %s") % e, file=sys.stderr)
                 return 2
             if a.json:
                 print(json.dumps(rows, ensure_ascii=False, indent=1))
@@ -540,6 +540,6 @@ def _run(m, a, modules):
         elif a.cmd == "precheck":
             return cmd_precheck(m, a)
     except MemoryError_ as e:
-        print(tx("research-mem: %s") % e, file=sys.stderr)
+        print(tx("labmemo: %s") % e, file=sys.stderr)
         return 1
     return 0

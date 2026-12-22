@@ -7,8 +7,8 @@ import tempfile
 import unittest
 
 from helpers import harness_copy
-from research_mem.core import Memory
-from research_mem.index import RefIndex, damaged
+from labmemo.core import Memory
+from labmemo.index import RefIndex, damaged
 
 
 class IndexRepairTest(unittest.TestCase):

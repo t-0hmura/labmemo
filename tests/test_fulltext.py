@@ -18,8 +18,8 @@ import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from unittest import mock
 
-from research_mem import fulltext, ledger
-from research_mem.core import Memory
+from labmemo import fulltext, ledger
+from labmemo.core import Memory
 
 HARNESS_BIN = os.environ.get("MEMOTREE_HARNESS_BIN", "")
 

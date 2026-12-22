@@ -7,10 +7,10 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import harness_copy
-from research_mem import sources
-from research_mem.core import Memory, MemoryError_
-from research_mem.text import Index, term_counts
-from research_mem.writer import Writer
+from labmemo import sources
+from labmemo.core import Memory, MemoryError_
+from labmemo.text import Index, term_counts
+from labmemo.writer import Writer
 
 
 class CoreOnFixture(unittest.TestCase):
@@ -231,7 +231,7 @@ class CoreOnFixture(unittest.TestCase):
         self.assertTrue(Path(memory._cache_file()).is_file())
         fresh = Memory(config, "test")
         with mock.patch.object(Memory, "_save_disk", side_effect=AssertionError("rewrote the cache")), \
-                mock.patch("research_mem.core.term_counts", wraps=term_counts) as count:
+                mock.patch("labmemo.core.term_counts", wraps=term_counts) as count:
             fresh.refresh()
             count.assert_not_called()
             self.assertEqual(fresh.search("xylophone")["results"][0]["id"], "alpha:D2")
@@ -354,7 +354,7 @@ class CoreOnFixture(unittest.TestCase):
         rules = lambda: [x["id"] for x in self.m.search("job names by date", projects=["beta"], kinds=["rule"])["results"]]
         self.assertNotIn(r["id"], rules())
         rec = self.m.records[r["id"]]
-        from research_mem.store import sha
+        from labmemo.store import sha
         self.m.store.review(r["id"], "active", "global", sha(rec["title"] + "\n" + rec["text"]), "ok")
         self.assertEqual(self.m.read([r["id"]])["records"][0]["status"], "active")
         self.assertIn(r["id"], rules())
@@ -416,7 +416,7 @@ class CoreOnFixture(unittest.TestCase):
 
     def test_concurrent_refresh_and_search_keep_cache_consistent(self):
         from concurrent.futures import ThreadPoolExecutor
-        from research_mem.writer import write
+        from labmemo.writer import write
         root = Path(self.work, "conc_notes")
         root.mkdir()
         for i in range(10):
@@ -445,7 +445,7 @@ class CoreOnFixture(unittest.TestCase):
         self.assertEqual(Memory(cfg).search("shared_term"), expected)
 
     def test_cache_dir_and_env_override_leave_state_dir_clean(self):
-        from research_mem.index import index_path
+        from labmemo.index import index_path
         cfg_file = Path(self.work, "config.json")
         state = Path(self.work, "only_state")
         rel_cache = Path(self.work, "rel_cache")
@@ -462,7 +462,7 @@ class CoreOnFixture(unittest.TestCase):
         lm1 = m1.light()
         self.assertEqual(Path(lm1.cache_dir), rel_cache / "light")
 
-        with mock.patch.dict(os.environ, {"RESEARCH_MEM_CACHE_DIR": str(env_cache)}):
+        with mock.patch.dict(os.environ, {"LABMEMO_CACHE_DIR": str(env_cache)}):
             m2 = Memory(cfg, str(cfg_file))
             self.assertEqual(Path(m2.cache_dir), env_cache)
             self.assertEqual(Path(index_path(m2)).parent, env_cache)

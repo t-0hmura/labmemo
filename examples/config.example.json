@@ -1,7 +1,7 @@
 {
-  "store": "~/.research-mem",
+  "store": "~/.labmemo",
   "language": "en",
-  "keywords": "~/.research-mem/keywords.tsv",
+  "keywords": "~/.labmemo/keywords.tsv",
   "record": {"confirm_similar": true},
   "sources": [
     {"type": "project", "name": "search-api", "root": "~/work/search-api", "aliases": ["the search service"], "domains": ["service"]},

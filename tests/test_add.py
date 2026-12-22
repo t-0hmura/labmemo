@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from research_mem.cli import main
-from research_mem.core import Memory
+from labmemo.cli import main
+from labmemo.core import Memory
 
 
 class AddTest(unittest.TestCase):
@@ -56,9 +56,9 @@ class AddTest(unittest.TestCase):
     def test_add_creates_track_that_recall_reads(self):
         for language, headings, placeholder, wrote in (
             ("en", ["Purpose", "State", "To-do", "Constraints"],
-             "Summarize the current state of the project.", "research-mem: wrote {}"),
+             "Summarize the current state of the project.", "labmemo: wrote {}"),
             ("ja", ["目的と結論", "現状", "今後の作業", "本 project 固有の制約"],
-             "プロジェクトの進捗を要約します。", "research-mem：{} を作成"),
+             "プロジェクトの進捗を要約します。", "labmemo：{} を作成"),
         ):
             with self.subTest(language=language):
                 self.config = self.home / language / "config.json"
@@ -107,10 +107,10 @@ class AddTest(unittest.TestCase):
 
     def test_init_configures_keywords_for_search_check_and_hooks(self):
         for language, store, word, help_line, added, unchanged, unknown, no_table in (
-            ("en", "~/.research-mem", "z", 'Usage: research-mem record keywords ID "word, word"',
+            ("en", "~/.labmemo", "z", 'Usage: labmemo record keywords ID "word, word"',
              "Added keywords to shop:D1: z", "shop:D1 already has all the supplied keywords",
              "Unknown record ID shop:D99", 'Set "keywords" in the config'),
-            ("ja", "store", "軌道共鳴", '使い方: research-mem record keywords ID "語, 語"',
+            ("ja", "store", "軌道共鳴", '使い方: labmemo record keywords ID "語, 語"',
              "shop:D1 にキーワードを追加しました（軌道共鳴）", "shop:D1 には指定のキーワードがすべて登録済みです",
              "記録 ID shop:D99 が見つかりません", '設定の "keywords" に'),
         ):
@@ -161,7 +161,7 @@ class AddTest(unittest.TestCase):
     def test_the_config_keeps_its_lines_and_gains_one(self):
         other = self.home / "work" / "site"
         other.mkdir()
-        old = ('{\n  "store": "~/.research-mem",\n  "language": "ja",\n  "sources": [\n'
+        old = ('{\n  "store": "~/.labmemo",\n  "language": "ja",\n  "sources": [\n'
                '    {"type": "project", "name": "site", "root": "%s", "aliases": ["web]"]},\n'
                '    {"type": "bookshelf", "root": "~/papers"}\n  ],\n  "exclude_paths": ["~/work/site/private"]\n}\n' % other)
         self.write_config(old)

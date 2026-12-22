@@ -13,9 +13,9 @@ import unittest
 from unittest import mock
 
 from helpers import harness_copy, workdir
-from research_mem import cli, judge, nightly
-from research_mem.core import Memory
-from research_mem.writer import Writer
+from labmemo import cli, judge, nightly
+from labmemo.core import Memory
+from labmemo.writer import Writer
 
 FAKE = r'''
 import json, sys
@@ -126,7 +126,7 @@ class JudgeTest(unittest.TestCase):
         with mock.patch.object(nightly, "subject_pairs", lambda _m: pairs):
             self.answers(["alpha:D3", {"relation": "supersedes", "confidence": 0.9, "evidence": "radius is 6 Å"}])
             self.assertEqual(judge.relations(m), ["- alpha:D1 と alpha:D3：新しい方が古い方を置き換える可能性（確度 0.90）。"
-                                                  "`research-mem read alpha:D1 alpha:D3` で確認"])
+                                                  "`labmemo read alpha:D1 alpha:D3` で確認"])
             self.answers(["alpha:D3", {"relation": "supersedes", "confidence": 0.9, "evidence": "radius is 7 Å"}])
             self.assertIn("関係が不明", judge.relations(m)[0])                # evidence not in B: uncertain
             self.answers(["alpha:D3", {"relation": "unrelated"}])

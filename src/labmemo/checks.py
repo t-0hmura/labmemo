@@ -1,4 +1,4 @@
-"""Project layout checks and the additional record checks for `research-mem check --records`.
+"""Project layout checks and the additional record checks for `labmemo check --records`.
 
 The additional checks cover log references, duplicate rules, decision index size, incident sections and incident reviews.
 """
@@ -223,7 +223,7 @@ HOOK_SILENT_DAYS = 14             # a hook that has not run for this long is rep
 
 
 def hook_line(m):
-    """One line on the hooks for the output of `research-mem check`: a hook never stops a client, so a person
+    """One line on the hooks for the output of `labmemo check`: a hook never stops a client, so a person
     cannot tell from the client whether it ran."""
     from . import hook
     got = hook.health(m)

@@ -1,6 +1,6 @@
 """The searches that matched no record, so that the words can become keywords of the record that answers them.
 
-`research-mem search` appends each one to <state_dir>/search-misses.jsonl (credentials redacted, as in the statements);
+`labmemo search` appends each one to <state_dir>/search-misses.jsonl (credentials redacted, as in the statements);
 `nightly` lists the frequent ones that still match nothing. `"search": {"log_misses": false}` turns it off.
 """
 

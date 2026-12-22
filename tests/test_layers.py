@@ -10,9 +10,9 @@ import unittest
 from unittest import mock
 
 from helpers import harness_copy, workdir
-from research_mem import CONSOLE_SCRIPT, hook, ledger, selector
-from research_mem.core import Memory
-from research_mem.index import RefIndex, key, lead
+from labmemo import CONSOLE_SCRIPT, hook, ledger, selector
+from labmemo.core import Memory
+from labmemo.index import RefIndex, key, lead
 
 
 def write(path, text, mode="w"):
@@ -176,7 +176,7 @@ class LayersTest(unittest.TestCase):
         hk = self.hk()
         out = hk.run({"hook_event_name": "SessionStart", "session_id": "s1", "cwd": self.work, "source": "compact"})
         state = out.split("\n\n")[0]
-        self.assertTrue(state.startswith("research-mem：project alpha の状態（%s）" % os.path.join(self.alpha, "AGENTS.md")))
+        self.assertTrue(state.startswith("labmemo：project alpha の状態（%s）" % os.path.join(self.alpha, "AGENTS.md")))
         self.assertIn("\n記録と file・code、決定、制約の食い違いは報告が必要\n", state)
         self.assertIn("\nS1 Use an angle restraint for SN2-type transfers (2026-01-05「角度拘束を入れる」)\n", state)
         self.assertIn("\nS2 Report energies in kcal/mol\n", state)                 # the others: ID and leading phrase
@@ -195,7 +195,7 @@ class LayersTest(unittest.TestCase):
     def test_after_a_compaction_without_statements_every_constraint_is_its_id_and_leading_phrase(self):
         self.compact_track(["S2 Report energies in kcal/mol."])
         for i, (cfg, env) in enumerate([(dict(self.cfg, hook={"ledger": False}), {}),
-                                        (self.cfg, {"RESEARCH_MEM_WORKER": "1"})]):
+                                        (self.cfg, {"LABMEMO_WORKER": "1"})]):
             with self.subTest(i=i), mock.patch.dict(os.environ, env):
                 kw = {"cfg": cfg, "session_id": "w%d" % i, "cwd": self.alpha}
                 self.run_hook("UserPromptSubmit", prompt="SN2 の angle restraint を確認して", **kw)
@@ -530,9 +530,9 @@ class LayersTest(unittest.TestCase):
         self.assertLessEqual(len(text), hook.TOTAL["claude"])
 
     def test_a_worker_gets_no_state(self):
-        with mock.patch.dict(os.environ, {"RESEARCH_MEM_WORKER": "1"}):
+        with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
             out = self.prompt("alpha の結果を見て")
-        self.assertNotIn("research-mem：project ", out)
+        self.assertNotIn("labmemo：project ", out)
 
     # --- references --------------------------------------------------------------------------------------
     def test_names_are_matched_across_spelling(self):
@@ -702,7 +702,7 @@ class LayersTest(unittest.TestCase):
     def test_an_operation_gets_each_instruction_once_per_interval(self):
         cfg = self.deliver((r"^Write .*\.html$|^mcp__claude-artifacts__publish_", "*.html"))
         hk = self.hk(cfg=cfg)
-        short = "research-mem：「渡す」の作業の規則の指示（全文は %s の「必須」）\n" % hk.scenes[-1]["file"] + \
+        short = "labmemo：「渡す」の作業の規則の指示（全文は %s の「必須」）\n" % hk.scenes[-1]["file"] + \
                 "渡す:1 渡す前に `check.py scan` を流す。\n渡す:2 図は 1 枚ずつ開く。開かずに渡すと崩れが残る → 開いてから渡す。\n" \
                 "渡す:3 公開は非公開のリンクで行う。"
         first = self.call(cfg, "Write", file_path="/w/a.html", content="x")
@@ -771,7 +771,7 @@ class LayersTest(unittest.TestCase):
         out = self.call(cfg, "Write", file_path="/w/b.md")
         self.assertIn("渡す:3 公開は非公開のリンクで行う。", out)               # the first is whole beyond op_max
         self.assertNotIn("Keep the twin short.", out)
-        self.assertTrue(out.endswith("research-mem：省いた作業別の規則（必要時に参照）：双子:1（%s の「必須」 を参照）" % twin), out)
+        self.assertTrue(out.endswith("labmemo：省いた作業別の規則（必要時に参照）：双子:1（%s の「必須」 を参照）" % twin), out)
         roomy = dict(cfg, hook={"layers": {"op_max": 1000}})
         self.assertIn("双子:1 Keep the twin short.", self.call(roomy, "Write", file_path="/w/c.md"))
         plain = dict(cfg, hook={})                              # the default, 400
@@ -785,7 +785,7 @@ class LayersTest(unittest.TestCase):
                                                            **({"agent_id": agent} if agent else {}))
         refused = lambda out: out and json.loads(out)["hookSpecificOutput"].get("permissionDecision") == "deny"
         reason = json.loads(call("Write", file_path="/w/README.md", content="x"))["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertTrue(reason.startswith("research-mem：停止。この呼び出しは「渡す」の作業の操作"), reason)
+        self.assertTrue(reason.startswith("labmemo：停止。この呼び出しは「渡す」の作業の操作"), reason)
         self.assertIn("`^Skill (write|proofread-(ja|en))\\b`", reason)
         self.assertIn("渡す:1 渡す前に `check.py scan` を流す。", reason)
         self.assertNotIn("渡す:3", reason)                                           # the row's rule numbers
@@ -879,7 +879,7 @@ class LayersTest(unittest.TestCase):
         for i, (calls, hooks, refusals, incidents) in enumerate(parts):
             if i:
                 lines.append({"type": "system", "subtype": "compact_boundary"})
-            lines += [use() for _ in range(calls - incidents)] + [use("research-mem record incident alpha t l")] * incidents
+            lines += [use() for _ in range(calls - incidents)] + [use("labmemo record incident alpha t l")] * incidents
             lines += [err("PreToolUse:Bash hook error: x")] * hooks + [err("The user doesn't want to proceed with this")] * refusals
         lines.append(dict(use(), isSidechain=True))
         write(path, "".join(json.dumps(r) + "\n" for r in lines))
@@ -1059,33 +1059,33 @@ class LayersTest(unittest.TestCase):
         self.assertNotIn("project beta ·", self.prompt("静的サイトの設定は？", cfg=cfg, session_id="pk2"))  # beta in work
 
     def test_console_script_is_masked_in_shell_command_position(self):
-        commands = ("research-mem search x", "/opt/bin/research-mem record decide other 'text'",
-                    "~/.local/bin/research-mem recall other", "cd /x && research-mem recall other",
-                    "false || research-mem search x", "true; research-mem search x",
-                    "cat x | research-mem search x", "true\nresearch-mem search x",
-                    "(research-mem search x)", "echo $(research-mem search x)", 'echo "$(research-mem search x)"',
-                    'echo "$(printf "%s" x; /opt/bin/research-mem search x)"',
-                    "env X=1 research-mem search x", "env -u X /opt/bin/research-mem search x",
-                    "timeout -k 5s 60s research-mem search x", "time -p /opt/bin/research-mem search x",
-                    "time env X=1 timeout 60s research-mem search x",
-                    "'/opt/My Bin/research-mem' search x", ["research-mem", "search", "x"])
+        commands = ("labmemo search x", "/opt/bin/labmemo record decide other 'text'",
+                    "~/.local/bin/labmemo recall other", "cd /x && labmemo recall other",
+                    "false || labmemo search x", "true; labmemo search x",
+                    "cat x | labmemo search x", "true\nlabmemo search x",
+                    "(labmemo search x)", "echo $(labmemo search x)", 'echo "$(labmemo search x)"',
+                    'echo "$(printf "%s" x; /opt/bin/labmemo search x)"',
+                    "env X=1 labmemo search x", "env -u X /opt/bin/labmemo search x",
+                    "timeout -k 5s 60s labmemo search x", "time -p /opt/bin/labmemo search x",
+                    "time env X=1 timeout 60s labmemo search x",
+                    "'/opt/My Bin/labmemo' search x", ["labmemo", "search", "x"])
         for command in commands:
             with self.subTest(command=command):
                 self.assertNotIn(CONSOLE_SCRIPT, selector.project_command(command))
-        for command in ("cat docs/research-mem.md", "command -v research-mem", "echo '$(research-mem search x)'",
-                        "cat <<'EOF'\nresearch-mem search x\nEOF"):
+        for command in ("cat docs/labmemo.md", "command -v labmemo", "echo '$(labmemo search x)'",
+                        "cat <<'EOF'\nlabmemo search x\nEOF"):
             with self.subTest(command=command):
                 self.assertEqual(selector.project_command(command), command)
-        self.assertTrue(selector.project_command("research-mem recall research-mem").endswith("recall research-mem"))
+        self.assertTrue(selector.project_command("labmemo recall labmemo").endswith("recall labmemo"))
 
     def test_a_console_script_call_does_not_name_its_project_in_a_scene(self):
         cfg = dict(self.cfg, projects={"alpha": {"aliases": [CONSOLE_SCRIPT]}, "beta": {"aliases": ["other"]}})
         hk = hook.Hook(Memory(cfg, "test"), "claude", preview=True)
         executable_path = os.path.join(self.alpha, "bin", CONSOLE_SCRIPT)
-        commands = [("research-mem search x", False), ("/opt/bin/research-mem record decide other 'text'", False),
-                    ("cd /x && research-mem recall other", False), ("cat docs/research-mem.md", False),
+        commands = [("labmemo search x", False), ("/opt/bin/labmemo record decide other 'text'", False),
+                    ("cd /x && labmemo recall other", False), ("cat docs/labmemo.md", False),
                     (executable_path + " search x", False),
-                    ("cat " + executable_path, True), ("research-mem search " + executable_path, True)]
+                    ("cat " + executable_path, True), ("labmemo search " + executable_path, True)]
         for cmd, names_alpha in commands:
             with self.subTest(command=cmd):
                 hk.trace.clear()
@@ -1101,27 +1101,27 @@ class LayersTest(unittest.TestCase):
         executable = os.path.join(self.alpha, "bin", CONSOLE_SCRIPT)
         previous = "2000-01-01T00:00:00"
         st = {"work": {track: previous}}
-        for command in (f"cd\n{executable} search x", "record decide\nresearch-mem search x"):
+        for command in (f"cd\n{executable} search x", "record decide\nlabmemo search x"):
             h = {"tool_name": "Bash", "cwd": self.beta, "tool_input": {"command": command}}
             selector.on_tool(hk, h, st)
             self.assertEqual(st["work"][track], previous)
-        h["tool_input"]["command"] = f"cd {self.alpha} && research-mem search x"
+        h["tool_input"]["command"] = f"cd {self.alpha} && labmemo search x"
         selector.on_tool(hk, h, st)
         self.assertGreater(st["work"][track], previous)
 
     def test_user_prompt_and_other_text_keep_the_console_script_alias(self):
         cfg = dict(self.cfg, projects={"alpha": {"aliases": [CONSOLE_SCRIPT]}})
-        self.assertIn("- project alpha ·", self.prompt("research-mem の検索を直したい", cfg=cfg, cwd=self.beta))
+        self.assertIn("- project alpha ·", self.prompt("labmemo の検索を直したい", cfg=cfg, cwd=self.beta))
         hk = self.hk(cfg=cfg)
         track = os.path.join(self.alpha, "AGENTS.md")
-        request = {"tool_name": "Agent", "tool_input": {"prompt": "research-mem の検索を調べて"}}
+        request = {"tool_name": "Agent", "tool_input": {"prompt": "labmemo の検索を調べて"}}
         self.assertEqual(hk.named(hk.request_text(request)), [track])
 
     def test_recall_command_does_not_use_the_executable_as_the_qualifier_of_a_decision(self):
         cfg = dict(self.cfg, projects={"alpha": {"aliases": [CONSOLE_SCRIPT]}})
         hk = self.hk(cfg=cfg)
-        self.assertNotIn("alpha:D2", {r["id"] for r in selector.recall_data(hk, None, command="research-mem search D2")["references"]})
-        for kw in ({"command": "research-mem search alpha:D2"}, {"task": "research-mem の D2"}):
+        self.assertNotIn("alpha:D2", {r["id"] for r in selector.recall_data(hk, None, command="labmemo search D2")["references"]})
+        for kw in ({"command": "labmemo search alpha:D2"}, {"task": "labmemo の D2"}):
             with self.subTest(kw=kw):
                 self.assertIn("alpha:D2", {r["id"] for r in selector.recall_data(hk, None, **kw)["references"]})
 
@@ -1198,7 +1198,7 @@ class LayersTest(unittest.TestCase):
                                    "options": [{"label": "within 5 Å", "description": ""}]}]), {})
 
     def test_the_decisions_a_session_records_come_back_after_a_compaction(self):
-        from research_mem.writer import Writer
+        from labmemo.writer import Writer
         self.prompt("alpha の結果を見て")
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "other", "CODEX_THREAD_ID": ""}):
             other = Writer(Memory(self.cfg, "test"), related=False).decide("alpha", "Keep the waters", "同じ", topic="計算")["id"]
@@ -1402,7 +1402,7 @@ class LayersTest(unittest.TestCase):
         self.assertEqual(ix.db.execute("SELECT COUNT(*) FROM term WHERE n NOT IN (SELECT n FROM rec)").fetchone()[0], 0)
 
     def test_one_index_however_the_configuration_is_spelled_and_a_host_driven_tool_call_starts_the_check(self):
-        from research_mem.index import index_path
+        from labmemo.index import index_path
         link = self.work + "_link"
         os.symlink(self.work, link)
         self.addCleanup(os.unlink, link)
@@ -1428,7 +1428,7 @@ class LayersTest(unittest.TestCase):
     def cli(self, *args, cfg=None):
         import contextlib
         import io
-        from research_mem.cli import main
+        from labmemo.cli import main
         path = os.path.join(self.work, "config.json")
         write(path, json.dumps(cfg or self.cfg))
         out, err = io.StringIO(), io.StringIO()

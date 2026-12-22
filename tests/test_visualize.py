@@ -1,4 +1,4 @@
-"""research-mem visualize: the page's data for the three views (all projects, a project's timeline, the map of the
+"""labmemo visualize: the page's data for the three views (all projects, a project's timeline, the map of the
 references between projects and of the files the records name), the self-contained HTML and the switch between English
 and Japanese."""
 
@@ -12,9 +12,9 @@ import shutil
 import tempfile
 import unittest
 
-from research_mem import cli, visualize
-from research_mem.core import Memory
-from research_mem.i18n import set_language
+from labmemo import cli, visualize
+from labmemo.core import Memory
+from labmemo.i18n import set_language
 
 TODAY = datetime.date(2026, 12, 6)
 
@@ -232,7 +232,7 @@ class VisualizeTest(unittest.TestCase):
         self.assertEqual(gamma["entries"][1]["t"], "試料の形を調べる。")
         self.assertEqual([f["p"] for f in gamma["files"]], ["src/read.py"])
         self.assertIn('<html lang="ja">', visualize.render(ja))
-        self.assertIn("<title>research-mem の記録</title>", visualize.render(ja))
+        self.assertIn("<title>labmemo の記録</title>", visualize.render(ja))
 
     def test_command(self):
         out = os.path.join(self.work, "out", "page.html")

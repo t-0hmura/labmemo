@@ -101,7 +101,7 @@ def damaged(e):
 
 def index_path(m):
     """Where the index of this configuration lives: `index_dir` of the configuration, `cache_dir` (or
-    `RESEARCH_MEM_CACHE_DIR`) when explicitly set, or a per-user directory under the system's temporary directory
+    `LABMEMO_CACHE_DIR`) when explicitly set, or a per-user directory under the system's temporary directory
     (local disk; the state directory can be on a network file system)."""
     d = m.config.get("index_dir")
     if d:
@@ -109,7 +109,7 @@ def index_path(m):
     elif getattr(m, "_explicit_cache_dir", False):
         d = m.cache_dir
     else:
-        d = os.path.join(tempfile.gettempdir(), "research-mem-%d" % os.getuid())
+        d = os.path.join(tempfile.gettempdir(), "labmemo-%d" % os.getuid())
     real = os.path.realpath                                 # one index however the configuration's path is spelled
     tag = sources.h6((real(m.config_path) if m.config_path else "") + "\0" + real(m.state_dir) + "\0" + m.words.cache_key)
     return os.path.join(d, "index-%s-v%d.sqlite" % (tag, VERSION))
@@ -424,7 +424,7 @@ class RefIndex:
 
     @staticmethod
     def keyword_names(path):
-        """The keywords table: one line per record, its id as `research-mem search` prints it (or `skill:<name>`,
+        """The keywords table: one line per record, its id as `labmemo search` prints it (or `skill:<name>`,
         `knowledge:<category>/<file>`), a tab, and the keywords with commas between. A keyword of ASCII letters has
         three or more characters, any other two or more."""
         names = []
