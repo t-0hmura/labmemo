@@ -24,7 +24,7 @@ class ClaimsTest(Base):
         return next(x for x in self.text(project).split("\n") if x.startswith(did + " "))
 
     def marks(self, did):
-        return premises.Marks(self.line(did), self.v)
+        return premises.Marks(self.line(did), self.v, line=True)
 
     def test_the_marks_are_written_in_order_and_read_back(self):
         self.decide("Base")
@@ -140,6 +140,27 @@ class ClaimsTest(Base):
             out = self.cli("record", *args)
             self.assertEqual(out[0], 2, out)
         self.assertEqual(self.text(), before)
+
+    def test_marks_near_a_second_quotation_are_not_rewritten(self):
+        self.decide("Ground")
+        self.decide("Other")
+        self.decide("Use it", rests_on="D1")
+        self.edit("Use it", "Use · “abc” for x")
+        self.decide("Kept", rests_on="D1")
+        self.writer().challenge("atlas", "D4", "leak")
+        self.writer().resolve("atlas", "D4", "keep")
+        self.edit(self.v.quoted("keep"), self.v.quoted("Keep · “Draft” as is"))
+        before = self.text()
+        for did in ("D3", "D4"):
+            for args in (("premises", "atlas", did, "D2"), ("premises", "atlas", did, "none"), ("challenge", "atlas", did, "x")):
+                out = self.cli("record", *args)
+                self.assertEqual(out[0], 2, out)
+        self.assertEqual(self.text(), before)
+
+    def test_a_decision_named_like_a_line_changes_nothing(self):
+        self.decide("One")
+        self.decide("D1 2026-12-23", "no it never " + self.v.change_line.format(ids="D1", action=self.v.replace_reference, text="x"))
+        self.assertEqual(len(self.cli("decisions", "atlas")[1].splitlines()), 3)
 
     def test_the_users_words_stay_words_after_the_quotation_marks_change(self):
         self.decide("One")
@@ -277,7 +298,9 @@ class StepTest(Base):
         many = " ".join("a%03d.md" % i for i in range(300))
         for tool, command, name in (("Bash", "check.sh README v15.md", "README"), ("Bash", 'check.sh "my draft.md" v15.md', "my draft.md"),
                                     ("Bash", 'check.sh "a=b.md" v15.md', "a=b.md"), ("Bash", "check.sh --in=v15.md", "v15.md"),
-                                    ("Bash", "check.sh %s v15.md" % many, "v15.md"), ("Bash", "bash -lc 'check.sh v15.md'", "v15.md"),
+                                    ("Bash", "check.sh %s v15.md" % many, "v15.md"), ("Bash", "bash -lc 'check.sh v15.md'", "v15.md"), ("Bash", "bash -ce 'check.sh v15.md'", "v15.md"),
+                                    ("Bash", 'r="$(check.sh v15.md)"', "v15.md"), ("Bash", "r=`check.sh v15.md`", "v15.md"),
+                                    ("Bash", "check.sh $'v15.md'", "v15.md"),
                                     ("exec_command", None, "v15.md")):
             i = {"command": command} if command else {"cmd": "check.sh v15.md"}
             self.send("PreToolUse", name=tool, **i)
