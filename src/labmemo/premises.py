@@ -30,9 +30,9 @@ class Marks:
     details "(evidence: …; reopen when: …)", premises "(rests on …)", then each challenge "[challenged DATE:
     reason]", with " -> kept DATE: words" in it once the user decided. The user's words are never read or changed."""
 
-    def __init__(self, text, v):
+    def __init__(self, text, v, line=False):
         self.v, text = v, text or ""
-        m = sources.D_LINE.match(text)                      # a whole line: "D<n> DATE · " is no part of the decision
+        m = line and sources.D_LINE.match(text)             # a whole line: "D<n> DATE · " is no part of the decision
         self.head, text = (text[:m.start(3)], text[m.start(3):]) if m else ("", text)
         self.later = []
         if sources.decision_by(text, v) == "agent":
@@ -64,20 +64,18 @@ class Marks:
 
     def written(self):
         """text(), or None when it would not be read back as these parts."""
-        new = Marks(self.text(), self.v)
+        new = Marks(self.text(), self.v, line=bool(self.head))
         same = all(getattr(new, k).strip() == getattr(self, k).strip() for k in ("head", "base", "details", "premises", "tail"))
         return self.text() if same and [x.strip() for x in new.challenges] == [x.strip() for x in self.challenges] else None
 
-    def unclear(self):
-        """Whether an open challenge stands before a later quotation: a line written by hand whose decision holds a
-        quotation, or words of the user that look like a mark."""
-        if self.open():
-            return False
+    def unclear(self, only_open=False):
+        """Whether premises or a challenge (``only_open``: an open one) stand before a later quotation: the decision or
+        the words in a mark hold a quotation, or the user's words look like a mark."""
         for text in self.later:
             m = Marks.__new__(Marks)
             m.v, m.head, m.later, m.base, m.tail = self.v, "", [], text, ""
             m._parse()
-            if m.open():
+            if m.open() or not only_open and (m.premises or m.challenges):
                 return True
         return False
 
@@ -139,7 +137,9 @@ def mark(ids, project, v):
 
 def remark(line, ids, project, v):
     """The decision line with its premise mark replaced (no mark when ids is empty)."""
-    m = Marks(line, v)
+    m = Marks(line, v, line=True)
+    if m.unclear():
+        return None
     m.premises = mark(ids, project, v) if ids else ""
     return m.written()
 

@@ -511,26 +511,20 @@ def digest(text):
 
 
 def names_in_call(cmd):
-    """The last path part of every word of a shell command, also of the script after `-c` and of a value after "="."""
+    """The last path part of every word of a shell command, read twice: with the quotations of the shell (a name with a
+    space) and split at every shell character (a name in a substitution, an assignment or the script after `-c`). A
+    name too many only asks for the check again."""
     import shlex
 
-    if isinstance(cmd, list):
-        words = list(map(str, cmd))
-    else:
-        cmd = str(cmd or "").replace("\\\n", "")
-        try:
-            lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-            lex.whitespace_split, lex.commenters = True, ""
-            words = list(lex)
-        except ValueError:                                  # an open quotation
-            words = re.findall(r"[^\s'\"`;|&<>()]+", cmd)
-    out = set()
-    for i, w in enumerate(words):
-        if i and re.fullmatch(r"-[a-z]*c", words[i - 1]) and w != cmd:
-            out.update(names_in_call(w))
-        for x in {w, w.partition("=")[2]}:
-            out.add(os.path.basename(x.rstrip("/")))
-    return sorted(out - {""})
+    cmd = "\n".join(map(str, cmd)) if isinstance(cmd, list) else str(cmd or "").replace("\\\n", "")
+    words = re.findall(r"[^\s'\"`;|&<>()={}$]+", cmd)
+    try:
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lex.whitespace_split, lex.commenters = True, ""
+        words += [x for w in lex for x in (w, w.partition("=")[2])]
+    except ValueError:                                      # an open quotation
+        pass
+    return sorted({os.path.basename(w.rstrip("/")) for w in words} - {""})
 
 
 def taken_steps(hk, sub):

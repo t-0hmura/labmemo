@@ -896,11 +896,11 @@ class Writer:
             self._require_project_writes()
         grounds = premises.details(v, *info) + grounds
 
-        def readable(line):                                 # what is written must be read back in the same parts
-            m = premises.Marks(line, v)
+        def readable(text, line=True):                      # what is written must be read back in the same parts
+            m = premises.Marks(text, v, line=line)
             if m.tail != " · " + attribution or not (m.details + m.premises).strip().endswith(grounds.strip()):
                 raise WriteError(v.decide_separator % (" · " + v.quote_open))
-            return line
+            return text
         if title:                                           # the pending mark stays first, so the line stays pending
             hold = re.match(re.escape(v.hold_marker) + r"\s*", text)
             hold = hold.group(0) if hold else ""
@@ -957,7 +957,7 @@ class Writer:
         if self.m.config.get("write_project_files", True):
             res = self._run(d, fn, partners=True, also=self._premise_dirs(name, rests_on))
         else:
-            body = readable("%s · %s" % (text, attribution))
+            body = readable("%s · %s" % (text, attribution), line=False)
             res = self._store(name, "decision", title or text, body)
             ledger.note_recorded(self.m, res["id"])
             out["wrote"] = body
@@ -1013,7 +1013,7 @@ class Writer:
             marks = premises.Marks(self.m.records[rid]["text"], v)
             if marks.open():
                 raise WriteError(v.premise_challenged % (x, marks.open()))
-            if marks.unclear():
+            if marks.unclear(only_open=True):
                 raise WriteError(v.marks_unclear % x)
             if rid not in ids:
                 ids.append(rid)
@@ -1094,7 +1094,7 @@ class Writer:
             raise WriteError(v.challenge_usage)
 
         def change(line):
-            m = premises.Marks(line, v)
+            m = premises.Marks(line, v, line=True)
             if not active(line, v):
                 raise WriteError(v.challenge_inactive % did.strip())
             if m.open():
@@ -1102,7 +1102,7 @@ class Writer:
             if m.unclear():
                 raise WriteError(v.marks_unclear % did.strip())
             m.challenges.append(w.challenge_mark % (self.today(), text))
-            if not m.written() or premises.Marks(m.text(), v).open() != "%s: %s" % (self.today(), text):
+            if not m.written() or premises.Marks(m.text(), v, line=True).open() != "%s: %s" % (self.today(), text):
                 raise WriteError(v.challenge_usage)         # a reason that would not be read back as it was written
             return m.text()
         res = self._remark(d, did.strip(), change, v.challenge_written)
@@ -1121,12 +1121,14 @@ class Writer:
             raise WriteError(v.resolve_usage)
 
         def change(line):
-            m = premises.Marks(line, v)
+            m = premises.Marks(line, v, line=True)
+            if m.unclear():
+                raise WriteError(v.marks_unclear % did.strip())
             if not m.open():
                 raise WriteError(v.challenge_none % did.strip())
             k = next(i for i in range(len(m.challenges) - 1, -1, -1) if not premises.CHALLENGE.search(m.challenges[i])["kept"])
             m.challenges[k] = m.challenges[k][:-1] + premises.wording(v).challenge_kept % (self.today(), v.quoted(words)) + m.challenges[k][-1]
-            if not m.written() or premises.Marks(m.text(), v).open():
+            if not m.written() or premises.Marks(m.text(), v, line=True).open():
                 raise WriteError(v.resolve_usage)
             return m.text()
         return self._remark(d, did.strip(), change, v.resolve_written)
