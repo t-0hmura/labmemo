@@ -2,11 +2,11 @@
 
 English | [日本語](records.ja.md)
 
-Your Markdown files—in each project and in the store—are the source of truth. labmemo keeps nothing else: it builds its cache and the hooks' SQLite reference index from those files, re-reading any that changed on each request. Parsed text from large files (such as HTML reports) is cached under `~/.local/state/labmemo/` and reused only when the source file's size and modification time are unchanged.
+Your Markdown files—in each project and in shared records—are the source of truth. labmemo keeps nothing else: it builds its cache and the hooks' SQLite reference index from those files, re-reading any that changed on each request. Parsed text from large files (such as HTML reports) is cached under `~/.local/state/labmemo/` and reused only when the source file's size and modification time are unchanged.
 
-Headings and prose are read as written, while structured entries follow fixed formats: `record` writes entries such as decisions (`D<n>`) and incidents for you, whereas you write constraints (`S<n>`) in the track yourself. `labmemo check --records` reports problems in the records, such as broken log references or incidents missing a review.
+Headings and prose are read as written, while structured entries follow fixed formats: `record` writes entries such as decisions (`D<n>`) and incidents for you, whereas you write constraints (`S<n>`) directly in `AGENTS.md`. `labmemo check --records` reports problems in the records, such as broken log references or incidents missing a review.
 
-<img src="figures/files-index.svg" alt="Project files and index layout. The three project files are AGENTS.md (purpose, state, to-dos, and constraints), DECISIONS.md (one line per decision with ID, date, decision, and the user's words, plus rejections), and LOG.md (dated entries). Below them is the index: tables rec (one row per record), term (words in each record), name (names a text can contain), and src (files read). A session ledger stores the user's prompts and answers." width="830">
+<img src="figures/files-index.svg" alt="Project files and index layout. The three project files are AGENTS.md (purpose, state, to-dos, and constraints), DECISIONS.md (one line per decision with ID, date, decision, and the user's words, plus rejections), and LOG.md (dated entries). Below them is the index: tables rec (one row per record), term (words in each record), name (names a text can contain), and src (files read). Saved messages include the user's prompts and answers." width="830">
 
 ## Sources
 
@@ -18,9 +18,9 @@ labmemo reads the following files under `root` when present. If [`records_dir`](
 |---|---|
 | `DECISIONS.md` | One record per decision line (`D<n> YYYY-MM-DD · text · "words"` or `D<n> YYYY-MM-DD · text · (agent's choice)`) and one per rejection line (`× YYYY-MM-DD · proposal · reason`). The preceding `##` heading sets a decision's topic. |
 | `log/decisions_replaced.md` | Superseded or retired decisions. Headings `## YYYY-MM-DD corrected by D<n>`, `## YYYY-MM-DD replaced by D<n>`, and `## YYYY-MM-DD retracted: reason` set the status and link to any successor; other headings mark retired decisions. |
-| `AGENTS.md` | The project track. One record per `##` section (such as `Purpose`, `State`, and `To-do`). Under `## Constraints`, each `S<n> text` line (plain or bulleted) becomes a separate constraint. |
+| `AGENTS.md` | The project status file. One record per `##` section (such as `Purpose`, `State`, and `To-do`). Under `## Constraints`, each `S<n> text` line (plain or bulleted) becomes a separate constraint. |
 | `LOG.md`, `log/YYYY-MM.md` | One record per `## YYYY-MM-DD title` section. Titles starting with `incident` yield incident records; titles matching `attempt (failed\|partial\|worked): FILE: what was tried` yield attempt records for that file. Monthly logs also supply replaced, corrected, or retracted decisions missing from both decision files. |
-| `ARCHIVE.md` | One record per `## A<n> YYYY-MM-DD section`, holding the full text of a shortened track item (see [Project file updates](#project-file-updates)). |
+| `ARCHIVE.md` | One record per `## A<n> YYYY-MM-DD section`, from an existing archive. Use `labmemo read petase-path:A7` to open the full text. |
 | `YYYYMMDD_name/` (dated working directories) | Notes dated from the directory name. Reads `README.md`, `report*.md`, and `report*.html` directly in the directory; `README.md` one level down; and `.md` or `.html` files in `report*` subdirectories. Each file yields one note per `##` section (`<h1>` or `<h2>` in HTML), plus one for any text before the first heading. Set `"dated": false` on the source to skip these directories. |
 
 Decisions, constraints, and archived items take their IDs from their numbers (for example, `petase-path:D12`, `petase-path:S3`, `petase-path:A7`). Rejections and log sections derive theirs from the date and a hash of the text or title. IDs stay stable when surrounding lines are added.
@@ -28,14 +28,14 @@ Decisions, constraints, and archived items take their IDs from their numbers (fo
 ### Other sources
 
 - A `markdown` source yields one record per `##` section in every `.md` file under `root`, excluding hidden directories.
-- A `bookshelf` source stores one directory per paper, each containing `ABSTRACT.md`, and creates a `paper` record with ID `shelf:<directory name>`. If `CATALOG.tsv` exists at the root, only listed papers become records: the first column gives the paper's relative directory path, and the row supplies its first author, year, title, DOI, and arXiv ID. Any `INDEX.md` in a parent directory above the papers yields `shelf` records. Full-text search scans, page by page, the PDF text extracted by `labmemo papers --update` into the source's `"pages"` directory (under `~/.local/state/labmemo/` by default).
-- A `harness` source reads a fixed directory layout:
+- A `bookshelf` source holds papers and other documents in individual directories, each containing `ABSTRACT.md`, and creates a `paper` record with ID `shelf:<directory name>`. If `CATALOG.tsv` exists at the root, only listed items become records: the first column gives the item's relative directory path, and the row supplies its first author, year, title, DOI, and arXiv ID. Any `INDEX.md` in a parent directory above the document directories yields `shelf` records. Full-text search scans, page by page, the PDF text extracted by `labmemo papers --update` into the source's `"pages"` directory (under `~/.local/state/labmemo/` by default).
+- A source of type `"harness"` reads an existing workspace with a fixed directory layout.
   - `desk/projects.tsv`: project map (English columns `project`, `aliases`, `track`, `domain`, and optional `description`).
   - `AGENTS.md` and `ORIGINS.md`: always-on rules and their origins (kind `origin`).
   - `RESEARCH.md` and Markdown files under `skills/`: shared research rules (applied to projects in the `research` domain) and skills. Each bullet under `Required rules` in `RESEARCH.md` or a skill becomes a rule.
   - `knowledge/*/*.md` and `knowledge/*/INDEX.md`: knowledge files and index rows.
-  - `bookshelf/`: paper shelf, with extracted page text in `state/bookshelf_text/`.
-  - `scenes.tsv`: read by the hooks (English columns `scene`, `source`, `prompt words`, `command`, `path`, and `project`).
+  - `bookshelf/`: bookshelf for papers and other documents, with extracted page text in `state/bookshelf_text/`.
+  - `scenes.tsv`: task rules read by the hooks (English columns `scene`, `source`, `prompt words`, `command`, `path`, and `project`).
   - `state/flagged.tsv` and `hooks/zones.tsv`: hidden files—any file listed in `state/flagged.tsv`, plus files under roots in `hooks/zones.tsv` other than READMEs, task notes, and project records (`AGENTS.md`, `DECISIONS.md`, `LOG.md`, and `log/`).
 
   In these Markdown files, any `##` section longer than 8,000 characters is split at `###` headings, yielding one record per part.
@@ -57,7 +57,7 @@ In JSON output, decision records include a `by` field set to `user` or `agent`.
 
 ## Project file updates
 
-By default, `labmemo record decide|premises|keywords|reject|retract|done|log|incident|rule|attempt|index|archive` writes entries in the formats labmemo reads:
+By default, `labmemo record decide|premises|scope|challenge|resolve|keywords|reject|retract|done|log|incident|rule|attempt|index` writes entries in the formats labmemo reads:
 
 - `decide` appends `D<n> YYYY-MM-DD · text · "words"` under `## Decisions` (or the topic's `##` heading) in `DECISIONS.md`, using the next number after the highest `D<n>` across the project's decision and log files.
   - Pass `--by agent` to write `(agent's choice)` instead of quoted words. For a user decision, supply the user's words, with or without `--by user`.
@@ -65,7 +65,9 @@ By default, `labmemo record decide|premises|keywords|reject|retract|done|log|inc
   - A decision that changes an earlier one can start with `replaces D3:` or `corrects D3:`; passing `--replaces` or `--corrects` also moves the earlier lines to `log/decisions_replaced.md`. If earlier lines remain because only the text prefix was written, `nightly` reports them and `record index PROJECT --move-replaced` moves them verbatim under the replacing decision's date and number (`--dry-run` previews).
   - Pass `--rests-on "D3, other-project:D5"` to record active decisions whose change would make you reconsider this one; this inserts ` (rests on D3, other-project:D5)` before the user's words. When a premise changes, the decision is marked `[check: premise …]` and stays in force: replace it if it no longer holds, or update its premises with `record premises PROJECT D<n> "D7, other-project:D5"`. Because the new list replaces the old one, include all unchanged premises (`none` removes them all).
   - After `--replaces`, `--corrects`, or `retract`, the command lists up to ten active decisions that rest on or cite the changed decision; `labmemo dependents PROJECT D<n>` lists them all (finding decisions recorded without `--rests-on` by the numbers they cite).
-  - With `"record": {"confirm_similar": true}`, `record decide` stops and lists any active decision in the project sharing at least four words that make up half of the new decision's words or more (`record.similar_min`, default 0.5). Re-run with `--replaces`, `--corrects`, or `--beside D<n>` (to keep both active).
+  - Use `--evidence PATH` to cite the evidence, `--scope "scope, scope"` to name where the decision applies, and `--reopen-when "condition"` to record when to reconsider. If an active decision in the project shares any of those scopes, labmemo lists the matches and stops before writing. Read them before choosing `--replaces` or `--corrects`, or retry with `--checked` when there is no conflict. Once the project has active scoped decisions, specify a scope or pass `--scope none` for a decision that needs none.
+- `record scope petase-path:D12 "barrier, basis set"` assigns scopes to an existing decision in the [`"scopes"` table](setup.md#configuration), leaving its line in `DECISIONS.md` intact. List active decisions in a scope with `labmemo decisions petase-path --scope barrier`.
+- `record challenge PROJECT D<n> "reason" [--evidence PATH]` marks a decision as challenged. It stays listed as active with a warning to wait for the user's decision, and cannot be used as a new premise. Use `record resolve PROJECT D<n> "user's words"` if the user decides to keep it, or `record decide … --replaces D<n>` if the user chooses a replacement.
 - `reject` appends `× YYYY-MM-DD · proposal · reason` under `## Rejected` in `DECISIONS.md`. With `--reopen-when "condition"`, the line ends with ` · reopen when: condition`.
 - `log` appends `## YYYY-MM-DD title` to `LOG.md`, ending with a `session:` line naming the client session when known.
 - `incident` appends `## YYYY-MM-DD incident: title` to `LOG.md` with `Problem:`, `Impact:`, `Cause:`, and `Fix:` lines, followed by:
@@ -77,19 +79,17 @@ By default, `labmemo record decide|premises|keywords|reject|retract|done|log|inc
   For a slip caught and fixed immediately with no effect outside the session, `record incident --minor PROJECT "title"` writes only `## YYYY-MM-DD incident (minor): title`, skipping the `Affects:` check and incident review.
 - `rule` sets or replaces the `Rule:`, `On:`, and `Error:` lines on an existing incident in `LOG.md` or `log/YYYY-MM.md`.
 - `done` moves a numbered item verbatim from `## To-do` into `## YYYY-MM-DD Done: To-do <n>` at the top of `LOG.md`.
-- `archive` shortens multi-sentence items in `## State` and `## To-do` to their first sentence (up to 300 characters, then `…`) plus a marker such as `[A7]`, moving the full text verbatim to the end of `ARCHIVE.md` under `## A7 YYYY-MM-DD State`. Single-sentence items stay as-is, and a note under `## State` explains the markers. Archived text remains searchable via `search` and readable via `labmemo read petase-path:A7`. If a shortened item grows again, it is archived again under the next number. With `"record": {"archive": true}`, every `record` write except `keywords` runs this on the target project.
 
-With `"write_project_files": false`, `record decide` and `record incident` (including `--minor`) write to the store instead and print the record ID and path; use `search` and `read ID` to retrieve them, as the `decisions` list covers only project files. Commands that edit project records—including `decide --topic`, `--replaces`, and `--corrects`—fail before writing, though `--keywords` still updates the config's keyword table. This setting applies only to `record`, so `add`, `rotate`, and `nightly --apply` can still modify project files.
+With `"write_project_files": false`, `record decide` and `record incident` (including `--minor`) write to shared records and print the record ID and path; use `search` and `read ID` to retrieve them, as the `decisions` list covers only project files. Commands that edit project records—including `decide --topic`, `--replaces`, `--corrects`, and adding decision details with `--evidence`, `--scope`, or `--reopen-when`—fail before writing, though `--keywords` still updates the config's keyword table. This setting applies only to `record`, so `add`, `rotate`, and `nightly --apply` can still modify project files.
 
-After a `record` write (other than `archive` and `keywords`) and during `labmemo nightly --apply`, labmemo checks whether the track exceeds 8 KB (8,192 bytes). If it does:
+After writing project records and during `labmemo nightly --apply`, labmemo checks whether the project status exceeds 8 KB (8,192 bytes).
 
-1. It moves dated state lines to `LOG.md`, oldest first, until the track fits or no eligible lines remain. It preserves the three newest dated entries and any entry an open to-do refers to by D or S number, path, dated directory name, or backticked name (including references in the archived originals of shortened items).
-2. If the track is still too large, it shortens items in Purpose, State, To-do, and References as needed—even when `record.archive` is off—saving full texts in `ARCHIVE.md` while keeping each item's archive number and first sentence (or a shorter opening followed by `…` when the first sentence does not fit). Constraints stay in full.
-3. If the track still exceeds 8 KB, it reports the excess and the sizes of the largest sections (up to three).
+1. It moves whole dated status lines to `LOG.md`, oldest first, until the file fits or no eligible lines remain. It preserves the three newest dated entries and any entry an open to-do refers to by D or S number, path, dated directory name, or backticked name (including references in existing archived text).
+2. If the project status still exceeds 8 KB, it reports the excess and the sizes of the largest sections (up to three).
 
 Run `labmemo nightly` without `--apply` to preview these changes. `labmemo rotate` moves earlier months from `LOG.md` to `log/YYYY-MM.md`.
 
-Multiple agents can write concurrently. Each write holds a POSIX lock on `<project>/.record.lock` (shared with the harness's `record` tool), re-reads each file just before replacing it, writes to a temporary file, and renames that file into place. If a file changed after its initial read, the write retries once; if it changes again, the write is refused. `record` never writes to files hidden by `exclude_paths` or the harness.
+Multiple agents can write concurrently. Each write holds a POSIX lock on `<project>/.record.lock` (shared with the existing workspace's `record` tool), re-reads each file just before replacing it, writes to a temporary file, and renames that file into place. If a file changed after its initial read, the write retries once; if it changes again, the write is refused. `record` respects `exclude_paths` and the existing workspace's visibility rules.
 
 ## Japanese records
 
@@ -97,7 +97,7 @@ Set `"language": "ja"` to use Japanese syntax and messages:
 
 | Element | Japanese syntax |
 |---|---|
-| Track headings | `## 目的と結論`, `## 現状`, `## 今後の作業`, `## 本 project 固有の制約` |
+| Project status headings | `## 目的と結論`, `## 現状`, `## 今後の作業`, `## 本 project 固有の制約` |
 | Decisions | `D<n> YYYY-MM-DD · text · 「words」` |
 | Text of a replacement or correction | `D<n> を置き換え`, `D<n> を訂正` |
 | Pending prefix and title | `〔保留〕`, `【題】` |
@@ -107,12 +107,12 @@ Set `"language": "ja"` to use Japanese syntax and messages:
 | Minor incident | `## YYYY-MM-DD incident（軽微）：題` |
 | Attempt | `試行（失敗\|一部成功\|成功）：FILE：試したこと` |
 | `ARCHIVE.md` marker | `〔A7〕` |
-| Harness map columns | `別名`, `分野`, `中身` |
-| `Required rules` heading in skills and scenes | `必須` |
+| Existing workspace map columns | `別名`, `分野`, `中身` |
+| `Required rules` heading in skills and task rule files | `必須` |
 
-## Store
+## Shared records
 
-Know-how, proposed rules, and notes that do not belong in a project file go into the store. Each record is written to `<store>/<project>/<id>.md` (`<store>/_shared/` for records without a project, with `:` in the ID replaced by `_` in the filename) with front matter:
+Know-how, proposed rules, and notes that do not belong in a project file go into shared records. Each record is written to `<store>/<project>/<id>.md` (`<store>/_shared/` for records without a project, with `:` in the ID replaced by `_` in the filename) with front matter:
 
 ```markdown
 ---
@@ -128,7 +128,7 @@ sources: ["petase-path:D12"]
 Without the frozen atoms, the edge of the cluster model drifts along the IRC.
 ```
 
-To correct a store record, write a new one with `supersedes`. The store can live in a Git repository or on a shared file system: labmemo writes each file under a temporary name, flushes it to disk, and links it into place so records are never partially written or overwritten, and locks `reviews.md` during appends so concurrent appends cannot mix text within a line.
+To correct a record there, write a new one with `supersedes`. Shared records can live in a Git repository or on a shared file system: labmemo writes each file under a temporary name, flushes it to disk, and links it into place so records are never partially written or overwritten, and locks `reviews.md` during appends so concurrent appends cannot mix text within a line.
 
 ## Rule approval
 

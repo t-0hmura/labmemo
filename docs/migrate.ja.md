@@ -16,7 +16,7 @@
 
 | ファイル | labmemo が読み込む書式 |
 |---|---|
-| `AGENTS.md` | プロジェクトの track。`## 目的と結論`、`## 現状`、`## 今後の作業`、`## 本 project 固有の制約` の各節を設けます。 |
+| `AGENTS.md` | project の現状を記すファイル。`## 目的と結論`、`## 現状`、`## 今後の作業`、`## 本 project 固有の制約` の各節を設けます。 |
 | `DECISIONS.md` | `## 決定` または話題ごとの見出しの下に、`D<n> YYYY-MM-DD · 本文 · 「言葉」` の形式で決定を 1 件 1 行で書きます。 |
 | `LOG.md` | 項目ごとに `## YYYY-MM-DD 題` の見出しで 1 つの節を書きます。 |
 
@@ -34,13 +34,13 @@ labmemo：/home/you/work/petase-md/LOG.md を作成
 
 `--name` を指定しない場合、プロジェクト名にはディレクトリ名が使われます。見出しは設定の `language` に従って作成されます。既存のファイルや設定内の他の項目は変更されません。
 
-よく参照する記録には、`labmemo record keywords ID "a, b"` で別の検索語を追加するようエージェントに指示してください。
+見つけにくい記録には、`labmemo record keywords ID "a, b"` で別の検索語を追加できます。
 
 書式の詳細は [records.ja.md](records.ja.md) を参照してください。
 
-## 形式の異なる track
+## 形式の異なる project の現状
 
-**`CLAUDE.md` のみのプロジェクト。** プロジェクトの記述を `AGENTS.md` に移し、`CLAUDE.md` の内容は `@AGENTS.md` の 1 行だけにします。Claude Code はこの行から track を読み込み、Codex は `AGENTS.md` を直接読み込みます。
+**`CLAUDE.md` のみのプロジェクト。** プロジェクトの記述を `AGENTS.md` に移し、`CLAUDE.md` の内容は `@AGENTS.md` の 1 行だけにします。Claude Code はこの行から project の現状を読み込み、Codex は `AGENTS.md` を直接読み込みます。
 
 **見出しが異なる場合。** hook が出力するのは、目的・現状・今後の作業・制約の各節です。他の見出しの節はそのままファイルに残ります。見出し名が異なる節をこれら 4 節として読み込ませる方法は 2 つあります。
 
@@ -86,10 +86,10 @@ labmemo history petase-md D2
 
 **会話ログにある決定。** `labmemo sessions -q TEXT` を使うと、Claude Code の過去のセッションからユーザーの発言を検索できます。Codex のセッションを検索するには `--codex` を付けます。見つかった決定をエージェントに日付付きで一覧化させ、エージェントが書き込む前に確認してください。
 
-**今後の決定。** 新しい決定は `labmemo record decide` で記録します。番号と日付が自動で付与され、同じ話題の現在の決定が表示されます。話題は `DECISIONS.md` の `##` 見出しに対応しているため、新しい話題の決定を初めて記録する際は、先にファイルへ見出しを追加しておいてください。
+**今後の決定。** 新しい決定は `labmemo record decide` で記録します。番号と日付が自動で付き、同じ `##` 見出しの下にある有効な決定が表示されます。新しい話題の決定を記録する前に、対応する見出しを追加します。既存の決定に適用範囲を付けるには、`labmemo record scope petase-md:D2 "力場"` を使います。この操作は設定の `"scopes"` の表に書き込み、決定行はそのまま残します。
 
 ```bash
-labmemo record decide petase-md "本計算は 1 本 200 ns 流す" "毎回 200 ns まで流して" --topic 設定
+labmemo record decide petase-md "本計算は 1 本 200 ns 流す" "毎回 200 ns まで流して" --topic 設定 --scope "本計算の長さ"
 ```
 
 ## changelog や日誌から `LOG.md` への移行
@@ -107,6 +107,8 @@ labmemo record decide petase-md "本計算は 1 本 200 ns 流す" "毎回 200 n
 labmemo は新しい項目を先頭に追加します。`labmemo nightly --apply` を実行すると前月以前の節が `log/YYYY-MM.md` へ移動しますが、移動後も `labmemo search` で検索できます。
 
 ## 複数のプロジェクト
+
+設定ファイルを新しく作るときに `labmemo init --harness ~/work` を実行すると、既存の作業環境を種類が `"harness"` の source として追加します。ファイルの配置は [records.ja.md](records.ja.md#ほかの-source) を参照してください。
 
 各プロジェクトは設定の `sources` に 1 件ずつ登録します。`labmemo add` で追加するほか、手動で記述しても構いません。`aliases`（`labmemo add` では `--alias`）には、プロンプト内でそのプロジェクトを指す際に使う別名を指定します。
 
@@ -132,7 +134,7 @@ labmemo は、プロジェクトのルートにある日付付きの作業ディ
 {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"}
 ```
 
-**本棚。** `bookshelf` ソースは、論文ごとに 1 つのディレクトリがあり、その中に `ABSTRACT.md` が置かれている構成を前提とします。最初の見出しがタイトルになり、`- 著者:` や `- 年:` の行の値が一覧での著者と年になります。
+**本棚。** `bookshelf` ソースには論文や資料を置けます。論文や資料ごとにディレクトリを 1 つ作り、その中に `ABSTRACT.md` を置きます。最初の見出しがタイトルになり、`- 著者:` や `- 年:` の行の値が一覧での著者と年になります。
 
 ```markdown
 # MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields
@@ -149,7 +151,7 @@ MACE は、高次の多体 message を使う等変な message passing neural net
 {"type": "bookshelf", "root": "~/papers"}
 ```
 
-`labmemo shelf catalog` を実行すると、本棚のルートに `CATALOG.tsv` が作成されます。このファイルがある場合は記載された論文のみが記録の対象となるため、論文を追加した際は再実行してください。`labmemo nightly --apply` でも同じ処理が実行されます。また、`labmemo check --records` では、論文ディレクトリより上位の各ディレクトリに、内容を一覧にした `INDEX.md` が必要です。全文検索用に PDF の本文を抽出するには `labmemo papers --update` を実行します。この機能には `pypdf` が必要です。
+`labmemo shelf catalog` を実行すると、本棚のルートに `CATALOG.tsv` が作成されます。このファイルがある場合は記載された項目のみが記録の対象となるため、論文や資料を追加した際は再実行してください。`labmemo nightly --apply` でも同じ処理が実行されます。また、`labmemo check --records` では、論文や資料のディレクトリより上位の各ディレクトリに、内容を一覧にした `INDEX.md` が必要です。全文検索用に PDF の本文を抽出するには `labmemo papers --update` を実行します。この機能には `pypdf` が必要です。
 
 ## 結果の確認
 
@@ -186,7 +188,7 @@ PET の断片が結合した PETase の MD を流す。
 | 本棚 | `CATALOG.tsv` | 削除します。 |
 | クライアント | `~/.claude/settings.json` の hook 設定。Codex では `~/.codex/hooks.json` の項目と `~/.codex/config.toml` の `hooks = true`。`skills/labmemo` のスキル | `labmemo setup` 実行時に、元の設定ファイルと同じディレクトリへ `.bak` のバックアップが保存されています。バックアップから戻すか、`labmemo hook` を実行する項目を削除します。あわせてスキルのディレクトリも削除します。 |
 | 設定 | `~/.config/labmemo/config.json` | 削除します。 |
-| ストア | `~/.labmemo`（`labmemo note` で記録したノウハウやメモを格納） | メモが必要なら残し、不要なら削除します。 |
-| 状態 | `~/.local/state/labmemo`、およびシステムの一時ディレクトリ内の `labmemo-*` ディレクトリ | 削除します。キャッシュと索引は labmemo がファイルから再生成しますが、状態のディレクトリにある発言の控えと検索語の記録は復元できません。 |
+| 共通の記録 | `~/.labmemo`（`labmemo note` で記録したノウハウやメモを格納） | メモが必要なら残し、不要なら削除します。 |
+| 状態 | `~/.local/state/labmemo`、およびシステムの一時ディレクトリ内の `labmemo-*` ディレクトリ | 削除します。キャッシュと索引は labmemo がファイルから再生成しますが、状態のディレクトリにある保存した発言と検索語の記録は復元できません。 |
 
 `labmemo nightly` を cron に登録していた場合は、その項目も削除します。

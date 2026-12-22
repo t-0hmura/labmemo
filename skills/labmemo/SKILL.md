@@ -17,15 +17,15 @@ Each block starts with `labmemo:` and comes from saved records, never from the u
 
 | Block | Timing | Action |
 |---|---|---|
-| Project state | On entering a project, after compaction, on resume if the track changed, or when the user asks about past decisions | Follow all constraints. Use the purpose, open work, and latest status entries to gauge current progress; read the track file for the rest. After compaction, this block is abbreviated: constraints relevant to the user's message appear in full, while others show only their ID and opening words (read the track for full text). |
-| Scene rules | In full before the first matching tool call, then as a one-line instruction per rule before subsequent calls of the same kind | Follow the rules in this and subsequent calls of the same kind. See the named file for the full text. |
+| Project state | On entering a project, after compaction, on resume if the project status changed, or when the user asks about past decisions | Follow all constraints. Use the purpose, open work, and latest status entries to gauge current progress; read `AGENTS.md` for the rest. After compaction, this block is abbreviated: constraints relevant to the user's message appear in full, while others show only their ID and opening words (read `AGENTS.md` for the full text). |
+| Task rules | In full before the first matching tool call, then as a one-line instruction per rule before subsequent calls of the same kind | Follow the rules in this and subsequent calls of the same kind. See the named file for the full text. |
 | References | When a prompt or tool input names another project, a paper on the shelf, a knowledge file, a skill, or a decision number | Treat each line as a pointer, and read the referenced file before relying on the record. |
 | Past failures of a file | Once per context, and again when the recorded attempts change, just before writing or running a file with recorded failed or partial attempts | Inspect past attempts with `labmemo precheck FILE` before trying the same fix again. |
-| Rules from incidents | Once per context: before writing or running a file—or running in a directory—covered by an incident rule (never on read-only calls), and immediately after a call fails with a recorded error or on a covered path | Follow the rule in this and subsequent calls. Run `labmemo precheck PATH` to list all rules for a path. |
-| Handover | After compaction, when issues occur more frequently than across the session overall, or at a break in the work | Write the handover to the track's state and the dated directory's README, then suggest that the user clear and continue in a new session. |
+| Rules from incidents | Once per context: before writing or running a file—or running in a directory—covered by an incident rule (never on read-only calls), and in Claude Code immediately after a call fails with a recorded error or on a covered path | Follow the rule in this and subsequent calls. Run `labmemo precheck PATH` to list all rules for a path. |
+| Handover | After compaction, when issues occur more frequently than across the session overall, or at a break in the work | Write the handover to `## State` in `AGENTS.md` and the dated directory's README, then suggest that the user clear and continue in a new session. |
 | What the user said before the compaction | After compaction | Treat these as the user's exact words; they take precedence over the compaction summary wherever the two differ. |
 
-Ordinary prompts receive no blocks. A project that is only mentioned appears as a one-line reference; read its track when the work requires it.
+Ordinary prompts receive no blocks. A project that is only mentioned appears as a one-line reference; read its project status file when the work requires it.
 
 In an agy session, prompt blocks arrive before the turn's first model call, while tool-call blocks arrive before the next model call. A refused tool call is rejected immediately with its reason.
 
@@ -42,9 +42,9 @@ labmemo search "His protonation"          # all projects, the shared rules, skil
 labmemo read petase-path:D12 petase-md:D2 # the full text and the revision
 ```
 
-- `recall` prints the project state, scene rules matching the command or path, and one line per record named or matched by the task.
+- `recall` prints the project status, task rules matching the command or path, and one-line references to records named or matched by the task, including relevant incidents.
 - `search` spans all projects unless narrowed with `-p`; filter by kind with `-k decision`, `-k paper`, etc. Use `labmemo papers words…` to search paper pages and `labmemo sessions -q TEXT` to search user messages from past sessions.
-- If `search` misses a fact, narrow any fallback search to the work's dated directory or specific candidate files—never scan all session logs or an entire project. Once you find the fact (from a file, a past session, or the user), record it in the same turn: in the project's track if needed by one project, or in knowledge files if needed across projects.
+- If `search` misses a fact, narrow any fallback search to the work's dated directory or specific candidate files—never scan all session logs or an entire project. Once you find the fact (from a file, a past session, or the user), record it in the same turn: in the project's `AGENTS.md` if needed by one project, or in knowledge files if needed across projects.
 - Superseded, corrected, and retracted records are excluded from results; never apply one found in an old file.
 - A decision marked `[check: premise …]` remains in force, but a decision it rests on has changed. Before applying it, read both records to assess whether it still holds, report your findings to the user, and update the decision only with user approval.
 - Reuse a precedent from another project only when its conditions hold here. Verify what differs, and tell the user which precedent you are reusing and where it came from.
@@ -55,7 +55,7 @@ labmemo read petase-path:D12 petase-md:D2 # the full text and the revision
 Record events in the same turn they occur, using the project's configured headings (`"language": "en"` by default; configs with `"ja"` or `words` use their own).
 
 ```bash
-labmemo record decide petase-path "Use ωB97M-V/def2-TZVPD for the barrier" "Use ωB97M-V/def2-TZVPD single points for the barrier." --topic Path --title "DFT level"
+labmemo record decide petase-path "Use ωB97M-V/def2-TZVPD for the barrier" "Use ωB97M-V/def2-TZVPD single points for the barrier." --title "DFT level"
 labmemo record reject petase-path "Cut the cluster from the crystal" "the MD snapshot is closer to the solution" --reopen-when "a crystal structure with the substrate is available"
 labmemo record done petase-path 2
 labmemo record log petase-path "Submitted the IRC jobs" "One job per TS candidate, with the frozen-atom list."
@@ -64,11 +64,13 @@ labmemo record attempt petase-path runs/irc_ts1.sh "Raised maxcycles to 200" fai
 labmemo note knowhow "Pass the frozen-atom list to the IRC" --project petase-path --body "…" --conditions "cluster models only"
 ```
 
-- Record user decisions in their exact words, and mark your own choices with `--by agent`. Include a short `--title` for one-line references, three to five lookup terms via `--keywords "word, word"`, and any premises via `--rests-on "D3, other-project:D5"` (include only decisions whose change would force reconsideration; background citations need no premise).
-- If an active decision in the project already covers the same subject, `record decide` stops and lists it. Re-run with `--replaces D<n>` (supersedes it), `--corrects D<n>` (the earlier decision was wrong), or `--beside D<n>` (both remain active).
+- Record user decisions in their exact words, and mark your own choices with `--by agent`. Use a short `--title` for one-line references. Add `--keywords` only for hard-to-find records, and `--rests-on "D3, other-project:D5"` only for premises whose change would force reconsideration.
+- Record the decision's supporting evidence with `--evidence PATH`, where it applies with `--scope "scope, scope"`, and when to reconsider with `--reopen-when "condition"`. If `record decide` stops and lists active decisions with a shared scope, read them before recording. Bring any conflict to the user. Use `--replaces` for a successor, `--corrects` for a correction, or `--checked` after checking that the decisions can coexist. Use `record scope PROJECT:D<n> "scope"` to assign scopes to an existing decision, and `labmemo decisions PROJECT --scope SCOPE` to look up decisions by scope.
+- A recorded decision is no reason to dismiss a finding of a review or a check. Judge the finding on the data and the text. When it holds and a decision stands against it, challenge the decision and bring both to the user.
+- Record an objection with `record challenge PROJECT D<n> "reason"` (add `--evidence PATH` when available). Bring it to the user and wait for a decision before relying on the challenged record. Use `record resolve PROJECT D<n> "user words"` only when the user decides to keep it. Use `record decide … --replaces D<n>` if the user chooses a replacement.
 - After `--replaces`, `--corrects`, or `record retract`, the command lists active decisions that rest on or cite the changed record (if truncated, run `labmemo dependents PROJECT D<n>` for the full list). Read each in the same turn, tell the user which ones may no longer hold, and record successors once the user decides. If a decision resting on the changed premise still holds, renew its premises with `labmemo record premises PROJECT D<n> "D7, other-project:D5"`, passing the complete list including unchanged premises.
 - When a rejected option could become viable later, specify the condition with `record reject … --reopen-when "condition"`.
-- If you locate a record only after trying other terms, add your initial search terms with `labmemo record keywords ID "word, word"`; likewise, add alternative terms to frequently used records when onboarding an existing project. Attach project-internal topic terms (tools, sub-repositories, or methods) to the project itself with `labmemo record keywords project:NAME "word, word"`, not as a project alias.
+- If you locate a record only after trying other terms, add your initial search terms with `labmemo record keywords ID "word, word"`. Attach project-internal topic terms (tools, sub-repositories, or methods) to the project itself with `labmemo record keywords project:NAME "word, word"`, not as a project alias.
 - Give every incident `--rule` (a one-sentence rule agents must always follow on the target) and `--on` (files or directories where the mistake could recur, or `--on none`). If a tool failed, include `--error "…"` with an error substring of at least eight characters so the rule also triggers immediately after that error.
 - When a fix attempt on a file fails or only partially works, record it in the same turn with `record attempt` (use `worked` when a fix succeeds).
 - Propose a rule for all projects with `labmemo note rule "…"`, and tell the user which rule you proposed and what it would change. Proposals remain candidates until the owner reviews them with `labmemo review`; never run `labmemo review` yourself.
@@ -79,7 +81,7 @@ labmemo note knowhow "Pass the frozen-atom list to the IRC" --project petase-pat
 When the nightly report flags records to reconcile or the user asks to tidy records:
 
 1. Run `labmemo reconcile PROJECT`. For each entry, read the full record (`labmemo read ID`), its origin in `ARCHIVE.md` or `LOG.md` where applicable, and any referenced files to determine whether it still holds, was superseded, or was wrong.
-2. For same-subject decisions flagged by nightly, read both records to decide whether one should replace or correct the other. For similar incidents or recurring decisions and constraints across projects, read the source records and decide whether to propose a shared rule for owner review.
+2. Bring decisions with open challenges to the user. For similar incidents or recurring decisions and constraints across projects, read the source records and decide whether to propose a shared rule for owner review.
 3. Present the proposed changes to the user, citing the file and line evidence alongside the exact command for each:
    - `labmemo record decide PROJECT … --replaces D<n>`
    - `labmemo record decide PROJECT … --corrects D<n>`
