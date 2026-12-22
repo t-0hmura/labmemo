@@ -21,14 +21,14 @@ Records and output default to English. To use Japanese, run `labmemo init --lang
 
 ## Configuration
 
-Add your projects and other sources to the config file (see [examples/config.example.json](../examples/config.example.json)):
+Add your projects and other sources to the config file. Set `"store"` to the directory for shared records.
 
 ```json
 {
   "store": "~/.labmemo",
   "keywords": "~/.labmemo/keywords.tsv",
   "language": "en",
-  "record": {"confirm_similar": true},
+  "scopes": "~/.labmemo/scopes.tsv",
   "sources": [
     {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path"], "domains": ["research"]},
     {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"},
@@ -44,7 +44,7 @@ Source types also accept these options:
 
 - `project`: `"dated": false` skips dated working directories.
 - `bookshelf`: `"pages"` sets the directory for extracted PDF text.
-- `harness`: `"decisions_project"` names the project whose decisions the harness's skills and rules cite by number alone, such as `D12`.
+- `"harness"`: `"decisions_project"` names the project whose decisions the existing workspace's skills and rules cite by number alone, such as `D12`.
 
 Relative paths in the config are resolved against the config file's directory. Optional top-level keys:
 
@@ -52,34 +52,28 @@ Relative paths in the config are resolved against the config file's directory. O
 |---|---|---|
 | `language` | `"en"` | Language for record syntax, output, messages, and command help. Use `"ja"` for Japanese (written by `labmemo init --language ja`). |
 | `words` | `{}` | Overrides individual vocabulary entries in the selected language preset. |
-| `keywords` | `keywords.tsv` in `store` (set by `labmemo init`) | Path (or list of paths) to the keywords table, used by search and hooks to match records (see [Hooks](reference.md#hooks)). |
-| `projects` | — | Extra `aliases` or `domains` for configured projects (such as those listed by a `harness` source), e.g., `{"petase-path": {"aliases": ["PETase path"]}}`. |
-| `timezone` | System time zone (`Asia/Tokyo` with a `harness` source) | Time zone used for dates written to project files. |
-| `write_project_files` | `true` | When `false`, `record decide` and `record incident` save new entries to the [store](records.md#store) instead of project files, and `record` refuses edits to project records. (`note` always saves `knowhow`, `rule`, and `note` entries in the store.) |
-| `records_dir` | Each project's `root` | External directory for project records. For example, `petase-path` reads and writes `DECISIONS.md`, `LOG.md`, `log/`, and `ARCHIVE.md` under `<records_dir>/petase-path/`, while `AGENTS.md` stays in the project's `root` for clients to read. Move existing files there when setting this key. |
+| `keywords` | `keywords.tsv` under `"store"` (set by `labmemo init`) | Path (or list of paths) to the keywords table, used by search and hooks to match records (see [Hooks](reference.md#hooks)). |
+| `projects` | — | Extra `aliases` or `domains` for configured projects (including those from an existing workspace), e.g., `{"petase-path": {"aliases": ["PETase path"]}}`. |
+| `timezone` | System time zone (`Asia/Tokyo` with a `"harness"` source) | Time zone used for dates written to project files. |
+| `write_project_files` | `true` | When `false`, `record decide` and `record incident` save new entries to the [shared records](records.md#shared-records) instead of project files, and `record` refuses edits to project records. (`note` always saves `knowhow`, `rule`, and `note` entries in shared records.) |
+| `records_dir` | Each project's `root` | External directory for project records. For example, `petase-path` uses `DECISIONS.md`, `LOG.md`, `log/`, and any existing `ARCHIVE.md` under `<records_dir>/petase-path/`, while `AGENTS.md` stays in the project's `root` for clients to read. Move existing files there when setting this key. |
 | `state_dir` | `$XDG_STATE_HOME/labmemo` (`~/.local/state/labmemo`) | Directory for hook state, reports, and (by default) the cache. |
 | `cache_dir` | `state_dir` | Directory for the parsed-record and term-count cache (and the reference index when `index_dir` is unset). Overridden by `LABMEMO_CACHE_DIR`. Keep this on a local disk if `state_dir` is on a network filesystem. |
 | `index_dir` | `cache_dir` when set, otherwise a per-user directory under the system temp directory | Directory for the SQLite reference index built from records. Keep this on a local disk. |
 | `sessions` | `~/.claude`, `~/.codex` | Client directories searched for past sessions (`projects/` for Claude Code, `sessions/` for Codex), keyed by `claude` and `codex`. |
 | `judge` | — | Judging model command, formatted as `{"command": [...], "timeout": 120}` (see [Configuration](reference.md#configuration)). |
-| `scenes`, `domain_rules`, `core_rules` | — | Rules for hooks (see [Hooks](reference.md#hooks)). |
+| `scenes`, `domain_rules`, `core_rules` | — | Rules for hooks (see [Task rules and shared rules](reference.md#task-rules-and-shared-rules)). |
 | `hook` | — | Hook behavior, limits, and state paths (see options below). |
-| `record` | — | Similar-decision checks and archiving on `record` writes (see options below). |
+| `scopes` | `scopes.tsv` under `"store"` (set by `labmemo init`) | Path or list of paths to tables of scopes for existing decisions. Each row has a decision ID, a tab, and comma-separated scopes. `record scope` writes to the first table. |
 
 `hook` options:
 
 - `layers`: Hook limits, thresholds, and literature terms. Set `hook.layers.literature_words` to an array such as `["paper", "論文"]` to replace the default English and Japanese terms. DOIs and arXiv IDs always count regardless of this list.
-- `native_track` (default `"auto"`): Omits track state that Claude Code already loads natively (see [Hooks](reference.md#hooks)). Set to `"off"` to always show the state block.
-- `ledger` (default `true`): Saves and replays statements; set to `false` to disable.
+- `native_track` (default `"auto"`): Omits project status that Claude Code already loads natively (see [Hooks](reference.md#hooks)). Set to `"off"` to always show the state block.
+- `ledger` (default `true`): Saves and replays user messages; set to `false` to disable.
 - `recall_words`: Regular expression matching prompts that re-display the state.
 - `startup_track`: See [Hooks](reference.md#hooks).
 - `state_dir`, `scene_log`: Paths for hook state and the log of displayed rules.
-
-`record` options:
-
-- `confirm_similar` (`true`, written by `labmemo init`): Stops `record decide` when an active decision in the project already covers the same subject.
-- `similar_min` (default `0.5`): Minimum fraction of the new decision's words that an existing decision must contain to trigger `confirm_similar`.
-- `archive` (default `false`): When `true`, every `record` write trims track state and to-do items to their first sentence and moves the full text to `ARCHIVE.md` (same as `record archive`).
 
 ### Existing notes
 
@@ -87,13 +81,13 @@ See [migrate.md](migrate.md) for step-by-step migration instructions; this secti
 
 In each project:
 
-- Keep the project track in `AGENTS.md` and the log in `LOG.md` in the project root.
+- Keep the project status in `AGENTS.md` and the log in `LOG.md` in the project root.
 - In `DECISIONS.md`, use `## Decisions` as the default heading, or organize under `##` topic headings and select one with `--topic` when recording a decision.
 - Under `## Constraints`, start each item with an ID such as `S1` or `S2` (after any list marker).
 
 Claude Code v2.1.277 and later automatically load `AGENTS.md` if no `CLAUDE.md` exists in the working directory or above it. On earlier versions, or in projects that already have a `CLAUDE.md`, add a line containing `@AGENTS.md` to `CLAUDE.md`.
 
-If your existing files use different headings, override them with `words`. For example, this config recognizes `## Current state` and `## To do` in project tracks, with `record done` using the latter:
+If your existing files use different headings, override them with `words`. For example, this config recognizes `## Current state` and `## To do` in project status files, with `record done` using the latter:
 
 ```json
 {
@@ -156,7 +150,7 @@ When switching from `labmemo setup` to the plugin, remove the old entries from `
 
 Run `labmemo setup claude`, `labmemo setup codex`, or `labmemo setup agy` to preview the hook settings and skill installation; add `--apply` to write the changes, and `--config PATH` to pass a specific config file to the hooks. For agy, setup writes a `labmemo` hook entry to `~/.gemini/config/hooks.json` and installs the skill under `~/.gemini/config/skills/`.
 
-Setup registers a hook command that runs labmemo with the Python interpreter that ran setup (`python -m labmemo`), so the client does not need the virtual environment on `PATH`. It preserves existing hook entries, saves a `.bak` backup the first time it modifies a settings file, and prints removal instructions if an earlier version registered an MCP server.
+Setup registers a hook command that runs labmemo with the Python interpreter that ran setup (`python -m labmemo`), so the client does not need the virtual environment on `PATH`. It preserves existing hook entries and saves a `.bak` backup the first time it modifies a settings file.
 
 Restart the client to load the changes, and review the new hooks in Codex when prompted.
 

@@ -163,8 +163,8 @@ search-api:D1  [decision/active] 決定
 
 | 記録の種類 | コマンド | 保存先 |
 |---|---|---|
-| 1 つのプロジェクトの決定・経緯・制約・現状 | `record` | そのプロジェクトの `DECISIONS.md`・`LOG.md`・`AGENTS.md`。直接読んで編集できる Markdown の行 |
-| プロジェクトをまたいで使う知識・規則・場面 | `note` | store（`~/.labmemo`）。1 件 1 ファイル |
+| プロジェクトの決定・経緯・完了した作業 | `record` | `DECISIONS.md` または `LOG.md`。完了した作業は project の現状（`AGENTS.md`）から移す。 |
+| プロジェクトをまたいで使うノウハウ・規則の案・メモ | `note` | 共通の記録（`~/.labmemo`）。1 件 1 ファイル |
 
 `note rule` で作成した規則案はまず候補として登録され、`labmemo review ID active` による承認は人が行います。承認後に規則が有効になります。ほかの種類の note は、作成した時点で有効です。それぞれの記録の種類と書式は [records.ja.md](records.ja.md) を参照してください。
 
@@ -208,16 +208,17 @@ labmemo precheck ~/work/search-api/migrate.py
   2026-12-11 incident：移行の script が動いている索引を消した · search-api:log:2026-12-11:0762ff
 ```
 
-`--error "エラー出力の一部"` を付けて記録すると、同じ文字列を含むエラーでツールの呼び出しが失敗したときにも、ファイルを問わず同じ規則が返されます。
+`--error "エラー出力の一部"` を付けて記録すると、Claude Code でツールの呼び出しが同じ文字列を含むエラーで失敗したときにも、ファイルを問わず規則が表示されます。
 
-規則は個別のファイルではなく、作業の種類（場面）に結びつけることもできます。場面には、発火条件（プロンプトの語句・コマンド・ファイルのパターン）と、`必須` の見出しの下に規則を書いたファイルを指定します。同梱の [examples/config.example.json](../examples/config.example.json) には 2 つの場面の例があり、規則の本文は英語の見出しで [examples/RULES.md](../examples/RULES.md) に記載されています（日本語の設定では、規則ファイルの見出しを `必須` にします）。1 つ目の場面では、`alembic upgrade head` の実行直前に次の内容が渡されます。
+作業別の規則には、適用条件（プロンプトの語句・コマンド・ファイルのパターン）と、規則を書いたファイルを指定します。[examples/RULES.md](../examples/RULES.md) の `Migrations` 節を使う場合、日本語の設定では `Required rules` を `必須` に変更します。`"scenes"` の項目で `"operation": "^Bash .*alembic"` を指定し、`"rules"` でその節を参照すると、`alembic upgrade head` の実行直前に次の内容が渡されます。
 
 ```text
-labmemo：場面「migration」の規則の指示（全文は ~/work/search-api/RULES.md の「Migrations」 の「必須」）
-migration:1 流す前にデータベースのファイルを指定する
+labmemo：「migration」の作業の規則の指示（全文は ~/work/search-api/RULES.md の「Migrations」 の「必須」）
+migration:1 name the database file in the migration command before running it.
+migration:2 rebase the new migration onto the current head before committing it.
 ```
 
-2 つ目の場面では、`"step": "stop:each:\\bpytest\\b"` により、同じ会話で `pytest` の呼び出しがあるまでリリースのコマンドが拒否されます。場面の書式は [reference.ja.md](reference.ja.md#場面と共通の規則) を参照してください。
+リリースの操作に `"step": "stop:each:\\bpytest\\b"` を設定すると、操作のたびに `pytest` が必要になります。手順の動作と書式は [reference.ja.md](reference.ja.md#作業別の規則と共通の規則) を参照してください。
 
 ## 次に読むページ
 

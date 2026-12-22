@@ -16,7 +16,7 @@ Each project requires a config entry and three files in its root directory:
 
 | File | Expected content |
 |---|---|
-| `AGENTS.md` | Project track containing `## Purpose`, `## State`, `## To-do`, and `## Constraints`. |
+| `AGENTS.md` | Project status file with `## Purpose`, `## State`, `## To-do`, and `## Constraints`. |
 | `DECISIONS.md` | One line per decision under `## Decisions` or a topic heading: `D<n> YYYY-MM-DD · text · "words"`. |
 | `LOG.md` | One section per entry: `## YYYY-MM-DD title`. |
 
@@ -34,9 +34,9 @@ labmemo: wrote /home/you/work/petase-md/DECISIONS.md
 labmemo: wrote /home/you/work/petase-md/LOG.md
 ```
 
-The project name defaults to the directory name (override with `--name`); existing files and other config entries are left untouched. Ask your agent to add alternative search terms to frequently used ones with `labmemo record keywords ID "a, b"`.
+The project name defaults to the directory name (override with `--name`); existing files and other config entries are left untouched. Add alternative search terms to hard-to-find records with `labmemo record keywords ID "a, b"`.
 
-## A track in another format
+## Project status in another format
 
 **Projects with only `CLAUDE.md`.** Move your project notes into `AGENTS.md` and leave a single `@AGENTS.md` line in `CLAUDE.md`. Claude Code loads `AGENTS.md` through that reference, while Codex reads it directly.
 
@@ -82,10 +82,10 @@ labmemo history petase-md D2
 
 **Decisions in chat logs.** `labmemo sessions -q TEXT` searches your messages in past Claude Code sessions. Add `--codex` to search Codex sessions. Ask your agent to list the decisions it finds with their dates, and review the list before the agent writes them to `DECISIONS.md`.
 
-**Future decisions.** Record new decisions with `labmemo record decide`, which assigns the next ID, adds the date, and shows active decisions under the same topic (`##` heading in `DECISIONS.md`). Add any new topic heading before recording its first decision:
+**Future decisions.** Record new decisions with `labmemo record decide`, which assigns the next ID and date and shows existing active decisions under the same `##` heading. Add the heading before recording the first decision under a new topic. To give an existing decision a scope, use `labmemo record scope petase-md:D2 "force field"`. This writes to the configured `"scopes"` table and leaves the decision line intact.
 
 ```bash
-labmemo record decide petase-md "Run each production run for 200 ns" "200 ns for every run" --topic Setup
+labmemo record decide petase-md "Run each production run for 200 ns" "200 ns for every run" --topic Setup --scope "production run length"
 ```
 
 ## A changelog or a journal as `LOG.md`
@@ -103,6 +103,8 @@ labmemo record decide petase-md "Run each production run for 200 ns" "200 ns for
 labmemo inserts new entries at the top. `labmemo nightly --apply` archives entries from earlier months to `log/YYYY-MM.md`, where `labmemo search` continues to find them.
 
 ## Multiple projects
+
+To import an existing workspace when creating a config, run `labmemo init --harness ~/work`. This adds a source of type `"harness"` for the existing workspace layout described in [records.md](records.md#other-sources).
 
 Register each project under `sources` in the config, either via `labmemo add` or by editing the file directly. Use `aliases` (`--alias` in `labmemo add`) for alternate names used in prompts:
 
@@ -127,7 +129,7 @@ By default, labmemo also reads `README.md` and reports in dated working director
 {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"}
 ```
 
-**A shelf of papers.** A `bookshelf` source expects one directory per paper, each containing an `ABSTRACT.md`:
+**Bookshelf.** A `bookshelf` source can hold papers and other documents. Give each item a directory with an `ABSTRACT.md`.
 
 ```json
 {"type": "bookshelf", "root": "~/papers"}
@@ -146,8 +148,8 @@ In `ABSTRACT.md`, the first heading provides the title, and metadata lines such 
 MACE is an equivariant message passing neural network that uses higher body order messages.
 ```
 
-- `labmemo shelf catalog` writes `CATALOG.tsv` in the shelf root. Once `CATALOG.tsv` exists, only papers listed in it become records, so re-run the command after adding a paper (`labmemo nightly --apply` also runs it).
-- `labmemo check --records` expects an `INDEX.md` in each directory above the paper folders, listing its entries.
+- `labmemo shelf catalog` writes `CATALOG.tsv` in the shelf root. Once `CATALOG.tsv` exists, only listed items become records, so re-run the command after adding an item (`labmemo nightly --apply` also runs it).
+- `labmemo check --records` expects an `INDEX.md` in each directory above the document directories, listing its entries.
 - `labmemo papers --update` extracts text from PDFs for full-text search (requires `pypdf`).
 
 ## Verification
@@ -170,7 +172,7 @@ The last command previews what the hook injects when a prompt mentions the proje
 ```text
 labmemo: state of project petase-md (~/work/petase-md/AGENTS.md) · updated 2026-11-22
 If a record, the files or code, a decision and a constraint disagree, report it.
-# petase-md — Project track
+# petase-md — Project status
 
 ## Purpose
 Run MD of PETase with a bound PET fragment.
@@ -187,7 +189,7 @@ Because labmemo stores records directly in your Markdown files, your notes remai
 | Paper shelf | `CATALOG.tsv` | Delete it. |
 | Client | Hook entries in `~/.claude/settings.json` (or `~/.codex/hooks.json` plus `hooks = true` in `~/.codex/config.toml`) and the skill in `skills/labmemo` | Restore the `.bak` backup saved by `labmemo setup` next to each pre-existing settings file, or remove the entries whose commands run `labmemo hook`. Delete `skills/labmemo`. |
 | Config | `~/.config/labmemo/config.json` | Delete it. |
-| Store | `~/.labmemo` (know-how and notes written with `labmemo note`) | Keep it if you want those notes, or delete it. |
-| Cache and state | `~/.local/state/labmemo` and `labmemo-*` directories under the system temporary directory | Delete them. labmemo rebuilds caches and indexes from your files, but the saved statements and searches in the state directory are gone for good. |
+| Shared records | `~/.labmemo` (know-how and notes written with `labmemo note`) | Keep it if you want those notes, or delete it. |
+| Cache and state | `~/.local/state/labmemo` and `labmemo-*` directories under the system temporary directory | Delete them. labmemo rebuilds caches and indexes from your files, but the saved messages and searches in the state directory are gone for good. |
 
 If you added a cron job for `labmemo nightly`, remove it as well.

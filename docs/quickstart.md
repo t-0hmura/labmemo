@@ -163,8 +163,8 @@ Records are stored in one of two places, depending on the command. The command r
 
 | Record | Command | Location |
 |---|---|---|
-| Project-specific decisions, log entries, constraints, or state | `record` | The project's `DECISIONS.md`, `LOG.md`, or `AGENTS.md`, as editable Markdown lines |
-| Cross-project knowledge, rules, or scenes | `note` | The central store (`~/.labmemo`), one file per record |
+| Project decisions, log entries, and completed to-dos | `record` | `DECISIONS.md` or `LOG.md`. The command moves completed to-dos from the project status file (`AGENTS.md`). |
+| Cross-project know-how, rule proposals, or notes | `note` | Shared records (`~/.labmemo`), one file per record |
 
 Rules proposed with `note rule` start as candidates until you approve them with `labmemo review ID active`; all other notes are active immediately. See [records.md](records.md) for all record types and formats.
 
@@ -208,17 +208,17 @@ labmemo precheck ~/work/search-api/migrate.py
   2026-12-11 incident: The migration dropped the live index · search-api:log:2026-12-11:ab76ba
 ```
 
-Passing `--error "part of the error output"` attaches the rule to an error message instead: the rule is surfaced whenever a tool call fails with matching text, regardless of the file.
+Passing `--error "part of the error output"` also shows the rule in Claude Code when a tool call fails with matching text, regardless of the file.
 
-Rules can also apply to a type of work—called a *scene*—rather than a single file. A scene defines triggers (prompt keywords, commands, or file patterns) and points to a file whose `Required rules` section holds the rules. [examples/config.example.json](../examples/config.example.json) defines two example scenes with rules in [examples/RULES.md](../examples/RULES.md). The first injects these rules before `alembic upgrade head` runs:
+Task rules pair triggers (prompt keywords, commands, or file patterns) with a file whose `Required rules` section holds the rules. For example, set `"operation": "^Bash .*alembic"` in a `"scenes"` entry and point its `"rules"` to the `Migrations` section of [examples/RULES.md](../examples/RULES.md). The hook injects these rules before `alembic upgrade head` runs.
 
 ```text
-labmemo: rules for the scene migration, instructions only (full text in the "Required rules" section of ~/work/search-api/RULES.md under "Migrations")
+labmemo: rules for migration work, instructions only (full text in the "Required rules" section of ~/work/search-api/RULES.md under "Migrations")
 migration:1 name the database file in the migration command before running it.
 migration:2 rebase the new migration onto the current head before committing it.
 ```
 
-The second scene uses `"step": "stop:each:\\bpytest\\b"` to block release commands until a `pytest` call has been made in the same conversation. See [reference.md](reference.md#scenes-and-shared-rules) for the full scene syntax.
+For release operations, `"step": "stop:each:\\bpytest\\b"` requires `pytest` before each operation. See [reference.md](reference.md#task-rules-and-shared-rules) for step behavior and syntax.
 
 ## Next pages
 
