@@ -190,7 +190,7 @@
 <path d="M494.2,398.5 L499.4,398.5 L496.8,403 Z" fill="#5b6e85"/>
 <circle cx="496.8" cy="364" r="2.6" fill="#5b6e85"/>
 <rect x="442.8" y="404" width="108" height="116" rx="5" fill="#ffffff" stroke="#8592a5" stroke-width="1.27"/>
-<text x="496.8" y="418" font-size="11.28" fill="#5b6e85" text-anchor="middle">before tool call</text>
+<text x="496.8" y="418" font-size="11.28" fill="#5b6e85" text-anchor="middle">at a tool call</text>
 <rect x="470.8" y="428" width="6" height="6" rx="1" fill="#ffffff" stroke="#128b87" stroke-width="1.27"/>
 <path d="M471.9,431 l1.6,1.7 l2.6,-3.4" fill="none" stroke="#128b87" stroke-width="1.27" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="481.8" y="429.6" width="38" height="2.8" rx="1.2" fill="#128b87"/>
