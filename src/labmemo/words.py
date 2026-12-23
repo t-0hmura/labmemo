@@ -390,6 +390,10 @@ _VALUES = {
         '更新 %s'),
     'record_conflict': ('If a record, the files or code, a decision and a constraint disagree, report it.',
         '記録と file・code、決定、制約の食い違いは報告が必要'),
+    'record_naming': ('Never put record numbers or labels of runs (D12, V05) in slides, reports or anything handed to others. In a reply, '
+        'write the content; only when the number is needed, add it after: "ωB97M-V for the barrier (D12)".',
+        'スライド・報告・配布物には、記録の番号や計算の略号（D12、V05 など）を絶対に入れない。返答では内容を書き、番号が必要なときだけ'
+        '「障壁に ωB97M-V を使う決定（D12）」のように後ろに添える。'),
     'layer_state_left': ('labmemo: state left out (read the project status file): %s',
         'labmemo：省いた状態（project の現状の file を参照）：%s'),
     'layer_state_entries': ('(the newest %d entries; the rest is in the file)', '（新しい %d 項目。残りは file）'),

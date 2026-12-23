@@ -171,6 +171,7 @@ labmemo hook claude --dry-run --prompt "petase-md の軌跡をクラスタリン
 ```text
 labmemo：project petase-md の状態（~/work/petase-md/AGENTS.md） · 更新 2026-11-22
 記録と file・code、決定、制約の食い違いは報告が必要
+スライド・報告・配布物には、記録の番号や計算の略号（D12、V05 など）を絶対に入れない。返答では内容を書き、番号が必要なときだけ「障壁に ωB97M-V を使う決定（D12）」のように後ろに添える。
 # petase-md — PETase の MD
 
 ## 目的と結論

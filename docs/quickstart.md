@@ -83,6 +83,7 @@ Hook output: 511 characters total
 ## UserPromptSubmit (511 characters, limit 9500)
 labmemo: state of project search-api (~/work/search-api/AGENTS.md) · updated 2026-12-11
 If a record, the files or code, a decision and a constraint disagree, report it.
+Never put record numbers or labels of runs (D12, V05) in slides, reports or anything handed to others. In a reply, write the content; only when the number is needed, add it after: "ωB97M-V for the barrier (D12)".
 # search-api
 
 ## Purpose

@@ -177,7 +177,7 @@ class LayersTest(unittest.TestCase):
         out = hk.run({"hook_event_name": "SessionStart", "session_id": "s1", "cwd": self.work, "source": "compact"})
         state = out.split("\n\n")[0]
         self.assertTrue(state.startswith("labmemo：project alpha の状態（%s）" % os.path.join(self.alpha, "AGENTS.md")))
-        self.assertIn("\n記録と file・code、決定、制約の食い違いは報告が必要\n", state)
+        self.assertIn("\n記録と file・code、決定、制約の食い違いは報告が必要\nスライド・報告・配布物には、記録の番号", state)
         self.assertIn("\nS1 Use an angle restraint for SN2-type transfers (2026-01-05「角度拘束を入れる」)\n", state)
         self.assertIn("\nS2 Report energies in kcal/mol\n", state)                 # the others: ID and leading phrase
         self.assertIn("\nS3 Never delete a job that someone else sub…\n", state)
@@ -276,9 +276,10 @@ class LayersTest(unittest.TestCase):
         ]:
             with self.subTest(lang=lang):
                 cfg = dict(self.cfg, language=lang)
-                head, sentence, *_ = self.prompt("alpha", cfg=cfg, session_id=lang).splitlines()
+                head, sentence, naming, *_ = self.prompt("alpha", cfg=cfg, session_id=lang).splitlines()
                 self.assertIn("2025-08-06", head)
                 self.assertEqual(sentence, advice)
+                self.assertIn("D12", naming)                 # how to name a record to the user
                 code, output, _ = self.cli("recall", "alpha", cfg=cfg)
                 self.assertEqual(code, 0)
                 self.assertEqual(output.splitlines()[0], advice)

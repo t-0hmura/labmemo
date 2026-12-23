@@ -172,6 +172,7 @@ The last command previews what the hook injects when a prompt mentions the proje
 ```text
 labmemo: state of project petase-md (~/work/petase-md/AGENTS.md) · updated 2026-11-22
 If a record, the files or code, a decision and a constraint disagree, report it.
+Never put record numbers or labels of runs (D12, V05) in slides, reports or anything handed to others. In a reply, write the content; only when the number is needed, add it after: "ωB97M-V for the barrier (D12)".
 # petase-md — Project status
 
 ## Purpose
