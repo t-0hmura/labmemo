@@ -35,7 +35,7 @@ except ImportError:                                  # not POSIX: writing projec
     fcntl = None
 
 from .i18n import tx
-from . import ledger, sources
+from . import ledger, sources, users
 from .text import normalize
 from .words import JA
 
@@ -64,6 +64,10 @@ class WriteError(Exception):
 
 class Changed(Exception):
     """A target file changed between the first read and its replace."""
+
+
+class Outranked(Exception):
+    """The decisions to change belong to people who stand above the writer (users.py): [(D<n>, owner)]."""
 
 
 # --- files and locks ----------------------------------------------------------------------------------
@@ -914,6 +918,47 @@ class Writer:
             raise Changed(path)                             # edited after its revisions were compared: compare again
         return path, text
 
+    # --- several people (users.py) ------------------------------------------------------------------
+    def _who(self, d):
+        """(the writer's name or "", the Users of USERS.md or None) for the project at dir d."""
+        try:
+            return users.writer(self.m, self._records(d))
+        except (users.UsersError, OSError, UnicodeError) as e:
+            raise WriteError(str(e)) from e
+
+    def _above(self, d, lines, ids):
+        """[(D<n>, owner)] of the decisions in ``lines`` that the writer may not change."""
+        me, people = self._who(d)
+        if not people:
+            return []
+        out, topic = [], ""
+        for l in lines:
+            if l.startswith("## "):
+                topic = l[3:].strip()
+            m = DLINE.match(l)
+            if m and "D" + m.group(2) in ids:
+                by = users.owner(l, self.v)
+                if not people.may_change(me, by, topic):
+                    out.append(("D" + m.group(2), by or people.unrecorded or min(people.ranks, key=people.ranks.get)))
+        return out
+
+    def _object(self, project, d, above, text):
+        """Record what the writer wanted as an objection to each decision of a person who stands above them."""
+        v = self.v
+        self.expect = {}                                    # compared when the refused write was tried
+        text = re.sub(r"\s+·\s+", ", ", re.sub(r"[〕\]]", ")", re.sub(r"[〔\[]", "(", one_line(text))))
+        res = {"path": "", "written": [], "shown": [], "related": [], "warnings": [], "held": [x for x, _ in above],
+               "messages": [v.outranked % (v.list_separator.join(dict.fromkeys(o for _, o in above)), self._who(d)[0])]}
+        for did, _ in above:
+            try:
+                one = self.challenge(project, did, text)
+            except WriteError as e:                         # an objection is open already: the text goes to the writer
+                res["warnings"].append(str(e))
+                continue
+            res["path"], res["written"] = one["path"], res["written"] + one["written"]
+            res["messages"] += one["written"]
+        return res
+
     # --- the operations -----------------------------------------------------------------------------
     def decide(self, project, text, words="", topic=None, replaces=None, corrects=None, session=None, title=None,
                beside=None, *, by="user", keywords=None, rests_on=None,
@@ -948,7 +993,8 @@ class Writer:
         info = [self._detail(x) for x in (evidence, reopen_when)]
         if any(info):
             self._require_project_writes()
-        grounds = premises.details(v, *info) + grounds
+        me = self._who(d)[0]
+        grounds = premises.details(v, *info, user=me) + grounds
 
         def readable(text, line=True):                      # what is written must be read back in the same parts
             m = premises.Marks(text, v, line=line)
@@ -970,6 +1016,9 @@ class Writer:
             n = self.next_d(d)
             moved = []
             if action is not None:
+                above = self._above(d, lines, repl)
+                if above:
+                    raise Outranked(above)
                 lines, moved = take_decisions(lines, repl, v)
             date = self.today()
             what = text
@@ -1009,9 +1058,12 @@ class Writer:
             return {"path": path, "written": [new], "shown": shown, "messages": msgs, "moved": moved, "id": "%s:D%d" % (name, n)}
 
         if self.m.config.get("write_project_files", True):
-            res = self._run(d, fn, partners=True, also=self._premise_dirs(name, rests_on))
+            try:
+                res = self._run(d, fn, partners=True, also=self._premise_dirs(name, rests_on))
+            except Outranked as e:
+                return self._object(project, d, e.args[0], v.outranked_replace % (text + (" (%s)" % words if words else "")))
         else:
-            body = readable("%s · %s" % (text, attribution), line=False)
+            body = readable("%s%s · %s" % (text, grounds, attribution), line=False)
             res = self._store(name, "decision", title or text, body)
             ledger.note_recorded(self.m, res["id"])
             out["wrote"] = body
@@ -1112,10 +1164,11 @@ class Writer:
         if not none:
             self._premises(name, text, skip=[rid])
         return self._remark(d, did, lambda line: premises.remark(line, [] if none else self._premises(name, text, skip=[rid]), name, v),
-                            v.premises_written, also=() if none else self._premise_dirs(name, text))
+                            v.premises_written, also=() if none else self._premise_dirs(name, text), settle=True)
 
-    def _remark(self, d, did, change, message, also=()):
-        """Rewrite the marks of one active decision line with ``change`` (it raises WriteError to refuse)."""
+    def _remark(self, d, did, change, message, also=(), settle=False):
+        """Rewrite the marks of one active decision line with ``change`` (it raises WriteError to refuse). With
+        ``settle``, only for a writer who may change the decision."""
         v = self.v
 
         def fn():
@@ -1125,6 +1178,8 @@ class Writer:
             hits = [i for i, l in enumerate(lines) if DLINE.match(l) and "D" + DLINE.match(l).group(2) == did]
             if len(hits) != 1:
                 raise WriteError(v.decision_id_not_unique % did)
+            for _, by in self._above(d, lines, [did]) if settle else ():
+                raise WriteError(v.outranked_settle % (did, by, self._who(d)[0]))
             new = change(lines[hits[0]])
             if new is None:                                 # it would be read back as something else
                 raise WriteError(v.marks_unclear % did)
@@ -1144,6 +1199,8 @@ class Writer:
         reason, evidence = one_line(reason), one_line(evidence)
         w = premises.wording(v)
         text = reason + (w.challenge_evidence % evidence if evidence else "")
+        me = self._who(d)[0]
+        stamp = self.today() + (" " + me if me else "")
         if not re.fullmatch(r"D\d+", did.strip()) or not reason or re.search(r"[\[\]〔〕]", text):
             raise WriteError(v.challenge_usage)
 
@@ -1155,8 +1212,8 @@ class Writer:
                 raise WriteError(v.challenge_open % (did.strip(), m.open()))
             if m.unclear():
                 raise WriteError(v.marks_unclear % did.strip())
-            m.challenges.append(w.challenge_mark % (self.today(), text))
-            if not m.written() or premises.Marks(m.text(), v, line=True).open() != "%s: %s" % (self.today(), text):
+            m.challenges.append(w.challenge_mark % (stamp, text))
+            if not m.written() or premises.Marks(m.text(), v, line=True).open() != "%s: %s" % (stamp, text):
                 raise WriteError(v.challenge_usage)         # a reason that would not be read back as it was written
             return m.text()
         res = self._remark(d, did.strip(), change, v.challenge_written)
@@ -1173,6 +1230,8 @@ class Writer:
         words = one_line(words)
         if not re.fullmatch(r"D\d+", did.strip()) or not words or re.search(r"[\[\]〔〕]", words):
             raise WriteError(v.resolve_usage)
+        me = self._who(d)[0]
+        stamp = self.today() + (" " + me if me else "")
 
         def change(line):
             m = premises.Marks(line, v, line=True)
@@ -1181,11 +1240,11 @@ class Writer:
             if not m.open():
                 raise WriteError(v.challenge_none % did.strip())
             k = next(i for i in range(len(m.challenges) - 1, -1, -1) if not premises.CHALLENGE.search(m.challenges[i])["kept"])
-            m.challenges[k] = m.challenges[k][:-1] + premises.wording(v).challenge_kept % (self.today(), v.quoted(words)) + m.challenges[k][-1]
+            m.challenges[k] = m.challenges[k][:-1] + premises.wording(v).challenge_kept % (stamp, v.quoted(words)) + m.challenges[k][-1]
             if not m.written() or premises.Marks(m.text(), v, line=True).open():
                 raise WriteError(v.resolve_usage)
             return m.text()
-        return self._remark(d, did.strip(), change, v.resolve_written)
+        return self._remark(d, did.strip(), change, v.resolve_written, settle=True)
 
     def add_keywords(self, rid, text):
         from .index import keyword_id, keyword_words
@@ -1274,26 +1333,35 @@ class Writer:
         def fn():
             path, seen = self._decisions_file(d)
             self._check(path, os.path.join(self._records(d), "log", "decisions_replaced.md"))
-            lines, moved = take_decisions(seen.split("\n"), ids, v)
+            lines = seen.split("\n")
+            above = self._above(d, lines, ids)
+            if above:
+                raise Outranked(above)
+            lines, moved = take_decisions(lines, ids, v)
             history = archive_write(self._records(d), moved, v.archive_retract % (self.today(), reason), v)
             replace_all([history, (path, seen, "\n".join(with_index(lines, v=v)))])
             return {"path": history[0], "written": moved, "moved": moved,
                     "messages": [v.decision_retracted % (history[0], "\n".join(moved))]}
 
-        res = self._run(d, fn)
+        try:
+            res = self._run(d, fn)
+        except Outranked as e:
+            return self._object(project, d, e.args[0], v.outranked_retract % reason)
         self._dependents(name, ids, res)
         return res
 
     def reject(self, project, proposal, reason, session=None, *, reopen_when=None):
+        from . import premises
         v = self.v
         proposal, reason, reopen = one_line(proposal), one_line(reason), one_line(reopen_when)
         if reopen_when is not None and not reopen:
             raise WriteError(v.reject_usage)
         if not proposal or not reason:
             raise WriteError(v.reject_usage)
+        name, d = self.project_dir(project)
+        reason += premises.details(v, user=self._who(d)[0])
         if reopen:
             reason += " · " + v.reopen_when % reopen
-        name, d = self.project_dir(project)
 
         def fn():
             path, seen = self._decisions_file(d)
@@ -1333,6 +1401,8 @@ class Writer:
         """Put ``## <today> title``, the body lines and the session line at the top of the project's LOG.md."""
         v = self.v
         name, d = self.project_dir(project)
+        me = self._who(d)[0]
+        sline = "\n".join(x for x in (v.user_line % me if me else "", sline) if x)
         if incident and not self.m.config.get("write_project_files", True):
             return self._store(name, "incident", title, "\n".join(body + ([sline] if sline else [])))
         size = sum(len(x) for x in body)
@@ -1871,4 +1941,4 @@ def run(memory, a):
     _say(res.get("messages", []))
     _say(res.get("warnings", []), sys.stderr)
     _say(res.get("related_lines", []))
-    return 0
+    return 3 if res.get("held") else 0                      # nothing replaced or retracted: an objection instead

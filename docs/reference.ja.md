@@ -93,6 +93,7 @@ Claude Code で手順の失敗が通知されると、完了扱いが取り消�
 | `read ID… [--history] [--json]` | 各記録の現在の本文をファイルから読み直し、その revision とともに出力する。`--history` を付けると、その記録が置き換えた前の記録と、その記録を置き換えた後の記録も出力する。 |
 | `refs TARGET`、`refs --check`、`refs --cites FILE [--edges]`、`refs --used-in PAPER [--edges]`、`map [words]`、`decisions PROJECT [--offset N]` | 参照、地図の行、有効な決定の一覧を出力する。 |
 | `dependents PROJECT D<n>…` | 指定した決定を前提とするか引用している有効な決定を、全プロジェクトから一覧表示する。前提に挙げている決定を先に並べる。 |
+| `conflicts PROJECT [--limit N] [--json]` | 未解決の異議、前提にしたほかの人の決定が変わった決定、2 人が同じ話題で書いた決定の組を一覧表示する（[複数のユーザー](records.ja.md#複数のユーザー)を参照）。 |
 | `history PROJECT D<n>`、`related DIR` | `history` は指定した決定の前後の置き換え・訂正・撤回のつながりを示す。`related` は stdin の文と同じ主題を持つ、ほかのプロジェクトの有効な決定（`record` が決定の後に示すもの）を示す。 |
 | `papers words…`、`papers --update`、`sessions [-q TEXT] [--codex]`、`shelf catalog`、`shelf check INBOX` | 論文の全文検索、PDF の本文抽出、過去の session の検索、本棚の `CATALOG.tsv` の作成、新しい PDF と本棚の照合を行う。 |
 | `precheck FILE… [--json]` | ファイルごとに、そのファイルまたは上位ディレクトリへの指示を先に出し、次に試行の記録とそのファイルを挙げた incident をそれぞれ新しい順に出力する。索引や参照元のログを読めない場合はエラーで終了する。 |

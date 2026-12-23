@@ -17,7 +17,7 @@ from labmemo import checks, nightly, refs
 from labmemo.core import Memory
 
 STEPS = ["log months", "track state", "obsolete", "changed premises", "replaced lines", "references", "record form",
-         "incident review", "challenged decisions", "similar incidents", "shared across projects", "search misses", "reconcile", "shelf catalog",
+         "incident review", "challenged decisions", "disagreements", "similar incidents", "shared across projects", "search misses", "reconcile", "shelf catalog",
          "statements", "approved cases", "stale records"]
 READ_ONLY = ["read only"] + [s for s in STEPS if s != "statements"]   # the default run reports and writes nothing
 WITHOUT_FILES = [s for s in STEPS if s not in ("log months", "shelf catalog")]   # --no-rotate --no-catalog
