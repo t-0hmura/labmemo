@@ -35,7 +35,7 @@ except ImportError:                                  # not POSIX: writing projec
     fcntl = None
 
 from .i18n import tx
-from . import ledger, sources, users
+from . import ledger, sources, users, verify
 from .text import normalize
 from .words import JA
 
@@ -1439,14 +1439,24 @@ class Writer:
             raise WriteError(v.incident_minor_usage)
         return self._entry(project, v.incident_minor_prefix + title, [], None, incident=True)
 
-    def attempt(self, project, path, what, outcome, session=None):
+    def attempt(self, project, path, what, outcome, session=None, check=None):
         """A fix attempt on one file, as one LOG.md heading: ``## <today> attempt (<outcome>): <file>: <what>``. The file is
-        kept absolute (relative to the working directory when given relative), so the hooks can match it."""
+        kept absolute (relative to the working directory when given relative), so the hooks can match it. ``check`` is a
+        command that must have succeeded in this session after the file's last change (verify.py); it is named in the
+        heading, so a success that a command decided reads differently from one the agent reported."""
         v = self.v
         what, path = one_line(what or ""), (path or "").strip()
         if outcome not in ("failed", "partial", "worked") or not what or not path or "\n" in path:
             raise WriteError(v.attempt_usage)
         path = os.path.abspath(os.path.expanduser(path))
+        if check is not None:
+            check = one_line(check)
+            if outcome != "worked" or not check:
+                raise WriteError(v.attempt_usage)
+            why = verify.confirm(self.m, path, check)
+            if why:
+                raise WriteError(why)
+            what += v.attempt_checked % check
         return self._entry(project, v.attempt_title % (v.attempt_outcomes[outcome], path, what), [],
                            _session_line(session, v))
 
@@ -1824,6 +1834,12 @@ def run(memory, a):
             return 0
         if not args:
             raise WriteError(v.keywords_usage if a.action == "keywords" else v.record_usage % a.action)
+        try:
+            found = verify.credential("\n".join(args), memory.config)
+        except ValueError as e:                        # a configured pattern that is no regular expression
+            raise WriteError(str(e)) from e
+        if found:
+            raise WriteError(v.credential_refused % found)
         if "--if-revision" in args:
             i = args.index("--if-revision")
             if a.action not in REVISION_ACTIONS or len(args) < 3 or i + 1 >= len(args) or "--if-revision" in args[i + 1:]:
@@ -1887,9 +1903,16 @@ def run(memory, a):
                 raise WriteError(v.archive_usage)
             res = w.archive(pj)
         elif act == "attempt":
+            check = None
+            if "--check" in args:
+                i = args.index("--check")
+                if i + 1 >= len(args):
+                    raise WriteError(v.attempt_usage)
+                check = args[i + 1]
+                del args[i:i + 2]
             if len(args) != 4:
                 raise WriteError(v.attempt_usage)
-            res = w.attempt(pj, args[1], args[2], args[3])
+            res = w.attempt(pj, args[1], args[2], args[3], check=check)
         elif act == "incident" and "--minor" in args:
             pos = [x for x in args if x != "--minor"]
             if len(pos) != 2 or any(x.startswith("--") for x in pos):

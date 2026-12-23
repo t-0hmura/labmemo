@@ -242,6 +242,9 @@ ATTEMPT = re.compile(r"^(?:attempt|試行)\s*[(（]\s*(%s)\s*[)）]\s*(?::\s|：
 PATH_IN_TEXT = re.compile(r"(?<![\w.~/-])(~?/[\w.@+-]+(?:/[\w.@+-]+)+|[\w.@+-]+(?:/[\w.@+-]+)+\.\w{1,8})(?![\w/-])")
 
 
+CHECKED = re.compile(r"(?: \(checked: .+\)|（確認：.+）)$")       # the command that decided a success (record attempt --check)
+
+
 def attempt(title):
     """(outcome, path, what tried) of an attempt's LOG title, or None. The outcome is failed, partial or worked."""
     m = ATTEMPT.match(title.strip())

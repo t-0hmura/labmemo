@@ -57,7 +57,7 @@ In JSON output, decision records include a `by` field set to `user` or `agent`.
 
 ## Project file updates
 
-By default, `labmemo record decide|premises|challenge|resolve|keywords|reject|retract|done|log|incident|rule|attempt|index` writes entries in the formats labmemo reads:
+By default, `labmemo record decide|premises|challenge|resolve|keywords|reject|retract|done|log|incident|rule|attempt|index` writes entries in the formats labmemo reads. `record` and `note` write nothing when the text holds a recognized credential (see `ledger.redact_patterns` in [reference.md](reference.md)); the message shows at most its first four characters.
 
 - `decide` appends `D<n> YYYY-MM-DD · text · "words"` under `## Decisions` (or the topic's `##` heading) in `DECISIONS.md`, using the next number after the highest `D<n>` across the project's decision and log files.
   - Pass `--by agent` to write `(agent's choice)` instead of quoted words. For a user decision, supply the user's words, with or without `--by user`.
@@ -77,6 +77,7 @@ By default, `labmemo record decide|premises|challenge|resolve|keywords|reject|re
   - `Affects:` (optional, via `--affects "search method: result"` or `--affects none "reason"`).
 
   For a slip caught and fixed immediately with no effect outside the session, `record incident --minor PROJECT "title"` writes only `## YYYY-MM-DD incident (minor): title`, skipping the `Affects:` check and incident review.
+- `attempt` appends `## YYYY-MM-DD attempt (outcome): FILE: what was tried` to `LOG.md`. Add `--check "command"` to a `worked` attempt to record it only if that command succeeded in this session after the file last changed; the entry then ends with `(checked: command)`. labmemo reads the exit status from the session log of Claude Code and does not run the command. Run it in a call of its own, without a pipe, `;`, `||` or `&`, which can hide a failure. `labmemo precheck` marks a success without a check as `(reported, no check)`.
 - `rule` sets or replaces the `Rule:`, `On:`, and `Error:` lines on an existing incident in `LOG.md` or `log/YYYY-MM.md`.
 - `done` moves a numbered item verbatim from `## To-do` into `## YYYY-MM-DD Done: To-do <n>` at the top of `LOG.md`.
 

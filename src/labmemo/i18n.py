@@ -156,6 +156,7 @@ JA = {
     'labmemo: %s is not a record of the store (only store records are reviewed)': 'labmemo：%s は store 以外の記録（review の対象は store の記録のみ）',
     'labmemo: unknown domain %r (known: %s)': 'labmemo：未知の分野 %r（既知の分野：%s）',
     'hits@%d %d/%d, false alarms %d/%d': 'hits@%d %d/%d、誤検出 %d/%d',
+    'exit with 1 when a case misses or raises a false alarm, to stop a change in CI': '外れか誤検出が 1 件でもあれば終了値 1（CI で変更を止めるため）',
     'eval needs a cases file or --scenes, not both': 'eval には事例の file か --scenes のどちらか一方が必要',
     'eval --days and --examples must be positive': 'eval の --days と --examples は 1 以上',
     '--older-than must be non-negative': '--older-than は 0 以上',

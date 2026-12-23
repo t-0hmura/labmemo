@@ -259,7 +259,7 @@ def cmd_precheck(m, a):
     """Each path's recorded attempts and the incidents that name it, and the rules of the incidents for it (or a
     directory above it), newest first (a path with none says so)."""
     import sqlite3
-    from . import hook, selector
+    from . import hook, selector, sources
     from .index import RefIndex
     ix = RefIndex(m)
     try:
@@ -293,7 +293,8 @@ def cmd_precheck(m, a):
             print(v.precheck_rule % (r["date"], r["rule"], r["id"]))
         for r in rows:
             what = v.attempt_outcomes[r["outcome"]] if r["kind"] == "attempt" else "incident"
-            print(v.precheck_line % (r["date"], what, r["what"], r["id"]))
+            bare = r["outcome"] == "worked" and not sources.CHECKED.search(r["what"])
+            print(v.precheck_line % (r["date"], what, r["what"] + (v.attempt_reported if bare else ""), r["id"]))
     return 0
 
 
@@ -341,7 +342,7 @@ def cmd_eval(m, a):
         for mark, q, got in rows:
             print("%-5s %s -> %s" % (mark, q, ", ".join(got) or "(nothing)"))
         print(tx("hits@%d %d/%d, false alarms %d/%d") % (a.k, hit, pos, alarm, neg))
-    return 0
+    return 1 if a.strict and (hit < pos or alarm) else 0
 
 
 def _modules():
@@ -434,6 +435,7 @@ def main(argv=None):
     s = sub.add_parser("eval", help=tx("hits@k and false alarms of a JSON list of search cases; with --scenes, how often the step of each scene came before its operation"))
     s.add_argument("cases", nargs="?")
     s.add_argument("-k", type=int, default=5)
+    s.add_argument("--strict", action="store_true", help=tx("exit with 1 when a case misses or raises a false alarm, to stop a change in CI"))
     s.add_argument("--json", action="store_true")
     s.add_argument("--scenes", nargs="*", metavar="FILE", help=tx("replay these transcripts (default: those of the last --days days) and count, per scene row, the operations that came after its step"))
     s.add_argument("--days", type=int, default=7, help=tx("with --scenes: the days of transcripts to read (default 7)"))
@@ -499,7 +501,11 @@ def _run(m, a, modules):
             else:
                 print(selector.recall(hk, a.project, a.task, a.command, a.path or ""))
         elif a.cmd == "note":
+            from . import verify
             body = sys.stdin.read() if a.body == "-" else a.body
+            found = verify.credential("\n".join([a.title, body, a.conditions] + (a.sources or [])), m.config)
+            if found:
+                raise MemoryError_(m.words.credential_refused % found)
             print(json.dumps(m.record_from(dict(vars(a), body=body)), ensure_ascii=False, indent=1))
         elif a.cmd == "read":
             from . import premises

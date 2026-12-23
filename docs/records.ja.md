@@ -60,7 +60,7 @@ JSON では、決定の `by` 欄に `user` または `agent` が入ります。
 
 `"write_project_files": false` の場合、`record decide` と `record incident`（`--minor` を含む）は記録を共通の記録に保存し、その ID とパスを表示します。保存した記録は `search` と `read ID` で参照できます。一方、`decisions` の一覧はプロジェクトのファイルにある決定だけを対象とします。`decide --topic`、`--replaces`、`--corrects` や、`--evidence`・`--reopen-when` で決定の詳細を付けるなど、プロジェクトのファイルを使う操作は書き込み前に停止します。`--keywords` で指定したキーワードは、引き続き設定のキーワード表に保存します。この設定は `record` にのみ適用され、`add`、`rotate`、`nightly --apply` はプロジェクトのファイルを変更できます。
 
-既定では、`labmemo record decide|premises|challenge|resolve|keywords|reject|retract|done|log|incident|rule|attempt|index` は、labmemo が読み込む書式で行を書き込みます。
+既定では、`labmemo record decide|premises|challenge|resolve|keywords|reject|retract|done|log|incident|rule|attempt|index` は、labmemo が読み込む書式で行を書き込みます。 認証情報（検出の型は [reference.ja.md](reference.ja.md) の `ledger.redact_patterns`）を含む文は、`record` でも `note` でも書き込みません。表示するのは先頭の 4 文字までです。
 
 - `decide` は、`DECISIONS.md` の `## Decisions` または話題別の `##` 見出しの下に、`D<n> YYYY-MM-DD · text · "words"` の形式で決定を追加します。番号には、プロジェクトの決定ファイルとログファイルにある最大の `D<n>` の次の番号を使います。
   - `--by agent` を指定すると、引用の位置に `(agent's choice)`（日本語では `（agent が選択）`）が入ります。ユーザーの決定にはユーザーの言葉を指定します。`--by user` は省略できます。
@@ -74,6 +74,7 @@ JSON では、決定の `by` 欄に `user` または `agent` が入ります。
 - `reject` は、`DECISIONS.md` の `## Rejected` の下に、`× YYYY-MM-DD · proposal · reason` の形式で却下を追加します。`--reopen-when "条件"` を指定すると、行末に ` · reopen when: 条件`（日本語では ` · 再検討の条件：条件`）が付きます。
 - `log` は、`LOG.md` に `## YYYY-MM-DD title` の項目を追加します。client の session が分かる場合は、末尾にその session を示す `session:` 行が付きます。
 - `incident` は、`LOG.md` の `## YYYY-MM-DD incident: title` の下に、`Problem:`・`Impact:`・`Cause:`・`Fix:` の各行を書きます。続けて `Rule:`（`--rule` の文。対象に対してエージェントが必ず守る 1 文）、`On:`（`--on` のパス。同じ失敗が起こりうるファイル・ディレクトリ、なければ `none`）、および `--error` ごとに `Error:`（エラー出力の一部。8 字以上）を書きます。`--affects "search method: result"`（または `--affects none "reason"`）を指定すると `Affects:` 行も書き込みます。その場で気づいて修正し、session の外に影響がない誤りは見出し 1 行のみで記録できます。`record incident --minor PROJECT "title"` は `## YYYY-MM-DD incident (minor): title` を書き込み、この項目は `Affects:` の検査と incident の総点検の対象外になります。
+- `attempt` は、`LOG.md` に `## YYYY-MM-DD attempt (outcome): FILE: what was tried` を追加します。`worked` に `--check "コマンド"` を付けると、対象のファイルを最後に変更した後、同じ session でそのコマンドが成功している場合だけ記録し、行末に `(checked: コマンド)`（日本語では `（確認：コマンド）`）を残します。labmemo はコマンドを実行せず、Claude Code の session の記録にある終了値を読みます。検査は単独で実行してください。パイプ・`;`・`||`・`&` を含む行は失敗を隠すことがあるため、成功と見なしません。確認のない成功は、`labmemo precheck` に `(reported, no check)`（日本語では `（報告のみ、確認なし）`）と表示されます。
 - `rule` は、`LOG.md` または `log/YYYY-MM.md` にある記録済みの incident に `Rule:`・`On:`・`Error:` の行を追加します（既存の行は置き換えます）。
 - `done` は、`## To-do` の番号付き項目を原文のまま `LOG.md` 先頭の `## YYYY-MM-DD Done: To-do <n>` へ移します。
 
