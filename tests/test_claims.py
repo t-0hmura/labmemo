@@ -301,11 +301,17 @@ class StepTest(Base):
                                     ("Bash", "check.sh %s v15.md" % many, "v15.md"), ("Bash", "bash -lc 'check.sh v15.md'", "v15.md"), ("Bash", "bash -ce 'check.sh v15.md'", "v15.md"),
                                     ("Bash", 'r="$(check.sh v15.md)"', "v15.md"), ("Bash", "r=`check.sh v15.md`", "v15.md"),
                                     ("Bash", "check.sh $'v15.md'", "v15.md"),
-                                    ("exec_command", None, "v15.md")):
+                                    ("Bash", "bash -c 'check.sh \"my draft.md\"'", "my draft.md"), ("Bash", "check.sh a=b.md # don't publish yet", "a=b.md"),
+                                    ("Bash", "check.sh my\\ draft.md", "my draft.md"), ("Bash", "check.sh 'Alice'\\''s.md'", "Alice's.md"),
+                                    ("Bash", "check.sh " + "x" * 30000, "v15.md"), ("exec_command", ["check.sh", "Alice's.md"], "Alice's.md"),
+                                    ("exec_command", ["check.sh", "v1(5).md"], "v1(5).md"), ("exec_command", None, "v15.md")):
             i = {"command": command} if command else {"cmd": "check.sh v15.md"}
             self.send("PreToolUse", name=tool, **i)
             self.assertFalse(self.submit(), command)
             self.send("PreToolUse", name=tool, **i)
+            if len(str(command)) < 20000:
+                self.send("PreToolUse", name="Edit", file_path=os.path.join(self.root, "other.md"), old_string="a", new_string="b")
+                self.assertFalse(self.submit(), command)
             self.send("PreToolUse", name="Edit", file_path=os.path.join(self.root, name), old_string="a", new_string="b")
             self.assertTrue(self.submit(), command)
 

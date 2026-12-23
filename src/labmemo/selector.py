@@ -498,11 +498,11 @@ def step_key(s):
 
 
 def mark_steps(hk, sub, text, cmd=""):
-    """Marks, in a context's state sub, the enforced rows whose step the call text is, with the words of its shell command."""
+    """Marks, in a context's state sub, the enforced rows whose step the call text is, with its shell command."""
     steps = sub.setdefault("steps", {})
     for s in step_rows(hk):
         if s["_step"].search(text):                         # the latest call counts: an earlier one was on something else
-            steps[step_key(s)] = [time.strftime("%Y-%m-%dT%H:%M:%S"), digest(text), names_in_call(cmd)]
+            steps[step_key(s)] = [time.strftime("%Y-%m-%dT%H:%M:%S"), digest(text), kept_call(cmd)]
             hk.dirty = True
 
 
@@ -510,34 +510,36 @@ def digest(text):
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
 
 
-def names_in_call(cmd):
-    """The last path part of every word of a shell command, read twice: with the quotations of the shell (a name with a
-    space) and split at every shell character (a name in a substitution, an assignment or the script after `-c`). A
-    name too many only asks for the check again."""
-    import shlex
+CALL_KEPT = 20000                 # characters of a step's shell command that are kept
 
-    cmd = "\n".join(map(str, cmd)) if isinstance(cmd, list) else str(cmd or "").replace("\\\n", "")
-    words = re.findall(r"[^\s'\"`;|&<>()={}$]+", cmd)
-    try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lex.whitespace_split, lex.commenters = True, ""
-        words += [x for w in lex for x in (w, w.partition("=")[2])]
-    except ValueError:                                      # an open quotation
-        pass
-    return sorted({os.path.basename(w.rstrip("/")) for w in words} - {""})
+
+def kept_call(cmd):
+    """The shell command a step ran, or None for a longer one: then any edit takes the step back."""
+    cmd = "\n".join(map(str, cmd)) if isinstance(cmd, list) else str(cmd or "")
+    return cmd if len(cmd) <= CALL_KEPT else None
+
+
+def call_names(cmd, name):
+    """Whether a kept command holds the file name ``name`` as a whole. The quotation marks and backslashes of the shell
+    are left out on both sides, so every way to quote a name is the same; a longer name ("a.md.bak") is another file."""
+    def plain(x):
+        return re.sub(r"['\"\\]|\\\n", "", x)
+
+    return cmd is None or any(re.search(r"(?<![\w.-])" + re.escape(n) + r"(?![\w-]|\.\w)", c)
+                              for n, c in ((name, cmd), (plain(name), plain(cmd))))
 
 
 def taken_steps(hk, sub):
     """The steps of a context's state, without those of another version's form: they cannot be taken back."""
     steps = sub.setdefault("steps", {})
-    for k in [k for k, x in steps.items() if not (isinstance(x, list) and len(x) == 3)]:
+    for k in [k for k, x in steps.items() if not (isinstance(x, list) and len(x) == 3 and (x[2] is None or isinstance(x[2], str)))]:
         del steps[k]
         hk.dirty = True
     return steps
 
 
 def unmark_steps(hk, sub, gone):
-    """Takes back the steps for which ``gone`` (a test of the call's digest and file names) holds."""
+    """Takes back the steps for which ``gone`` (a test of the call's digest and shell command) holds."""
     steps = taken_steps(hk, sub)
     for k in [k for k, x in steps.items() if gone(x[1], x[2])]:
         del steps[k]
@@ -607,7 +609,7 @@ def step_gate(hk, h, st):
     sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
     if h.get("tool_name") in EDITS:                         # a check that ran on the file no longer speaks for it
         edited = {os.path.basename(p) for p in write_paths(h, h["tool_name"], t0, "")}
-        unmark_steps(hk, sub, lambda _, names: edited & set(names))
+        unmark_steps(hk, sub, lambda _, cmd: any(call_names(cmd, name) for name in edited))
     mark_steps(hk, sub, text, "" if h.get("tool_name") in EDITS else t0.get("command", t0.get("cmd")))
     steps, missing = taken_steps(hk, sub), []
     for s in rows:
