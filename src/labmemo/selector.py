@@ -228,7 +228,7 @@ def state_head(hk, p, path, conflict=True):
     date = file_date(path)
     if date:
         head += " · " + lex.layer_state_date % date
-    return head + ("\n" + lex.record_conflict if conflict else "")
+    return head + ("\n" + lex.record_conflict + "\n" + lex.record_naming if conflict else "")
 
 
 def leading_phrase(text, width=40):
@@ -1734,7 +1734,7 @@ def recall_data(hk, project, task="", command="", path=""):
         p = next((x for x in hk.table if x["name"] == hk.m.project_of_path(path)), None)
     if p is None and project:
         raise H.MemoryError_(tx("unknown project %s") % project)
-    out = {"project": p["name"] if p else None, "conflict": lex.record_conflict,
+    out = {"project": p["name"] if p else None, "conflict": lex.record_conflict + "\n" + lex.record_naming,
            "state": (state_text(hk, p["track"], H.TRACK_MAX, conflict=False) or "") if p else "", "scenes": [],
            "references": []}
     project_cmd = project_command(command)
