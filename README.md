@@ -61,7 +61,7 @@ Next, connect the hooks and skill to your client. Follow the six-step guide in [
 
 After registering a project, run `labmemo check` to verify the setup. Set `"write_project_files": false` to save new decisions and incidents in shared records.
 
-These instructions apply to labmemo 0.1.1. Check your version with `labmemo --version`.
+These instructions apply to labmemo 0.1.2. Check your version with `labmemo --version`.
 
 
 ## Usage

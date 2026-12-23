@@ -1,6 +1,6 @@
 {
   "name": "labmemo",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Lets AI coding agents recall the decisions, rules and know-how that your projects keep in Markdown, and look them up across projects.",
   "author": {
     "name": "Takuto Ohmura"
