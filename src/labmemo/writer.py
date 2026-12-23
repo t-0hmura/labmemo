@@ -50,6 +50,7 @@ RELATED_TOP, RELATED_MAX = 3, 450
 RELATED_HEAD = JA.related_head
 ROTATE_DATE = re.compile(r"^## (\d{4}-\d{2}-\d{2})")
 ACTIONS = ("decide", "premises", "challenge", "resolve", "keywords", "retract", "done", "reject", "log", "incident", "rule", "attempt", "index", "archive")
+REVISION_ACTIONS = ("decide", "premises", "challenge", "resolve", "retract")    # what --if-revision can guard
 COMMANDS = ("record", "rotate")
 TMP_SUFFIX = ".labmemo-tmp"
 INCIDENT_USAGE = JA.incident_usage
@@ -662,6 +663,8 @@ class Writer:
         self.related = related
         self._today = today
         self.any_dir = any_dir          # bin/record: an absolute dir is written as given, inside a project or not
+        self.expect = {}                # {decision id: revision}: write only while each one is still as it was read
+        self._checked = None            # DECISIONS.md as it was when the revisions were compared
 
     # --- names, dirs and dates -----------------------------------------------------------------------
     def today(self):
@@ -824,7 +827,56 @@ class Writer:
         return {"id": rid, "path": path, "written": body.splitlines(),
                 "messages": [tx("stored %s in %s") % (rid, path)]}
 
+    def expecting(self, project, spec):
+        """Take "D12=<revision>, other-project:D3=<revision>" (revisions as `read` prints them) as the condition of the
+        next write."""
+        v = self.v
+        self._require_project_writes()
+        name, _ = self.project_dir(project)
+        for x in split_ids(spec):
+            did, _, revision = x.partition("=")
+            other, _, did = did.rpartition(":")
+            if not re.fullmatch(r"D\d+", did) or not revision:
+                raise WriteError(v.revision_usage)
+            try:
+                rid = "%s:%s" % (self.m.resolve(other) if other else name, did)
+            except Exception:
+                raise WriteError(v.premise_unknown % x)
+            if self.expect.setdefault(rid, revision) != revision:
+                raise WriteError(v.revision_usage)
+        if not self.expect:
+            raise WriteError(v.revision_usage)
+
+    def _compare_revisions(self, d):
+        """Refuse the write when a decision of ``expect`` was edited, replaced or retracted since it was read. The files
+        are parsed anew: a cache keyed by size and time can miss an edit of the same length."""
+        from . import premises
+        from .core import Memory
+        path = os.path.join(self._records(d), "DECISIONS.md")
+        self._checked = (path, read(path))
+        with tempfile.TemporaryDirectory(prefix="labmemo-") as fresh:
+            m = Memory(self.m.config, self.m.config_path, state_dir=self.m.state_dir, cache_dir=fresh)
+            m._only_projects = {rid.split(":", 1)[0] for rid in self.expect}
+            m.refresh()
+            changes, stale = premises.Changes(m), []
+            for rid, revision in self.expect.items():
+                if rid not in m.records:
+                    raise WriteError(self.v.premise_unknown % rid)
+                now = m.read([rid], full=True)["records"][0]
+                state = changes.get(rid)
+                if state or now["revision"] != revision:
+                    note = premises.note(self.v, rid, state, "") if state else rid
+                    stale.append("%s  %s\n%s" % (note, now["revision"], now["text"]))
+        if stale:
+            raise WriteError(self.v.revision_stale % "\n".join(stale))
+
     def _run(self, d, fn, dry_run=False, partners=False, also=()):
+        if self.expect:
+            write_it = fn
+
+            def fn():
+                self._compare_revisions(d)
+                return write_it()
         if dry_run and not self.m.config.get("write_project_files", True):
             return fn()  # Preview without creating a project lock file.
         self._require_project_writes()
@@ -858,6 +910,8 @@ class Writer:
         text = read(path)
         if text is None:
             raise WriteError(v.decisions_missing % path)
+        if self._checked and self._checked[0] == path and self._checked[1] != text:
+            raise Changed(path)                             # edited after its revisions were compared: compare again
         return path, text
 
     # --- the operations -----------------------------------------------------------------------------
@@ -1700,6 +1754,13 @@ def run(memory, a):
             return 0
         if not args:
             raise WriteError(v.keywords_usage if a.action == "keywords" else v.record_usage % a.action)
+        if "--if-revision" in args:
+            i = args.index("--if-revision")
+            if a.action not in REVISION_ACTIONS or len(args) < 3 or i + 1 >= len(args) or "--if-revision" in args[i + 1:]:
+                raise WriteError(v.revision_usage)
+            spec = args[i + 1]
+            del args[i:i + 2]
+            w.expecting(args[0], spec)
         act, pj, rest = a.action, args[0], args[1:]
         if act == "decide":
             extra = {}
