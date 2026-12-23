@@ -117,12 +117,12 @@ labmemo search "a word from your own notes"
 One installation keeps several separate sets of records, called spaces: your own and one for each organization. Work under an organization's directory uses its space, and all other work uses yours.
 
 ```bash
-labmemo space add acme ~/work/acme --user sato   # the directory that holds the organization's projects
+labmemo space add labA ~/work/labA --user userA  # the directory that holds the organization's projects
 labmemo space                                    # the spaces; * marks the one of the working directory
-labmemo --space acme search "retry limit"        # name a space from anywhere (or set LABMEMO_SPACE)
+labmemo --space labA search "retry limit"        # name a space from anywhere (or set LABMEMO_SPACE)
 ```
 
-`space add` writes `~/work/acme/.labmemo/config.json` and moves the projects registered under that directory into it. Commit `.labmemo/` with the organization's records. A colleague clones the repository and runs the same `space add`, which keeps the existing file.
+`space add` writes `~/work/labA/.labmemo/config.json` and moves the projects registered under that directory into it. Commit `.labmemo/` with the organization's records. A colleague clones the repository and runs the same `space add`, which keeps the existing file.
 
 | | Your own space | An organization's space |
 |---|---|---|

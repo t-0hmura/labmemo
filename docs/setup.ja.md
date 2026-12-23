@@ -119,12 +119,12 @@ labmemo search "自分の記録にある語"
 labmemo を 1 つ入れるだけで、記録を「空間」ごとに分けて管理できます。空間は、個人用が 1 つと、組織ごとに 1 つずつです。組織のディレクトリの下で作業すると組織の空間、それ以外では個人の空間を使います。
 
 ```bash
-labmemo space add acme ~/work/acme --user sato   # 組織のプロジェクトを置くディレクトリ
+labmemo space add labA ~/work/labA --user userA  # 組織のプロジェクトを置くディレクトリ
 labmemo space                                    # 空間の一覧。* は作業ディレクトリの空間
-labmemo --space acme search "再試行の上限"       # どこからでも空間を指定（LABMEMO_SPACE でも可）
+labmemo --space labA search "再試行の上限"       # どこからでも空間を指定（LABMEMO_SPACE でも可）
 ```
 
-`space add` は `~/work/acme/.labmemo/config.json` を作成し、そのディレクトリの下にある登録済みのプロジェクトを移します。`.labmemo/` は組織の記録と一緒にコミットしてください。同僚は、リポジトリをクローンして同じ `space add` を実行します。すでにある設定はそのまま使われます。
+`space add` は `~/work/labA/.labmemo/config.json` を作成し、そのディレクトリの下にある登録済みのプロジェクトを移します。`.labmemo/` は組織の記録と一緒にコミットしてください。同僚は、リポジトリをクローンして同じ `space add` を実行します。すでにある設定はそのまま使われます。
 
 | | 個人の空間 | 組織の空間 |
 |---|---|---|

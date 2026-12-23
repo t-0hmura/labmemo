@@ -3,7 +3,7 @@
 The person's configuration lists the spaces; each has a directory and a configuration file inside it, which the
 organization shares through Git:
 
-    "spaces": [{"name": "acme", "root": "~/work/acme", "config": "~/work/acme/.labmemo/config.json", "user": "sato"}]
+    "spaces": [{"name": "labA", "root": "~/work/labA", "config": "~/work/labA/.labmemo/config.json", "user": "userA"}]
 
 Work under a space's directory uses that space alone. What a shared file may decide is limited, because everyone who can
 write to the repository writes it: no command to run, no place on this computer to write to, no file outside the space.
