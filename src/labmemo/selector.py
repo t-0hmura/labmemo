@@ -523,7 +523,7 @@ def call_names(cmd, name):
     """Whether a kept command holds the file name ``name`` as a whole. The quotation marks and backslashes of the shell
     are left out on both sides, so every way to quote a name is the same; a longer name ("a.md.bak") is another file."""
     def plain(x):
-        return re.sub(r"['\"\\]|\\\n", "", x)
+        return re.sub(r"\\\n|['\"\\]", "", x)
 
     return cmd is None or any(re.search(r"(?<![\w.-])" + re.escape(n) + r"(?![\w-]|\.\w)", c)
                               for n, c in ((name, cmd), (plain(name), plain(cmd))))

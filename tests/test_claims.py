@@ -302,7 +302,7 @@ class StepTest(Base):
                                     ("Bash", 'r="$(check.sh v15.md)"', "v15.md"), ("Bash", "r=`check.sh v15.md`", "v15.md"),
                                     ("Bash", "check.sh $'v15.md'", "v15.md"),
                                     ("Bash", "bash -c 'check.sh \"my draft.md\"'", "my draft.md"), ("Bash", "check.sh a=b.md # don't publish yet", "a=b.md"),
-                                    ("Bash", "check.sh my\\ draft.md", "my draft.md"), ("Bash", "check.sh 'Alice'\\''s.md'", "Alice's.md"),
+                                    ("Bash", "check.sh my\\ draft.md", "my draft.md"), ("Bash", "check.sh v1\\\n5.md", "v15.md"), ("Bash", "check.sh 'Alice'\\''s.md'", "Alice's.md"),
                                     ("Bash", "check.sh " + "x" * 30000, "v15.md"), ("exec_command", ["check.sh", "Alice's.md"], "Alice's.md"),
                                     ("exec_command", ["check.sh", "v1(5).md"], "v1(5).md"), ("exec_command", None, "v15.md")):
             i = {"command": command} if command else {"cmd": "check.sh v15.md"}
