@@ -154,7 +154,7 @@ MACE is an equivariant message passing neural network that uses higher body orde
 
 ## Verification
 
-Run the following commands to verify your migrated setup and records:
+Compare the source and migrated decisions by ID, original wording, status, and successor. Count missing, duplicate, and extra records, then run the checks below.
 
 ```bash
 labmemo check                      # projects, records and missing files

@@ -155,6 +155,8 @@ MACE は、高次の多体 message を使う等変な message passing neural net
 
 ## 結果の確認
 
+移行元と移行後の決定を、ID、元の文言、状態、置き換え先で照合します。欠落、重複、余分な記録の件数を数えてから、次のコマンドで確認します。
+
 ```bash
 labmemo check                      # プロジェクト、記録、不足しているファイル
 labmemo check --records            # 記録の書式と参照

@@ -123,7 +123,7 @@ Claude Code で手順の失敗が通知されると、完了扱いが取り消�
 
 ## 評価
 
-**検索の事例**　`labmemo eval cases.json` は、`[{"query": "IRC", "projects": ["petase-path"], "expect": ["petase-path:D12"]}]` のような JSON に並べた検索事例を実行します。期待する ID のいずれかが上位の結果（既定は 5 件。`-k` で変更できます）に含まれていれば合格です。`expect` が空の事例では query の結果がないことを期待し、結果が 1 件でも出れば誤検出として数えます。
+**検索の事例**　`labmemo eval cases.json` は、`[{"query": "IRC", "projects": ["petase-path"], "expect": ["petase-path:D12"]}]` のような JSON に並べた検索事例を実行します。期待する ID のいずれかが上位の結果（既定は 5 件。`-k` で変更できます）に含まれていれば合格です。`expect` が空の事例では、結果が 1 件でも出れば誤検出として数えます。回答の試験は別に行い、必要な記録がすべてそろった質問、正しく答えた質問、根拠が足りないため正しく回答を保留した質問の数を分けて数えます。方法を比べる前に質問と期待する根拠を固定し、どの方法も同じ記録と読み手を使い、入力の上限をそろえます。
 
 **作業別の手順の遵守**　`labmemo eval --scenes` は、記録された session を再生し、`operation` と `step` の両方を持つ規則の設定行ごとに、手順の後に実行された操作の数を報告します。解析対象は指定した FILE で、指定がない場合は `sessions` ディレクトリから直近 N 日間（既定は 7 日間）の transcript（Claude Code の session とその subagent、`--codex` では Codex の rollout）を読み込みます。tool の呼び出しは hook と同じ形式で読み取り、transcript 1 本を 1 つの context として扱い、compaction で新しい context に切り替えます。出力では、行ごとに作業名、操作のパターン、操作の数、手順の後に実行された数、割合、transcript の数を示し、手順がなかった操作を K 件まで（既定は 3 件）`file:line` と操作内容で示します。`--json` では各行をオブジェクトで返します。
 
