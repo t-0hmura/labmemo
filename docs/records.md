@@ -91,6 +91,33 @@ Run `labmemo nightly` without `--apply` to preview these changes. `labmemo rotat
 
 Multiple agents can write concurrently. Each write holds a POSIX lock on `<project>/.record.lock` (shared with the existing workspace's `record` tool), re-reads each file just before replacing it, writes to a temporary file, and renames that file into place. If a file changed after its initial read, the write retries once; if it changes again, the write is refused. `record` respects `exclude_paths` and the existing workspace's visibility rules.
 
+## Several people
+
+Each person sets a short name with `"user": "sato"` in their own configuration, or with the `LABMEMO_USER` environment variable. Everything labmemo then writes names its recorder: decisions as ` (recorded by: sato)`, `LOG.md` entries as a `recorded by:` line, and objections next to their date. Without a name, records look as they do for one person.
+
+To settle whose decision stands, put `USERS.md` beside `DECISIONS.md` and share it with the records:
+
+```markdown
+# Users
+1. mori
+2. sato, ito
+3. kato
+
+## Topics
+- Figures: kato
+
+Unrecorded: sato
+```
+
+- A smaller number stands above a larger one, and people on one line are equal. The owner of a topic, a `##` heading of `DECISIONS.md`, stands above everyone else on that topic.
+- `--replaces`, `--corrects` and `retract` on a decision of someone who stands above you change nothing: labmemo records your proposal as an objection and exits with code 3. Only its recorder, or someone of the same or a higher rank, can `resolve` it or change its premises.
+- `Unrecorded` names the person that decisions without a recorder belong to. Without that line they belong to the first rank.
+- Once `USERS.md` exists, labmemo refuses writes from a name it does not list.
+
+`labmemo conflicts PROJECT` lists the objections waiting for you and for others, decisions that rest on another person's changed decision, and pairs of decisions by two people on one subject. The pairs are found by shared words, so read both before calling them a conflict. Hooks tell you about objections waiting for you when you enter a project.
+
+Names are what each person set, not proof of identity, and `USERS.md` does not stop someone from editing the files directly. Protect the branch that holds the records if you need that.
+
 ## Japanese records
 
 Set `"language": "ja"` to use Japanese syntax and messages:

@@ -945,7 +945,8 @@ def _decision_row(v, d):
 
 def decisions(m, project, offset=0, limit_chars=10000):
     """kg decisions: the active decisions of a project (id, date, first line), within limit_chars characters from offset:
-    {"project", "total", "offset", "decisions": [{"id", "date", "text", "source", "by", "check"?, "challenge"?}], "next_offset"?}.
+    {"project", "total", "offset", "decisions": [{"id", "date", "text", "source", "by", "user"?, "check"?, "challenge"?}],
+    "next_offset"?}.
     ``check`` names the premises that changed, ``challenge`` the objection the user has not decided."""
     from . import premises
     v = m.words
@@ -964,7 +965,10 @@ def decisions(m, project, offset=0, limit_chars=10000):
         check = premises.to_check(changes, r, v)
         if check:
             item["check"] = check
-        challenge = premises.Marks(r["text"], v).open()
+        marks = premises.Marks(r["text"], v)
+        if marks.detail("user"):
+            item["user"] = marks.detail("user")
+        challenge = marks.open()
         if challenge:
             item["challenge"] = challenge
         row = _decision_row(v, item)

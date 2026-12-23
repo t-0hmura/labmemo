@@ -13,6 +13,7 @@ either of those two can be turned off. The report goes to stdout and to <state_d
   record form      LOG line references, incidents without the line on what else they affect, file sizes
   incident review  whether the periodic review of incidents is due
   challenged decisions    decisions with an objection the user has not decided
+  disagreements           projects where decisions of two people may disagree
   similar incidents      groups of incident titles and causes to review
   shared across projects  current decisions and constraints that could become a shared rule
   search misses    searches of the last 30 days that matched no record and still match none
@@ -90,6 +91,7 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
     step("record form", lambda: [x for x in checks.records(m, today) if x not in due()])  # the review is the next step's
     step("incident review", due)
     step("challenged decisions", lambda: premises.challenged(m))
+    step("disagreements", lambda: disagreements(m))
     step("similar incidents", lambda: similar_incidents(m))
     step("shared across projects", lambda: shared_across_projects(m))
     step("search misses", lambda: misses.nightly(m, today, apply))
@@ -241,6 +243,15 @@ def _incident_groups(m):
 def incident_record_groups(m):
     """The groups of similar incidents (the candidates of similar_incidents), as lists of records."""
     return [group for group, _, _ in _incident_groups(m)]
+
+
+def disagreements(m):
+    """One line per project where decisions of two people may disagree (users.conflicts lists them)."""
+    from . import users
+    for p in sorted(m.projects):
+        res = users.conflicts(m, p)
+        if res["similar"] or res["premises"]:
+            yield m.words.conflicts_nightly % (p, len(res["similar"]), len(res["premises"]), p)
 
 
 def similar_incidents(m):

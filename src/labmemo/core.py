@@ -870,6 +870,13 @@ class Memory:
         if supersedes and not self.records[supersedes].get("store"):
             raise MemoryError_(tx("supersedes: %s is in a project file, not in the labmemo store; record the change in that "
                                "project's own decision log instead") % supersedes)
+        from . import users
+        try:
+            me = users.current(self)
+        except users.UsersError as e:
+            raise MemoryError_(str(e))
+        if me:
+            body = "%s\n\n%s" % (body.rstrip(), self.words.user_line % me)
         try:
             rid, path, created = self.store.write(name, kind, title, body, conditions, sources_ or [], supersedes, key)
         except StoreError as e:

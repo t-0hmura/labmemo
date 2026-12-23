@@ -12,6 +12,7 @@ import re
 from functools import lru_cache
 
 from . import refs, sources
+from .users import NAME
 from .words import EN, JA
 
 ID = r"(?:[^\s:：、,()（）]+:)?D\d+"
@@ -27,8 +28,8 @@ def wording(v):
 
 class Marks:
     """A decision's text in its parts. The marks stand between the decision and the user's words, in this order:
-    details "(evidence: …; reopen when: …)", premises "(rests on …)", then each challenge "[challenged DATE:
-    reason]", with " -> kept DATE: words" in it once the user decided. The user's words are never read or changed."""
+    details "(recorded by: …; evidence: …; reopen when: …)", premises "(rests on …)", then each challenge "[challenged DATE:
+    reason]", with " -> kept DATE: words" in it once the user decided. A name may follow either DATE. The user's words are never read or changed."""
 
     def __init__(self, text, v, line=False):
         self.v, text = v, text or ""
@@ -80,7 +81,7 @@ class Marks:
         return False
 
     def detail(self, name):
-        """The value of "evidence" or "reopen" ("" when the line has none)."""
+        """The value of "user", "evidence" or "reopen" ("" when the line has none)."""
         labels = {getattr(w, "detail_" + name) for w in (EN, JA)}
         for part in re.split(r"\s*[;；]\s*", self.details.strip()[1:-1]):
             label, _, value = re.sub("：", ": ", part, count=1).partition(": ")
@@ -89,17 +90,17 @@ class Marks:
         return ""
 
     def open(self):
-        """"DATE: reason" of the challenge the user has not decided yet, or ""."""
+        """"DATE: reason" ("DATE name: reason") of the challenge the user has not decided yet, or ""."""
         for c in reversed(self.challenges):
             m = CHALLENGE.search(c)
             if m and not m["kept"]:
-                return "%s: %s" % (m["date"], m["reason"].strip())
+                return "%s: %s" % (m["date"] + (m["user"] or ""), m["reason"].strip())
         return ""
 
 
 DATE_ = r"\d{4}-\d{2}-\d{2}"
-CHALLENGE = re.compile(r"[〔\[](?:異議|challenged) (?P<date>%s)[:：]\s*(?P<reason>[^〔〕\[\]]*?)"
-                       r"(?:\s*(?:→|->)\s*(?P<kept>(?:維持|kept) %s[:：][^〔〕\[\]]*))?[〕\]]$" % (DATE_, DATE_))
+CHALLENGE = re.compile(r"[〔\[](?:異議|challenged) (?P<date>%s)(?P<user> %s)?[:：]\s*(?P<reason>[^〔〕\[\]]*?)"
+                       r"(?:\s*(?:→|->)\s*(?P<kept>(?:維持|kept) %s(?: %s)?[:：][^〔〕\[\]]*))?[〕\]]$" % (DATE_, NAME, DATE_, NAME))
 
 
 @lru_cache(maxsize=8)
@@ -110,7 +111,7 @@ def _quotation(quote_open):
 
 @lru_cache(maxsize=8)
 def _patterns(form):
-    labels = "|".join(re.escape(getattr(w, "detail_" + n)) for w in (EN, JA) for n in ("evidence", "reopen"))
+    labels = "|".join(re.escape(getattr(w, "detail_" + n)) for w in (EN, JA) for n in ("user", "evidence", "reopen"))
     premise = "|".join(re.escape(f.strip()).replace("%s", "(" + ID + r"(?:\s*[、,・]\s*" + ID + r")*)")
                        for f in sorted({form, EN.premise_mark, JA.premise_mark}))
     return (("challenge", re.compile(r"\s*" + CHALLENGE.pattern)), ("premises", re.compile(r"\s*(?:" + premise + r")$")),
@@ -144,10 +145,10 @@ def remark(line, ids, project, v):
     return m.written()
 
 
-def details(v, evidence="", reopen=""):
+def details(v, evidence="", reopen="", user=""):
     """The details mark, or "" without any."""
     v = wording(v)
-    parts = [v.detail_form % (getattr(v, "detail_" + n), x) for n, x in (("evidence", evidence), ("reopen", reopen)) if x]
+    parts = [v.detail_form % (getattr(v, "detail_" + n), x) for n, x in (("user", user), ("evidence", evidence), ("reopen", reopen)) if x]
     return v.details_mark % v.detail_separator.join(parts) if parts else ""
 
 

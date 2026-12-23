@@ -231,6 +231,23 @@ def state_head(hk, p, path, conflict=True):
     return head + ("\n" + lex.record_conflict + "\n" + lex.record_naming if conflict else "")
 
 
+def objections(hk, tracks, st):
+    """A line for each project in play whose open objections the current user may settle (users.py), once per context and
+    count; or what is wrong with the user name or USERS.md."""
+    from . import users
+    told, out = st.setdefault("objections", {}), []
+    for p in filter(None, map(hk.by_track, dict.fromkeys(tracks))):
+        try:
+            n = users.waiting(hk.m, p["name"])
+            line = hk.lex.conflicts_session % (n, p["name"], p["name"]) if n else ""
+        except (ValueError, OSError, KeyError) as e:
+            line = "labmemo: %s" % e
+        if line != told.get(p["name"], ""):
+            told[p["name"]] = line
+            out.append(line)
+    return "\n".join(x for x in out if x)
+
+
 def leading_phrase(text, width=40):
     """The text up to its first 、，。；; (or , . before a space or the end) or width characters, whichever comes first,
     with … when the rest is cut."""
@@ -768,7 +785,7 @@ def on_event(hk, ev, h, st):
         states = sorted((t for t in work if hk.by_track(t) and t in shown and shown[t] != H.fsig(t)),
                         key=lambda t: work[t], reverse=True)
     elif recap:
-        for k in ("index", "rows", "skills"):
+        for k in ("index", "rows", "skills", "objections"):
             st.pop(k, None)
         refs.clear()
         st.pop("fails", None)                               # a new context has not seen the past-failure lines
@@ -844,6 +861,9 @@ def on_event(hk, ev, h, st):
                 note = clear_note(hk, h, st, task, bool(entering) and had_work)
                 if note:
                     tail.append(note)
+    note = "" if worker or h.get("agent_id") else objections(hk, list(here) + list(work), st)
+    if note:
+        tail.append(note)
     lead_ = [hk.lead] if hk.lead else []
     room = budget - sum(len(b) + 2 for b in tail)
     blocks, left, state_room = [], [], min(cfg(hk, "state_max"), room)
