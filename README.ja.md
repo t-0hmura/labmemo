@@ -61,7 +61,7 @@ labmemo init --language ja
 
 プロジェクトを登録したら`labmemo check`を実行してください。`"write_project_files": false`に設定すると、新しい決定とincidentは共通の記録に保存されます。
 
-この手順はlabmemo 0.1.1向けです。インストール済みのバージョンは`labmemo --version`で確認できます。
+この手順はlabmemo 0.1.2向けです。インストール済みのバージョンは`labmemo --version`で確認できます。
 
 
 ## 使い方
