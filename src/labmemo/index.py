@@ -329,8 +329,10 @@ class RefIndex:
         """[(rule, target, id, project, date, file, line)] of the incidents whose rule is for one of ``paths``, newest
         first, each once: a target that is the path itself or a directory above it (not above a directory in ``stop``,
         such as one that holds several projects). Explicit lookups also include dated-directory siblings."""
-        if not self.open() or not paths:
+        if not paths:
             return []
+        if not self.open():
+            return self._rules_in_logs(paths)
         keys, dated, exact = [], [], set()
         for path in paths:
             p = os.path.realpath(os.path.expanduser(path))
@@ -360,6 +362,29 @@ class RefIndex:
                 seen.add(row[2])
                 out.append(row)
         return out
+
+    def _rules_in_logs(self, paths):
+        """rules_at while there is no index yet (a new machine, a cleared temporary directory, an upgrade): the rules for
+        the files themselves, from the log files that name them. Rules for directories wait for the index."""
+        files = {os.path.realpath(os.path.expanduser(p)) for p in paths}
+        names = {os.path.basename(f) for f in files if not os.path.isdir(f)}
+        out = {}
+        for path, label, reader in self.sources() if names else ():
+            if not label.startswith("fails:"):
+                continue
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+                if not any(n in text for n in names):
+                    continue
+                for r in reader(path)[0]:
+                    for target in r.get("on", ()) if "rule" in r else ():
+                        if target in files:
+                            out.setdefault(r["id"], (r["rule"], target, r["id"], r["project"], r.get("date") or "",
+                                                     r["source"]["path"], r["source"]["line"]))
+            except (OSError, ValueError):
+                continue
+        return sorted(out.values(), key=lambda x: (x[4], x[2]), reverse=True)
 
     def failures(self, path):
         """[(project, kind, outcome, date, what, id, file, line)] recorded on a file, newest first: attempts on it and
