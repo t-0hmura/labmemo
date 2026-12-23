@@ -377,6 +377,28 @@ class AttemptsTest(unittest.TestCase):
         text = self.tool("Edit", session="d4", cwd=trial, file_path=self.script)
         self.assertLess(text.index("絶対 path で渡す"), text.index("track を読む"))
 
+    def test_the_rules_of_the_working_directory_come_only_with_a_command_that_acts_on_it(self):
+        trial = os.path.dirname(self.script)
+        self.incident("dir の失敗", "dir の規則を守る。", [trial])
+        self.index()
+        away = os.path.join(self.work, "count.py")
+        write(away, "x\n")
+        quiet = ("python %s" % away, "export A=1; python3 %s | tail -3" % away, "cat > %s <<'E'\nx\nE\npython %s" % (away, away),
+                 "cd %s && ls" % self.work, "cd %s && make" % self.work, "labmemo decisions alpha", "git -C %s push" % self.work,
+                 "for i in 1 2; do labmemo decisions alpha --offset $i | cut -c1-9; done", "n=$(grep -c x run_irc.sh); echo $n",
+                 "git status -sb; git log -3", "git tag | tail -4", "git stash list", "python - <<'E'\nprint(2 > 1)\nE", "python - <<'E'\nprint(1)\nE", "python -c 'print(1)'", "unknown-tool --help")
+        for i, command in enumerate(quiet):
+            with self.subTest(command=command):
+                self.assertNotIn("dir の規則", self.tool("Bash", session="u%d" % i, cwd=trial, command=command))
+        self.assertNotIn("dir の規則", self.tool("Edit", session="u", cwd=trial, file_path=away))
+        loud = ((trial, "make"), (trial, "git push origin main"), (trial, "PYTHONPATH=src python -m unittest"),
+                (trial, "python - <<'E'\nopen('a', 'w').write('x')\nE"), (trial, "for i in 1 2; do make $i; done"),
+                (trial, "git commit -am x"), (trial, "git tag v1"), (trial, "git stash"), (trial, "pytest -q"), (trial, "python run_irc.sh"), (trial, "ls; make | tail -3"),
+                (self.work, "cd %s && make" % trial), (self.work, "git -C %s push" % trial))
+        for i, (cwd, command) in enumerate(loud):
+            with self.subTest(command=command):
+                self.assertIn("dir の規則", self.tool("Bash", session="l%d" % i, cwd=cwd, command=command))
+
     def test_overflow_precheck_reaches_every_omitted_target(self):
         import shlex
 
