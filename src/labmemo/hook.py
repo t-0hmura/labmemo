@@ -362,6 +362,7 @@ class Hook:
         self.lead = ""                                      # a text printed first, inside the budget (a harness's own)
         self.dirty = False                                  # a tool call changed the session state
         self.want_refresh = False                           # the reference index is due for a check of its sources
+        self.hold = False                                   # the call waits once: a rule given now is read first
         self.in_run = False                                 # run() drives the event (else a host calls load, on_tool, save)
 
     def trace_cut(self, label):
@@ -653,6 +654,8 @@ class Hook:
         subagent's own), whole or named in one line within TOOL_MAX; a later call that is the scene's operation gets
         only instructions not yet shown (`short_forms`). An operation without the step its scene row enforces is
         refused (selector.step_gate)."""
+        own = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
+        steps = copy.deepcopy(own.get("steps") or {})
         try:
             stop = selector.step_gate(self, h, st)
         except Exception as e:                              # a broken check never stops a tool call
@@ -665,7 +668,10 @@ class Hook:
             with suppress(Exception):
                 self.want_refresh = selector.index(self).stale()
         try:
-            return selector.on_tool(self, h, st)
+            out = selector.on_tool(self, h, st)
+            if self.hold and own.get("steps", {}) != steps:  # the held call did not run: neither a step nor an operation
+                own["steps"], self.dirty = steps, True
+            return out
         except Exception as e:                              # the layered parts never stop a tool call: the rules alone
             sys.stderr.write(tx("labmemo hook: layered tool hook ignored: %r\n") % (e,))
             st.clear()                                      # a rule it had marked as shown was not shown
@@ -733,6 +739,7 @@ class Hook:
         for s, why, v, ids in given:
             shown[s["name"]] = {"sig": fsig(s["file"]), "when": stamp, "instructions": ids}
             self.entries.append((s["name"], ids, len(v), "context", why))
+            self.hold = self.hold or bool(s.get("hold") and name != "Agent" and why in ("command", "path", "operation"))
         self.entries += [(s["name"], ids, 0, "line", why) for s, why, v, ids in named]
         for s, why, v, ids in named:    # the line that names a scene's rules is given once; the rules themselves still
             shown[s["name"]] = {"line": fsig(s["file"]), "when": stamp}   # come whole with a later call that has room
@@ -1203,13 +1210,17 @@ def compile_scenes(scenes):
     rules govern: `_op`, with `op_rules`, the rule numbers to show, or None for all) and a step (the tool call that must
     come before such an operation: `_step`, with `step_mode` "context" (earlier in the same context) or "each" (after
     the previous operation of the same row), and `step_stop` when the step column starts with `stop:`, so that the
-    hook refuses such an operation without its step). Both match operation_text()."""
+    hook refuses such an operation without its step). Both match operation_text(). The step `hold` names no call: the
+    first call the scene applies to is refused once with the rules, so that they are read before it runs."""
     out = []
     for s in scenes:
         if not s["name"] or not s["file"]:
             continue
         op, step = str(s.get("operation") or "").strip(), str(s.get("step") or "").strip()
         m, k = OP_RULES.match(op), STEP_MODE.match(step)
+        s["hold"] = step.lower() == "hold"                  # the call waits once for the rules, whatever ran before it
+        if s["hold"]:
+            step, k = "", None
         s["op_rules"] = tuple(int(n) for n in re.split(r"\s*[,，]\s*", m.group(1).strip())) if m else None
         s["step_stop"], s["step_mode"] = bool(k and k.group(1)), (k.group(2) if k and k.group(2) else "context")
         try:        # re.A: \b and \w are ASCII, so 「hostの」 and 「jobを」 end a word

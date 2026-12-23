@@ -28,7 +28,7 @@ from .i18n import tx
 from .words import LITERATURE_WORDS
 
 HANDED = 600                      # seconds a request handed back may take to come again and go through
-DEFAULTS = {"state_max": 6000, "state_entries": 2, "rule_max": 4000, "ref_lines": 5, "ref_max": 600,
+DEFAULTS = {"hold": True, "state_max": 6000, "state_entries": 2, "rule_max": 4000, "ref_lines": 5, "ref_max": 600,
             "ledger_max": 4000, "ask_work": 0.4, "enter_named": 2,
             "recall_lines": 8, "recall_min": 0.2, "recall_skill_min": 0.33, "keyword_hits": 1,
             "literature_words": LITERATURE_WORDS, "op_max": 400, "compact_state_max": 1500,
@@ -1084,6 +1084,7 @@ def on_tool(hk, h, st):
         hk.dirty = True
     project_cmd = project_command(t.get("command", t.get("cmd")))
     writes = write_paths(h, name, t, cmd)
+    hk.hold = False                                         # set when a rule given now must be read before the call runs
     texts = hk.scene_texts(h, st, min(H.TOOL_MAX[hk.tool], cfg(hk, "rule_max")), project_cmd, writes)
     if name not in FETCH_TOOLS and name != "Agent":     # past incidents' rules and failures of the files of this call
         for make, cap in ((rule_block, "rule_max"), (fail_block, "ref_max")):
@@ -1156,6 +1157,10 @@ def on_tool(hk, h, st):
             texts.append(block)
     if not texts:
         return ""
+    if hk.hold:                                             # added context reaches the model only with this call's result
+        return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                  "permissionDecisionReason": "\n\n".join([lex.layer_hold] + texts)}},
+                          ensure_ascii=False)
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n\n".join(texts)}},
                       ensure_ascii=False)
 
@@ -1618,7 +1623,8 @@ def reads_only(name, t, cmd, cwd):
 def rule_block(hk, h, st, name, t, cmd, room):
     """The rules of past incidents for the files this call writes or runs and its working directory, newest first,
     each once per context; a call that only reads gets none. What does not fit is counted with the command that lists
-    it."""
+    it. The first call on a file that a rule names is held (`hk.hold`), once per file and context: its rules are read
+    before it runs. A rule for a directory comes with the call."""
     from . import hook as H
     lex = hk.lex
     cwd = t.get("workdir") if isinstance(t.get("workdir"), str) and t["workdir"] else h.get("cwd") or ""
@@ -1626,7 +1632,8 @@ def rule_block(hk, h, st, name, t, cmd, room):
         t = {"patch": h["tool_input"]}
     if reads_only(name, t, cmd, cwd):
         return ""
-    paths = list(dict.fromkeys(call_paths(name, t, cmd, cwd) + ([cwd] if cwd else [])))
+    files = call_paths(name, t, cmd, cwd)
+    paths = list(dict.fromkeys(files + ([cwd] if cwd else [])))
     if not paths:
         return ""
     sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
@@ -1654,9 +1661,14 @@ def rule_block(hk, h, st, name, t, cmd, room):
         if len(lines) == 1:
             return ""
         used -= len(lines.pop()) + 1
-    for _, _, rid, *_ in rows[:len(lines) - 1]:
+    held, own = sub.setdefault("held", []), {os.path.realpath(f) for f in files}
+    for _, target, rid, *_ in rows[:len(lines) - 1]:
         seen[rid] = H.now()
         hk.dirty = True
+        real = os.path.realpath(target)
+        if real in own and real not in held and not os.path.isdir(real) and cfg(hk, "hold"):
+            held.append(real)
+            hk.hold = True
     if len(lines) - 1 < len(rows):
         lines.append(pointer)
     return "\n".join(lines)

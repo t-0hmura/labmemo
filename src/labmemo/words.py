@@ -433,6 +433,8 @@ _VALUES = {
     'statements_error': ('labmemo: error managing files of saved messages: %s', 'labmemo：保存した発言の処理でエラーが発生しました：%s'),
     'layer_recorded': ('labmemo: decisions recorded in this session: %s',
         'labmemo：この session で記録した決定：%s'),
+    'layer_hold': ('labmemo: this call has not run yet. Read the rules below, change the call where they apply, and make it again (the next call goes through).',
+        'labmemo：この操作はまだ実行していない。下の規則を読み、当てはまる点を直してから、もう一度操作する（次は通る）。'),
     'layer_request': ('labmemo: this request falls under the rules below, which it does not hold. Write what applies (for example the skills to read first) into it and call again (the second call goes through).',
         'labmemo：この依頼は下の規則の作業に該当するが、依頼文に規則なし。該当する内容（事前に参照する skill など）を書き加えて再送（2 回目は通過）'),
     'layer_step': ('labmemo: stopped. This call is part of "%s" work, whose step has not come in this context: a tool call that matches `%s`. Take the step, then make this call again.',

@@ -57,7 +57,9 @@ class AttemptsTest(unittest.TestCase):
         if agent:
             h["agent_id"] = agent
         out = hook.Hook(self.memory(), "claude").run(h)
-        return json.loads(out)["hookSpecificOutput"].get("additionalContext", "") if out else ""
+        got = json.loads(out)["hookSpecificOutput"] if out else {}
+        self.held = got.get("permissionDecision") == "deny"
+        return got.get("permissionDecisionReason") or got.get("additionalContext", "")
 
     def cli(self, *args):
         buf = io.StringIO()
@@ -337,6 +339,25 @@ class AttemptsTest(unittest.TestCase):
         hook.Hook(self.memory(), "claude").run({"hook_event_name": "SessionStart", "session_id": "r0",
                                                 "cwd": cwd, "source": "compact"})
         self.assertIn("walltime を 2 倍", self.tool("Edit", session="r0", cwd=cwd, file_path=self.script))
+
+    def test_the_first_call_on_a_file_with_a_rule_waits_once(self):
+        for i in range(8):
+            self.incident("失敗 %d" % i, "規則 %d を守る。" % i, [self.script])
+        self.incident("dir の失敗", "dir の規則を守る。", [os.path.dirname(self.script)])
+        self.index()
+        self.assertIn("この操作はまだ実行していない", self.tool("Edit", file_path=self.script))
+        self.assertTrue(self.held)
+        self.assertIn("を守る。", self.tool("Edit", file_path=self.script))   # what did not fit comes along, not as a second wait
+        self.assertFalse(self.held)
+        self.tool("Edit", file_path=self.script, agent="a1")                  # a subagent has its own context
+        self.assertTrue(self.held)
+        self.tool("Read", session="s2", file_path=self.script)
+        self.assertFalse(self.held)
+        self.assertIn("dir の規則", self.tool("Edit", session="s3", file_path=os.path.join(os.path.dirname(self.script), "new.py")))
+        self.assertFalse(self.held)                                           # a directory's rule comes with the call
+        self.cfg["hook"] = {"layers": {"hold": False}}
+        self.assertIn("を守る。", self.tool("Edit", session="s4", file_path=self.script))
+        self.assertFalse(self.held)
 
     def test_only_precheck_gathers_sibling_rules_in_a_dated_directory(self):
         trial = os.path.dirname(self.script)

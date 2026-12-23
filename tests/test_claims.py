@@ -294,6 +294,18 @@ class StepTest(Base):
         self.send("PostToolUseFailure", command="ls nothing")
         self.assertFalse(self.submit())                                                     # another call's failure
 
+    def test_a_scene_can_hold_its_first_call_and_a_held_call_is_no_step(self):
+        rules = self.cfg["scenes"][0]["rules"]
+        self.cfg["scenes"].append({"name": "publish", "operation": r"^Bash .*publish ", "step": "hold", "projects": "*", "rules": rules})
+        self.cfg["scenes"].append({"name": "check", "operation": r"^Bash .*check\.sh ", "step": "hold", "projects": "*", "rules": rules})
+        RefIndex(Memory(self.cfg, self.config)).refresh()
+        self.assertTrue(self.send("PreToolUse", command="publish a"))
+        self.assertFalse(self.send("PreToolUse", command="publish a"))
+        self.assertTrue(self.send("PreToolUse", command="check.sh v15.md"))                 # held: it did not run
+        self.assertTrue(self.submit())
+        self.assertFalse(self.send("PreToolUse", command="check.sh v15.md"))
+        self.assertFalse(self.submit())
+
     def test_every_form_of_a_file_name_takes_the_check_back(self):
         many = " ".join("a%03d.md" % i for i in range(300))
         for tool, command, name in (("Bash", "check.sh README v15.md", "README"), ("Bash", 'check.sh "my draft.md" v15.md', "my draft.md"),

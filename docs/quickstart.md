@@ -2,7 +2,7 @@
 
 English | [日本語](quickstart.ja.md)
 
-After these six steps, your agent will read your project's state before answering, record the decisions you make, and receive rules from past failures before editing or running the affected files again. In the outputs below, `~` stands for your home directory.
+After these six steps, your agent will read your project's state before answering, record the decisions you make, and read the rules from past failures before editing or running the affected files again. In the outputs below, `~` stands for your home directory.
 
 ## 1. Installation
 
@@ -190,9 +190,11 @@ Added an entry to LOG.md (~/work/search-api/LOG.md):
 - Affects: none (one script)
 ```
 
-From now on, the agent receives this rule once per conversation before editing or running that file:
+From now on, the first call in a conversation that edits or runs that file is held, and the agent makes it again after reading this rule:
 
 ```text
+labmemo: this call has not run yet. Read the rules below, change the call where they apply, and make it again (the next call goes through).
+
 labmemo: rules for this file or directory (from past incidents)
 - Name the database file in the migration command before running it (~/work/search-api/migrate.py · search-api:log:2026-12-11:ab76ba)
 ```
@@ -211,7 +213,7 @@ labmemo precheck ~/work/search-api/migrate.py
 
 Passing `--error "part of the error output"` also shows the rule in Claude Code when a tool call fails with matching text, regardless of the file.
 
-Task rules pair triggers (prompt keywords, commands, or file patterns) with a file whose `Required rules` section holds the rules. For example, set `"operation": "^Bash .*alembic"` in a `"scenes"` entry and point its `"rules"` to the `Migrations` section of [examples/RULES.md](../examples/RULES.md). The hook injects these rules before `alembic upgrade head` runs.
+Task rules pair triggers (prompt keywords, commands, or file patterns) with a file whose `Required rules` section holds the rules. For example, set `"operation": "^Bash .*alembic"` in a `"scenes"` entry and point its `"rules"` to the `Migrations` section of [examples/RULES.md](../examples/RULES.md). With `"step": "hold"`, the first `alembic upgrade head` waits until the agent has read these rules; without it, they reach the agent together with the result of that call.
 
 ```text
 labmemo: rules for migration work, instructions only (full text in the "Required rules" section of ~/work/search-api/RULES.md under "Migrations")
