@@ -785,7 +785,7 @@ def on_event(hk, ev, h, st):
         states = sorted((t for t in work if hk.by_track(t) and t in shown and shown[t] != H.fsig(t)),
                         key=lambda t: work[t], reverse=True)
     elif recap:
-        for k in ("index", "rows", "skills", "objections"):
+        for k in ("index", "rows", "skills", "objections", "others"):
             st.pop(k, None)
         refs.clear()
         st.pop("fails", None)                               # a new context has not seen the past-failure lines
@@ -811,10 +811,19 @@ def on_event(hk, ev, h, st):
             if since and src == "compact":                  # a resume keeps the context: it is no boundary
                 for t in [t for t, touched in work.items() if t not in here and touched < since]:
                     work.pop(t)
+            touched_last = max((t for t in work if hk.by_track(t)), key=lambda t: work[t], default="")
             for t in here:
                 work.setdefault(t, stamp)
             shown.clear()
             states = sorted((t for t in work if hk.by_track(t)), key=lambda t: work[t], reverse=True)
+            if src == "compact" and len(states) > 1:        # the project last worked in; another comes when it is taken up
+                current = touched_last or states[0]
+                others = [t for t in states if t != current]
+                states, st["others"] = [current], others
+                for t in others:
+                    work.pop(t)
+                tail.append(lex.layer_state_others % lex.hook_list_sep.join(
+                    "%s %s" % (hk.by_track(t)["name"], t.split("#")[0]) for t in others))
             if not worker:
                 said = said_since(hk, h, st) if src == "compact" else ""
                 tail += statements(hk, h, st)
@@ -911,7 +920,7 @@ def on_event(hk, ev, h, st):
 def statements(hk, h, st):
     """After a compaction: the user's statements of this session, and the decisions recorded during it."""
     lex, out = hk.lex, []
-    chosen = []
+    chosen, left = [], 0
     if hk.opts.get("ledger") is not False:
         path = ledger.path_of(hk.state_path(h))
         entries = ledger.rows(path)
@@ -924,7 +933,7 @@ def statements(hk, h, st):
                                 - len(lex.layer_ledger_check) - 80,
                                 lambda r: len(r["text"]) + 16 + (len(lex.layer_ledger_answer) + len(r.get("q", "")) if r.get("kind") == "answer" else 0))
         left = len(entries) - len(chosen)
-    if chosen:
+    if chosen or left:
         lines = [lex.layer_ledger_head]
         for r in chosen:
             text = r["text"] if r.get("kind") != "answer" else lex.layer_ledger_answer % (r.get("q", ""), r["text"])
@@ -1045,7 +1054,8 @@ def clear_note(hk, h, st, task, switched):
 
 def current_statements(entries, since, turn_end):
     """The statements to give back after a compaction: the user's words since the previous compaction and those of
-    the turn not yet ended, and every answer to a question (the latest one when a question was asked again)."""
+    the turn not yet ended, and the answers of that turn (the latest one when a question was asked again). An answer
+    of an ended turn has been acted on: it is in the decisions and in the statements file."""
     latest = {}
     for i, r in enumerate(entries):
         if r.get("kind") == "answer":
@@ -1053,7 +1063,7 @@ def current_statements(entries, since, turn_end):
     keep = []
     for i, r in enumerate(entries):
         if r.get("kind") == "answer":
-            if latest.get(r.get("q", "") or i) == i:
+            if latest.get(r.get("q", "") or i) == i and (not turn_end or r.get("t", "") > turn_end):
                 keep.append(r)
         elif not since or r.get("t", "") > since or (turn_end and r.get("t", "") > turn_end) or not turn_end:
             keep.append(r)
@@ -1140,7 +1150,8 @@ def on_tool(hk, h, st):
                     hk.dirty = True
                     if not shown.get(p["track"]) and os.path.realpath(fp) != os.path.realpath(p["track"].split("#")[0]):
                         room = H.TOTAL[hk.tool] - 200 - sum(len(x) + 2 for x in texts)   # with the rules, within the total
-                        s = hook_state(hk, p["track"], min(cfg(hk, "state_max"), room)) if room >= 600 else ""
+                        s = hook_state(hk, p["track"], min(cfg(hk, "state_max"), room),
+                                       compact=p["track"] in st.get("others", ())) if room >= 600 else ""
                         if s:
                             texts.append(s)
                             shown[p["track"]] = H.fsig(p["track"])
@@ -1598,6 +1609,113 @@ GIT_READS = frozenset(("log", "show", "diff", "status", "blame", "ls-files", "ls
 FIND_ACTIONS = frozenset(("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"))
 
 
+SHELL_KEYWORDS = frozenset(("do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"))
+DIR_COMMANDS = frozenset((        # commands that build, test, install or publish what is in their directory
+    "make", "gmake", "ninja", "cmake", "meson", "bazel", "just", "tox", "nox", "pytest", "npm", "npx", "pnpm", "yarn", "bun",
+    "cargo", "go", "mvn", "gradle", "pip", "pip3", "uv", "poetry", "hatch", "twine", "docker", "podman", "gh", "snakemake",
+    "nextflow", "latexmk", "pre-commit"))
+GIT_WRITES = frozenset(("add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull", "push",
+                        "rebase", "reset", "restore", "revert", "rm", "stash", "switch", "tag"))
+CODE_PROGRAM = re.compile(r"(?:python|pypy|node|deno|ruby|perl|Rscript|bash|sh|zsh)[\d.]*$")
+CODE_WRITES = re.compile(r"""write|\bopen\([^)\n]*,\s*["'][wax]|\.save|dump\(|unlink|remove|rename|rmtree|copy|subprocess|os\.system|"""
+                         r"""(?:^|[\s;&|])(?:rm|mv|cp|tee|sed\s+-i)\s""")
+
+
+def run_dirs(name, t, cmd, cwd):
+    """The directories in which a shell line runs a command that acts on the directory itself: a build, a test runner, a
+    git command that changes the repository, or inline code that writes. Any other command, a file tool and a line that
+    cannot be parsed give none: the rules of the files that they name come with those files."""
+    if not cmd or name in WRITE_TOOLS or name == "apply_patch":
+        return []
+    import shlex
+
+    argv = t.get("command", t.get("cmd"))
+    shell = (shlex.join(map(str, argv)) if isinstance(argv, list) else cmd).replace("\\\n", "")
+    out, words, dirs, inline = [], [], [], []
+    try:
+        for kind, word, first, last, redirect in list(shell_parts(shell)) + [("separator", ";", 0, 0, "")]:
+            if kind == "word":
+                if not redirect:
+                    words.append(word)
+                elif redirect in ("<<", "<<-"):
+                    inline.append(cwd if code_reader(words) else "")
+                continue
+            if kind == "heredoc":
+                at = inline.pop(0) if inline else ""
+                if at and CODE_WRITES.search(shell[first:last]) and at not in out:
+                    out.append(at)
+                continue
+            while words and words[0] in SHELL_KEYWORDS:
+                words.pop(0)
+            if len(words) == 2 and words[0] == "cd" and word in (";", "\n", "&&"):
+                new = absolute_path(words[1], cwd)
+                if os.path.isdir(new):
+                    cwd = new
+            else:
+                at = acts_in(words, cwd)
+                if at and at not in out:
+                    out.append(at)
+            if word == "(":
+                dirs.append(cwd)
+            elif word == ")" and dirs:
+                cwd = dirs.pop()
+            words = []
+    except Exception:
+        return []
+    return out
+
+
+def code_reader(words):
+    """Whether a command reads its program from standard input (`python -`, `bash`)."""
+    head = shell_head(words)
+    return head is not None and bool(CODE_PROGRAM.match(os.path.basename(words[head]))) and \
+        not [w for w in words[head + 1:] if not w.startswith("-")]
+
+
+def acts_in(words, cwd):
+    """The directory that one command, given as its words, builds, tests, publishes or changes as a whole, or ''."""
+    head = shell_head(words)
+    if head is None:
+        return ""
+    program, args = os.path.basename(words[head]), words[head + 1:]
+    if program in DIR_COMMANDS:
+        return cwd
+    if program == "git":
+        while args and args[0].startswith("-"):
+            if args[0] == "-C" and len(args) > 1:
+                cwd = absolute_path(args[1], cwd)
+            args = args[2:] if args[0] in ("-C", "-c") else args[1:]
+        lists = args[1:2] in ([], ["-l"], ["--list"]) if args[:1] == ["tag"] else args[1:2] in (["list"], ["show"])
+        return cwd if args and args[0] in GIT_WRITES and not (args[0] in ("tag", "stash") and lists) else ""
+    if CODE_PROGRAM.match(program):
+        for i, w in enumerate(args):
+            if w == "-m":                                   # a module: a test runner, a build
+                return cwd
+            if w in ("-c", "-e"):
+                return cwd if i + 1 < len(args) and CODE_WRITES.search(args[i + 1]) else ""
+            if not w.startswith("-"):
+                break
+    return ""
+
+
+def part_reads(words):
+    """Whether one command of a shell line, given as its words, is a reader that writes and runs no file."""
+    head = shell_head(words)
+    if head is None:
+        return False
+    program, args = os.path.basename(words[head]), words[head + 1:]
+    if program not in READ_COMMANDS or program == "find" and FIND_ACTIONS & set(args):
+        return False
+    if program == "sort" and any(a == "-o" or a.startswith(("-o", "--output")) for a in args):
+        return False
+    if program == "git":
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            i += 2 if args[i] in ("-C", "-c") else 1
+        return i < len(args) and args[i] in GIT_READS
+    return True
+
+
 def reads_only(name, t, cmd, cwd):
     """Whether a tool call only reads: a read tool, or a shell line whose commands are all readers (cat, grep, ls,
     git log and the like) and that writes or runs no file. Any other call, and a line that cannot be parsed, is not."""
@@ -1619,20 +1737,8 @@ def reads_only(name, t, cmd, cwd):
             if kind == "heredoc":
                 return False
             if words:
-                head = shell_head(words)
-                if head is None:
+                if not part_reads(words):
                     return False
-                program, args = os.path.basename(words[head]), words[head + 1:]
-                if program not in READ_COMMANDS or program == "find" and FIND_ACTIONS & set(args):
-                    return False
-                if program == "sort" and any(a == "-o" or a.startswith(("-o", "--output")) for a in args):
-                    return False
-                if program == "git":
-                    i = 0
-                    while i < len(args) and args[i].startswith("-"):
-                        i += 2 if args[i] in ("-C", "-c") else 1
-                    if i >= len(args) or args[i] not in GIT_READS:
-                        return False
                 seen = True
             words = []
     except Exception:
@@ -1641,8 +1747,8 @@ def reads_only(name, t, cmd, cwd):
 
 
 def rule_block(hk, h, st, name, t, cmd, room):
-    """The rules of past incidents for the files this call writes or runs and its working directory, newest first,
-    each once per context; a call that only reads gets none. What does not fit is counted with the command that lists
+    """The rules of past incidents for the files this call writes or runs, and for the directory of a command that acts
+    on its directory (`run_dirs`), newest first, each once per context; a call that only reads gets none. What does not fit is counted with the command that lists
     it. The first call on a file that a rule names is held (`hk.hold`), once per file and context: its rules are read
     before it runs. A rule for a directory comes with the call."""
     from . import hook as H
@@ -1653,7 +1759,7 @@ def rule_block(hk, h, st, name, t, cmd, room):
     if reads_only(name, t, cmd, cwd):
         return ""
     files = call_paths(name, t, cmd, cwd)
-    paths = list(dict.fromkeys(files + ([cwd] if cwd else [])))
+    paths = list(dict.fromkeys(files + run_dirs(name, t, cmd, cwd)))
     if not paths:
         return ""
     sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
@@ -1700,7 +1806,7 @@ ERROR_MAX = 4000                  # characters of a failed call's error that are
 
 def on_failure(hk, h, st):
     """PostToolUseFailure: the rules of past incidents whose error excerpt is in the error, then those for the call's
-    own files and directories (paths that only appear in the error's text are not matched: a failed grep or test prints
+    own files, not the directories above them (paths that only appear in the error's text are not matched: a failed grep or test prints
     any path). A rule shown before the call can come once more here; each once per context, at most FAIL_RULES."""
     from . import hook as H
     own = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
@@ -1723,7 +1829,10 @@ def on_failure(hk, h, st):
     ix = index(hk)
     sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
     seen = sub.setdefault("rules_err", {})
-    rows = [r for r in ix.rules_for_error(err) + ix.rules_at(paths, shared_dirs(hk), siblings=False) if r[2] not in seen]
+    own_files = {os.path.realpath(x) for x in paths if not os.path.isdir(x)}
+    rows = [r for r in ix.rules_for_error(err) +
+            [r for r in ix.rules_at(paths, shared_dirs(hk), siblings=False) if os.path.realpath(r[1]) in own_files]
+            if r[2] not in seen]
     lex, lines = hk.lex, [hk.lex.rule_fail_head]
     for rule, where, rid, *_ in rows:
         if rid in seen or len(lines) > FAIL_RULES:

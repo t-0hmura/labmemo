@@ -366,14 +366,17 @@ class LayersTest(unittest.TestCase):
             clock.return_value = "2026-12-06T04:00:06"
             self.tool("Write", file_path=os.path.join(self.beta, "notes.md"))
             clock.return_value = "2026-12-06T04:00:14"
-            self.run_hook("SessionStart", source="compact")
-            self.assertEqual(set(self.state()["work"]), {alpha, beta})
+            out = self.run_hook("SessionStart", source="compact")
+            self.assertIn("project beta の状態", out)                                      # the project last worked in
+            self.assertNotIn("project alpha の状態", out)
+            self.assertIn("この session で触れたほかの project（戻るときは現状の file を読む）：alpha %s" % alpha, out)
+            self.assertEqual(set(self.state()["work"]), {beta})
             clock.return_value = "2026-12-06T04:00:19"
             self.tool("Write", file_path=os.path.join(self.beta, "notes.md"))
             clock.return_value = "2026-12-06T04:00:24"
             out = self.run_hook("SessionStart", source="resume", transcript_path=path)   # a resume keeps the context:
             self.assertNotIn("の状態", out)                                               # no boundary, nothing leaves
-            self.assertEqual(self.state()["work"], {alpha: "2026-12-06T04:00:04", beta: "2026-12-06T04:00:19"})
+            self.assertEqual(self.state()["work"], {beta: "2026-12-06T04:00:19"})
             self.assertEqual(self.state()["since"], "2026-12-06T04:00:14")
             clock.return_value = "2026-12-06T04:00:29"
             out = self.run_hook("SessionStart", source="compact", cwd=self.beta, transcript_path=path)
@@ -496,9 +499,28 @@ class LayersTest(unittest.TestCase):
             small = dict(self.cfg, hook={"layers": {"state_max": 700}})
             out = self.run_hook("SessionStart", source="compact", cfg=small)
         self.assertIn("project pa の状態", out)
-        self.assertLess(out.index("project pa の状態"), out.index("project pi の状態") if "project pi の状態" in out
-                        else out.index("省いた状態"))
-        self.assertNotIn(os.path.join(root("pa"), "AGENTS.md"), out[out.index("省いた状態"):])
+        self.assertEqual(out.count("の状態（"), 1)
+        others = out[out.index("ほかの project"):].splitlines()[0]
+        self.assertNotIn(os.path.join(root("pa"), "AGENTS.md"), others)
+        self.assertIn(os.path.join(root("pi"), "AGENTS.md"), others)
+
+    def test_a_project_left_out_after_a_compaction_comes_when_the_work_goes_back_to_it(self):
+        with mock.patch.object(hook, "now", return_value="2026-12-06T04:00:04") as clock:
+            self.tool("Write", file_path=os.path.join(self.alpha, "notes.md"))
+            clock.return_value = "2026-12-06T04:00:06"
+            self.tool("Write", file_path=os.path.join(self.beta, "notes.md"))
+            clock.return_value = "2026-12-06T04:00:14"
+            self.assertNotIn("project alpha の状態", self.run_hook("SessionStart", source="compact"))
+            out = self.tool("Write", file_path=os.path.join(self.alpha, "notes.md"))
+            self.assertIn("project alpha の状態", out["additionalContext"])
+            self.assertNotIn("## 現状", out["additionalContext"])                                    # the short state
+            self.assertEqual(self.tool("Write", file_path=os.path.join(self.alpha, "notes.md")), {})   # once
+
+    def test_the_project_worked_in_comes_before_that_of_the_working_directory(self):
+        self.tool("Write", file_path=os.path.join(self.beta, "notes.md"))
+        out = self.run_hook("SessionStart", source="compact", cwd=self.alpha)
+        self.assertIn("project beta の状態", out)
+        self.assertNotIn("project alpha の状態", out)
 
     def test_the_order_of_the_projects_in_work_is_exact_within_a_minute(self):
         a, b = os.path.join(self.alpha, "AGENTS.md"), os.path.join(self.beta, "AGENTS.md")
@@ -822,22 +844,25 @@ class LayersTest(unittest.TestCase):
                 self.run_hook("SessionStart", source="clear", cfg=cfg, session_id=skill)
                 self.assertTrue(refused(call("Write", file_path="/w/README.md")))            # a cleared context
 
-    def test_a_compaction_gives_back_this_parts_statements_the_open_turns_and_the_latest_answers(self):
+    def test_a_compaction_gives_back_this_parts_statements_the_open_turns_and_their_answers(self):
         rows = [{"t": "2026-01-01T00:00:00", "kind": "user", "text": "古い発言"},
                 {"t": "2026-01-01T00:00:03", "kind": "answer", "q": "水は？", "text": "5 Å"},
                 {"t": "2026-01-01T00:00:04", "kind": "answer", "q": "水は？", "text": "6 Å"},
                 {"t": "2026-01-01T00:00:05", "kind": "end"},
-                {"t": "2026-01-03T00:00:00", "kind": "user", "text": "今の発言"}]
+                {"t": "2026-01-03T00:00:00", "kind": "user", "text": "今の発言"},
+                {"t": "2026-01-03T00:00:01", "kind": "answer", "q": "塩は？", "text": "0.1 M"},
+                {"t": "2026-01-03T00:00:02", "kind": "answer", "q": "塩は？", "text": "0.2 M"}]
         path = ledger.path_of(self.hk().state_path({"session_id": "s1"}))
         write(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
         write(self.hk().state_path({"session_id": "s1"}), json.dumps({"since": "2026-01-02T00:00:00"}))
         out = self.run_hook("SessionStart", source="compact")
         self.assertIn("今の発言", out)
         self.assertNotIn("古い発言", out)                                       # answered before the last compaction
-        self.assertIn("質問「水は？」への答え：6 Å", out)
-        self.assertNotIn("5 Å", out)                                            # the question was asked again
-        self.assertIn("（前の区間の発言と置き換わった答え 2 件は %s）" % path, out)
-        self.assertIn("要約にある承認・答えは、ここの発言・答えか記録した決定に原文がある物だけを根拠にし", out)
+        self.assertNotIn("水は？", out)                                         # its turn has ended
+        self.assertIn("質問「塩は？」への答え：0.2 M", out)
+        self.assertNotIn("0.1 M", out)                                          # the question was asked again
+        self.assertIn("（ほかの発言と答え 4 件は %s）" % path, out)
+        self.assertIn("要約にある承認・答えは、原文（ここの発言・答え、控えの file、記録した決定）がある物だけを根拠にし", out)
         entries = [{"t": "1", "kind": "user", "text": "a"}, {"t": "3", "kind": "user", "text": "open"},
                    {"t": "5", "kind": "user", "text": "new"}]
         self.assertEqual([r["text"] for r in selector.current_statements(entries, "4", "2")], ["open", "new"])
