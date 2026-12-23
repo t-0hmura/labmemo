@@ -9,7 +9,7 @@ import sys
 from .i18n import set_language, tx
 from . import CONSOLE_SCRIPT, __version__
 from .words import load_words
-from .core import DEFAULT_CONFIG, Memory, MemoryError_, expand, load_config
+from .core import DEFAULT_CONFIG, Memory, MemoryError_, expand, load_config, read_config
 from .store import REVIEW_STATES, StoreError, sha
 
 
@@ -42,10 +42,10 @@ def cmd_init(a):
             print(tx("labmemo: %s exists (use --force to overwrite)") % path, file=sys.stderr)
             return 2
         try:
-            previous, _ = load_config(path)
+            previous, _ = read_config(path)
         except (OSError, ValueError):
             previous = {}  # --force also replaces an unreadable or invalid config
-        for key in ("sources", "exclude_paths", "sessions"):
+        for key in ("sources", "exclude_paths", "sessions", "spaces", "space", "user"):
             if key in previous:
                 cfg[key] = previous[key]
                 kept.append(key)
@@ -121,11 +121,18 @@ def cmd_add(a):
     """Register a project and create any missing AGENTS.md, DECISIONS.md and LOG.md files."""
     import re
     try:
-        cfg, path = load_config(a.config)
+        from . import spaces
+        cfg, path = read_config(a.config)
+        space = spaces.pick(cfg, path, a.space, expand(a.dir))
+        m = Memory(*load_config(a.config, a.space, expand(a.dir)))
+        if space:                                        # a directory of a space is registered in the space's own file
+            cfg, path = read_config(space["config"])
+            if not spaces.under(expand(a.dir), space["root"]):
+                raise ValueError(tx("%s is outside the space %s (%s)") % (expand(a.dir), space["name"], space["root"]))
         text = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
         if not text:                                     # no config yet: start from what `init` writes
             cfg = _new_config()
-        m = Memory(cfg, path)
+            m = Memory(cfg, path)
         known = m._projects()
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         print(tx("labmemo: %s") % e, file=sys.stderr)
@@ -148,7 +155,8 @@ def cmd_add(a):
         if taken:
             print(tx("labmemo: the name %s is taken by %s; give another with --name") % (name, known[taken]["root"]), file=sys.stderr)
             return 2
-        entry = {"type": "project", "name": name, "root": root}
+        shared = os.path.relpath(os.path.realpath(root), os.path.realpath(os.path.dirname(path))) if space else root
+        entry = {"type": "project", "name": name, "root": shared}     # relative in a file that others use elsewhere
         if a.aliases:
             entry["aliases"] = a.aliases
         if a.domains:
@@ -195,7 +203,9 @@ def cmd_check(m, a):
 
     m.refresh()
     by = collections.Counter((r["project"] or r["scope"], r["kind"]) for r in m.records.values())
+    from . import spaces
     problems = checks.project_layout(m) + checks.hook_state(m)
+    problems += [m.words.space_ignored % (m.config_path, what) for what in spaces.info(m).get("ignored") or []]
     for rid, r in m.records.items():
         for key in ("replaced_by", "supersedes"):
             target = r.get("links", {}).get(key)
@@ -347,16 +357,18 @@ def cmd_eval(m, a):
 
 def _modules():
     """The modules that add subcommands of their own (each has COMMANDS, register(subparsers) and run(memory, args))."""
-    from . import fulltext, hook, judge, nightly, refs, users, visualize, writer
-    return [writer, hook, refs, fulltext, nightly, judge, visualize, users]
+    from . import fulltext, hook, judge, nightly, refs, spaces, users, visualize, writer
+    return [writer, hook, refs, fulltext, nightly, judge, visualize, users, spaces]
 
 
 def _language(argv):
     """The configured language, read before the parser is built so that the help and argparse's messages are in it."""
     config_arg = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
     config_arg.add_argument("--config")
+    config_arg.add_argument("--space")
     try:
-        cfg, _ = load_config(config_arg.parse_known_args(argv)[0].config)
+        known = config_arg.parse_known_args(argv)[0]
+        cfg, _ = load_config(known.config, known.space or os.environ.get("LABMEMO_SPACE"), os.getcwd())
         return load_words(cfg).language
     except (OSError, ValueError, argparse.ArgumentError):
         return "en"
@@ -368,6 +380,8 @@ def main(argv=None):
     set_language(language)
     p = argparse.ArgumentParser(prog=CONSOLE_SCRIPT, description=tx("Decisions, rules and know-how across projects, for coding agents."))
     p.add_argument("--config", help=tx("config file (default $LABMEMO_CONFIG or %s)") % DEFAULT_CONFIG)
+    p.add_argument("--space", default=os.environ.get("LABMEMO_SPACE") or None,
+                   help=tx("the set of records to use (default: the one of the working directory; see labmemo space)"))
     p.add_argument("--version", action="version", version="labmemo " + __version__)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("init", help=tx("write a config file"))
@@ -465,7 +479,7 @@ def main(argv=None):
                 p.error(tx("hook --prompt, --cwd and --tool-command require --dry-run"))
         return hook.run(a.config, a)
     try:
-        cfg, path = load_config(a.config)
+        cfg, path = load_config(a.config, a.space, os.getcwd())
         m = Memory(cfg, path)
     except (OSError, ValueError) as e:
         print(tx("labmemo: %s") % e, file=sys.stderr)
@@ -479,9 +493,14 @@ def main(argv=None):
 
 def _run(m, a, modules):
     """The commands that read the records, with the memory they share."""
+    from .spaces import SpaceError
     for mod in modules:
         if a.cmd in mod.COMMANDS:
-            return mod.run(m, a)
+            try:
+                return mod.run(m, a)
+            except SpaceError as e:
+                print(tx("labmemo: %s") % e, file=sys.stderr)
+                return 2
     try:
         if a.cmd == "search":
             found = m.search(a.query, a.projects, a.kinds, a.statuses, a.limit)
@@ -501,11 +520,14 @@ def _run(m, a, modules):
             else:
                 print(selector.recall(hk, a.project, a.task, a.command, a.path or ""))
         elif a.cmd == "note":
-            from . import verify
+            from . import spaces, verify
             body = sys.stdin.read() if a.body == "-" else a.body
             found = verify.credential("\n".join([a.title, body, a.conditions] + (a.sources or [])), m.config)
             if found:
                 raise MemoryError_(m.words.credential_refused % found)
+            other = spaces.foreign(m, "\n".join([a.title, body, a.conditions] + (a.sources or [])))
+            if other:
+                raise MemoryError_(m.words.space_refused % other)
             print(json.dumps(m.record_from(dict(vars(a), body=body)), ensure_ascii=False, indent=1))
         elif a.cmd == "read":
             from . import premises

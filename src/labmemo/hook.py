@@ -33,7 +33,7 @@ from contextlib import suppress
 
 from .i18n import tx
 from . import ledger, selector, sources
-from .core import Memory, MemoryError_, expand
+from .core import Memory, MemoryError_, expand, load_config
 from .store import fcntl, local_lock, private_local_dir, wait_for_lock
 from .words import JA
 
@@ -1345,12 +1345,20 @@ def applies(s, names, domains, lex=JA):
 
 # --- entry points -------------------------------------------------------------------------------------------
 
-def _memory(memory_or_config):
+def _memory(memory_or_config, space=None, directory=None):
     if isinstance(memory_or_config, Memory):
         return memory_or_config
     if isinstance(memory_or_config, dict):
         return Memory(memory_or_config, "config")
-    return Memory(config_path=memory_or_config)
+    return Memory(*load_config(memory_or_config, space, directory))
+
+
+def _spaces_of(memory_or_config, h):
+    """The spaces an event concerns ([None] when none are configured)."""
+    if isinstance(memory_or_config, (Memory, dict)):
+        return [None]
+    from . import spaces
+    return spaces.of_event(memory_or_config, h)
 
 
 def health_path(m):
@@ -1398,25 +1406,32 @@ def main(tool, config_path=None, stdin=None, stdout=None):
     """`labmemo hook claude|codex|agy`: the hook's JSON on stdin, the output on stdout; always 0."""
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout.buffer
-    hk, event, failed = None, "", ""
+    hooks, event, failed = [], "", ""
     try:
         h = json.loads(stdin.read().decode("utf-8", "replace"))
         if not isinstance(h, dict):
             return 0
         event = str(h.get("hook_event_name") or h.get("event") or "")[:40]
-        hk = Hook(_memory(config_path), tool)
-        if tool == "agy":
-            from . import agy
-            out = agy.run(hk, h)
-        else:
-            out = hk.run(h)
+        outs, names = [], _spaces_of(config_path, h)
+        for name in names[:1] if tool == "agy" else names:
+            hk = Hook(_memory(config_path, name), tool)
+            hooks.append(hk)
+            if tool == "agy":
+                from . import agy
+                outs.append(agy.run(hk, h))
+            else:
+                outs.append(hk.run(copy.deepcopy(h) if len(names) > 1 else h))
+        out = outs[0]
+        if len(outs) > 1:
+            from . import spaces
+            out = spaces.merge(outs)
         if out:
             stdout.write((out + "\n").encode("utf-8"))
             stdout.flush()
     except Exception as e:                                  # never break the prompt or the tool call
         failed = "%r" % (e,)
         sys.stderr.write(tx("labmemo hook: ignored an internal error: %r\n") % (e,))
-    if hk is not None:
+    for hk in hooks:
         try:
             hk.flush_log(detach=stdout is sys.stdout.buffer)
         except Exception as e:
@@ -1429,7 +1444,7 @@ def main(tool, config_path=None, stdin=None, stdout=None):
 def dry_run(tool, config_path, prompt, cwd, tool_command=None):
     """Show the actual prompt and optional tool hook output for a fresh, in-memory session."""
     try:
-        hk = Hook(_memory(config_path), tool, preview=True)
+        hk = Hook(_memory(config_path, directory=cwd), tool, preview=True)
         st = {}
         events = [("UserPromptSubmit", hk.event("UserPromptSubmit", {"cwd": cwd, "prompt": prompt}, st))]
         if tool_command is not None:
@@ -1465,7 +1480,7 @@ def brief_main(d, with_text=False, config_path=None, stdin=None, stdout=None):
     hk = None
     try:
         text = stdin.read().decode("utf-8", "replace") if with_text else ""
-        hk = Hook(_memory(config_path), "codex")
+        hk = Hook(_memory(config_path, directory=expand(d)), "codex")
         s = hk.brief(d, text)
         if s:
             stdout.write((s + "\n").encode("utf-8"))

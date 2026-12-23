@@ -43,6 +43,7 @@ labmemo search "His protonation"          # all projects, the shared rules, skil
 labmemo read petase-path:D12 petase-md:D2 # the full text and the revision
 ```
 
+- When `labmemo space` lists more than one space, your own records and an organization's are kept apart: a command reads the space of the working directory, and `labmemo --space NAME …` another one. Do not carry the content of one space into the records of another unless the user says it may be known there.
 - `recall` prints the project status, task rules matching the command or path, and one-line references to records named or matched by the task, including relevant incidents.
 - `search` spans all projects unless narrowed with `-p`; filter by kind with `-k decision`, `-k paper`, etc. Use `labmemo papers words…` to search paper pages and `labmemo sessions -q TEXT` to search user messages from past sessions.
 - If `search` misses a fact, narrow any fallback search to the work's dated directory or specific candidate files—never scan all session logs or an entire project. Once you find the fact (from a file, a past session, or the user), record it in the same turn: in the project's `AGENTS.md` if needed by one project, or in knowledge files if needed across projects.

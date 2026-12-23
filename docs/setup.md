@@ -112,6 +112,30 @@ labmemo search "a word from your own notes"
 
 `check` exits with status 1 if the config file is missing (`labmemo init`) or no project is registered (`labmemo add DIR`). Run `labmemo check --records` to also validate record formatting and references.
 
+### Your own records and those of an organization
+
+One installation keeps several separate sets of records, called spaces: your own and one for each organization. Work under an organization's directory uses its space, and all other work uses yours.
+
+```bash
+labmemo space add acme ~/work/acme --user sato   # the directory that holds the organization's projects
+labmemo space                                    # the spaces; * marks the one of the working directory
+labmemo --space acme search "retry limit"        # name a space from anywhere (or set LABMEMO_SPACE)
+```
+
+`space add` writes `~/work/acme/.labmemo/config.json` and moves the projects registered under that directory into it. Commit `.labmemo/` with the organization's records. A colleague clones the repository and runs the same `space add`, which keeps the existing file.
+
+| | Your own space | An organization's space |
+|---|---|---|
+| Configuration | `~/.config/labmemo/config.json` | `<directory>/.labmemo/config.json`, shared through Git |
+| Shared records (`note`) | `~/.labmemo` | `<directory>/.labmemo/records`, shared through Git |
+| Saved messages, cache, and index | On your computer | On your computer, in a directory of their own (`<state_dir>/spaces/<name>`) |
+| Your name | `user` | `user` in the `spaces` entry of your own configuration |
+
+- Search, hooks, and past sessions show the records of the current space only. A tool call that names a file of another space also gets that space's rules.
+- `record` and `note` write nothing when the text names a record ID (such as `diary:D12`) or a path of another space. A mention of the content without an ID or a path is not detected, so read what goes into shared records.
+- A shared configuration can set the language, projects, shared records, task rules, and display options. labmemo ignores settings there that would run a command (`judge`), write or read outside the shared directory, or change whose name is recorded; `labmemo check` lists them.
+- Spaces keep records apart; they do not restrict access. Anyone who can read the repository can read its records.
+
 ## Agent connection
 
 Connect Claude Code or Codex using the plugin, `labmemo setup`, or manual configuration; connect agy (Antigravity CLI) using `labmemo setup` or manual configuration. Use only one method per client so hooks do not run twice.

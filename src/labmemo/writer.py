@@ -35,7 +35,7 @@ except ImportError:                                  # not POSIX: writing projec
     fcntl = None
 
 from .i18n import tx
-from . import ledger, sources, users, verify
+from . import ledger, sources, spaces, users, verify
 from .text import normalize
 from .words import JA
 
@@ -737,7 +737,8 @@ class Writer:
             if len(hits) != 1:
                 if getattr(e, "candidates", None):                # the name is ambiguous, not unknown
                     raise WriteError(v.project_ambiguous % (project, e))
-                raise WriteError(v.project_unknown % project)
+                there = spaces.where(self.m, project)
+                raise WriteError(v.space_elsewhere % (project, there, there) if there else v.project_unknown % project)
             name = hits[0]
         return name, self.m.projects[name]["root"].rstrip("/")
 
@@ -1840,6 +1841,9 @@ def run(memory, a):
             raise WriteError(str(e)) from e
         if found:
             raise WriteError(v.credential_refused % found)
+        other = spaces.foreign(memory, "\n".join(args[1:]))
+        if other:
+            raise WriteError(v.space_refused % other)
         if "--if-revision" in args:
             i = args.index("--if-revision")
             if a.action not in REVISION_ACTIONS or len(args) < 3 or i + 1 >= len(args) or "--if-revision" in args[i + 1:]:

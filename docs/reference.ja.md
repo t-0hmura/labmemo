@@ -81,6 +81,7 @@ Claude Code で手順の失敗が通知されると、完了扱いが取り消�
 |---|---|
 | `init [--store DIR] [--harness DIR] [--language en\|ja] [--force]` | 設定ファイルを作成する。共通の記録の保存先と言語を指定でき、既存の作業環境を source に追加できる。`--force` で設定を上書きすると、`sources`、`exclude_paths`、`sessions` を引き継ぎ、引き継いだ項目名を表示する。 |
 | `add [DIR] [--name NAME] [--alias A]… [--domain D]…` | ディレクトリ（省略時は作業ディレクトリ）をプロジェクトとして登録する。設定の `sources` に 1 行追加し、ほかの行は元のまま残す。`AGENTS.md`、`DECISIONS.md`、`LOG.md` のうち、存在しないファイルを作成する。`recall` は `AGENTS.md` からプロジェクトの現状を読み込む。登録済みのディレクトリでは設定を変更せず、ほかのプロジェクトが使っている名前では何も変更しない。 |
+| `space [list]`、`space add NAME DIR [--user NAME]` | [空間](setup.ja.md#個人の記録と組織の記録)の一覧を表示する。または組織の空間を追加する。どのコマンドも、先頭に `--space NAME` を付けると、作業ディレクトリの空間の代わりに指定した空間を使う。 |
 | `setup claude\|codex\|agy [--apply] [--config PATH]` | ユーザー単位の hook と skill に対する変更内容と、適用するコマンドを表示する。`--apply` を付けると適用する。 |
 | `check [--records] [--json]` | プロジェクトと記録の件数、問題を報告し、設定ファイルがない場合やプロジェクトが未登録の場合など、問題があれば終了コード 1 を返す。`AGENTS.md` と `CLAUDE.md`・`.claude/CLAUDE.md`・`CLAUDE.local.md` のいずれかが併存し、どのファイルにも `@AGENTS.md` の取り込みがないプロジェクトや、Claude Code が推奨する 200 行または Codex が読み込む指示ファイル全体の上限（`~/.codex/config.toml` の `project_doc_max_bytes`、既定は 32 KiB）を超えた現状のファイルを検出する。`--records` を付けると、`LOG.md` の行番号への参照、過去 14 日間の incident で `Affects:` の行がないもの、16 KB を超え話題も索引もない `DECISIONS.md`、壊れた参照、置き換え済みの決定への参照も示す。さらに、hook が最後に記録した呼び出しを表示し、記録された失敗や、最後の成功から 14 日以上経過していることも報告する。 |
 

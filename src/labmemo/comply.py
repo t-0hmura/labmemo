@@ -8,7 +8,7 @@ import os
 import re
 import time
 
-from . import fulltext
+from . import fulltext, spaces
 from .hook import Hook, operation_texts
 
 DEFAULT_DAYS = 7
@@ -227,7 +227,7 @@ def evaluate(m, files=None, codex=False, days=DEFAULT_DAYS, examples=EXAMPLES):
         except OSError as e:
             problems.append(str(e))
             continue
-        if cwd and hidden.dir(cwd):
+        if cwd and hidden.dir(cwd) or not spaces.holds(m, cwd):
             continue
         read += 1
         for o, (ops, ok, bad) in zip(out, counts):

@@ -31,7 +31,7 @@ import time
 import unicodedata
 
 from .i18n import tx
-from . import ledger, sources
+from . import ledger, sources, spaces
 from .store import fcntl
 from .core import expand
 from .words import JA
@@ -672,7 +672,7 @@ def sessions(m, query=None, codex=False, limit=20, seconds=None, status=None):
         if hidden(path):
             continue
         cwd, texts = _session_info(m, path, st, codex, patterns, policy)
-        if not texts or (cwd and hidden.dir(cwd)):
+        if not texts or (cwd and hidden.dir(cwd)) or not spaces.holds(m, cwd):
             continue
         item = {"path": path, "time": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%m-%d %H:%M"),
                 "mtime": datetime.datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds"),

@@ -49,7 +49,8 @@ def _glob_root(pat):
     return "/".join([os.path.realpath(head).rstrip("/")] + parts[k:])
 
 
-def load_config(path=None):
+def read_config(path=None):
+    """(the configuration file as it is written, its path)."""
     path = expand(path or os.environ.get("LABMEMO_CONFIG") or DEFAULT_CONFIG)
     if not os.path.exists(path):
         return {"store": "~/.labmemo", "sources": []}, path
@@ -58,6 +59,19 @@ def load_config(path=None):
     if not isinstance(cfg, dict):
         raise ValueError(tx("%s: the config must be a JSON object") % path)
     return cfg, path
+
+
+def load_config(path=None, space=None, directory=None):
+    """(configuration, its path) for the space of a name, else of a directory, else the person's own (spaces.py). Without
+    "spaces" in the file this is the file."""
+    cfg, path = read_config(path)
+    if not cfg.get("spaces"):
+        if space:
+            from . import spaces
+            spaces.pick(cfg, path, space)                # an unknown name is an error, not silently the person's own
+        return cfg, path
+    from . import spaces
+    return spaces.view(cfg, path, spaces.pick(cfg, path, space, directory))
 
 
 class Memory:
@@ -78,7 +92,8 @@ class Memory:
         elif state_dir is not None:
             self.cache_dir, self._explicit_cache_dir = self.state_dir, False
         elif env_cache:
-            self.cache_dir, self._explicit_cache_dir = expand(env_cache), True
+            inner = config["_space"]["name"] if (config.get("_space") or {}).get("root") else ""
+            self.cache_dir, self._explicit_cache_dir = os.path.join(expand(env_cache), *(["spaces", inner] if inner else [])), True
         elif config.get("cache_dir"):
             self.cache_dir, self._explicit_cache_dir = expand(config.get("cache_dir"), base), True
         else:
@@ -705,6 +720,10 @@ class Memory:
             e = MemoryError_(tx("%r matches several projects: %s") % (name, ", ".join(sorted(hits))))
             e.candidates = sorted(hits)
             raise e
+        from . import spaces
+        there = spaces.where(self, name)
+        if there:
+            raise MemoryError_(self.words.space_elsewhere % (name, there, there))
         near = sorted(p for p in self.projects if low in normalize(p) or normalize(p) in low)
         raise MemoryError_(tx("unknown project %r%s") % (name, (tx(" (did you mean: %s?)") % ", ".join(near)) if near else ""))
 
