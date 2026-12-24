@@ -747,23 +747,31 @@ class TidyTests(WriterTestBase):
     def test_only_labmemo_session_files_are_pruned(self) -> None:
         sess = os.path.join(self.ws.state_dir, "sessions")
         os.makedirs(sess, exist_ok=True)
-        state = json.dumps({"shown_projects": [], "shown_rules": [], "shown_scenes": [], "prompts": [], "agy_queue": []})
-        files = {
-            "old-session.json": state,
-            "new-session.json": state,
-            ".session.lock": "",
-            "notes.txt": "kept by the user",
-            "other-tool.json": '{"cursor": 3}',
-            "broken.json": "{",
+        flat = json.dumps({"shown_projects": [], "shown_rules": [], "shown_scenes": [], "prompts": [], "agy_queue": []})
+        nested = json.dumps({"buckets": {"personal|/vault|": {"shown_projects": [], "prompts": []}}})
+        idle, live, gone, fresh = (f"{c}-s1-{k * 12}.json" for c, k in zip(("claude", "codex", "agy", "agy"), "abcd"))
+        day = 86400
+        files = {  # name: (content, age in days, kept)
+            "old-session.json": (flat, 40, False),
+            "new-session.json": (flat, 1, True),
+            idle: (nested, 40, False),
+            f".{idle}.lock": ("", 90, False),
+            live: (nested, 1, True),
+            f".{live}.lock": ("", 90, True),
+            f".{gone}.lock": ("", 40, False),
+            f".{fresh}.lock": ("", 1, True),
+            ".session.lock": ("", 40, True),
+            ".other-tool.json.lock": ("", 40, True),
+            "notes.txt": ("kept by the user", 40, True),
+            "other-tool.json": ('{"buckets": {}}', 40, True),
+            "broken.json": ("{", 40, True),
         }
-        for fn, txt in files.items():
+        for fn, (txt, age, _) in files.items():
             atomic_write(os.path.join(sess, fn), txt)
-            if fn != "new-session.json":
-                old = time.time() - 40 * 86400
-                os.utime(os.path.join(sess, fn), (old, old))
+            os.utime(os.path.join(sess, fn), (time.time() - age * day,) * 2)
         res = tidy_workspace(self.ws, self.db, today=TODAY)
-        self.assertEqual([os.path.basename(p) for p in res["pruned_sessions"]], ["old-session.json"])
-        self.assertEqual(set(files) - set(os.listdir(sess)), {"old-session.json"})
+        self.assertEqual(set(os.listdir(sess)), {fn for fn, (_, _, kept) in files.items() if kept})
+        self.assertEqual({os.path.basename(p) for p in res["pruned_sessions"]}, {"old-session.json", idle})
 
     def test_rotation_retry_does_not_duplicate_entries(self) -> None:
         log = self.put_old_log(self.qsar)

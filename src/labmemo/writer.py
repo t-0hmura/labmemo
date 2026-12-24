@@ -1953,7 +1953,11 @@ def _trim_track_to_8kb(proj: ProjectSpec, track_path: str, log_path: str, dt: st
     return True
 
 
+_SESSION_NAME_RE = re.compile(r"(?:claude|codex|agy)-.+-[0-9a-f]{12}\.json")
+
+
 def _prune_session_files(state_dir: str, max_age_days: int = 30) -> list[str]:
+    """Delete idle hook session files with their lock files, and old lock files whose session file is gone."""
     sess_dir = os.path.join(state_dir, "sessions")
     if not os.path.isdir(sess_dir):
         return []
@@ -1966,14 +1970,21 @@ def _prune_session_files(state_dir: str, max_age_days: int = 30) -> list[str]:
     for fn in names:
         fp = os.path.join(sess_dir, fn)
         with contextlib.suppress(OSError):
-            if os.path.getmtime(fp) < cutoff and _is_session_state(fp):
+            if os.path.getmtime(fp) >= cutoff:
+                continue
+            if _is_session_state(fp):
                 os.unlink(fp)
                 removed.append(fp)
+                os.unlink(os.path.join(sess_dir, f".{fn}.lock"))
+            elif fn.startswith(".") and fn.endswith(".lock"):
+                owner = fn[1 : -len(".lock")]
+                if _SESSION_NAME_RE.fullmatch(owner) and not os.path.exists(os.path.join(sess_dir, owner)):
+                    os.unlink(fp)
     return removed
 
 
 def _is_session_state(path: str) -> bool:
-    """Whether ``path`` is a session file written by the labmemo hook (:class:`labmemo.hook.SessionState`)."""
+    """Whether ``path`` is a session file of the labmemo hook: one with ``buckets``, or a flat one of earlier versions."""
     if not path.endswith(".json") or not os.path.isfile(path):
         return False
     try:
@@ -1981,7 +1992,11 @@ def _is_session_state(path: str) -> bool:
             data = json.load(fh)
     except (OSError, ValueError):
         return False
-    return isinstance(data, dict) and {"shown_projects", "shown_rules"} <= data.keys()
+    if not isinstance(data, dict):
+        return False
+    if _SESSION_NAME_RE.fullmatch(os.path.basename(path)) and isinstance(data.get("buckets"), dict):
+        return True
+    return {"shown_projects", "shown_rules"} <= data.keys()
 
 
 def _find_h2_bounds(lines: list[str], heading_re: re.Pattern[str]) -> tuple[int, int]:
