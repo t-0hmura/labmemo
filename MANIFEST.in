@@ -1,0 +1,13 @@
+# Files of the repository that setuptools does not add to the source distribution on its own
+include MANIFEST.in .gitignore README.ja.md
+graft docs
+graft examples
+graft scripts
+graft tests
+graft skills
+graft bin
+graft hooks
+graft .claude-plugin
+graft .codex-plugin
+graft .agents
+global-exclude __pycache__ *.py[cod] .DS_Store

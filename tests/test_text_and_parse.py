@@ -8,6 +8,7 @@ import string
 import tempfile
 import unittest
 
+from isolation import IsolatedTestCase
 from labmemo.config import ProjectSpec
 from labmemo.parse import (
     extract_text_edges,
@@ -23,7 +24,7 @@ from labmemo.parse import (
 from labmemo.text import detect_secret, fts_query, fts_tokens, snippet, units
 
 
-class TextAndSecretTests(unittest.TestCase):
+class TextAndSecretTests(IsolatedTestCase):
     def test_bilingual_scientific_units(self) -> None:
         toks = units("Evaluate D-MPNN on mol-prep:D3 (10.1021/jm9602928) 骨格分割と塩除去は遅い")
         self.assertIn("d_mpnn", toks)
@@ -60,7 +61,7 @@ class TextAndSecretTests(unittest.TestCase):
         self.assertLessEqual(len(sn), 85)
 
 
-class ParserTests(unittest.TestCase):
+class ParserTests(IsolatedTestCase):
     def test_scientific_false_positive_edge_filtering(self) -> None:
         text = (
             "Optimize with B3LYP-D3(BJ) and DFT-D3 dispersion on vitamin D3; "

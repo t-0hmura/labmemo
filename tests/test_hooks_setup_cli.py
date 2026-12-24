@@ -5,10 +5,10 @@ from __future__ import annotations
 import io
 import json
 import os
-import tempfile
 import unittest
 from unittest import mock
 
+from isolation import IsolatedTestCase
 from labmemo.cli import main
 from labmemo.config import atomic_write, load_workspace
 from labmemo.db import MemoDB
@@ -17,15 +17,11 @@ from labmemo.setup import init_workspace, mount_shared_space, register_project_i
 from labmemo.writer import Writer
 
 
-class HooksSetupAndCLITests(unittest.TestCase):
+class HooksSetupAndCLITests(IsolatedTestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.base = self._tmp.name
-        self.cache_dir = os.path.join(self.base, "cache")
-        self.old_env = {k: os.environ.get(k) for k in ("LABMEMO_CONFIG", "LABMEMO_CACHE_DIR")}
+        super().setUp()
         self.p_cfg = os.path.join(self.base, "config", "config.json")
         os.environ["LABMEMO_CONFIG"] = self.p_cfg
-        os.environ["LABMEMO_CACHE_DIR"] = self.cache_dir
 
         # Shared space with a custom skill (`qsar-split/SKILL.md`), a shared project, and a paper
         self.shared_root = os.path.join(self.base, "chem-lab")
@@ -61,14 +57,6 @@ class HooksSetupAndCLITests(unittest.TestCase):
                 rule="Never pass --fit on test CSV.",
                 on=["scripts/featurize.py"],
             )
-
-    def tearDown(self) -> None:
-        for k, v in self.old_env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-        self._tmp.cleanup()
 
     def test_setup_all_syncs_hooks_and_shared_skills_and_uninstalls_safely(self) -> None:
         fake_home = os.path.join(self.base, "fake_home")

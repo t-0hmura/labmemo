@@ -58,7 +58,11 @@ class WriterTestBase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.base = os.path.realpath(self._tmp.name)
         self.cfg = os.path.join(self.base, "personal", "config.json")
-        env = {"LABMEMO_CACHE_DIR": os.path.join(self.base, "cache"), "LABMEMO_CONFIG": self.cfg}
+        env = {
+            "LABMEMO_CACHE_DIR": os.path.join(self.base, "cache"),
+            "LABMEMO_CONFIG": self.cfg,
+            "XDG_STATE_HOME": os.path.join(self.base, "state"),
+        }
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)

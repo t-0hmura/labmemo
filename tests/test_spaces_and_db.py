@@ -5,29 +5,18 @@ from __future__ import annotations
 import json
 import os
 import stat
-import tempfile
 import unittest
 
+from isolation import IsolatedTestCase
 from labmemo.config import atomic_write, load_workspace
 from labmemo.db import MemoDB
 from labmemo.setup import check_workspace, init_workspace, mount_shared_space, register_project_in_config
 
 
-class SpaceAndSQLiteTests(unittest.TestCase):
+class SpaceAndSQLiteTests(IsolatedTestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.base = self._tmp.name
-        self.old_env = {k: os.environ.get(k) for k in ("LABMEMO_CONFIG", "LABMEMO_CACHE_DIR", "LABMEMO_WORKER")}
-        self.cache_dir = os.path.join(self.base, "local_cache")
-        os.environ["LABMEMO_CACHE_DIR"] = self.cache_dir
-
-    def tearDown(self) -> None:
-        for k, v in self.old_env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-        self._tmp.cleanup()
+        super().setUp()
+        self.cache_dir = os.environ["LABMEMO_CACHE_DIR"]
 
     def test_shared_permissions_and_forbidden_keys(self) -> None:
         shared_root = os.path.join(self.base, "chem-lab")

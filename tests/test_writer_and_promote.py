@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
 import os
-import tempfile
 import unittest
 import zipfile
 
+from isolation import IsolatedTestCase
 from labmemo.config import ConfigError, atomic_write, load_workspace
 from labmemo.db import MemoDB
 from labmemo.setup import check_workspace, init_workspace, mount_shared_space, register_project_in_config
@@ -69,13 +69,10 @@ def _make_sample_xlsx(path: str) -> None:
         )
 
 
-class WriterAndPromoteTests(unittest.TestCase):
+class WriterAndPromoteTests(IsolatedTestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.base = self._tmp.name
-        self.cache_dir = os.path.join(self.base, "cache")
-        self.old_cache = os.environ.get("LABMEMO_CACHE_DIR")
-        os.environ["LABMEMO_CACHE_DIR"] = self.cache_dir
+        super().setUp()
+        self.cache_dir = os.environ["LABMEMO_CACHE_DIR"]
 
         self.shared_root = os.path.join(self.base, "chem-lab")
         self.nda_root = os.path.join(self.base, "nda-vault")
@@ -95,13 +92,6 @@ class WriterAndPromoteTests(unittest.TestCase):
         register_project_in_config(ws1.shared_spaces["chem-lab"], "mol-prep", self.sh_proj)
         register_project_in_config(ws1.shared_spaces["nda-vault"], "secret-lead", self.nda_proj)
         self.ws = load_workspace(self.p_cfg)
-
-    def tearDown(self) -> None:
-        if self.old_cache is None:
-            os.environ.pop("LABMEMO_CACHE_DIR", None)
-        else:
-            os.environ["LABMEMO_CACHE_DIR"] = self.old_cache
-        self._tmp.cleanup()
 
     def test_distributed_shared_ids_and_two_mode_promote_workflow(self) -> None:
         with MemoDB(self.ws) as db:
@@ -272,7 +262,9 @@ class WriterAndPromoteTests(unittest.TestCase):
         with open(nov_log, encoding="utf-8") as fh:
             self.assertIn("## 2026-11-10 November entry", fh.read())
         with open(os.path.join(self.p_proj, "LOG.md"), encoding="utf-8") as fh:
-            self.assertNotIn("## 2026-11-10 November entry", fh.read())
+            main_log = fh.read()
+        self.assertIn("## 2026-12-25 Today entry", main_log)
+        self.assertNotIn("## 2026-11-10 November entry", main_log)
         self.assertLessEqual(os.path.getsize(os.path.join(self.p_proj, "AGENTS.md")), 8192)
 
     def test_parallel_multiprocess_locking(self) -> None:
