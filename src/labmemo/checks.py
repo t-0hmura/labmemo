@@ -159,12 +159,15 @@ def _core(m):
     paths = [os.path.join(h, "AGENTS.md") for h in _homes(m)]
     if m.config.get("core_rules"):
         paths.append(expand(m.config["core_rules"], m.base))
+    for cp in m.config.get("_extra_core_rules") or ():
+        paths.append(expand(cp, m.base))
     return "\n".join(_read(p) for p in paths if not m._excluded(p))
 
 
 def _shelves(m):
     out = [os.path.join(h, "bookshelf") for h in _homes(m)]
-    out += [expand(s["root"], m.base) for s in m.config.get("sources", []) if s.get("type") == "bookshelf"]
+    out += [expand(s["root"], m.base) for s in m.config.get("sources", [])
+            if s.get("type") == "bookshelf" and not s.get("readonly")]
     return out
 
 

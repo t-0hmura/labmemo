@@ -10,7 +10,7 @@ labmemo には、Linux または macOS と、Python 3.11 以降が必要です�
 
 ```bash
 uv tool install labmemo
-labmemo init                      # ~/.config/labmemo/config.json（または $LABMEMO_CONFIG）を書く
+labmemo init --language ja        # ~/.config/labmemo/config.json（または $LABMEMO_CONFIG）を書く
 ```
 
 `pipx install labmemo` や `pip install labmemo` でも同様にインストールできます。uv でインストールした場合の更新は `uv tool upgrade labmemo` です。開発版をインストールするには、リポジトリを指定します（`uv tool install git+https://github.com/t-0hmura/labmemo`）。
@@ -19,7 +19,7 @@ labmemo init                      # ~/.config/labmemo/config.json（または $L
 
 クローンしたリポジトリからインストールする場合は `setuptools>=77` が必要です。環境になければ pip が PyPI から取得します。すでに `setuptools>=77` がある環境では、`pip install --no-build-isolation .` でオフラインでもインストールできます。
 
-記録と出力の言語は、既定では英語です。日本語にするには `labmemo init --language ja` を実行します。エージェントが labmemo をインストールする際、ユーザーが日本語を使っていれば、日本語に設定するかを確認します。
+記録と出力の言語は、既定では英語（`"en"`）です。日本語で使う場合は `labmemo init --language ja` を実行します。エージェントが labmemo をインストールする際、ユーザーが日本語を使っていれば、日本語に設定するかを確認します。
 
 ## 設定
 
@@ -29,13 +29,15 @@ labmemo init                      # ~/.config/labmemo/config.json（または $L
 {
   "store": "~/.labmemo",
   "keywords": "~/.labmemo/keywords.tsv",
-  "language": "en",
+  "language": "ja",
   "sources": [
-    {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path"], "domains": ["research"]},
+    {"type": "project", "name": "solubility-qsar", "root": "~/work/solubility-qsar", "aliases": ["溶解度予測"], "domains": ["research"]},
+    {"type": "project", "name": "mol-prep", "root": "~/work/mol-prep", "domains": ["research"]},
+    {"type": "project", "name": "virtual-screen", "root": "~/work/virtual-screen", "domains": ["research"]},
     {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"},
     {"type": "bookshelf", "root": "~/papers"}
   ],
-  "exclude_paths": ["~/work/petase-path/private"]
+  "exclude_paths": ["~/work/mol-prep/private"]
 }
 ```
 
@@ -45,7 +47,7 @@ source の種類によっては、次の項目も指定できます。
 
 - `project`：`"dated": false` にすると、日付付きの作業ディレクトリを読み込まない。
 - `bookshelf`：`"pages"` で、PDF から抽出した本文の保存先を指定する。
-- `"harness"`：`"decisions_project"` で、既存の作業環境の skill や規則が `D12` のように番号だけで参照する決定を、どのプロジェクトのものとして扱うかを指定する。
+- `"harness"`：`"decisions_project"` で、既存の作業環境の skill や規則が `D3` のように番号だけで参照する決定を、どのプロジェクトのものとして扱うかを指定する。
 
 設定内の相対パスは、設定ファイルのあるディレクトリを基準に解決されます。最上位のキーはすべて省略可能です。
 
@@ -57,8 +59,8 @@ source の種類によっては、次の項目も指定できます。
 | `timezone` | システムの時間帯（種類が `"harness"` の source があれば `Asia/Tokyo`） | プロジェクトのファイルに記録する日付を決める時間帯。 |
 | `state_dir` | `$XDG_STATE_HOME/labmemo`（`~/.local/state/labmemo`） | hook の状態と報告を置くディレクトリ（キャッシュの既定の保存先でもある）。 |
 | `cache_dir` | `state_dir` | 解析済みの記録と語数のキャッシュ（および `index_dir` 未設定時の参照用索引）を置くディレクトリ。環境変数 `LABMEMO_CACHE_DIR` がこのキーより優先される。`state_dir` がネットワーク上のファイルシステムにある場合は、`cache_dir` をローカルディスクに置く。 |
-| `records_dir` | 各プロジェクトの `root` | 全プロジェクトの記録をプロジェクト外にまとめて置くディレクトリ。たとえばプロジェクト `petase-path` では、`DECISIONS.md`・`LOG.md`・`log/` と、既存の `ARCHIVE.md` があればそれも `<records_dir>/petase-path/` 配下に置く。`AGENTS.md` はクライアントが読み込むため、プロジェクトの `root` に残る。このキーを設定する際は、既存のファイルを対応するディレクトリへ移動する。 |
-| `projects` | — | 設定済みのプロジェクト（既存の作業環境から読み込むものを含む）に追加する `aliases` や `domains`（例：`{"petase-path": {"aliases": ["PETase path"]}}`）。 |
+| `records_dir` | 各プロジェクトの `root` | 全プロジェクトの記録をプロジェクト外にまとめて置くディレクトリ。たとえばプロジェクト `solubility-qsar` では、`DECISIONS.md`・`LOG.md`・`log/` と、既存の `ARCHIVE.md` があればそれも `<records_dir>/solubility-qsar/` 配下に置く。`AGENTS.md` はクライアントが読み込むため、プロジェクトの `root` に残る。このキーを設定する際は、既存のファイルを対応するディレクトリへ移動する。 |
+| `projects` | — | 設定済みのプロジェクト（既存の作業環境から読み込むものを含む）に追加する `aliases` や `domains`（例：`{"solubility-qsar": {"aliases": ["溶解度予測"]}}`）。 |
 | `hook` | — | hook の動作、上限、状態の保存先（各項目は表の下を参照）。 |
 | `index_dir` | `cache_dir` の指定時はその場所、未指定時はシステムの一時ディレクトリ配下のユーザーごとのディレクトリ | 参照用の索引（記録から作成する SQLite ファイル）を置くディレクトリ。ローカルディスクに置く。 |
 | `sessions` | `~/.claude`、`~/.codex` | labmemo が過去のセッションを探すクライアントごとのディレクトリ（Claude Code は `projects/`、Codex は `sessions/` の下を探す）。キーは `claude` と `codex`。 |
@@ -71,7 +73,7 @@ source の種類によっては、次の項目も指定できます。
 - `layers`：hook の文字数の上限、閾値、および文献に関する語。`hook.layers.literature_words` に `["paper", "論文"]` のようなリストを設定すると、英語と日本語の既定語を置き換える。DOI と arXiv ID は設定にかかわらず判定に使われる。
 - `native_track`（既定は `"auto"`）：Claude Code 自身が読み込む project の現状を出力から省く（[hook](reference.ja.md#hook)）。`"off"` にすると通常どおり状態を出力する。
 - `ledger`（既定は `true`）：`false` にすると発言の保存と再表示を停止する。
-- `recall_words`：hook に状態を再出力させるプロンプトに一致する正規表現。
+- `recall_words`：hook にプロジェクトの状態を再出力させるプロンプトに一致する正規表現。
 - `startup_track`：[hook](reference.ja.md#hook) を参照。
 - `state_dir` と `scene_log`：それぞれ hook の状態と、出力した規則の記録の保存先。
 
@@ -82,19 +84,19 @@ source の種類によっては、次の項目も指定できます。
 各プロジェクトは次のように構成します。
 
 - プロジェクトのルートに、project の現状を記す `AGENTS.md` と経緯を記す `LOG.md` を置く。
-- `DECISIONS.md` では、既定の見出し `## Decisions` を使うか、話題ごとに `##` 見出しを設けて決定の記録時に `--topic` で指定する。
-- `## Constraints` では、各制約の先頭（箇条書きでは記号の直後）に `S1` や `S2` のような番号を付ける。
+- `DECISIONS.md` では、既定の見出し `## 決定`（英語では `## Decisions`）を使うか、話題ごとに `##` 見出しを設けて決定の記録時に `--topic` で指定する。
+- `## 本 project 固有の制約`（英語では `## Constraints`）では、各制約の先頭（箇条書きでは記号の直後）に `S1` や `S2` のような番号を付ける。
 
 Claude Code の v2.1.277 以降は、作業ディレクトリおよびその上位ディレクトリに `CLAUDE.md` がなければ、Claude Code 自身が `AGENTS.md` を読み込みます。`CLAUDE.md` があるプロジェクトや、それより前のバージョンでは、`CLAUDE.md` に `@AGENTS.md` の行を追加します。
 
-既存の記録でプリセットと異なる見出しを使っている場合は、`words` を設定します。たとえば次の設定では、project の現状の `## Current state` と `## To do` を読み込み、`record done` は後者を使います。
+既存の記録でプリセットと異なる見出しを使っている場合は、`words` を設定します。たとえば次の設定では、project の現状の `## 現在の状態` と `## やること` を読み込み、`record done` は後者を使います。
 
 ```json
 {
-  "language": "en",
+  "language": "ja",
   "words": {
-    "track_state": "Current state",
-    "track_todo": "To do"
+    "track_state": "現在の状態",
+    "track_todo": "やること"
   }
 }
 ```
@@ -109,34 +111,35 @@ Claude Code の v2.1.277 以降は、作業ディレクトリおよびその上�
 
 ```bash
 labmemo check
-labmemo search "自分の記録にある語"
+labmemo search "骨格分割"
 ```
 
 `check` は設定ファイルがない場合やプロジェクトが未登録の場合に終了コード 1 を返します。設定ファイルは `labmemo init` で作成し、プロジェクトは `labmemo add DIR` で登録します。`labmemo check --records` では記録の書式と参照も点検します。
 
-### 個人の記録と組織の記録
+### 個人用と共用用の記録
 
-labmemo を 1 つ入れるだけで、記録を「空間」ごとに分けて管理できます。空間は、個人用が 1 つと、組織ごとに 1 つずつです。組織のディレクトリの下で作業すると組織の空間、それ以外では個人の空間を使います。
+1 つの labmemo で、記録を「空間（space）」ごとに分けて管理できます。個人用の空間が 1 つと、研究室・研究所・チームなどの共用用の空間が 1 つ以上です。共用空間のディレクトリ配下で作業するとその共用空間を使い、それ以外の場所では個人用の空間を使います。
 
 ```bash
-labmemo space add labA ~/work/labA --user userA  # 組織のプロジェクトを置くディレクトリ
-labmemo space                                    # 空間の一覧。* は作業ディレクトリの空間
-labmemo --space labA search "再試行の上限"       # どこからでも空間を指定（LABMEMO_SPACE でも可）
+labmemo space add chem-lab /shared/chem-lab --user sato   # 共用プロジェクトを置くディレクトリ
+labmemo space                                             # 空間の一覧。* は作業ディレクトリの空間
+labmemo --space chem-lab search "骨格分割"                # どこからでも空間を指定（LABMEMO_SPACE でも可）
 ```
 
-`space add` は `~/work/labA/.labmemo/config.json` を作成し、そのディレクトリの下にある登録済みのプロジェクトを移します。`.labmemo/` は組織の記録と一緒にコミットしてください。同僚は、リポジトリをクローンして同じ `space add` を実行します。すでにある設定はそのまま使われます。
+`space add` は `/shared/chem-lab/.labmemo/config.json` を作成し（すでにある場合はそのまま使い）、そのディレクトリ配下にある登録済みのプロジェクトを個人の設定から共用の設定へ移します。`/shared/chem-lab/.labmemo/` は Git リポジトリで共有しても（メンバーはクローン後に同じ `space add` を実行します）、共用ファイルシステム上に直接置いてもかまいません。共用ディレクトリにグループの書き込み権限または setgid ビット（`2775`）が付いている場合、labmemo はファイルを `0664`、ディレクトリを `2775` の権限で作成するため、同じ Unix グループのメンバーが同時に記録を更新できます。
 
-| | 個人の空間 | 組織の空間 |
+| | 個人用の空間 | 共用用の空間 |
 |---|---|---|
-| 設定 | `~/.config/labmemo/config.json` | `<ディレクトリ>/.labmemo/config.json`（Git で共有） |
-| 共通の記録（`note`） | `~/.labmemo` | `<ディレクトリ>/.labmemo/records`（Git で共有） |
-| 保存した発言・キャッシュ・索引 | 自分のコンピューター | 自分のコンピューターの別のディレクトリ（`<state_dir>/spaces/<名前>`） |
-| 自分の名前 | `user` | 個人の設定の `spaces` にある `user` |
+| 設定 | `~/.config/labmemo/config.json` | `<ディレクトリ>/.labmemo/config.json`（Git または共用ディスクで共有） |
+| 共通の記録（`note`） | `~/.labmemo` | `<ディレクトリ>/.labmemo/records`（Git または共用ディスクで共有） |
+| 保存した発言・キャッシュ・索引 | 自分の端末（`<state_dir>`） | 自分の端末の空間別ディレクトリ（`<state_dir>/spaces/<名前>`） |
+| 記録者名 | 個人の設定の `"user"` | 個人の設定の `spaces` 項目にある `"user"` |
 
-- 検索・hook・過去の session は、今の空間の記録だけを表示します。別の空間のファイルを指定した操作には、その空間の規則も表示します。
-- 別の空間の記録 ID（`diary:D12` など）やパスを含む文は、`record` でも `note` でも書き込みません。ID やパスを伴わずに内容だけを書いた場合は検出できないため、共有する記録の文面は確認してください。
-- 共有の設定で指定できるのは、言語、プロジェクト、共通の記録、作業別の規則、表示に関する項目です。コマンドの実行（`judge`）、共有のディレクトリの外への書き込みと読み取り、記録者名の変更に当たる項目は使用せず、`labmemo check` に表示します。
-- 空間は記録を分ける仕組みで、閲覧の権限は制限しません。リポジトリを読める人は、その記録も読めます。
+- **書き込み先の分離と共用知識の参照**：書き込み（`record`・`note`）と保存した発言は、常に現在の空間だけに記録されます。一方、個人用の空間で作業している間も、共用空間の本棚（`bookshelf`）、規則（`scenes`・`core_rules`・`domain_rules`）、全体向けのノウハウ（`records/_shared/`）は既定で参照できるため、個人プロジェクトからも研究室の本棚にある論文や共通規則を参照できます。個人作業中に特定の共用空間を参照しない場合は、`space add` に `--no-inherit` を付けるか、個人の設定の `spaces` 項目に `"inherit": false` を指定します。
+- **入れ子のディレクトリ**：空間が入れ子になっている場合や、共用ディスクのディレクトリ内に個人用のプロジェクトを登録した場合は、最も深いディレクトリに一致する空間または個人プロジェクトが選ばれ、外側の空間からは自動的に除外されます。
+- **空間をまたぐ規則提示と混入防止**：別の空間のファイルを指定したツール操作には、Claude Code・Codex・agy のいずれでもその空間の作業別規則と incident の指示をあわせて提示します。また、別の空間の記録 ID（`my-screen:D3` など）やパスを含む文は、`record` でも `note` でも書き込みを拒否します。ID やパスを含まず内容だけを書いた場合は自動検出されないため、共用空間に記録する文面は確認してください。
+- **共用設定で指定できる範囲**：共用の設定ファイルで指定できるのは、言語、プロジェクト、本棚、メモ、共通の記録、作業別の規則、表示に関する項目です。コマンドの実行（`judge`）、共用ディレクトリの外からの読み取りや外への書き込み、端末内の状態保存先の上書き、記録者名の変更に当たる項目は無視され、`labmemo check` で報告されます。
+- **権限**：空間は記録の保存先を分ける仕組みであり、閲覧権限は制限しません。共用ディレクトリやリポジトリを読めるユーザーは、その記録も読めます。
 
 ## エージェントへの接続
 
@@ -224,10 +227,10 @@ mkdir -p ~/.gemini/config/skills && cp -r skills/labmemo ~/.gemini/config/skills
 }}
 ```
 
-クローンしたリポジトリで次のコマンドを実行すると、設定済みの petase-path プロジェクト名をプロンプトに含めた場合と、続けてツールを呼び出した場合の hook の出力を確認できます。
+次のコマンドを実行すると、設定済みの `solubility-qsar` プロジェクト名をプロンプトに含めた場合と、続けて評価スクリプトを呼び出した場合の hook の出力を確認できます。
 
 ```bash
-labmemo hook codex --dry-run --prompt 'Check the IRC jobs of petase-path' --cwd "$PWD" --tool-command 'sbatch irc_ts1.sh'
+labmemo hook codex --dry-run --prompt 'solubility-qsar で D-MPNN を評価して' --cwd "$PWD" --tool-command 'python evaluate.py --split splits/scaffold_seed0.csv'
 ```
 
 ### system prompt への追加

@@ -36,6 +36,7 @@ except ImportError:                                  # not POSIX: writing projec
 
 from .i18n import tx
 from . import ledger, sources, spaces, users, verify
+from .store import chmod_if_owner, is_shared_dir, makedirs_shared
 from .text import normalize
 from .words import JA
 
@@ -80,12 +81,15 @@ def read(path):
         return None
 
 
-def write(path, text, *, seen=..., mode=0o644):
+def write(path, text, *, seen=..., mode=0o644, shared=False):
     """Replace path atomically, keeping its mode. A symlinked record file stays a symlink: the temporary file is made
     beside the resolved real file, and that file is replaced."""
     path = os.path.realpath(path)
+    shared = shared or is_shared_dir(os.path.dirname(path))
     if os.path.exists(path):
-        mode = os.stat(path).st_mode & 0o7777
+        mode = (os.stat(path).st_mode & 0o7777) | (0o664 if shared else 0)
+    elif shared:
+        mode = 0o664
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix="." + os.path.basename(path) + ".", suffix=TMP_SUFFIX)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
@@ -122,6 +126,8 @@ def _lock_one(p, t0, wait, v):
         f = open(p, "a")
     except OSError as e:
         return None, v.lock_open_failed % (p, e)
+    if is_shared_dir(os.path.dirname(p)):
+        chmod_if_owner(p, 0o664)
     while True:
         try:
             fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -194,7 +200,7 @@ def replace_all(writes, mode=0o644):
     try:
         for path, seen, new in writes:
             path = os.path.realpath(path)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
+            makedirs_shared(os.path.dirname(path))
             write(path, new, seen=seen, mode=mode)
             done.append((path, seen, new))
     except Changed:
@@ -1275,7 +1281,7 @@ class Writer:
         """Use the table with the record's row, the first with rows for the project, or the first configured table."""
         from .index import keyword_rows
 
-        paths = self.m.keyword_paths()
+        paths = self.m.keyword_paths(writable_only=True)
         project_table = None
         for p in paths:
             for _, row_id, _ in keyword_rows(sources.read_lines(p) or []):

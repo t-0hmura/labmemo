@@ -24,37 +24,37 @@ Pass `--language ja` to `labmemo init` for Japanese records, output, and help. T
 A project is a directory with three Markdown files: `AGENTS.md` (purpose, current state, to-dos, and constraints), `DECISIONS.md` (decisions), and `LOG.md` (events and incidents). `labmemo add` registers the directory and creates any missing files with their default headings.
 
 ```bash
-cd ~/work/search-api                  # mkdir -p it first for a new project
+cd ~/work/solubility-qsar             # mkdir -p it first for a new project
 labmemo add .
 ```
 
 ```text
-labmemo: registered ~/work/search-api as search-api in ~/.config/labmemo/config.json
-labmemo: wrote ~/work/search-api/DECISIONS.md
-labmemo: wrote ~/work/search-api/LOG.md
-labmemo: wrote ~/work/search-api/AGENTS.md
+labmemo: registered ~/work/solubility-qsar as solubility-qsar in ~/.config/labmemo/config.json
+labmemo: wrote ~/work/solubility-qsar/DECISIONS.md
+labmemo: wrote ~/work/solubility-qsar/LOG.md
+labmemo: wrote ~/work/solubility-qsar/AGENTS.md
 ```
 
 By default, the project takes the directory's name; use `--name NAME` to set a custom one (required if the directory name contains spaces). Add a line or two under each heading in `AGENTS.md`, phrased as you would explain it to a colleague:
 
 ```markdown
-# search-api
+# solubility-qsar
 
 ## Purpose
 
-A small service that answers full-text queries over the team's documents.
+Predict aqueous solubility (logS) from standardized molecular structures.
 
 ## State
 
-- The index is rebuilt nightly from the document store.
+- Trained the ECFP4 Random Forest baseline (RMSE 0.74 logS units).
 
 ## To-do
 
-1. Measure the query latency at 100 queries per second.
+1. Compare a D-MPNN model on the same scaffold split.
 
 ## Constraints
 
-S1 Keep request bodies out of the logs.
+S1 Never fit feature scalers or select features on the test fold.
 ```
 
 The hook reads these four headings by name, and each line under `Constraints` starting with `S` and a number becomes an individual record. Run `labmemo check` to verify your configuration:
@@ -74,35 +74,35 @@ no problems
 Use `--dry-run` to preview what the hook adds to a prompt without running a client:
 
 ```bash
-labmemo hook claude --dry-run --prompt "Where did we leave the index in search-api?" --cwd ~
+labmemo hook claude --dry-run --prompt "Where did we leave the baseline in solubility-qsar?" --cwd ~
 ```
 
 ```text
-Hook output: 511 characters total
+Hook output: 783 characters total
 
-## UserPromptSubmit (511 characters, limit 9500)
-labmemo: state of project search-api (~/work/search-api/AGENTS.md) · updated 2026-12-11
+## UserPromptSubmit (783 characters, limit 9500)
+labmemo: state of project solubility-qsar (~/work/solubility-qsar/AGENTS.md) · updated 2026-12-24
 If a record, the files or code, a decision and a constraint disagree, report it.
-Never put record numbers or labels of runs (D12, V05) in slides, reports or anything handed to others. In a reply, write the content; only when the number is needed, add it after: "ωB97M-V for the barrier (D12)".
-# search-api
+Never put record numbers or labels of runs (D3, run2) in slides, reports or anything handed to others. In a reply, write the content; only when the number is needed, add it after: "scaffold split for evaluation (D3)".
+# solubility-qsar
 
 ## Purpose
 
-A small service that answers full-text queries over the team's documents.
+Predict aqueous solubility (logS) from standardized molecular structures.
 
 ## State
-- The index is rebuilt nightly from the document store.
+- Trained the ECFP4 Random Forest baseline (RMSE 0.74 logS units).
 
 ## To-do
 
-1. Measure the query latency at 100 queries per second.
+1. Compare a D-MPNN model on the same scaffold split.
 
 ## Constraints
 
-S1 Keep request bodies out of the logs.
+S1 Never fit feature scalers or select features on the test fold.
 
 ## Matched projects
-- search-api
+- solubility-qsar
 ```
 
 The command above sets the working directory for the preview to your home directory. Inside the project directory, Claude Code reads `AGENTS.md` on its own, so instead of repeating the full state, the hook outputs a single line referencing the file and how to look up decisions. The hook injects the state when work moves to another project or a prompt names one.
@@ -130,34 +130,37 @@ For Claude Code, you can install the same hooks and skill as a plugin instead; s
 Restart your client and ask it to summarize what it received:
 
 ```text
-Summarize the state and the constraints of search-api from what labmemo gave you.
+Summarize the state and the constraints of solubility-qsar from what labmemo gave you.
 ```
 
-If the answer mentions the nightly rebuild and keeping request bodies out of the logs, the project is registered and the agent has read its state. Step 3 previews what the hook itself adds. From here on, work as usual and mention the project by name in your prompts.
+If the answer mentions the ECFP4 baseline and keeping the test fold out of feature scaling and selection, the project is registered and the agent has read its state. Step 3 previews what the hook itself adds. From here on, work as usual and mention the project by name in your prompts.
 
 ## 5. A recorded decision
 
 Tell the agent what you decided in your own words, and it will record it for you. Under the hood, it runs `labmemo record decide` with the project, the decision, and your exact words—which you can then query with `labmemo search`:
 
 ```bash
-labmemo record decide search-api "Index the documents with SQLite FTS5" "Use SQLite FTS5 for the index."
+labmemo record decide solubility-qsar "Use Bemis-Murcko scaffold split for evaluation" "Use Murcko scaffold split for evaluation."
 ```
 
 ```text
 Current decisions under ## Decisions: none
-Added to DECISIONS.md (~/work/search-api/DECISIONS.md):
-D1 2026-12-11 · Index the documents with SQLite FTS5 · "Use SQLite FTS5 for the index."
+Added to DECISIONS.md (~/work/solubility-qsar/DECISIONS.md):
+D1 2026-12-24 · Use Bemis-Murcko scaffold split for evaluation · "Use Murcko scaffold split for evaluation."
 ```
 
 ```bash
-labmemo search "FTS5"
+labmemo search "scaffold"
 ```
 
 ```text
-search-api:D1  [decision/active] Decisions
-    Index the documents with SQLite FTS5 · "Use SQLite FTS5 for the index."
-    ~/work/search-api/DECISIONS.md:4  (matched: fts5)
-total: 1
+solubility-qsar:D1  [decision/active] Decisions
+    Use Bemis-Murcko scaffold split for evaluation · "Use Murcko scaffold split for evaluation."
+    ~/work/solubility-qsar/DECISIONS.md:4  (matched: scaffold)
+solubility-qsar:track:To-do  [todo/active] To-do
+    1. Compare a D-MPNN model on the same scaffold split.
+    ~/work/solubility-qsar/AGENTS.md:11  (matched: scaffold)
+total: 2
 ```
 
 Records are stored in one of two places, depending on the command. The command reports where it wrote the record:
@@ -174,19 +177,19 @@ Rules proposed with `note rule` start as candidates until you approve them with 
 When something goes wrong, record the incident with the affected file and a one-sentence rule that would have prevented it:
 
 ```bash
-labmemo record incident search-api "The migration dropped the live index" \
-  "The migration ran without a database file and rebuilt the index from nothing." \
-  --on ~/work/search-api/migrate.py \
-  --rule "Name the database file in the migration command before running it" \
+labmemo record incident solubility-qsar "Test featurization overwrote the training scaler" \
+  "Problem: featurize.py ran with --fit on test.smi and overwrote scaler.json." \
+  --on ~/work/solubility-qsar/featurize.py \
+  --rule "Do not pass --fit on validation or test data; pass --scaler scaler.json" \
   --affects none "one script"
 ```
 
 ```text
-Added an entry to LOG.md (~/work/search-api/LOG.md):
-## 2026-12-11 incident: The migration dropped the live index
-- The migration ran without a database file and rebuilt the index from nothing.
-- Rule: Name the database file in the migration command before running it
-- On: ~/work/search-api/migrate.py
+Added an entry to LOG.md (~/work/solubility-qsar/LOG.md):
+## 2026-12-24 incident: Test featurization overwrote the training scaler
+- Problem: featurize.py ran with --fit on test.smi and overwrote scaler.json.
+- Rule: Do not pass --fit on validation or test data; pass --scaler scaler.json
+- On: ~/work/solubility-qsar/featurize.py
 - Affects: none (one script)
 ```
 
@@ -196,36 +199,36 @@ From now on, the first call in a conversation that edits or runs that file is he
 labmemo: this call has not run yet. Read the rules below, change the call where they apply, and make it again (the next call goes through).
 
 labmemo: rules for this file or directory (from past incidents)
-- Name the database file in the migration command before running it (~/work/search-api/migrate.py · search-api:log:2026-12-11:ab76ba)
+- Do not pass --fit on validation or test data; pass --scaler scaler.json (~/work/solubility-qsar/featurize.py · solubility-qsar:log:2026-12-24:057514)
 ```
 
 Use `labmemo precheck PATH` to list the rules and recorded attempts and incidents for a file or directory on demand:
 
 ```bash
-labmemo precheck ~/work/search-api/migrate.py
+labmemo precheck ~/work/solubility-qsar/featurize.py
 ```
 
 ```text
-~/work/search-api/migrate.py
-  2026-12-11 rule: Name the database file in the migration command before running it · search-api:log:2026-12-11:ab76ba
-  2026-12-11 incident: The migration dropped the live index · search-api:log:2026-12-11:ab76ba
+~/work/solubility-qsar/featurize.py
+  2026-12-24 rule: Do not pass --fit on validation or test data; pass --scaler scaler.json · solubility-qsar:log:2026-12-24:057514
+  2026-12-24 incident: Test featurization overwrote the training scaler · solubility-qsar:log:2026-12-24:057514
 ```
 
 Passing `--error "part of the error output"` also shows the rule in Claude Code when a tool call fails with matching text, regardless of the file.
 
-Task rules pair triggers (prompt keywords, commands, or file patterns) with a file whose `Required rules` section holds the rules. For example, set `"operation": "^Bash .*alembic"` in a `"scenes"` entry and point its `"rules"` to the `Migrations` section of [examples/RULES.md](../examples/RULES.md). With `"step": "hold"`, the first `alembic upgrade head` waits until the agent has read these rules; without it, they reach the agent together with the result of that call.
+Task rules pair triggers (prompt keywords, commands, or file patterns) with a file whose `Required rules` section holds the rules. For example, set `"operation": "^Bash .*(train|evaluate)\\.py"` in a `"scenes"` entry and point its `"rules"` to the `Evaluation` section of [examples/RULES.md](../examples/RULES.md). With `"step": "hold"`, the first `python evaluate.py` waits until the agent has read these rules; without it, they reach the agent together with the result of that call.
 
 ```text
-labmemo: rules for migration work, instructions only (full text in the "Required rules" section of ~/work/search-api/RULES.md under "Migrations")
-migration:1 name the database file in the migration command before running it.
-migration:2 rebase the new migration onto the current head before committing it.
+labmemo: rules for evaluate work, instructions only (full text in the "Required rules" section of ~/work/solubility-qsar/RULES.md under "Evaluation")
+evaluate:1 use the Murcko scaffold split file for training and evaluation.
+evaluate:2 pass only salt-stripped canonical SMILES.
 ```
 
-For release operations, `"step": "stop:each:\\bpytest\\b"` requires `pytest` before each operation. See [reference.md](reference.md#task-rules-and-shared-rules) for step behavior and syntax.
+For featurization or release scripts, `"step": "stop:each:\\bpytest\\b"` requires `pytest` before each run. See [reference.md](reference.md#task-rules-and-shared-rules) for step behavior and syntax.
 
 ## Next pages
 
-- [setup.md](setup.md): Configuration keys, manual hook setup for each client, and the daily `nightly` job.
+- [setup.md](setup.md): Configuration keys, personal and shared lab spaces, manual hook setup for each client, and the daily `nightly` job.
 - [records.md](records.md): Formats for decisions, rules, incidents, and notes, and how agents should write them.
 - [reference.md](reference.md): Full command reference, starting with the commands you run directly.
-- [migrate.md](migrate.md): Migrating an existing multi-project workspace with `init --harness`.
+- [migrate.md](migrate.md): Migrating existing projects into labmemo.

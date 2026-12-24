@@ -29,11 +29,13 @@ Add your projects and other sources to the config file. Set `"store"` to the dir
   "keywords": "~/.labmemo/keywords.tsv",
   "language": "en",
   "sources": [
-    {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path"], "domains": ["research"]},
+    {"type": "project", "name": "solubility-qsar", "root": "~/work/solubility-qsar", "aliases": ["solubility QSAR"], "domains": ["research"]},
+    {"type": "project", "name": "mol-prep", "root": "~/work/mol-prep", "domains": ["research"]},
+    {"type": "project", "name": "virtual-screen", "root": "~/work/virtual-screen", "domains": ["research"]},
     {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"},
     {"type": "bookshelf", "root": "~/papers"}
   ],
-  "exclude_paths": ["~/work/petase-path/private"]
+  "exclude_paths": ["~/work/mol-prep/private"]
 }
 ```
 
@@ -43,7 +45,7 @@ Source types also accept these options:
 
 - `project`: `"dated": false` skips dated working directories.
 - `bookshelf`: `"pages"` sets the directory for extracted PDF text.
-- `"harness"`: `"decisions_project"` names the project whose decisions the existing workspace's skills and rules cite by number alone, such as `D12`.
+- `"harness"`: `"decisions_project"` names the project whose decisions the existing workspace's skills and rules cite by number alone, such as `D3`.
 
 Relative paths in the config are resolved against the config file's directory. Optional top-level keys:
 
@@ -52,10 +54,10 @@ Relative paths in the config are resolved against the config file's directory. O
 | `language` | `"en"` | Language for record syntax, output, messages, and command help. Use `"ja"` for Japanese (written by `labmemo init --language ja`). |
 | `words` | `{}` | Overrides individual vocabulary entries in the selected language preset. |
 | `keywords` | `keywords.tsv` under `"store"` (set by `labmemo init`) | Path (or list of paths) to the keywords table, used by search and hooks to match records (see [Hooks](reference.md#hooks)). |
-| `projects` | — | Extra `aliases` or `domains` for configured projects (including those from an existing workspace), e.g., `{"petase-path": {"aliases": ["PETase path"]}}`. |
+| `projects` | — | Extra `aliases` or `domains` for configured projects (including those from an existing workspace), e.g., `{"solubility-qsar": {"aliases": ["solubility QSAR"]}}`. |
 | `timezone` | System time zone (`Asia/Tokyo` with a `"harness"` source) | Time zone used for dates written to project files. |
 | `write_project_files` | `true` | When `false`, `record decide` and `record incident` save new entries to the [shared records](records.md#shared-records) instead of project files, and `record` refuses edits to project records. (`note` always saves `knowhow`, `rule`, and `note` entries in shared records.) |
-| `records_dir` | Each project's `root` | External directory for project records. For example, `petase-path` uses `DECISIONS.md`, `LOG.md`, `log/`, and any existing `ARCHIVE.md` under `<records_dir>/petase-path/`, while `AGENTS.md` stays in the project's `root` for clients to read. Move existing files there when setting this key. |
+| `records_dir` | Each project's `root` | External directory for project records. For example, `solubility-qsar` uses `DECISIONS.md`, `LOG.md`, `log/`, and any existing `ARCHIVE.md` under `<records_dir>/solubility-qsar/`, while `AGENTS.md` stays in the project's `root` for clients to read. Move existing files there when setting this key. |
 | `state_dir` | `$XDG_STATE_HOME/labmemo` (`~/.local/state/labmemo`) | Directory for hook state, reports, and (by default) the cache. |
 | `cache_dir` | `state_dir` | Directory for the parsed-record and term-count cache (and the reference index when `index_dir` is unset). Overridden by `LABMEMO_CACHE_DIR`. Keep this on a local disk if `state_dir` is on a network filesystem. |
 | `index_dir` | `cache_dir` when set, otherwise a per-user directory under the system temp directory | Directory for the SQLite reference index built from records. Keep this on a local disk. |
@@ -107,34 +109,35 @@ Verify the configuration and test search with a term from your notes:
 
 ```bash
 labmemo check
-labmemo search "a word from your own notes"
+labmemo search "scaffold split"
 ```
 
 `check` exits with status 1 if the config file is missing (`labmemo init`) or no project is registered (`labmemo add DIR`). Run `labmemo check --records` to also validate record formatting and references.
 
-### Your own records and those of an organization
+### Personal and shared records
 
-One installation keeps several separate sets of records, called spaces: your own and one for each organization. Work under an organization's directory uses its space, and all other work uses yours.
+One installation can manage separate sets of records, called spaces: one personal space and one or more shared spaces (for a lab, institute, or research team). Work under a shared space's directory uses that space, and work elsewhere uses your personal space.
 
 ```bash
-labmemo space add labA ~/work/labA --user userA  # the directory that holds the organization's projects
-labmemo space                                    # the spaces; * marks the one of the working directory
-labmemo --space labA search "retry limit"        # name a space from anywhere (or set LABMEMO_SPACE)
+labmemo space add chem-lab /shared/chem-lab --user sato   # directory holding the lab's shared projects
+labmemo space                                             # list spaces; * marks the space of the working directory
+labmemo --space chem-lab search "scaffold split"          # query a specific space from anywhere (or set LABMEMO_SPACE)
 ```
 
-`space add` writes `~/work/labA/.labmemo/config.json` and moves the projects registered under that directory into it. Commit `.labmemo/` with the organization's records. A colleague clones the repository and runs the same `space add`, which keeps the existing file.
+`space add` writes `/shared/chem-lab/.labmemo/config.json` (unless one already exists) and moves any projects registered under that directory from your personal config into the shared one. You can share `/shared/chem-lab/.labmemo/` either through Git (colleagues clone the repository and run the same `space add`, keeping the existing file) or directly on a group-writable shared filesystem. When the shared directory is group-writable or has the setgid bit (`2775`), labmemo writes group-writable files (`0664`) and directories (`2775`) so members of the same Unix group can record concurrently.
 
-| | Your own space | An organization's space |
+| | Personal space | Shared space |
 |---|---|---|
-| Configuration | `~/.config/labmemo/config.json` | `<directory>/.labmemo/config.json`, shared through Git |
-| Shared records (`note`) | `~/.labmemo` | `<directory>/.labmemo/records`, shared through Git |
-| Saved messages, cache, and index | On your computer | On your computer, in a directory of their own (`<state_dir>/spaces/<name>`) |
-| Your name | `user` | `user` in the `spaces` entry of your own configuration |
+| Configuration | `~/.config/labmemo/config.json` | `<directory>/.labmemo/config.json`, shared via Git or a shared filesystem |
+| Shared records (`note`) | `~/.labmemo` | `<directory>/.labmemo/records`, shared via Git or a shared filesystem |
+| Saved messages, cache, and index | On your computer (`<state_dir>`) | On your computer, isolated per space (`<state_dir>/spaces/<name>`) |
+| Your recorder name | `"user"` in your personal config | `"user"` on the `spaces` entry in your personal config |
 
-- Search, hooks, and past sessions show the records of the current space only. A tool call that names a file of another space also gets that space's rules.
-- `record` and `note` write nothing when the text names a record ID (such as `diary:D12`) or a path of another space. A mention of the content without an ID or a path is not detected, so read what goes into shared records.
-- A shared configuration can set the language, projects, shared records, task rules, and display options. labmemo ignores settings there that would run a command (`judge`), write or read outside the shared directory, or change whose name is recorded; `labmemo check` lists them.
-- Spaces keep records apart; they do not restrict access. Anyone who can read the repository can read its records.
+- **Writes and inherited shared knowledge.** Writes (`record`, `note`) and saved session messages always stay in the active space. While you work in your personal space, bookshelves, rules (`scenes`, `core_rules`, `domain_rules`), and global know-how (`records/_shared/`) from shared spaces remain readable by default so your personal projects can consult lab papers and rules. Pass `--no-inherit` to `space add` (or set `"inherit": false` on the `spaces` entry) to keep a shared space completely excluded during personal work.
+- **Nested directories.** If spaces are nested or a personal project is registered inside a shared disk directory, labmemo selects the deepest matching project or space root and excludes inner roots from the enclosing space.
+- **Cross-space rules and write protection.** A tool call targeting a file in another space also receives that space's task and incident rules across Claude Code, Codex, and agy. `record` and `note` refuse writes that cite a record ID (such as `my-screen:D3`) or file path belonging to another space. Because prose without an ID or path is not detected automatically, review text before recording it in a shared space.
+- **Bounded shared configuration.** A shared configuration can set the language, projects, bookshelves, notes, shared records, task rules, and display options. Settings that execute a command (`judge`), read or write outside the shared root, override local state paths, or set a recorder name are ignored and listed by `labmemo check`.
+- **Scope.** Spaces separate records rather than restricting read access: anyone who can read the shared directory or repository can read its records.
 
 ## Agent connection
 
@@ -224,10 +227,10 @@ Set `hooks = true` under `[features]` in `~/.codex/config.toml`. Setting `additi
 }}
 ```
 
-From the cloned repository, preview hook output for a prompt naming the configured `petase-path` project and a subsequent tool call:
+Preview hook output for a prompt naming the configured `solubility-qsar` project and a subsequent evaluation command:
 
 ```bash
-labmemo hook codex --dry-run --prompt 'Check the IRC jobs of petase-path' --cwd "$PWD" --tool-command 'sbatch irc_ts1.sh'
+labmemo hook codex --dry-run --prompt 'Evaluate D-MPNN in solubility-qsar' --cwd "$PWD" --tool-command 'python evaluate.py --split splits/scaffold_seed0.csv'
 ```
 
 ### System prompt addition

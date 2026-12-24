@@ -138,14 +138,72 @@ def wait_for_lock(operation, flags, file, wait):
             time.sleep(min(0.05, remaining))
 
 
-def locked_append(path, text, header="", wait=None):
+def is_shared_dir(path):
+    """Whether ``path`` lies in a shared space (.labmemo/config.json) or a setgid directory."""
+    if not path:
+        return False
+    cur = os.path.realpath(os.path.abspath(os.path.expanduser(path)))
+    while True:
+        try:
+            st = os.stat(cur)
+            if stat.S_ISDIR(st.st_mode) and (st.st_mode & stat.S_ISGID):
+                return True
+        except OSError:
+            pass
+        if os.path.isfile(os.path.join(cur, ".labmemo", "config.json")):
+            return True
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
+
+
+def chmod_if_owner(path, mode):
+    """Set ``mode`` on ``path`` when owned by the current user (never fails on another colleague's file)."""
+    try:
+        st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode):
+            return
+        if not hasattr(os, "getuid") or st.st_uid == os.getuid():
+            os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def makedirs_shared(path, shared=False):
+    """Create ``path`` and its missing parents, making new directories group-writable when shared."""
+    if not path:
+        return
+    shared = shared or is_shared_dir(path)
+    target = os.path.abspath(os.path.expanduser(path))
+    missing, cur = [], target
+    while cur and not os.path.exists(cur):
+        missing.append(cur)
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    os.makedirs(target, exist_ok=True)
+    if shared:
+        for d in reversed(missing):
+            try:
+                os.chmod(d, 0o2775)
+            except OSError:
+                chmod_if_owner(d, 0o775)
+
+
+def locked_append(path, text, header="", wait=None, shared=False):
     """Append ``text`` to ``path`` while holding a POSIX lock on the hidden file .<name>.lock beside it (it also works
     across hosts on NFS), so lines that several processes append at once never interleave. ``header`` is written first
     into a new file. ``wait`` bounds the wait for the lock in seconds: past it nothing is written and TimeoutError is
     raised. None uses the default five-second wait."""
     folder, name = os.path.split(os.path.abspath(path))
-    os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, "." + name + ".lock"), "a") as lock:
+    shared = shared or is_shared_dir(folder)
+    makedirs_shared(folder, shared)
+    lock_path = os.path.join(folder, "." + name + ".lock")
+    with open(lock_path, "a") as lock:
+        if shared:
+            chmod_if_owner(lock_path, 0o664)
         if fcntl:
             wait_for_lock(fcntl.lockf, fcntl.LOCK_EX | fcntl.LOCK_NB, lock, 5 if wait is None else wait)
         try:
@@ -155,6 +213,8 @@ def locked_append(path, text, header="", wait=None):
                 f.write(text.encode("utf-8"))
                 f.flush()
                 os.fsync(f.fileno())
+            if shared:
+                chmod_if_owner(path, 0o664)
         finally:
             if fcntl:
                 fcntl.lockf(lock, fcntl.LOCK_UN)
@@ -186,15 +246,17 @@ def local_lock(path, wait=True):
     return lock
 
 
-def _link_new(path, text):
+def _link_new(path, text, shared=False):
     """Write ``text`` under a temporary name, flush it to disk, and link it to ``path``; FileExistsError if taken."""
     d = os.path.dirname(path)
+    shared = shared or is_shared_dir(d)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=d)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
+        os.chmod(tmp, 0o664 if shared else 0o644)
         os.link(tmp, path)              # fails if the name exists: written once, also on NFS
     finally:
         os.unlink(tmp)
@@ -209,8 +271,10 @@ def _link_new(path, text):
 
 
 class Store:
-    def __init__(self, root):
+    def __init__(self, root, *, shared=False, shared_only=False):
         self.root = os.path.abspath(os.path.expanduser(root))
+        self.shared = bool(shared) or is_shared_dir(self.root)
+        self.shared_only = bool(shared_only)
 
     def dir_of(self, project):
         if project and not NAME.match(project):
@@ -222,9 +286,10 @@ class Store:
 
     def files(self):
         out = []
-        if not os.path.isdir(self.root):
+        walk_root = os.path.join(self.root, "_shared") if self.shared_only else self.root
+        if not os.path.isdir(walk_root):
             return out
-        for dirpath, dirs, names in os.walk(self.root):
+        for dirpath, dirs, names in os.walk(walk_root):
             dirs[:] = sorted(d for d in dirs if not d.startswith("."))
             out.extend(os.path.join(dirpath, n) for n in sorted(names)
                        if n.endswith(".md") and n != "reviews.md" and not n.startswith("."))
@@ -279,7 +344,7 @@ class Store:
         content = {"title": title, "body": body, "kind": kind, "conditions": conditions, "sources": sources,
                    "supersedes": supersedes}
         d = self.dir_of(project)
-        os.makedirs(d, exist_ok=True)
+        makedirs_shared(d, self.shared)
         found = self.find_key(project, key)
         if found:
             return self._same(found, content, key)
@@ -287,15 +352,15 @@ class Store:
         rid = "%s:%s-%s-%s" % (project or "shared", kind[0], today.replace("-", ""), secrets.token_hex(3))
         path = self.path_of(project, rid)
         if key:                         # take the key first, atomically, so two processes cannot both write it
-            os.makedirs(os.path.dirname(self._key_marker(project, key)), exist_ok=True)
+            makedirs_shared(os.path.dirname(self._key_marker(project, key)), self.shared)
             try:
-                _link_new(self._key_marker(project, key), rid + "\n")
+                _link_new(self._key_marker(project, key), rid + "\n", shared=self.shared)
             except FileExistsError:
                 return self._same(self.find_key(project, key), content, key)
         meta = dict(id=rid, project=project, scope="project" if project else "global", kind=kind, title=title,
                     date=today, conditions=conditions, sources=sources, supersedes=supersedes, key=key)
         try:
-            _link_new(path, render(meta, body))
+            _link_new(path, render(meta, body), shared=self.shared)
         except BaseException:
             if key:
                 try:
@@ -341,5 +406,5 @@ class Store:
         note = " ".join((note or "").split()) or "-"
         line = "- %s %s %s %s %s · %s\n" % (rid, state, scope, rev, today or datetime.date.today().isoformat(), note)
         locked_append(self.reviews_path(), line, tx("# labmemo reviews\n\nWritten by `labmemo review`. One line per "
-                      "decision: id, state, scope, revision, date · note.\n\n"))
+                      "decision: id, state, scope, revision, date · note.\n\n"), shared=self.shared)
         return line.strip()

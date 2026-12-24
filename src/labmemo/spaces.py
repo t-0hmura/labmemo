@@ -1,12 +1,14 @@
-"""One installation, several separate sets of records: the person's own and those of each organization ("spaces").
+"""One installation, separate sets of records: personal and shared spaces (for a lab, institute or team).
 
-The person's configuration lists the spaces; each has a directory and a configuration file inside it, which the
-organization shares through Git:
+The personal configuration lists the shared spaces; each has a directory and a configuration file inside it, shared
+through Git or on a shared file system:
 
     "spaces": [{"name": "labA", "root": "~/work/labA", "config": "~/work/labA/.labmemo/config.json", "user": "userA"}]
 
-Work under a space's directory uses that space alone. What a shared file may decide is limited, because everyone who can
-write to the repository writes it: no command to run, no place on this computer to write to, no file outside the space.
+Writes go to the space of the working directory (or ``--space NAME``). While working in the personal space, shared
+bookshelves, rules and cross-project know-how of spaces with ``"inherit": true`` (the default) remain readable. What a
+shared configuration may decide is bounded: no command to run, no local state directory to override, no file outside the
+space's directory.
 """
 
 import json
@@ -14,11 +16,12 @@ import os
 import re
 
 from .i18n import tx
+from .store import chmod_if_owner, is_shared_dir, makedirs_shared
 
-OWN = "personal"                      # the name of the person's own space, unless "space" in the configuration names it
+OWN = "personal"                      # the name of the personal space, unless "space" in the configuration names it
 SHARED_CONFIG = os.path.join(".labmemo", "config.json")
 NAME = re.compile(r"[\w.-]+")
-# what a shared configuration may set; the rest comes from the person's own or stays at its default
+# what a shared configuration may set; the rest comes from the personal config or stays at its default
 SHARED_KEYS = ("language", "words", "projects", "timezone", "write_project_files", "search")
 SHARED_PATHS = ("store", "keywords", "records_dir", "core_rules", "domain_rules")
 SHARED_HOOK = ("layers", "recall_words", "native_track", "startup_track")
@@ -46,7 +49,7 @@ def _base(path):
 
 
 def listed(cfg, path):
-    """The spaces of a person's configuration: [{"name", "root", "config", "user"}] with absolute paths."""
+    """The shared spaces of a personal configuration: [{"name", "root", "config", "user", "inherit"}]."""
     out, rows = [], cfg.get("spaces") or []
     if not isinstance(rows, list):
         raise SpaceError(tx("\"spaces\" must be a list"))
@@ -58,6 +61,7 @@ def listed(cfg, path):
             raise SpaceError(tx("two spaces are named %s") % name)
         root = _expand(root, _base(path))
         out.append({"name": name, "root": root, "user": row.get("user"),
+                    "inherit": bool(row.get("inherit", True)),
                     "config": _expand(row.get("config") or os.path.join(root, SHARED_CONFIG), _base(path))})
     return out
 
@@ -67,14 +71,32 @@ def own_name(cfg):
     return name if isinstance(name, str) and name else OWN
 
 
-def at(spaces, directory):
-    """The space a directory belongs to (the deepest one), or None for the person's own."""
-    hits = [s for s in spaces if directory and under(directory, s["root"])]
-    return max(hits, key=lambda s: len(os.path.realpath(s["root"])), default=None)
+def _personal_roots(cfg, path):
+    base = _base(path)
+    out = []
+    for s in cfg.get("sources") or []:
+        if isinstance(s, dict) and s.get("type") == "project" and s.get("root"):
+            out.append(_expand(s["root"], base))
+    return out
+
+
+def at(spaces, directory, personal_roots=()):
+    """The space a directory belongs to (the deepest matching root), or None for the personal space."""
+    if not directory:
+        return None
+    hits = [s for s in spaces if under(directory, s["root"])]
+    best = max(hits, key=lambda s: len(os.path.realpath(s["root"])), default=None)
+    if best is None:
+        return None
+    p_hits = [p for p in personal_roots if under(directory, p)]
+    best_p = max((len(os.path.realpath(p)) for p in p_hits), default=-1)
+    if best_p > len(os.path.realpath(best["root"])):
+        return None
+    return best
 
 
 def pick(cfg, path, name=None, directory=None):
-    """The space meant by a name, else by a directory; None is the person's own."""
+    """The space meant by a name, else by a directory; None is the personal space."""
     spaces = listed(cfg, path)
     if name:
         if name == own_name(cfg):
@@ -83,7 +105,24 @@ def pick(cfg, path, name=None, directory=None):
             if s["name"] == name:
                 return s
         raise SpaceError(tx("no space is named %s (there are: %s)") % (name, ", ".join([own_name(cfg)] + [s["name"] for s in spaces])))
-    return at(spaces, directory)
+    return at(spaces, directory, _personal_roots(cfg, path))
+
+
+def _resolve_inherited_source(s, base):
+    out = dict(s, readonly=True)
+    for k in ("root", "pages"):
+        if out.get(k):
+            out[k] = _expand(out[k], base)
+    return out
+
+
+def _resolve_scene(sc, base):
+    out = dict(sc)
+    raw = str(out.get("rules") or "")
+    file_part, sep, frag = raw.partition("#")
+    if file_part:
+        out["rules"] = _expand(file_part, base) + (sep + frag if sep else "")
+    return out
 
 
 def view(cfg, path, space):
@@ -91,14 +130,64 @@ def view(cfg, path, space):
     spaces = listed(cfg, path)
     if not spaces:
         return cfg, path
+    p_roots = _personal_roots(cfg, path)
     if space is None:
-        own = dict(cfg, exclude_paths=list(cfg.get("exclude_paths") or []) + [s["root"] for s in spaces])
+        own = dict(cfg)
+        own["_space_excludes"] = [s["root"] for s in spaces]
+        allows = list(p_roots)
+        sources = list(cfg.get("sources") or [])
+        scenes = list(cfg.get("scenes") or []) if isinstance(cfg.get("scenes"), list) else []
+        extra_stores, extra_kw, extra_core, extra_dom = [], [], [], {}
+        for s in spaces:
+            if not s.get("inherit", True) or not os.path.isfile(s["config"]):
+                continue
+            try:
+                scfg = _shared(cfg, path, s, spaces=spaces, personal_roots=p_roots)
+            except (OSError, ValueError):
+                continue
+            sbase = _base(s["config"])
+            for src in scfg.get("sources") or []:
+                if isinstance(src, dict) and src.get("type") in ("bookshelf", "markdown"):
+                    resolved = _resolve_inherited_source(src, sbase)
+                    sources.append(resolved)
+                    if resolved.get("root"):
+                        allows.append(resolved["root"])
+            for sc in scfg.get("scenes") or []:
+                resolved = _resolve_scene(sc, sbase)
+                scenes.append(resolved)
+                rfile = str(resolved.get("rules") or "").partition("#")[0]
+                if rfile:
+                    allows.append(rfile)
+            if scfg.get("core_rules"):
+                cp = _expand(scfg["core_rules"], sbase)
+                extra_core.append(cp)
+                allows.append(cp)
+            for dom, df in (scfg.get("domain_rules") or {}).items():
+                dp = _expand(df, sbase)
+                extra_dom.setdefault(dom, []).append(dp)
+                allows.append(dp)
+            st_dir = _expand(scfg.get("store") or "records", sbase)
+            extra_stores.append(st_dir)
+            allows.extend([os.path.join(st_dir, "_shared"), os.path.join(st_dir, "reviews.md")])
+            kws = scfg.get("keywords") or []
+            for kp in ([kws] if isinstance(kws, str) else kws):
+                rkp = _expand(str(kp), sbase)
+                extra_kw.append(rkp)
+                allows.append(rkp)
+        own["sources"] = sources
+        if scenes or "scenes" in own:
+            own["scenes"] = scenes
+        own["_space_allows"] = allows
+        own["_extra_stores"] = extra_stores
+        own["_extra_keywords"] = extra_kw
+        own["_extra_core_rules"] = extra_core
+        own["_extra_domain_rules"] = extra_dom
         own["_space"] = {"name": own_name(cfg), "root": "", "ignored": [], "own": path}
         return own, path
-    return _shared(cfg, path, space), space["config"]
+    return _shared(cfg, path, space, spaces=spaces, personal_roots=p_roots), space["config"]
 
 
-def _shared(cfg, path, space):
+def _shared(cfg, path, space, *, spaces=(), personal_roots=()):
     from .core import read_config
     base = _base(space["config"])
     if not under(space["config"], space["root"]):
@@ -125,11 +214,14 @@ def _shared(cfg, path, space):
     if not inside(out["store"]):                      # the default place, replaced by a link that leads out
         raise SpaceError(tx("the records of the space %s lead outside %s") % (space["name"], space["root"]))
     out["sources"] = []
+    allows = [_expand(out["store"], base)]
     for s in got.get("sources") or []:
         kind = s.get("type") if isinstance(s, dict) else None
         paths = [s[k] for k in ("root", "pages") if s.get(k)] if kind in ("project", "bookshelf", "markdown") else []
         if paths and all(inside(p) for p in paths):
             out["sources"].append(s)
+            if s.get("root"):
+                allows.append(_expand(s["root"], base))
         else:
             ignored.append("sources: %s" % ((s.get("name") or s.get("root") or s.get("type")) if isinstance(s, dict) else s))
     scenes = got.get("scenes")
@@ -138,11 +230,17 @@ def _shared(cfg, path, space):
         out["scenes"] = [x for x in rows if inside(str(x.get("rules") or "").partition("#")[0] or ".")]
         ignored += ["scenes: %s" % x.get("name") for x in rows if x not in out["scenes"]]
     out["exclude_paths"] = [p for p in got.get("exclude_paths") or [] if isinstance(p, str)]
+    s_len = len(os.path.realpath(space["root"]))
+    nested = [s["root"] for s in spaces if s["name"] != space["name"] and under(s["root"], space["root"])
+              and len(os.path.realpath(s["root"])) > s_len]
+    nested += [p for p in personal_roots if under(p, space["root"]) and len(os.path.realpath(p)) > s_len]
+    out["_space_excludes"] = nested
+    out["_space_allows"] = [a for a in allows if not any(under(a, n) for n in nested)]
     hook = got.get("hook") if isinstance(got.get("hook"), dict) else {}
     out["hook"] = {k: hook[k] for k in SHARED_HOOK if k in hook}
     known = set(SHARED_KEYS + SHARED_PATHS) | {"sources", "scenes", "exclude_paths", "hook", "ledger"}
     ignored += sorted(set(got) - known) + sorted("hook." + k for k in set(hook) - set(SHARED_HOOK))
-    # the person's own: who they are, where their client keeps sessions, what is redacted (the organization can add)
+    # personal settings: who is writing, where the client keeps sessions, what is redacted (the shared space can add)
     for k in OWN_KEYS:
         if k in cfg:
             out[k] = cfg[k]
@@ -170,10 +268,21 @@ def info(m):
 
 
 def holds(m, cwd):
-    """Whether a session that ran in a directory belongs to this memory's space. (The person's own space leaves out the
-    directories of the others through exclude_paths.)"""
-    root = info(m).get("root")
-    return not root or bool(cwd) and under(cwd, root)
+    """Whether a session that ran in a directory belongs to this memory's space."""
+    me = info(m)
+    if not me:
+        return True
+    if not cwd:
+        return not me.get("root")
+    from .core import read_config
+    try:
+        cfg, path = read_config(me["own"])
+        picked = pick(cfg, path, directory=cwd)
+        target = picked["name"] if picked else own_name(cfg)
+        return target == me["name"]
+    except (OSError, ValueError):
+        root = me.get("root")
+        return not root or under(cwd, root)
 
 
 # --- the other spaces ------------------------------------------------------------------------------------
@@ -185,15 +294,21 @@ def _others(m):
     if not me:
         return []
     cfg, path = read_config(me["own"])
+    all_spaces = listed(cfg, path)
+    my_roots = [p["root"] for p in m._projects().values()]
     out = []
-    for name in [own_name(cfg)] + [s["name"] for s in listed(cfg, path)]:
+    for name in [own_name(cfg)] + [s["name"] for s in all_spaces]:
         if name == me["name"]:
             continue
         try:
             projects = {n: p["root"] for n, p in Memory(*load_config(me["own"], space=name))._projects().items()}
         except (OSError, ValueError):
             projects = {}
-        roots = [s["root"] for s in listed(cfg, path) if s["name"] == name] or list(projects.values())
+        roots = [s["root"] for s in all_spaces if s["name"] == name] or list(projects.values())
+        # exclude roots that enclose our own space or personal projects inside a shared disk
+        roots = [r for r in roots if not (me.get("root") and under(me["root"], r))
+                 and not any(under(mr, r) for mr in my_roots)]
+        roots += [pr for pr in projects.values() if not any(under(pr, r) for r in roots)]
         out.append((name, projects, roots))
     return out
 
@@ -229,8 +344,25 @@ def where(m, project):
 # --- the hook --------------------------------------------------------------------------------------------
 
 def _texts(h):
-    t = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else h.get("toolInput") if isinstance(h.get("toolInput"), dict) else {}
-    return "\n".join(str(v) for k, v in t.items() if isinstance(v, (str, list)) and k not in ("content", "new_string", "old_string", "prompt"))
+    t = h.get("tool_input") if isinstance(h.get("tool_input"), dict) else h.get("toolInput") if isinstance(h.get("toolInput"), dict) else None
+    if t is None and isinstance(h.get("toolCall"), dict):
+        from . import agy
+        _, t = agy.tool_call(h)
+    t = t or {}
+    parts = []
+    for k, v in t.items():
+        if k in ("content", "new_string", "old_string", "prompt"):
+            continue
+        if isinstance(v, str):
+            parts.append(v)
+        elif isinstance(v, list):
+            for item in v:
+                if isinstance(item, str):
+                    parts.append(item)
+                elif isinstance(item, dict):
+                    parts.extend(str(iv) for ik, iv in item.items()
+                                 if isinstance(iv, str) and ik not in ("content", "new_string", "old_string", "prompt"))
+    return "\n".join(parts)
 
 
 def of_event(config_path, h):
@@ -241,7 +373,8 @@ def of_event(config_path, h):
     spaces = listed(cfg, path)
     if not spaces:
         return [None]
-    first = at(spaces, h.get("cwd") or os.getcwd())
+    p_roots = _personal_roots(cfg, path)
+    first = at(spaces, h.get("cwd") or os.getcwd(), p_roots)
     names, text = [first["name"] if first else own_name(cfg)], _texts(h)
     if text:
         home = os.path.expanduser("~")
@@ -251,11 +384,14 @@ def of_event(config_path, h):
             return any(re.search(r"(?<![\w.~/-])%s(?![\w.-])" % re.escape(p.rstrip("/")), full)
                        for r in roots for p in {r, os.path.realpath(r)})
 
-        names += [s["name"] for s in spaces if s["name"] not in names and named([s["root"]])]
+        own_projects = None
         if first and own_name(cfg) not in names:
-            own = Memory(*load_config(config_path, space=own_name(cfg)))._projects()
-            if named([p["root"] for p in own.values()]):
+            own_projects = [p["root"] for p in Memory(*load_config(config_path, space=own_name(cfg)))._projects().values()]
+            if named(own_projects):
                 names.append(own_name(cfg))
+        for s in sorted(spaces, key=lambda x: -len(os.path.realpath(x["root"]))):
+            if s["name"] not in names and named([s["root"]]):
+                names.append(s["name"])
     return names
 
 
@@ -276,25 +412,31 @@ def merge(outs):
 # --- labmemo space ---------------------------------------------------------------------------------------
 
 def register(sub):
-    s = sub.add_parser("space", help=tx("keep the records of an organization apart from your own: list the spaces, or add one"))
+    s = sub.add_parser("space", help=tx("keep shared records (e.g., a lab or team) apart from personal records: list spaces, or add one"))
     s.add_argument("action", nargs="?", choices=("list", "add"), default="list")
     s.add_argument("name", nargs="?", help=tx("with add: a short name"))
-    s.add_argument("dir", nargs="?", help=tx("with add: the directory that holds the organization's projects"))
+    s.add_argument("dir", nargs="?", help=tx("with add: the directory that holds the shared projects"))
     s.add_argument("--user", help=tx("with add: your name in this space"))
+    s.add_argument("--no-inherit", action="store_true",
+                   help=tx("with add: do not include this space's bookshelves, rules and shared know-how in personal work"))
 
 
-def _write(path, data):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+def _write(path, data, shared=False):
+    d = os.path.dirname(path)
+    shared = shared or is_shared_dir(d)
+    makedirs_shared(d, shared)
     tmp = "%s.tmp.%d" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
         f.write("\n")
+    if shared:
+        chmod_if_owner(tmp, 0o664)
     os.replace(tmp, path)
 
 
-def add(config_path, name, root, user=None):
-    """Register a space: write its shared configuration unless a colleague's is there already, move the projects under its
-    directory from the person's configuration into it, and list it in the person's configuration. Returns messages."""
+def add(config_path, name, root, user=None, inherit=True):
+    """Register a shared space: write its shared configuration unless a colleague's is there already, move the projects
+    under its directory from the personal configuration into it, and list it in the personal configuration."""
     from .core import read_config
     cfg, path = read_config(config_path)
     root = _expand(root)
@@ -305,14 +447,16 @@ def add(config_path, name, root, user=None):
     known = listed(cfg, path)
     if name == own_name(cfg) or any(s["name"] == name for s in known):
         raise SpaceError(tx("two spaces are named %s") % name)
-    clash = next((s for s in known if under(root, s["root"]) or under(s["root"], root)), None)
-    if clash:
-        raise SpaceError(tx("%s overlaps the space %s (%s)") % (root, clash["name"], clash["root"]))
+    same = next((s for s in known if os.path.realpath(root) == os.path.realpath(s["root"])), None)
+    if same:
+        raise SpaceError(tx("%s is already registered as the space %s") % (root, same["name"]))
+    deeper = [s["root"] for s in known if under(s["root"], root) and len(os.path.realpath(s["root"])) > len(os.path.realpath(root))]
     shared, said = os.path.join(root, SHARED_CONFIG), []
     base = os.path.dirname(shared)
     stay, move = [], []
     for s in cfg.get("sources") or []:
-        inside = isinstance(s, dict) and s.get("type") == "project" and s.get("root") and under(_expand(s["root"], _base(path)), root)
+        s_root = _expand(s["root"], _base(path)) if isinstance(s, dict) and s.get("type") == "project" and s.get("root") else ""
+        inside = bool(s_root) and under(s_root, root) and not any(under(s_root, d) for d in deeper)
         (move if inside else stay).append(s)
     if os.path.exists(shared):
         got, _ = read_config(shared)
@@ -325,16 +469,18 @@ def add(config_path, name, root, user=None):
     if fresh or not os.path.exists(shared):
         new = not os.path.exists(shared)
         got["sources"] = list(got.get("sources") or []) + fresh
-        _write(shared, got)
+        _write(shared, got, shared=True)
         said.append((tx("wrote %s; commit it so that the others use the same") if new else tx("updated %s")) % shared)
     for s in move:
         said.append(tx("moved the project %s to the space %s") % (s.get("name"), name))
     entry = {"name": name, "root": root}
     if user:
         entry["user"] = user
+    if not inherit:
+        entry["inherit"] = False
     if not cfg.get("store"):
         cfg["store"] = "~/.labmemo"
-    _write(path, dict(cfg, sources=stay, spaces=list(cfg.get("spaces") or []) + [entry]))
+    _write(path, dict(cfg, sources=stay, spaces=list(cfg.get("spaces") or []) + [entry]), shared=False)
     said.append(tx("work under %s now uses the space %s") % (root, name))
     return said
 
@@ -343,8 +489,8 @@ def run(m, a):
     from .core import read_config
     if a.action == "add":
         if not (a.name and a.dir):
-            raise SpaceError(tx("usage: labmemo space add NAME DIR [--user NAME]"))
-        for line in add(a.config, a.name, a.dir, a.user):
+            raise SpaceError(tx("usage: labmemo space add NAME DIR [--user NAME] [--no-inherit]"))
+        for line in add(a.config, a.name, a.dir, a.user, inherit=not getattr(a, "no_inherit", False)):
             print("labmemo: " + line)
         return 0
     cfg, path = read_config(a.config)

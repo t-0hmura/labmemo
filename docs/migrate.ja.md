@@ -8,7 +8,7 @@
 
 この作業はエージェントに任せられます。以下のプロンプト内のパスを自分の環境に合わせて書き換え、貼り付けてください。
 
-> labmemo の docs/migrate.ja.md を読んで、~/work/petase-md のプロジェクトを labmemo に取り込んで。既存のファイルは残して。変更する前に計画を見せて。各決定の日付と私の言葉は、元のメモから取って。最後に `labmemo check --records` を実行して、表示された内容を教えて。
+> labmemo の docs/migrate.ja.md を読んで、~/work/mol-prep のプロジェクトを labmemo に取り込んで。既存のファイルは残して。変更する前に計画を見せて。各決定の日付と私の言葉は、元のメモから取って。最後に `labmemo check --records` を実行して、表示された内容を教えて。
 
 ## プロジェクトに必要なファイルと設定
 
@@ -20,16 +20,16 @@
 | `DECISIONS.md` | `## 決定` または話題ごとの見出しの下に、`D<n> YYYY-MM-DD · 本文 · 「言葉」` の形式で決定を 1 件 1 行で書きます。 |
 | `LOG.md` | 項目ごとに `## YYYY-MM-DD 題` の見出しで 1 つの節を書きます。 |
 
-不足しているファイルは `labmemo check` で確認できます。`DECISIONS.md` がない状態では、`labmemo record` は決定を書き込みません。まずは `labmemo add` を実行してください。設定にプロジェクトが登録され、見出しのみの 2 ファイルが作成されます。
+不足しているファイルは `labmemo check` で確認できます。`DECISIONS.md` がない状態では、`labmemo record` は決定を書き込みません。まずは `labmemo add` を実行してください。設定にプロジェクトが登録され、見出しのみのファイルが作成されます。
 
 ```bash
-labmemo add ~/work/petase-md
+labmemo add ~/work/mol-prep
 ```
 
 ```text
-labmemo：/home/you/work/petase-md を petase-md として /home/you/.config/labmemo/config.json に登録
-labmemo：/home/you/work/petase-md/DECISIONS.md を作成
-labmemo：/home/you/work/petase-md/LOG.md を作成
+labmemo：~/work/mol-prep を mol-prep として ~/.config/labmemo/config.json に登録
+labmemo：~/work/mol-prep/DECISIONS.md を作成
+labmemo：~/work/mol-prep/LOG.md を作成
 ```
 
 `--name` を指定しない場合、プロジェクト名にはディレクトリ名が使われます。見出しは設定の `language` に従って作成されます。既存のファイルや設定内の他の項目は変更されません。
@@ -40,7 +40,7 @@ labmemo：/home/you/work/petase-md/LOG.md を作成
 
 ## 形式の異なる project の現状
 
-**`CLAUDE.md` のみのプロジェクト。** プロジェクトの記述を `AGENTS.md` に移し、`CLAUDE.md` の内容は `@AGENTS.md` の 1 行だけにします。Claude Code はこの行から project の現状を読み込み、Codex は `AGENTS.md` を直接読み込みます。
+**`CLAUDE.md` のみのプロジェクト。** プロジェクトの記述を `AGENTS.md` に移し、`CLAUDE.md` の内容は `@AGENTS.md` の 1 行だけにします。Claude Code はこの行から project の現状を読み込み、Codex と agy は `AGENTS.md` を直接読み込みます。
 
 **見出しが異なる場合。** hook が出力するのは、目的・現状・今後の作業・制約の各節です。他の見出しの節はそのままファイルに残ります。見出し名が異なる節をこれら 4 節として読み込ませる方法は 2 つあります。
 
@@ -51,18 +51,18 @@ labmemo：/home/you/work/petase-md/LOG.md を作成
 ```json
 {
   "language": "ja",
-  "words": {"track_purpose": "概要", "track_state": "今の状態", "track_todo": "やること", "track_constraints": "決まり"}
+  "words": {"track_purpose": "概要", "track_state": "現在の状態", "track_todo": "やること", "track_constraints": "決まり"}
 }
 ```
 
 `words` の他のキーについては [setup.ja.md](setup.ja.md#既存の記録) を参照してください。
 
-**現状の項目。** 各項目は `- 2026-11-22：200 ns の本計算を 3 本終えた。` のように日付で始まる箇条書きにします。hook は最新の 2 項目を出力します。
+**現状の項目。** 各項目は `- 2026-11-22：公開溶解度データ 9,800 化合物の塩除去と標準化を終えた。` のように日付で始まる箇条書きにします。hook は最新の 2 項目を出力します。
 
-**制約。** 各制約には `S1 本計算の軌跡は消さない（ほかの project が読む）。` のように番号を付けます。番号のない制約は `labmemo check --records` で報告されます。
+**制約。** 各制約には `S1 標準化済みデータ（clean_compounds.parquet）は下流の project が読むため上書きしない。` のように番号を付けます。番号のない制約は `labmemo check --records` で報告されます。
 
 ```text
-問題：~/work/petase-md/AGENTS.md:13	形に合わない行（本 project 固有の制約）	- 本計算の軌跡は消さない（ほかの project が読む）。
+問題：~/work/mol-prep/AGENTS.md:13	形に合わない行（本 project 固有の制約）	- 標準化済みデータ（clean_compounds.parquet）は下流の project が読むため上書きしない。
 ```
 
 ## メモ、既存の記録、会話ログにある決定
@@ -73,15 +73,15 @@ labmemo：/home/you/work/petase-md/LOG.md を作成
 
 ```markdown
 ## 設定
-D1 2026-10-02 · 力場は ff14SB、水は TIP3P にする（docs/adr/0001-force-field.md） · 「前の計算と同じ設定で」
+D1 2026-10-02 · 塩を含む化合物は標準化の前に除外する（docs/adr/0001-salts.md） · 「最初は塩を除外して」
 ```
 
 **前の決定の置き換え。** 本文を `D<n> を置き換え：` で始めます。これにより前の決定は無効になり、以下の 2 つ目のコマンドを実行すると、無効になった行が `log/decisions_replaced.md` へ移動します。
 
 ```bash
-printf 'D2 2026-11-05 · D1 を置き換え：力場は ff19SB、水は OPC にする · 「ff19SB には OPC」\n' >> DECISIONS.md
-labmemo record index petase-md --move-replaced
-labmemo history petase-md D2
+printf 'D2 2026-11-05 · D1 を置き換え：RDKit の SaltRemover で対イオンを除去し、親構造の canonical SMILES に統一する · 「対イオンを外して親構造に揃えて」\n' >> DECISIONS.md
+labmemo record index mol-prep --move-replaced
+labmemo history mol-prep D2
 ```
 
 **会話ログにある決定。** `labmemo sessions -q TEXT` を使うと、Claude Code の過去のセッションからユーザーの発言を検索できます。Codex のセッションを検索するには `--codex` を付けます。見つかった決定をエージェントに日付付きで一覧化させ、エージェントが書き込む前に確認してください。
@@ -89,7 +89,7 @@ labmemo history petase-md D2
 **今後の決定。** 新しい決定は `labmemo record decide` で記録します。番号と日付が自動で付き、同じ `##` 見出しの下にある有効な決定が表示されます。新しい話題の決定を記録する前に、対応する見出しを追加します。
 
 ```bash
-labmemo record decide petase-md "本計算は 1 本 200 ns 流す" "毎回 200 ns まで流して" --topic 設定
+labmemo record decide mol-prep "重複する標準化 SMILES の測定値は中央値に集約する" "外れ値に引っ張られないよう中央値で" --topic 設定
 ```
 
 ## changelog や日誌から `LOG.md` への移行
@@ -97,11 +97,11 @@ labmemo record decide petase-md "本計算は 1 本 200 ns 流す" "毎回 200 n
 `LOG.md` では項目ごとに 1 つの節を設け、各見出しを日付で始めます。既存の changelog や日誌の見出しをこの書式に書き換えてください。
 
 ```markdown
-## 2026-11-01 プロトン化状態の設定
-- 触媒の His を HID にした。
+## 2026-11-05 対イオン除去への切り替え
+- RDKit の SaltRemover に切り替え、親構造を再標準化した。
 
-## 2026-10-10 系の作成
-- PET の断片が結合した PETase の系を組んだ。
+## 2026-10-10 元データの取り込み
+- 公開データベースから水溶解度データ 11,400 件を読み込んだ。
 ```
 
 labmemo は新しい項目を先頭に追加します。`labmemo nightly --apply` を実行すると前月以前の節が `log/YYYY-MM.md` へ移動しますが、移動後も `labmemo search` で検索できます。
@@ -116,15 +116,15 @@ labmemo は新しい項目を先頭に追加します。`labmemo nightly --apply
 {
   "language": "ja",
   "sources": [
-    {"type": "project", "name": "petase-path", "root": "~/work/petase-path", "aliases": ["PETase path", "TS 探索"]},
-    {"type": "project", "name": "petase-md", "root": "~/work/petase-md"},
-    {"type": "project", "name": "mlip-bench", "root": "~/work/mlip-bench"}
+    {"type": "project", "name": "solubility-qsar", "root": "~/work/solubility-qsar", "aliases": ["溶解度予測", "logS モデル"]},
+    {"type": "project", "name": "mol-prep", "root": "~/work/mol-prep"},
+    {"type": "project", "name": "virtual-screen", "root": "~/work/virtual-screen"}
   ],
-  "exclude_paths": ["~/work/petase-md/private"]
+  "exclude_paths": ["~/work/mol-prep/private"]
 }
 ```
 
-labmemo は、プロジェクトのルートにある日付付きの作業ディレクトリ（`20261120_ts_scan/` など）内の `README.md` や報告も読み込みます。読み込ませない場合は、そのプロジェクトの設定に `"dated": false` を追加します。
+labmemo は、プロジェクトのルートにある日付付きの作業ディレクトリ（`20261120_salt_audit/` など）内の `README.md` や報告も読み込みます。読み込ませない場合は、そのプロジェクトの設定に `"dated": false` を追加します。
 
 ## メモと論文
 
@@ -134,17 +134,18 @@ labmemo は、プロジェクトのルートにある日付付きの作業ディ
 {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"}
 ```
 
-**本棚。** `bookshelf` ソースには論文や資料を置けます。論文や資料ごとにディレクトリを 1 つ作り、その中に `ABSTRACT.md` を置きます。最初の見出しがタイトルになり、`- 著者:` や `- 年:` の行の値が一覧での著者と年になります。
+**本棚。** `bookshelf` ソースには論文や資料を置けます。論文や資料ごとにディレクトリを 1 つ作り、その中に `ABSTRACT.md` を置きます。最初の見出しがタイトルになり、`- 著者:`・`- 年:`・`- DOI:`・`- arXiv:` などの行の値が読み取られて目録に入ります。
 
 ```markdown
-# MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields
+# Analyzing Learned Molecular Representations for Property Prediction
 
-- 著者: Batatia I, Kovács D P, Simm G N C, Ortner C, Csányi G
-- 年: 2022
-- arXiv: 2206.07697
+- 著者: Yang K, Swanson K, Jin W, Coley C W, Eiden P, Gao H, Guzman-Perez A, Hopper T, Kelley B, Mathea M, Palmer A, Settels V, Jaakkola T, Jensen K, Barzilay R
+- 年: 2019
+- DOI: 10.1021/acs.jcim.9b00237
+- arXiv: 1904.01561
 
 ## 要約
-MACE は、高次の多体 message を使う等変な message passing neural network である。
+公開・企業内の物性データセットに対し、骨格分割を用いて D-MPNN と固定記述子モデルを比較した研究。
 ```
 
 ```json
@@ -160,10 +161,10 @@ MACE は、高次の多体 message を使う等変な message passing neural net
 ```bash
 labmemo check                      # プロジェクト、記録、不足しているファイル
 labmemo check --records            # 記録の書式と参照
-labmemo decisions petase-md        # 有効な決定を 1 件 1 行で
-labmemo search "プロトン化"        # 自分の記録にある語
-labmemo recall petase-md --task "軌跡をクラスタリングする"
-labmemo hook claude --dry-run --prompt "petase-md の軌跡をクラスタリングして。" --cwd ~
+labmemo decisions mol-prep         # 有効な決定を 1 件 1 行で
+labmemo search "重複"              # 自分の記録にある語
+labmemo recall mol-prep --task "立体異性体の集計表を書き出す"
+labmemo hook claude --dry-run --prompt "mol-prep で立体異性体の集計表を書き出して。" --cwd ~
 ```
 
 `recall` は、そのプロジェクトに関して hook がエージェントに渡す内容を表示するとともに、hook が 1 行の参照に使う名前の索引も更新します。`recall` を実行しない場合、hook がファイルの変更を確認する頻度は最大でも 2 分に 1 回のため、追加したばかりの論文やプロジェクトは直後のプロンプトの参照に含まれないことがあります。
@@ -171,13 +172,13 @@ labmemo hook claude --dry-run --prompt "petase-md の軌跡をクラスタリン
 最後のコマンドは、プロジェクト名を含むプロンプトに付与される内容を表示します。
 
 ```text
-labmemo：project petase-md の状態（~/work/petase-md/AGENTS.md） · 更新 2026-11-22
+labmemo：project mol-prep の状態（~/work/mol-prep/AGENTS.md） · 更新 2026-11-22
 記録と file・code、決定、制約の食い違いは報告が必要
-スライド・報告・配布物には、記録の番号や計算の略号（D12、V05 など）を絶対に入れない。返答では内容を書き、番号が必要なときだけ「障壁に ωB97M-V を使う決定（D12）」のように後ろに添える。
-# petase-md — PETase の MD
+スライド・報告・配布物には、記録の番号や実行の略号（D3、run2 など）を絶対に入れない。返答では内容を書き、番号が必要なときだけ「評価に骨格分割を使う決定（D3）」のように後ろに添える。
+# mol-prep — 化合物データの前処理
 
 ## 目的と結論
-PET の断片が結合した PETase の MD を流す。
+SMILES の標準化、RDKit による塩除去、重複化合物の集約を行う。
 …
 ```
 
@@ -189,8 +190,8 @@ PET の断片が結合した PETase の MD を流す。
 |---|---|---|
 | プロジェクト | `record` が `DECISIONS.md`、`LOG.md`、`AGENTS.md` に追加した行、`log/` 配下のファイル、空の `.record.lock` | 記録は通常の Markdown のため、残しても問題ありません。導入前の状態に戻す場合は、バージョン管理を使って復元します。 |
 | 本棚 | `CATALOG.tsv` | 削除します。 |
-| クライアント | `~/.claude/settings.json` の hook 設定。Codex では `~/.codex/hooks.json` の項目と `~/.codex/config.toml` の `hooks = true`。`skills/labmemo` のスキル | `labmemo setup` 実行時に、元の設定ファイルと同じディレクトリへ `.bak` のバックアップが保存されています。バックアップから戻すか、`labmemo hook` を実行する項目を削除します。あわせてスキルのディレクトリも削除します。 |
-| 設定 | `~/.config/labmemo/config.json` | 削除します。 |
+| クライアント | `~/.claude/settings.json`、`~/.codex/hooks.json`（および `~/.codex/config.toml` の `hooks = true`）、または `~/.gemini/config/hooks.json` の hook 設定と、`skills/labmemo` のスキル | `labmemo setup` 実行時に元の設定ファイルの隣へ `.bak` のバックアップが保存されています。バックアップから戻すか、`labmemo hook` を実行する項目を削除し、あわせてスキルのディレクトリも削除します。 |
+| 設定 | `~/.config/labmemo/config.json`（および共用空間の `<共用ディレクトリ>/.labmemo/`） | 削除します。 |
 | 共通の記録 | `~/.labmemo`（`labmemo note` で記録したノウハウやメモを格納） | メモが必要なら残し、不要なら削除します。 |
 | 状態 | `~/.local/state/labmemo`、およびシステムの一時ディレクトリ内の `labmemo-*` ディレクトリ | 削除します。キャッシュと索引は labmemo がファイルから再生成しますが、状態のディレクトリにある保存した発言と検索語の記録は復元できません。 |
 

@@ -98,11 +98,11 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
     step("reconcile", lambda: [m.words.reconcile_nightly % len(checks.reconcile(m, today=today))])
     if catalog:
         if apply:
-            step("shelf catalog", lambda: [fulltext.catalog(m, s["root"]) for s in fulltext.shelves(m)
+            step("shelf catalog", lambda: [fulltext.catalog(m, s["root"]) for s in fulltext.shelves(m, writable_only=True)
                                            if os.path.isdir(s["root"])])
         else:
             step("shelf catalog", lambda: [m.words.catalog_pending.format(root=s["root"])
-                                           for s in fulltext.shelves(m)
+                                           for s in fulltext.shelves(m, writable_only=True)
                                            if os.path.isdir(s["root"]) and fulltext.catalog_differs(m, s["root"])])
     if apply:                                       # the statements of past sessions, by ledger.keep_days
         from . import ledger

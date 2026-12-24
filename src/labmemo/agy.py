@@ -147,6 +147,50 @@ def repeated(st, prompt, newest):
     return False
 
 
+def merge_agy(outs, hooks, d):
+    """Merge agy hook outputs across several spaces: any refusal wins, and extra tool contexts queue in the primary space."""
+    outs = [o for o in outs if o]
+    if len(hooks) > 1 and str(d.get("hookEventName") or "") == "PreToolUse":
+        h0 = base(d)
+        sub_id = h0.get("agent_id")
+        moved = []
+        for hk in hooks[1:]:
+            st, p = hk.load(h0)
+            q = None
+            try:
+                sub = st.get("agents", {}).get(sub_id, {}) if sub_id else st
+                q = sub.pop("agy_queue", None) if isinstance(sub, dict) else None
+                if q:
+                    moved.extend(q)
+                    hk.dirty = True
+            finally:
+                hk.save(st, p, write=bool(q))
+        if moved:
+            st0, p0 = hooks[0].load(h0)
+            try:
+                sub0 = st0.setdefault("agents", {}).setdefault(sub_id, {}) if sub_id else st0
+                sub0.setdefault("agy_queue", []).extend(moved)
+                hooks[0].dirty = True
+            finally:
+                hooks[0].save(st0, p0, write=True)
+    if len(outs) < 2:
+        return outs[0] if outs else ""
+    parsed = []
+    for o in outs:
+        try:
+            parsed.append(json.loads(o))
+        except ValueError:
+            pass
+    denials = [r for r in parsed if isinstance(r, dict) and r.get("decision") == "deny"]
+    if denials:
+        reasons = [str(r.get("reason") or "") for r in denials if r.get("reason")]
+        return json.dumps({"decision": "deny", "reason": "\n\n".join(reasons)}, ensure_ascii=False)
+    steps = [s.get("systemMessage", {}).get("systemMessage")
+             for r in parsed if isinstance(r, dict)
+             for s in (r.get("injectSteps") or []) if isinstance(s, dict)]
+    return inject([x for x in steps if x])
+
+
 def run(hk, d):
     """One agy event: the stdout text for agy ('' for none)."""
     from . import selector

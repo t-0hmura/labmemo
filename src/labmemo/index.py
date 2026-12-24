@@ -243,7 +243,8 @@ class RefIndex:
             out += [(f, "fails:" + name, lambda f, n=name: (self.fail_records(n, f), []))   # failures on files
                     for f in [os.path.join(p["records"], "LOG.md")] + sorted(months) if os.path.isfile(f)]
         store = getattr(m, "store", None)
-        if store is not None and os.path.isdir(store.root):
+        extras = getattr(m, "extra_stores", ())
+        if store is not None and (os.path.isdir(store.root) or any(os.path.isdir(s.root) for s in extras)):
             out.append((store.root, "store", self.store_records))   # its signature covers every file (store_sig)
         out += [(path, "keywords", self.keyword_names) for path in m.keyword_paths()]
         for src in m.config.get("sources", []):
@@ -271,8 +272,13 @@ class RefIndex:
         core = m.config.get("core_rules")
         if core:
             out.append((expand(core, m.base), "rules", lambda f: (self.line_rules(f, "global"), [])))
+        for cp in m.config.get("_extra_core_rules") or ():
+            out.append((expand(cp, m.base), "rules", lambda f: (self.line_rules(f, "global"), [])))
         for d, f in sorted((m.config.get("domain_rules") or {}).items()):
             out.append((expand(f, m.base), "rules:domain:" + d, lambda f, d=d: (self.line_rules(f, "domain:" + d), [])))
+        for d, fs in sorted((m.config.get("_extra_domain_rules") or {}).items()):
+            for f in (fs if isinstance(fs, list) else [fs]):
+                out.append((expand(f, m.base), "rules:domain:" + d, lambda f, d=d: (self.line_rules(f, "domain:" + d), [])))
         seen, uniq = set(), []
         for path, label, reader in out:
             if (path, label) not in seen and not m._excluded(path):
@@ -425,19 +431,21 @@ class RefIndex:
         """The store's records with the status and scope that the owner's reviews and supersession give them, as
         `Memory` reads them (a record the store cannot trust is left out)."""
         m, recs = self.m, {}
-        for f in m.store.files():
-            if m._excluded(f):
-                continue
-            for r in m._store_record(f):
-                if "problem" not in r:
-                    recs.setdefault(r["id"], r)
+        for st in [m.store] + list(getattr(m, "extra_stores", ())):
+            for f in st.files():
+                if m._excluded(f):
+                    continue
+                for r in m._store_record(f):
+                    if "problem" not in r:
+                        recs.setdefault(r["id"], r)
         m._apply_store_links(recs)
         return list(recs.values()), []
 
     def store_sig(self):
         """One signature for the store: its files and the reviews (a review changes a record's status, not its file)."""
-        st = self.m.store
-        return sources.h6("\n".join("%s %s" % (f, _sig(f)) for f in st.files() + [st.reviews_path()]))
+        stores = [self.m.store] + list(getattr(self.m, "extra_stores", ()))
+        files = [f for st in stores for f in st.files() + [st.reviews_path()]]
+        return sources.h6("\n".join("%s %s" % (f, _sig(f)) for f in files))
 
     def skill(self, path):
         name = os.path.basename(os.path.dirname(path))

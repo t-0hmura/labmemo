@@ -279,7 +279,7 @@ class LayersTest(unittest.TestCase):
                 head, sentence, naming, *_ = self.prompt("alpha", cfg=cfg, session_id=lang).splitlines()
                 self.assertIn("2025-08-06", head)
                 self.assertEqual(sentence, advice)
-                self.assertIn("D12", naming)                 # how to name a record to the user
+                self.assertIn("D3", naming)                  # how to name a record to the user
                 code, output, _ = self.cli("recall", "alpha", cfg=cfg)
                 self.assertEqual(code, 0)
                 self.assertEqual(output.splitlines()[0], advice)

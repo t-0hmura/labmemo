@@ -345,8 +345,13 @@ class Hook:
         self.opts = m.config.get("hook", {}) or {}
         self.homes = [expand(s.get("home", "~/harness"), m.base) for s in m.config.get("sources", []) if s.get("type") == "harness"]
         core = m.config.get("core_rules")
-        self.core = expand(core, m.base) if core else (os.path.join(self.homes[0], "AGENTS.md") if self.homes else "")
+        extra_cores = [expand(c, m.base) for c in (m.config.get("_extra_core_rules") or ())]
+        self.core = expand(core, m.base) if core else (os.path.join(self.homes[0], "AGENTS.md") if self.homes else (extra_cores[0] if extra_cores else ""))
+        self.extra_cores = [c for c in extra_cores if c != self.core]
         self.domain_files = {}
+        for d, fs in (m.config.get("_extra_domain_rules") or {}).items():
+            for f in (fs if isinstance(fs, list) else [fs]):
+                self.domain_files.setdefault(d, expand(f, m.base))
         for s in m.config.get("sources", []):
             if s.get("type") == "harness":
                 self.domain_files[s.get("research_domain", lex.research_domain)] = os.path.join(expand(s.get("home", "~/harness"), m.base), "RESEARCH.md")
@@ -599,12 +604,14 @@ class Hook:
         return [block for block in self.plans(tracks, budget) if block not in shown]
 
     def core_text(self):
-        if not self.core or not os.path.isfile(self.core) or self.m._excluded(self.core):
-            return ""
-        try:
-            return read(self.core)
-        except OSError:
-            return ""
+        parts = []
+        for p in [self.core] + getattr(self, "extra_cores", []):
+            if p and os.path.isfile(p) and not self.m._excluded(p):
+                try:
+                    parts.append(read(p))
+                except OSError:
+                    pass
+        return "\n\n".join(x for x in parts if x)
 
     # --- events ----------------------------------------------------------------------------------------
     def run(self, h):
@@ -1413,18 +1420,23 @@ def main(tool, config_path=None, stdin=None, stdout=None):
             return 0
         event = str(h.get("hook_event_name") or h.get("event") or "")[:40]
         outs, names = [], _spaces_of(config_path, h)
-        for name in names[:1] if tool == "agy" else names:
+        for name in names:
             hk = Hook(_memory(config_path, name), tool)
             hooks.append(hk)
+            payload = copy.deepcopy(h) if len(names) > 1 else h
             if tool == "agy":
                 from . import agy
-                outs.append(agy.run(hk, h))
+                outs.append(agy.run(hk, payload))
             else:
-                outs.append(hk.run(copy.deepcopy(h) if len(names) > 1 else h))
-        out = outs[0]
-        if len(outs) > 1:
-            from . import spaces
-            out = spaces.merge(outs)
+                outs.append(hk.run(payload))
+        out = outs[0] if outs else ""
+        if len(hooks) > 1:
+            if tool == "agy":
+                from . import agy
+                out = agy.merge_agy(outs, hooks, h)
+            elif len(outs) > 1:
+                from . import spaces
+                out = spaces.merge(outs)
         if out:
             stdout.write((out + "\n").encode("utf-8"))
             stdout.flush()

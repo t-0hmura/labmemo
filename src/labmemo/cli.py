@@ -10,7 +10,7 @@ from .i18n import set_language, tx
 from . import CONSOLE_SCRIPT, __version__
 from .words import load_words
 from .core import DEFAULT_CONFIG, Memory, MemoryError_, expand, load_config, read_config
-from .store import REVIEW_STATES, StoreError, sha
+from .store import REVIEW_STATES, StoreError, chmod_if_owner, is_shared_dir, makedirs_shared, sha
 
 
 def _print(obj, as_json, words):
@@ -161,16 +161,20 @@ def cmd_add(a):
             entry["aliases"] = a.aliases
         if a.domains:
             entry["domains"] = a.domains
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        shared_cfg = bool(space) or is_shared_dir(os.path.dirname(path))
+        makedirs_shared(os.path.dirname(path), shared_cfg)
         tmp = "%s.tmp.%d" % (path, os.getpid())
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(_with_source(text, cfg, entry))
+        if shared_cfg:
+            chmod_if_owner(tmp, 0o664)
         os.replace(tmp, path)
-        os.makedirs(m.store.root, exist_ok=True)
+        makedirs_shared(m.store.root, m.store.shared)
         print(tx("labmemo: registered %s as %s in %s") % (root, name, path))
     v = m.words
     rd = os.path.join(expand(cfg["records_dir"], m.base), name) if cfg.get("records_dir") else root
-    os.makedirs(rd, exist_ok=True)
+    shared_proj = bool(space) or is_shared_dir(rd)
+    makedirs_shared(rd, shared_proj)
     for fname, body in (("DECISIONS.md", "# %s — %s\n\n## %s\n" % (name, v.decision_heading, v.decision_heading)),
                         ("LOG.md", "# %s — %s\n" % (name, v.log_title))):
         f = os.path.join(rd, fname)
@@ -179,6 +183,8 @@ def cmd_add(a):
             continue
         with open(f, "x", encoding="utf-8") as w:
             w.write(body)
+        if shared_proj:
+            chmod_if_owner(f, 0o664)
         print(tx("labmemo: wrote %s") % f)
     track = os.path.join(root, "AGENTS.md")
     try:
@@ -194,6 +200,8 @@ def cmd_add(a):
     except FileExistsError:
         pass
     else:
+        if bool(space) or is_shared_dir(root):
+            chmod_if_owner(track, 0o664)
         print(tx("labmemo: wrote %s") % track)
     return 0
 

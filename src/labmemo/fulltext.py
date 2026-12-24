@@ -55,11 +55,13 @@ class FulltextError(Exception):
 
 PROFILE_MARKER = None      # a file name: the ~/.claude-* directories holding it are Claude profiles whose sessions count
 
-def shelves(m):
+def shelves(m, *, writable_only=False):
     """[{"root", "store"}]: each shelf of papers in the config and where its page text is kept (a harness keeps it in
     <home>/state/bookshelf_text; a bookshelf source in its "pages" directory, else under the state directory)."""
     out, seen = [], set()
     for src in m.config.get("sources", []):
+        if writable_only and src.get("readonly"):
+            continue
         t = src.get("type")
         if t == "harness" and src.get("bookshelf", True):
             home = expand(src.get("home", "~/harness"), m.base)
@@ -94,7 +96,7 @@ class _Hidden:
         for root in roots:
             tops = {os.path.normpath(os.path.abspath(root)), os.path.realpath(root)}
             pats = []
-            for p in m.exclude:                     # a glob counts from the directory before its first wildcard
+            for p in list(m.exclude) + list(getattr(m, "space_exclude", ())):  # a glob counts from the directory before its first wildcard
                 k = min([i for i in (p.find(c) for c in "*?[") if i >= 0], default=-1)
                 pats.append(p if k < 0 else p[:k] if p[:k].endswith("/") else os.path.dirname(p[:k]))
             if not any(near(t, p or "/") for t in tops for p in pats) \
@@ -924,7 +926,7 @@ def _records(root):
 
 def _catalog_root(m, root):
     if root is None:
-        found = shelves(m)
+        found = shelves(m, writable_only=True)
         if not found:
             raise FulltextError(tx("no shelf of papers in the configuration"))
         root = found[0]["root"]
@@ -959,7 +961,8 @@ def catalog(m, root=None):
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp, 0o644)
+        from .store import is_shared_dir
+        os.chmod(tmp, 0o664 if is_shared_dir(root) else 0o644)
         os.replace(tmp, os.path.join(root, "CATALOG.tsv"))
     except BaseException:
         if os.path.exists(tmp):

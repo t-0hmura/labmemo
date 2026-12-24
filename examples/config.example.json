@@ -3,22 +3,22 @@
   "language": "en",
   "keywords": "~/.labmemo/keywords.tsv",
   "sources": [
-    {"type": "project", "name": "search-api", "root": "~/work/search-api", "aliases": ["the search service"], "domains": ["service"]},
-    {"type": "project", "name": "docs-site", "root": "~/work/docs-site", "domains": ["service"]},
-    {"type": "project", "name": "data-pipeline", "root": "~/work/data-pipeline", "domains": ["service"]},
+    {"type": "project", "name": "solubility-qsar", "root": "~/work/solubility-qsar", "aliases": ["solubility QSAR"], "domains": ["research"]},
+    {"type": "project", "name": "mol-prep", "root": "~/work/mol-prep", "domains": ["research"]},
+    {"type": "project", "name": "virtual-screen", "root": "~/work/virtual-screen", "domains": ["research"]},
     {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"},
     {"type": "bookshelf", "root": "~/papers"}
   ],
-  "exclude_paths": ["~/work/data-pipeline/private"],
+  "exclude_paths": ["~/work/mol-prep/private"],
   "core_rules": "~/notes/always.md",
-  "domain_rules": {"service": "~/notes/service-rules.md"},
+  "domain_rules": {"research": "~/notes/cheminfo-rules.md"},
   "scenes": [
-    {"name": "migration", "prompt": "migrat(e|ion)", "command": "alembic|migrate",
-     "paths": ["migrations/*.py", "*.sql"], "operation": "^(Bash|Edit|Write) .*(alembic|migrations/)",
-     "projects": "*", "rules": "~/work/search-api/RULES.md#Migrations"},
-    {"name": "release", "prompt": "release|publish", "command": "git tag|twine|npm publish",
-     "operation": "^Bash .*(git tag|twine upload|npm publish)", "step": "stop:each:\\bpytest\\b",
-     "projects": "domain=service", "rules": "~/work/search-api/RULES.md#Releases"}
+    {"name": "evaluate", "prompt": "evaluat(e|ion)|benchmark", "command": "train\\.py|evaluate\\.py",
+     "paths": ["*split*.csv"], "operation": "^Bash .*(train|evaluate)\\.py",
+     "projects": "*", "rules": "~/work/solubility-qsar/RULES.md#Evaluation"},
+    {"name": "featurize", "prompt": "featuriz(e|ation)|descriptor", "command": "featurize\\.py",
+     "operation": "^Bash .*featurize\\.py", "step": "stop:each:\\bpytest\\b",
+     "projects": "domain=research", "rules": "~/work/solubility-qsar/RULES.md#Featurization"}
   ],
   "judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120},
   "hook": {"layers": {"keyword_hits": {"skill": 1, "project": 1, "*": 2}}},

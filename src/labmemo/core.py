@@ -83,7 +83,9 @@ class Memory:
         set_language(self.words.language)
         base = os.path.dirname(os.path.abspath(config_path)) if config_path and os.path.isfile(config_path) else None
         self.base = base                 # relative paths in the config are taken from the config's directory
-        self.store = Store(expand(config.get("store") or "~/.labmemo", base))
+        shared_space = bool((config.get("_space") or {}).get("root"))
+        self.store = Store(expand(config.get("store") or "~/.labmemo", base), shared=shared_space)
+        self.extra_stores = [Store(expand(p, base), shared_only=True) for p in config.get("_extra_stores") or []]
         self.state_dir = expand(state_dir or config.get("state_dir") or
                                 os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state", "labmemo"), base)
         env_cache = os.environ.get("LABMEMO_CACHE_DIR")
@@ -102,6 +104,8 @@ class Memory:
         for p in config.get("exclude_paths", []):
             p = expand(p, base)
             self.exclude.append(_glob_root(p) if any(c in p for c in "*?[") else os.path.realpath(p))
+        self.space_exclude = [os.path.realpath(expand(p, base)) for p in config.get("_space_excludes") or []]
+        self.space_allow = [os.path.realpath(expand(p, base)) for p in config.get("_space_allows") or []]
         self.hidden_files, self.hidden_roots, self._hidden_lists = set(), set(), []
         self._only_projects = None   # set by light(project=...) to read one project's files without pruning others
         self._cache = {}             # (path, reader label) -> (stat, [records])
@@ -209,7 +213,20 @@ class Memory:
                             out.append((f, label,
                                         lambda f, s=scope, k=kind, px="%s:%s" % (prefix, rel), pj=src.get("project", ""):
                                         sources.markdown_sections(f, s, k, px, pj)))
+        for cp in self.config.get("_extra_core_rules") or []:
+            f = expand(cp, self.base)
+            if os.path.isfile(f):
+                out.append((f, "extra_rules:global:" + f,
+                            lambda f: sources.markdown_sections(f, "global", "rule", "rules:" + os.path.basename(f), "")))
+        for dom, dfs in sorted((self.config.get("_extra_domain_rules") or {}).items()):
+            for df in (dfs if isinstance(dfs, list) else [dfs]):
+                f = expand(df, self.base)
+                if os.path.isfile(f):
+                    out.append((f, "extra_rules:%s:%s" % (dom, f),
+                                lambda f, d=dom: sources.markdown_sections(f, "domain:" + d, "rule", "rules:" + d, "")))
         out += [(f, "store", self._store_record) for f in self.store.files()]
+        for st in self.extra_stores:
+            out += [(f, "store:" + st.root, self._store_record) for f in st.files()]
         return out
 
     def _dated(self, root):
@@ -471,6 +488,7 @@ class Memory:
                     cache_dir=os.path.join(self.cache_dir, "light"))
         lm._explicit_cache_dir = self._explicit_cache_dir
         lm.store = Store(os.path.join(self.cache_dir, "light", "no-store"))
+        lm.extra_stores = []
         if hasattr(self, "zones_unreadable"):
             lm.zones_unreadable = self.zones_unreadable
         if project is not None:
@@ -488,9 +506,13 @@ class Memory:
             self._load_hidden()
             self.projects = self._projects()
 
-    def keyword_paths(self):
+    def keyword_paths(self, *, writable_only=False):
         paths = self.config.get("keywords") or []
-        return [expand(str(p), self.base) for p in ([paths] if isinstance(paths, str) else paths)]
+        own = [expand(str(p), self.base) for p in ([paths] if isinstance(paths, str) else paths)]
+        if writable_only:
+            return own
+        extra = [expand(str(p), self.base) for p in (self.config.get("_extra_keywords") or [])]
+        return list(dict.fromkeys(own + extra))
 
     def refresh(self, *, search=False):
         """Re-read changed files; rebuild the search index when anything changed."""
@@ -506,7 +528,7 @@ class Memory:
         self._load_hidden()
         self.projects = self._projects()
         files = self._files()
-        stamp = [self._stat(p) for p, _, _ in files] + [self._stat(self.store.reviews_path())]
+        stamp = [self._stat(p) for p, _, _ in files] + [self._stat(st.reviews_path()) for st in [self.store] + self.extra_stores]
         stamp += [self._stat(p) for p in self._hidden_lists]
         keyword_paths = self.keyword_paths() if search else []
         index_stamp = (stamp, [label for _, label, _ in files], search, [self._stat(p) for p in keyword_paths])
@@ -658,9 +680,9 @@ class Memory:
         self.hidden_files, self.hidden_roots, self._hidden_lists = files, roots, lists
 
     def _excluded(self, path, directory=False):
-        """Whether a source file is hidden: under exclude_paths (paths or globs) or restricted by the harness. For a
-        directory, worker-only roots do not count: their README.md and notes stay readable, file by file."""
-        if not (self.exclude or self.hidden_files or not directory and self.hidden_roots):
+        """Whether a source file is hidden: under exclude_paths (paths or globs), in another space, or restricted by
+        the harness. For a directory, worker-only roots do not count: their README.md and notes stay readable, file by file."""
+        if not (self.exclude or self.space_exclude or self.hidden_files or not directory and self.hidden_roots):
             return False
         rp = os.path.realpath(path)
         if self.exclude:
@@ -672,6 +694,14 @@ class Memory:
                     if any(fnmatch.fnmatchcase(p, pat) for p in chain):
                         return True
                 elif rp == pat or rp.startswith(pat.rstrip("/") + "/"):
+                    return True
+        if self.space_exclude:
+            ex_hits = [len(ex) for ex in self.space_exclude if rp == ex or rp.startswith(ex.rstrip("/") + "/")]
+            if ex_hits:
+                best_ex = max(ex_hits)
+                ok = any((rp == al or rp.startswith(al.rstrip("/") + "/")) and len(al) >= best_ex
+                         for al in self.space_allow)
+                if not ok:
                     return True
         if rp in self.hidden_files or os.path.normpath(os.path.abspath(path)) in self.hidden_files:
             return True
@@ -693,7 +723,10 @@ class Memory:
                 self.problems.append(tx("%s is superseded by several records: %s") % (old, ", ".join(sorted(new))))
             recs[old]["status"] = "superseded"
             recs[old]["links"]["replaced_by"] = sorted(new)[-1]
-        for rid, (state, scope, rev, date, note) in self.store.reviews().items():
+        reviews = {}
+        for st in reversed([self.store] + self.extra_stores):
+            reviews.update(st.reviews())
+        for rid, (state, scope, rev, date, note) in reviews.items():
             r = recs.get(rid)
             if not r or not r.get("store"):
                 continue

@@ -20,10 +20,10 @@ labmemo reads the following files under `root` when present. If [`records_dir`](
 | `log/decisions_replaced.md` | Superseded or retired decisions. Headings `## YYYY-MM-DD corrected by D<n>`, `## YYYY-MM-DD replaced by D<n>`, and `## YYYY-MM-DD retracted: reason` set the status and link to any successor; other headings mark retired decisions. |
 | `AGENTS.md` | The project status file. One record per `##` section (such as `Purpose`, `State`, and `To-do`). Under `## Constraints`, each `S<n> text` line (plain or bulleted) becomes a separate constraint. |
 | `LOG.md`, `log/YYYY-MM.md` | One record per `## YYYY-MM-DD title` section. Titles starting with `incident` yield incident records; titles matching `attempt (failed\|partial\|worked): FILE: what was tried` yield attempt records for that file. Monthly logs also supply replaced, corrected, or retracted decisions missing from both decision files. |
-| `ARCHIVE.md` | One record per `## A<n> YYYY-MM-DD section`, from an existing archive. Use `labmemo read petase-path:A7` to open the full text. |
+| `ARCHIVE.md` | One record per `## A<n> YYYY-MM-DD section`, from an existing archive. Use `labmemo read solubility-qsar:A7` to open the full text. |
 | `YYYYMMDD_name/` (dated working directories) | Notes dated from the directory name. Reads `README.md`, `report*.md`, and `report*.html` directly in the directory; `README.md` one level down; and `.md` or `.html` files in `report*` subdirectories. Each file yields one note per `##` section (`<h1>` or `<h2>` in HTML), plus one for any text before the first heading. Set `"dated": false` on the source to skip these directories. |
 
-Decisions, constraints, and archived items take their IDs from their numbers (for example, `petase-path:D12`, `petase-path:S3`, `petase-path:A7`). Rejections and log sections derive theirs from the date and a hash of the text or title. IDs stay stable when surrounding lines are added.
+Decisions, constraints, and archived items take their IDs from their numbers (for example, `solubility-qsar:D3`, `solubility-qsar:S1`, `solubility-qsar:A7`). Rejections and log sections derive theirs from the date and a hash of the text or title. IDs stay stable when surrounding lines are added.
 
 ### Other sources
 
@@ -45,7 +45,7 @@ Decisions, constraints, and archived items take their IDs from their numbers (fo
 
 Every agent running labmemo has the same access to records. Paths or globs in `exclude_paths` hide matching files from hooks and all commands, including `read` by ID.
 
-Search ranks records by the share of query words they contain rather than by date: a result from months ago can still inform today’s choices, so a record keeps its weight until a newer decision replaces or corrects it.
+Search ranks records by the share of query words they contain rather than by date: a result from months ago can still inform today's choices, so a record keeps its weight until a newer decision replaces or corrects it.
 
 ### Record origins
 
@@ -62,10 +62,10 @@ By default, `labmemo record decide|premises|challenge|resolve|keywords|reject|re
 - `decide` appends `D<n> YYYY-MM-DD · text · "words"` under `## Decisions` (or the topic's `##` heading) in `DECISIONS.md`, using the next number after the highest `D<n>` across the project's decision and log files.
   - Pass `--by agent` to write `(agent's choice)` instead of quoted words. For a user decision, supply the user's words, with or without `--by user`.
   - Prefix the text with `[Pending]` to omit it from the active decision index. Pass `--title T` to prepend `[T] `, which appears in the hook's one-line references.
-  - A decision that changes an earlier one can start with `replaces D3:` or `corrects D3:`; passing `--replaces` or `--corrects` also moves the earlier lines to `log/decisions_replaced.md`. If earlier lines remain because only the text prefix was written, `nightly` reports them and `record index PROJECT --move-replaced` moves them verbatim under the replacing decision's date and number (`--dry-run` previews).
-  - Pass `--rests-on "D3, other-project:D5"` to record active decisions whose change would make you reconsider this one; this inserts ` (rests on D3, other-project:D5)` before the user's words. When a premise changes, the decision is marked `[check: premise …]` and stays in force: replace it if it no longer holds, or update its premises with `record premises PROJECT D<n> "D7, other-project:D5"`. Because the new list replaces the old one, include all unchanged premises (`none` removes them all).
+  - A decision that changes an earlier one can start with `replaces D2:` or `corrects D2:`; passing `--replaces` or `--corrects` also moves the earlier lines to `log/decisions_replaced.md`. If earlier lines remain because only the text prefix was written, `nightly` reports them and `record index PROJECT --move-replaced` moves them verbatim under the replacing decision's date and number (`--dry-run` previews).
+  - Pass `--rests-on "D2, mol-prep:D3"` to record active decisions whose change would make you reconsider this one; this inserts ` (rests on D2, mol-prep:D3)` before the user's words. When a premise changes, the decision is marked `[check: premise …]` and stays in force: replace it if it no longer holds, or update its premises with `record premises PROJECT D<n> "D2, mol-prep:D3"`. Because the new list replaces the old one, include all unchanged premises (`none` removes them all).
   - After `--replaces`, `--corrects`, or `retract`, the command lists up to ten active decisions that rest on or cite the changed decision; `labmemo dependents PROJECT D<n>` lists them all (finding decisions recorded without `--rests-on` by the numbers they cite).
-  - Pass `--if-revision "D12=<revision>, other-project:D3=<revision>"` to `decide`, `premises`, `challenge`, `resolve` or `retract` to write only if those decisions are still active and unchanged since you read them; `labmemo read` prints each revision. If one was edited, replaced or retracted, nothing is written and the command shows its current text and revision.
+  - Pass `--if-revision "D3=<revision>, mol-prep:D3=<revision>"` to `decide`, `premises`, `challenge`, `resolve` or `retract` to write only if those decisions are still active and unchanged since you read them; `labmemo read` prints each revision. If one was edited, replaced or retracted, nothing is written and the command shows its current text and revision.
   - Use `--evidence PATH` to cite the evidence and `--reopen-when "condition"` to record when to reconsider.
 - `record challenge PROJECT D<n> "reason" [--evidence PATH]` marks a decision as challenged. It stays listed as active with a warning to wait for the user's decision, and cannot be used as a new premise. Use `record resolve PROJECT D<n> "user's words"` if the user decides to keep it, or `record decide … --replaces D<n>` if the user chooses a replacement.
 - `reject` appends `× YYYY-MM-DD · proposal · reason` under `## Rejected` in `DECISIONS.md`. With `--reopen-when "condition"`, the line ends with ` · reopen when: condition`.
@@ -105,7 +105,7 @@ To settle whose decision stands, put `USERS.md` beside `DECISIONS.md` and share 
 3. kato
 
 ## Topics
-- Figures: kato
+- Evaluation: kato
 
 Unrecorded: sato
 ```
@@ -144,29 +144,29 @@ Know-how, proposed rules, and notes that do not belong in a project file go into
 
 ```markdown
 ---
-id: petase-path:k-20261127-1a2b3c
-project: petase-path
+id: solubility-qsar:k-20261224-1a2b3c
+project: solubility-qsar
 scope: project
 kind: knowhow
-title: Pass the frozen-atom list to the IRC
-date: 2026-11-27
-conditions: when an IRC starts from a TS of the cluster model
-sources: ["petase-path:D12"]
+title: Fit feature scalers on the training fold only
+date: 2026-12-24
+conditions: continuous 2D molecular descriptors
+sources: ["solubility-qsar:D3"]
 ---
-Without the frozen atoms, the edge of the cluster model drifts along the IRC.
+Fitting standardization parameters before scaffold splitting leaks test-fold statistics into feature scaling.
 ```
 
-To correct a record there, write a new one with `supersedes`. Shared records can live in a Git repository or on a shared file system: labmemo writes each file under a temporary name, flushes it to disk, and links it into place so records are never partially written or overwritten, and locks `reviews.md` during appends so concurrent appends cannot mix text within a line.
+To correct a record there, write a new one with `supersedes`. Shared records can live in a Git repository or on a shared filesystem: labmemo writes each file under a temporary name, flushes it to disk, and links it into place so records are never partially written or overwritten, and locks `reviews.md` during appends so concurrent appends cannot mix text within a line.
 
 ## Rule approval
 
 An agent can propose a rule with `labmemo note rule "…"`. It remains a `candidate`, hidden from `recall`, until you set its status and scope with `labmemo review`:
 
 ```bash
-labmemo read shared:r-20261127-1a2b3c
-labmemo review shared:r-20261127-1a2b3c trial  --scope project:petase-path --note "try on the current TS search"
-labmemo review shared:r-20261127-1a2b3c active --scope global              --note "held on two projects"
-labmemo review shared:r-20261127-1a2b3c retired --note "the job script does this now"
+labmemo read shared:r-20261224-9c5d8b
+labmemo review shared:r-20261224-9c5d8b trial  --scope project:solubility-qsar --note "try on the D-MPNN comparison"
+labmemo review shared:r-20261224-9c5d8b active --scope global                  --note "held on two projects"
+labmemo review shared:r-20261224-9c5d8b retired --note "enforced by the evaluation script"
 ```
 
 Each line in `<store>/reviews.md` records a review and the record's revision at that time. If the title or body changes afterward, the record becomes `needs-review` and `labmemo check` flags it. Superseding a reviewed record leaves the older record's status unchanged; review the older record again to retire it.
