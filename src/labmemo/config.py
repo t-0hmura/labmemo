@@ -160,63 +160,79 @@ def is_within(child: str, parent: str) -> bool:
     return rc == rp or rc.startswith(rp.rstrip(os.sep) + os.sep)
 
 
-def is_shared_path(path: str) -> bool:
-    """Return True if ``path`` or an existing parent has the POSIX setgid bit or a ``.labmemo`` directory."""
-    cur = os.path.abspath(path)
-    while True:
-        try:
-            st = os.stat(cur)
-            if stat.S_ISDIR(st.st_mode) and (st.st_mode & stat.S_ISGID):
-                return True
-        except OSError:
-            pass
-        if os.path.isdir(os.path.join(cur, ".labmemo")):
-            return True
-        parent = os.path.dirname(cur)
-        if parent == cur:
-            return False
-        cur = parent
+def _umask() -> int:
+    cur = os.umask(0)
+    os.umask(cur)
+    return cur
 
 
-def _chmod_safe(path: str, mode: int) -> None:
+def new_entry_mode(parent: str, *, is_dir: bool, lock: bool = False) -> int:
+    """Mode for a new file or directory under ``parent``. Existing entries are never re-moded.
+
+    The umask default, widened to group read/write inside a setgid group-writable directory (a team vault),
+    and narrowed to what ``parent`` grants its group and others (`02770` NDA vault, `0700` personal vault).
+    A file in a sticky directory (`inbox/`) stays writable by its owner only, except lock files.
+    """
+    base = (0o777 if is_dir else 0o666) & ~_umask()
     try:
-        st = os.lstat(path)
-        if not stat.S_ISLNK(st.st_mode) and st.st_uid == os.getuid():
-            os.chmod(path, mode)
+        pm = stat.S_IMODE(os.stat(parent).st_mode)
     except OSError:
-        pass
+        return base
+    if pm & stat.S_ISGID:
+        if is_dir:
+            base |= stat.S_ISGID
+        if pm & 0o020:
+            base |= 0o770 if is_dir else 0o660
+            if pm & stat.S_ISVTX and not is_dir and not lock:
+                base &= ~0o020
+    if not pm & 0o040:
+        base &= ~0o070
+    if not pm & 0o004:
+        base &= ~0o007
+    return base
 
 
-def makedirs_for(path: str, *, shared: bool = False, sticky: bool = False) -> None:
-    """Create directory ``path`` (`03775` for shared `inbox/`, `02775` for shared dirs, `0755` otherwise)."""
-    mode = (0o3775 if sticky else 0o2775) if shared else 0o755
+def makedirs_for(path: str, *, shared: bool = False, sticky: bool = False, mode: int | None = None) -> None:
+    """Create directory ``path`` and its missing parents; an existing directory keeps its mode.
+
+    ``mode`` sets the new directory's mode exactly. Otherwise it follows :func:`new_entry_mode`; with ``shared`` a
+    directory created outside any setgid tree starts a team tree (`02775`), and ``sticky`` adds the sticky bit.
+    """
     if os.path.isdir(path):
-        if shared:
-            _chmod_safe(path, mode)
         return
     parent = os.path.dirname(os.path.abspath(path))
     if parent and parent != path and not os.path.exists(parent):
-        makedirs_for(parent, shared=shared, sticky=False)
-    os.makedirs(path, mode=mode, exist_ok=True)
-    if shared:
-        _chmod_safe(path, mode)
+        makedirs_for(parent, shared=shared)
+    if mode is None:
+        mode = new_entry_mode(parent, is_dir=True)
+        if shared and not mode & stat.S_ISGID:
+            mode = 0o2775
+        if sticky:
+            mode |= stat.S_ISVTX
+    try:
+        os.mkdir(path)
+    except FileExistsError:
+        return
+    with contextlib.suppress(OSError):
+        os.chmod(path, mode)
 
 
 @contextlib.contextmanager
 def locked_dir(directory: str, lock_name: str = ".record.lock", *, shared: bool | None = None) -> Iterator[str]:
     """Acquire an NFS-compatible exclusive ``fcntl.lockf`` advisory lock in ``directory``."""
-    is_sh = is_shared_path(directory) if shared is None else shared
-    makedirs_for(directory, shared=is_sh)
+    makedirs_for(directory, shared=bool(shared))
     lock_path = os.path.join(directory, lock_name)
-    mode = 0o664 if is_sh else 0o600
     try:
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, mode)
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+            with contextlib.suppress(OSError):
+                os.fchmod(fd, new_entry_mode(directory, is_dir=False, lock=True))
+        except FileExistsError:
+            fd = os.open(lock_path, os.O_RDWR)
     except PermissionError as exc:
         raise ConfigError(
             f"Cannot open lock file {lock_path}: check UNIX group/write permissions on {directory}"
         ) from exc
-    if is_sh:
-        _chmod_safe(lock_path, 0o664)
     f = os.fdopen(fd, "r+", encoding="utf-8")
     try:
         fcntl.lockf(f.fileno(), fcntl.LOCK_EX)
@@ -227,25 +243,47 @@ def locked_dir(directory: str, lock_name: str = ".record.lock", *, shared: bool 
         f.close()
 
 
-def atomic_write(path: str, content: str, *, shared: bool | None = None, private: bool = False) -> None:
-    """Atomically write UTF-8 text to ``path`` via sibling temp file + ``os.replace``."""
+def atomic_write(
+    path: str,
+    content: str,
+    *,
+    shared: bool | None = None,
+    private: bool = False,
+    mode: int | None = None,
+    within: str | None = None,
+) -> None:
+    """Atomically write UTF-8 text to ``path`` via sibling temp file + ``os.replace``.
+
+    An existing file keeps its mode; a new file gets ``mode``, `0600` with ``private``, or :func:`new_entry_mode`.
+    A symlink is written through to its target, except in a shared vault (``shared``) where the target must sit in
+    the link's own directory. With ``within``, the file finally written must resolve inside that directory.
+    """
     import tempfile
 
     abs_path = os.path.abspath(path)
+    if os.path.islink(abs_path):
+        target = os.path.realpath(abs_path)
+        if shared and os.path.dirname(target) != os.path.realpath(os.path.dirname(abs_path)):
+            raise ConfigError(f"Refusing to write through symlink {abs_path} -> {target} in a shared vault")
+        abs_path = target
+    if within is not None and not is_within(abs_path, within):
+        raise ConfigError(f"Refusing to write {abs_path}: outside {within}")
     parent = os.path.dirname(abs_path)
-    is_sh = (False if private else is_shared_path(parent)) if shared is None else shared
-    makedirs_for(parent, shared=is_sh)
+    makedirs_for(parent, shared=bool(shared))
+    try:
+        target_mode = stat.S_IMODE(os.stat(abs_path).st_mode)
+    except OSError:
+        target_mode = mode if mode is not None else new_entry_mode(parent, is_dir=False)
+    if private:
+        target_mode = 0o600
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp-", dir=parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(content)
             fh.flush()
             os.fsync(fh.fileno())
-        target_mode = 0o600 if private else (0o664 if is_sh else 0o644)
-        _chmod_safe(tmp_path, target_mode)
+            os.fchmod(fh.fileno(), target_mode)
         os.replace(tmp_path, abs_path)
-        if is_sh and not private:
-            _chmod_safe(abs_path, 0o664)
     finally:
         if os.path.exists(tmp_path):
             with contextlib.suppress(OSError):
@@ -260,7 +298,8 @@ def _mount_fstypes() -> list[tuple[str, str]]:
                 for line in fh:
                     parts = line.split()
                     if len(parts) >= 3:
-                        mounts.append((parts[1], parts[2].lower()))
+                        mnt = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[1])
+                        mounts.append((mnt, parts[2].lower()))
         except OSError:
             pass
     mounts.sort(key=lambda item: len(item[0]), reverse=True)
@@ -300,9 +339,10 @@ def local_index_dir(explicit: str | None = None) -> str:
                 return cand
         except OSError:
             continue
-    fallback = os.path.join(sys_tmp, f"labmemo-{uid}")
-    os.makedirs(fallback, mode=0o700, exist_ok=True)
-    return fallback
+    raise ConfigError(
+        "No private local directory for the index (tried " + ", ".join(candidates) + "): "
+        "set LABMEMO_CACHE_DIR to a directory you own on a local disk"
+    )
 
 
 class ProjectSpec:
@@ -418,7 +458,11 @@ class Workspace:
         restricted_files: set[str] | None = None,
         path_aliases: dict[str, str] | None = None,
         warnings: list[str] | None = None,
+        index_dir: str = "",
+        restricted_unreadable: bool = False,
     ) -> None:
+        self.index_dir = index_dir
+        self.restricted_unreadable = restricted_unreadable
         self.config_path = config_path
         self.user = user
         self.language = language
@@ -445,13 +489,35 @@ class Workspace:
         return any(bool(os.environ.get(v)) for v in WORKER_ENV_VARS)
 
     def is_hidden_for_caller(self, path: str) -> bool:
-        """Hide restricted files/projects from worker subagents when configured via ``restricted_lists``."""
-        if not self.is_worker or (not self.restricted_roots and not self.restricted_files):
+        """Hide restricted files/projects from worker subagents when configured via ``restricted_lists``.
+
+        A configured list that cannot be read hides everything from workers.
+        """
+        if not self.is_worker:
+            return False
+        if self.restricted_unreadable:
+            return True
+        if not self.restricted_roots and not self.restricted_files:
             return False
         real = os.path.realpath(path)
         if real in self.restricted_files:
             return True
         return any(is_within(real, root) for root in self.restricted_roots)
+
+    def isolated_space_containing(self, path: str) -> Space | None:
+        """Return the mounted isolated vault whose root contains ``path`` (symlinks resolved), if any."""
+        for sp in self.shared_spaces.values():
+            if sp.isolated and is_within(path, sp.root):
+                return sp
+        return None
+
+    def may_index(self, space: Space, path: str) -> bool:
+        """Whether ``path`` may be read into ``space``: a shared vault takes only files that resolve inside its
+        root, and no vault takes a file that resolves inside another, isolated vault."""
+        if space.shared and not is_within(path, space.root):
+            return False
+        iso = self.isolated_space_containing(path)
+        return iso is None or iso.name == space.name
 
     def display_path(self, path: str) -> str:
         if not path or not self.path_aliases:
@@ -483,8 +549,6 @@ class Workspace:
 
         if active_sp.isolated:
             return [active_sp]
-        if space_filter == "all":
-            return [self.personal, *(sp for sp in self.shared_spaces.values() if not sp.isolated)]
         if self.active_space != "personal" and self.active_space in self.shared_spaces:
             return [self.shared_spaces[self.active_space]]
         return [self.personal, *(sp for sp in self.shared_spaces.values() if not sp.isolated)]
@@ -501,47 +565,55 @@ class Workspace:
                     out.append(sdir)
         return out
 
-    def resolve_project(self, name_or_path: str, *, space: str | None = None) -> ProjectSpec:
+    def resolve_project(self, name_or_path: str, *, space: str | None = None, for_write: bool = False) -> ProjectSpec:
+        """Resolve a project among the vaults this session may see (:meth:`visible_spaces`).
+
+        ``<space>/<project>`` and a filesystem path select any visible vault. A bare name or alias selects any
+        visible vault for reading, and only the active vault with ``for_write``. A project hidden from the caller
+        resolves as unknown.
+        """
         target = name_or_path.strip()
         if space and space != "all":
-            if space not in self.spaces:
-                raise ConfigError(f"Unknown space: {space!r}")
-            cand_spaces = [self.spaces[space]]
+            cand_spaces = self.visible_spaces(space)
         else:
-            cand_spaces = list(self.visible_spaces(space))
-            # Allow explicit qualified reference to a mounted space when user names "<space>/<project>"
-            if "/" in target and not os.path.exists(target) and not target.startswith((".", "~", "/")):
-                sp_name, _, pr_name = target.partition("/")
-                if sp_name in self.spaces and pr_name in self.spaces[sp_name].projects:
-                    active_sp = self.spaces.get(self.active_space, self.personal)
-                    if active_sp.isolated and sp_name != active_sp.name:
-                        raise ConfigError(
-                            f"Clearance boundary: isolated space '{active_sp.name}' cannot access '{sp_name}/{pr_name}'"
-                        )
-                    return self.spaces[sp_name].projects[pr_name]
+            cand_spaces = self.visible_spaces()
+        found: ProjectSpec | None = None
 
-        if "/" in target and not os.path.exists(target) and not target.startswith((".", "~", "/")):
+        if "/" in target and not target.startswith((".", "~", "/")):
             sp_name, _, pr_name = target.partition("/")
             for sp in cand_spaces:
                 if sp.name == sp_name and pr_name in sp.projects:
-                    return sp.projects[pr_name]
+                    found = sp.projects[pr_name]
+                    break
 
-        low = target.lower()
-        for sp in cand_spaces:
-            for p in sp.projects.values():
-                if p.name.lower() == low or low in (a.lower() for a in p.aliases):
-                    return p
+        if found is None:
+            low = target.lower()
+            named = [sp for sp in cand_spaces if sp.name == self.active_space] if for_write and not space else cand_spaces
+            for sp in named:
+                for p in sp.projects.values():
+                    if p.name.lower() == low or low in (a.lower() for a in p.aliases):
+                        found = p
+                        break
+                if found is not None:
+                    break
 
-        abs_p = expand(target)
-        best: ProjectSpec | None = None
-        for sp in cand_spaces:
-            for p in sp.projects.values():
-                if is_within(abs_p, p.root):
-                    if best is None or len(p.root) > len(best.root):
-                        best = p
-        if best is not None:
-            return best
-        raise ConfigError(f"Unknown project: {name_or_path!r}")
+        if found is None and (os.sep in target or target.startswith(("~", ".")) or os.path.exists(expand(target))):
+            abs_p = expand(target)
+            for sp in cand_spaces:
+                for p in sp.projects.values():
+                    if is_within(abs_p, p.root) and (found is None or len(p.root) > len(found.root)):
+                        found = p
+        if found is None or self.is_hidden_for_caller(found.root):
+            if found is None and for_write and not space:
+                low = target.lower()
+                for sp in cand_spaces:
+                    if any(p.name.lower() == low or low in (a.lower() for a in p.aliases) for p in sp.projects.values()):
+                        raise ConfigError(
+                            f"Project {name_or_path!r} belongs to vault '{sp.name}': "
+                            f"write there with `--space {sp.name}` or as '{sp.name}/{target}'"
+                        )
+            raise ConfigError(f"Unknown project: {name_or_path!r}")
+        return found
 
     def project_for_cwd(self, cwd: str | None = None) -> ProjectSpec | None:
         here = os.path.abspath(cwd or os.getcwd())
@@ -571,7 +643,11 @@ class Workspace:
         sp = self.spaces[space_name]
         safe = re.sub(r"[^A-Za-z0-9_-]", "_", space_name)[:24] or "vault"
         h = short_hash(f"{os.path.realpath(self.config_path)}|{sp.db_signature()}", 10)
-        return os.path.join(local_index_dir(), f"vault-{safe}-{h}-v2.sqlite")
+        return os.path.join(self.local_index_dir(), f"vault-{safe}-{h}-v2.sqlite")
+
+    def local_index_dir(self) -> str:
+        """The host-local index directory, honoring the ``index_dir`` / ``cache_dir`` configuration keys."""
+        return local_index_dir(self.index_dir or None)
 
     def index_db_path(self) -> str:
         return self.space_db_path(self.active_space if self.active_space in self.spaces else "personal")
@@ -632,14 +708,13 @@ class Workspace:
                 raise ConfigError(f"Refusing shared write: contains private personal path '{p_spec.root}'")
 
         home = os.path.realpath(os.path.expanduser("~"))
-        if not is_within(target_space.root, home):
-            for tok in re.findall(r"(?:~/|/[A-Za-z0-9._/-]+)", text):
-                cleaned = tok.rstrip(".,;:)]}\"'")
-                expanded = os.path.realpath(os.path.expanduser(cleaned))
-                if is_within(expanded, home) and not is_within(expanded, target_space.root):
-                    raise ConfigError(
-                        f"Refusing shared write: contains private home path '{cleaned}' outside '{target_space.root}'"
-                    )
+        for tok in re.findall(r"(?:~/[A-Za-z0-9._/-]*|/[A-Za-z0-9._/-]+)", text):
+            cleaned = tok.rstrip(".,;:)]}\"'")
+            expanded = os.path.realpath(os.path.expanduser(cleaned))
+            if is_within(expanded, home) and not is_within(expanded, target_space.root):
+                raise ConfigError(
+                    f"Refusing shared write: contains private home path '{cleaned}' outside '{target_space.root}'"
+                )
 
 
 def _read_json_dict(path: str) -> dict[str, Any]:
@@ -715,12 +790,17 @@ def load_projects_tsv(tsv_path: str, space_name: str, base: str, *, enforce_root
     return out
 
 
-def _load_restricted_files(paths: list[str], base: str) -> tuple[set[str], set[str]]:
+def _load_restricted_files(
+    paths: list[str], base: str, unreadable: list[str] | None = None
+) -> tuple[set[str], set[str]]:
+    """Read ``restricted_lists`` files (first column: a path). A list that cannot be read goes to ``unreadable``."""
     roots: set[str] = set()
     files: set[str] = set()
     for raw_p in paths:
         fp = expand(raw_p, base)
-        if not os.path.isfile(fp):
+        if not os.path.isfile(fp) or not os.access(fp, os.R_OK):
+            if unreadable is not None:
+                unreadable.append(fp)
             continue
         try:
             with open(fp, encoding="utf-8", errors="replace") as fh:
@@ -748,7 +828,6 @@ def _populate_space_sources(
     *,
     enforce_root: str | None = None,
     path_aliases: dict[str, str] | None = None,
-    restricted_lists: list[str] | None = None,
 ) -> None:
     def accept_path(raw_p: str, label: str) -> str | None:
         if enforce_root and os.path.isabs(os.path.expanduser(raw_p)):
@@ -898,7 +977,7 @@ def _populate_space_sources(
                 if full not in sp.rules_files:
                     sp.rules_files.append(full)
             elif stype == "harness" and not enforce_root:
-                _import_harness_layout(sp, full, entry, path_aliases, restricted_lists)
+                _import_harness_layout(sp, full, entry, path_aliases)
 
 
 def _import_harness_layout(
@@ -906,7 +985,6 @@ def _import_harness_layout(
     harness_root: str,
     entry: dict[str, Any],
     path_aliases: dict[str, str] | None,
-    restricted_lists: list[str] | None,
 ) -> None:
     ptsv = expand(str(entry.get("map") or os.environ.get("HARNESS_PROJECTS") or "desk/projects.tsv"), harness_root)
     for k, v in load_projects_tsv(ptsv, sp.name, harness_root).items():
@@ -953,11 +1031,6 @@ def _import_harness_layout(
             canon = os.path.expanduser(aliases[0])
             path_aliases[os.path.realpath(harness_root)] = canon
 
-    if restricted_lists is not None:
-        for rel in ("hooks/zones.tsv", "state/flagged.tsv"):
-            cand = os.path.join(harness_root, rel)
-            if os.path.isfile(cand) and cand not in restricted_lists:
-                restricted_lists.append(cand)
 
 
 def _load_shared_space(
@@ -986,12 +1059,23 @@ def _load_shared_space(
                 sp.knowledge.append(sdir)
         return sp
 
-    raw = _read_json_dict(cfg_path)
-    for key in raw:
+    try:
+        loaded = _read_json_dict(cfg_path)
+    except ConfigError as exc:
+        sp.warnings.append(f"{exc}; vault {name!r} stays empty until its configuration is repaired")
+        personal_warnings.extend(sp.warnings)
+        return sp
+    raw: dict[str, Any] = {}
+    for key, val in loaded.items():
         if key in SHARED_FORBIDDEN_KEYS:
             sp.warnings.append(f"{cfg_path}: stripped forbidden key {key!r} from shared vault config")
         elif key not in SHARED_ALLOWED_KEYS:
             sp.warnings.append(f"{cfg_path}: ignored unknown key {key!r} in shared vault config")
+        else:
+            raw[key] = val
+    if "isolated" in raw and not isinstance(raw["isolated"], bool):
+        sp.warnings.append(f"{cfg_path}: 'isolated' must be true or false; the vault is treated as isolated")
+        sp.isolated = True
     lang = str(raw.get("language") or "en").lower()
     sp.language = "ja" if lang.startswith("ja") else "en"
     _populate_space_sources(sp, raw, root, enforce_root=root)
@@ -1030,7 +1114,7 @@ def load_workspace(
 
     lang_raw = str(raw.get("language") or "en").lower()
     language = "ja" if lang_raw.startswith("ja") else "en"
-    user = str(raw.get("user") or "").strip() or default_user()
+    user = (os.environ.get("LABMEMO_USER") or "").strip() or str(raw.get("user") or "").strip() or default_user()
 
     max_chars = DEFAULT_MAX_CHARS
     if isinstance(raw.get("max_chars"), int) and raw["max_chars"] > 0:
@@ -1061,9 +1145,11 @@ def load_workspace(
         base,
         enforce_root=None,
         path_aliases=path_aliases,
-        restricted_lists=restricted_lists,
     )
-    r_roots, r_files = _load_restricted_files(restricted_lists, base)
+    r_unreadable: list[str] = []
+    r_roots, r_files = _load_restricted_files(restricted_lists, base, r_unreadable)
+    for fp in r_unreadable:
+        warnings.append(f"{cfg_file}: restricted list {fp} cannot be read; workers see nothing until it can")
 
     shared_spaces: dict[str, Space] = {}
     raw_spaces = raw.get("spaces")
@@ -1090,20 +1176,31 @@ def load_workspace(
                         isolated_override=bool(entry.get("isolated", False)),
                     )
 
+    for pname in list(personal.projects):
+        for sp in shared_spaces.values():
+            if sp.isolated and is_within(personal.projects[pname].root, sp.root):
+                warnings.append(f"{cfg_file}: ignored personal project {pname!r} inside isolated vault {sp.name!r}")
+                del personal.projects[pname]
+                break
+
     here = os.path.abspath(cwd or os.getcwd())
     active_space = "personal"
     best_len = -1
     for sname, sp in shared_spaces.items():
         if is_within(here, sp.root) and len(sp.root) > best_len:
             active_space, best_len = sname, len(sp.root)
-    for p in personal.projects.values():
-        if is_within(here, p.root) and len(p.root) > best_len:
-            active_space, best_len = "personal", len(p.root)
+    in_isolated = next((sp for sp in shared_spaces.values() if sp.isolated and is_within(here, sp.root)), None)
+    if in_isolated is not None:
+        active_space = in_isolated.name
+    else:
+        for p in personal.projects.values():
+            if is_within(here, p.root) and len(p.root) > best_len:
+                active_space, best_len = "personal", len(p.root)
 
     if space and space != "all":
         if space != "personal" and space not in shared_spaces:
             raise ConfigError(f"Unknown space: {space!r}")
-        cur_sp = shared_spaces.get(active_space)
+        cur_sp = personal if active_space == "personal" else shared_spaces.get(active_space)
         if cur_sp is not None and cur_sp.isolated and space != active_space:
             raise ConfigError(
                 f"Clearance boundary: active directory belongs to isolated vault '{active_space}'; cannot switch to '{space}'"
@@ -1125,4 +1222,6 @@ def load_workspace(
         restricted_files=r_files,
         path_aliases=path_aliases,
         warnings=warnings,
+        index_dir=str(raw.get("index_dir") or raw.get("cache_dir") or ""),
+        restricted_unreadable=bool(r_unreadable),
     )
