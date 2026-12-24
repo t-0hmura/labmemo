@@ -1174,7 +1174,7 @@ def tidy_workspace(
                 except (OSError, ValueError) as exc:
                     skipped.append(f"Bookshelf {shelf} was not tidied: {exc}")
 
-    pruned_dbs = prune_stale_dbs()
+    pruned_dbs = prune_stale_dbs(ws)
     pruned_sessions = _prune_session_files(ws.state_dir, max_age_days=30)
     db.refresh(space=space)
     return {

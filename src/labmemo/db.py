@@ -7,16 +7,20 @@ import re
 import sqlite3
 import time
 
-from .config import ProjectSpec, Space, Workspace, local_index_dir, locked_dir
-from .text import fts_query, fts_tokens, normalize, snippet
+from .config import ProjectSpec, Space, Workspace, locked_dir
+from .text import fts_query, fts_tokens, normalize, short_hash, snippet
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from typing import Any
     from .parse import ParsedFile
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 STALE_DB_DAYS = 7
+
+# Search order: BM25, with this factor for the kinds that state what to do, so that they win near ties only
+KIND_BOOST = 1.15
+BOOSTED_KINDS = frozenset({"decision", "constraint", "rule", "incident"})
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -32,6 +36,7 @@ CREATE TABLE IF NOT EXISTS files (
     path      TEXT NOT NULL,
     mtime_ns  INTEGER NOT NULL,
     size      INTEGER NOT NULL,
+    sig       TEXT NOT NULL,
     UNIQUE(space, path)
 );
 
@@ -46,17 +51,37 @@ CREATE TABLE IF NOT EXISTS records (
     date          TEXT NOT NULL,
     author        TEXT NOT NULL,
     title         TEXT NOT NULL,
-    body          TEXT NOT NULL,
-    evidence      TEXT NOT NULL,
-    reopen_when   TEXT NOT NULL,
     file_id       INTEGER NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
     path          TEXT NOT NULL,
     line          INTEGER NOT NULL,
     end_line      INTEGER NOT NULL,
-    stale_premise INTEGER NOT NULL DEFAULT 0
+    stale_premise INTEGER NOT NULL DEFAULT 0,
+    body          TEXT NOT NULL,
+    evidence      TEXT NOT NULL,
+    reopen_when   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_records_filter ON records(space, project, kind, status);
 CREATE INDEX IF NOT EXISTS idx_records_file ON records(file_id);
+
+-- Pieces of the extracted text of a bookshelf record; piece N is the records_fts row -N
+CREATE TABLE IF NOT EXISTS pages (
+    page_num INTEGER PRIMARY KEY,
+    rec_num  INTEGER NOT NULL REFERENCES records(rec_num) ON DELETE CASCADE,
+    label    TEXT NOT NULL,
+    path     TEXT NOT NULL,
+    line     INTEGER NOT NULL,
+    body     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pages_rec ON pages(rec_num);
+
+-- Entries left out of records because another entry uses the same ID
+CREATE TABLE IF NOT EXISTS duplicates (
+    rec_id  TEXT NOT NULL,
+    line    INTEGER NOT NULL,
+    file_id INTEGER NOT NULL REFERENCES files(file_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_dup_rec ON duplicates(rec_id);
+CREATE INDEX IF NOT EXISTS idx_dup_file ON duplicates(file_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5(
     id_tok,
@@ -138,66 +163,85 @@ def _discard_sqlite_files(db_path: str) -> None:
                 pass
 
 
+# SQLite result codes that say the file holds no usable index: no such table, corrupt, not a database.
+# Any other error (busy, disk full, I/O) leaves the file alone.
+_REBUILD_CODES = frozenset({1, 11, 26})
+
+
+def _schema_version(conn: sqlite3.Connection) -> str:
+    row = conn.execute("SELECT v FROM meta WHERE k='schema_version'").fetchone()
+    return row["v"] if row else ""
+
+
+def _open_current_db(db_path: str) -> sqlite3.Connection | None:
+    """Open ``db_path`` if it holds an index of the current schema; None if it has to be (re)built."""
+    if not os.path.isfile(db_path) or os.path.getsize(db_path) == 0:
+        return None
+    conn = sqlite3.connect(db_path, timeout=30.0)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("PRAGMA foreign_keys = ON")
+        if _schema_version(conn) == SCHEMA_VERSION:
+            conn.execute("PRAGMA synchronous = NORMAL")
+            return conn
+    except sqlite3.DatabaseError as exc:
+        conn.close()
+        if getattr(exc, "sqlite_errorcode", 1) & 0xFF not in _REBUILD_CODES:
+            raise
+        return None
+    conn.close()
+    return None
+
+
 def _open_single_vault_db(db_path: str) -> sqlite3.Connection:
     parent = os.path.dirname(db_path)
     os.makedirs(parent, mode=0o700, exist_ok=True)
-    lock_name = f".{os.path.basename(db_path)}.lock"
 
-    for attempt in range(2):
+    conn = _open_current_db(db_path)
+    if conn is not None:
+        return conn
+    # One process builds the file; the others wait for the lock and then find it complete
+    with locked_dir(parent, lock_name=f".{os.path.basename(db_path)}.lock", shared=False):
+        conn = _open_current_db(db_path)
+        if conn is not None:
+            return conn
+        _discard_sqlite_files(db_path)
+        conn = sqlite3.connect(db_path, timeout=30.0)
         try:
-            # Fast lock-free read check when the WAL database is already initialized
-            if os.path.isfile(db_path) and os.path.getsize(db_path) > 0:
-                conn = sqlite3.connect(db_path, timeout=30.0)
-                conn.row_factory = sqlite3.Row
-                conn.execute("PRAGMA busy_timeout = 30000")
-                conn.execute("PRAGMA foreign_keys = ON")
-                cur_v = conn.execute(
-                    "SELECT v FROM meta WHERE k='schema_version'"
-                ).fetchone()
-                if cur_v and cur_v["v"] == SCHEMA_VERSION:
-                    conn.execute("PRAGMA synchronous = NORMAL")
-                    return conn
-                conn.close()
-
-            # Serialize first-time WAL header transition & schema DDL across concurrent processes
-            with locked_dir(parent, lock_name=lock_name, shared=False):
-                if os.path.isfile(db_path) and os.path.getsize(db_path) > 0:
-                    probe = sqlite3.connect(db_path, timeout=30.0)
-                    probe.row_factory = sqlite3.Row
-                    probe.execute("PRAGMA busy_timeout = 30000")
-                    ver_tbl = probe.execute(
-                        "SELECT name FROM sqlite_master WHERE type='table' AND name='meta'"
-                    ).fetchone()
-                    if ver_tbl:
-                        cur_v = probe.execute("SELECT v FROM meta WHERE k='schema_version'").fetchone()
-                        if cur_v and cur_v["v"] == SCHEMA_VERSION:
-                            probe.execute("PRAGMA foreign_keys = ON")
-                            probe.execute("PRAGMA synchronous = NORMAL")
-                            return probe
-                    probe.close()
-                    _discard_sqlite_files(db_path)
-
-                conn = sqlite3.connect(db_path, timeout=30.0)
-                conn.row_factory = sqlite3.Row
-                conn.execute("PRAGMA busy_timeout = 30000")
-                conn.execute("PRAGMA foreign_keys = ON")
-                conn.execute("PRAGMA journal_mode = WAL")
-                conn.execute("PRAGMA synchronous = NORMAL")
-                conn.executescript(SCHEMA_SQL)
-                conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
-                conn.commit()
-                try:
-                    os.chmod(db_path, 0o600)
-                except OSError:
-                    pass
-                return conn
-        except sqlite3.DatabaseError:
-            if attempt == 0:
-                with locked_dir(parent, lock_name=lock_name, shared=False):
-                    _discard_sqlite_files(db_path)
-                continue
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 30000")
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.executescript(SCHEMA_SQL)
+            conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+            conn.commit()
+        except sqlite3.Error:
+            conn.close()
             raise
-    raise RuntimeError(f"Unable to initialize SQLite index at {db_path}")
+        try:
+            os.chmod(db_path, 0o600)
+        except OSError:
+            pass
+        return conn
+
+
+def _meta(conn: sqlite3.Connection, key: str) -> str:
+    row = conn.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
+    return row["v"] if row else ""
+
+
+def _file_stamp(path: str) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def _set_meta(conn: sqlite3.Connection, **values: str) -> None:
+    conn.executemany("INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)", list(values.items()))
 
 
 class MemoDB:
@@ -273,10 +317,22 @@ class MemoDB:
             for k in totals:
                 totals[k] += st[k]
 
-        # Reconcile cross-vault `depends` edges in personal DB against active records in visible shared vaults
-        if any(sp.name == "personal" for sp in target_spaces) and len(target_spaces) > 1:
-            self._reconcile_cross_vault_premises(target_spaces)
+        if any(sp.name == "personal" for sp in target_spaces):
+            self._reconcile_cross_vault_premises()
         return totals
+
+    def _policy_key(self, spaces: list[Space]) -> str:
+        """Hash of the configuration that decides which files an index holds, besides what names the index file."""
+        return short_hash(
+            repr(
+                [
+                    self.ws.personal_excludes,
+                    [(sp.name, sp.root, sp.isolated, sp.excludes) for sp in self.ws.shared_spaces.values()],
+                    [(sp.name, p.name, p.root, p.track_file, p.aliases) for sp in spaces for p in sp.projects.values()],
+                ]
+            ),
+            16,
+        )
 
     def _refresh_vault_group(
         self,
@@ -285,139 +341,151 @@ class MemoDB:
         db_path: str,
         min_interval_sec: float,
     ) -> dict[str, int]:
-        if min_interval_sec > 0:
-            row = conn.execute("SELECT v FROM meta WHERE k='last_sync'").fetchone()
-            if row:
-                try:
-                    if time.time() - float(row["v"]) < min_interval_sec:
-                        return {"added": 0, "updated": 0, "removed": 0}
-                except ValueError:
-                    pass
-
-        from .parse import discover_candidate_files, parse_discovered_file
-
-        discovered = discover_candidate_files(self.ws, spaces=spaces)
-
-        # Quick lock-free check whether anything changed
-        existing_rows = conn.execute("SELECT file_id, space, path, mtime_ns, size FROM files").fetchall()
-        existing_quick = {(r["space"], r["path"]): (r["file_id"], r["mtime_ns"], r["size"]) for r in existing_rows}
-        dirty_probe = False
-        seen_quick: set[tuple[str, str]] = set()
-        for sp, _, _, fpath in discovered:
+        policy = self._policy_key(spaces)
+        if min_interval_sec > 0 and _meta(conn, "policy") == policy:
             try:
-                st = os.stat(fpath)
-            except OSError:
+                if time.time() - float(_meta(conn, "last_sync") or 0) < min_interval_sec:
+                    return {"added": 0, "updated": 0, "removed": 0}
+            except ValueError:
+                pass
+
+        from .parse import clashing_id_tags, discover_candidate_files, page_files, parse_discovered_file
+
+        # Rows read before the walk: a row that another process adds during the walk is not taken for a removed file
+        before = self._indexed_files(conn)
+        discovered = discover_candidate_files(self.ws, spaces=spaces)
+        id_tags = clashing_id_tags(discovered)
+        found: dict[tuple[str, str], tuple[Any, ...]] = {}
+        for sp, proj, role, fpath in discovered:
+            stamp = _file_stamp(fpath)
+            if stamp is None:
                 continue
-            key = (sp.name, fpath)
-            seen_quick.add(key)
-            prev = existing_quick.get(key)
-            if prev is None or prev[1] != st.st_mtime_ns or prev[2] != st.st_size:
-                dirty_probe = True
-        if not dirty_probe and len(seen_quick) == len(existing_quick):
+            pages = page_files(self.ws, sp, fpath) if role == "paper" else []
+            tag = id_tags.get((sp.name, fpath), "")
+            # What the records depend on besides the file itself: its role, project and ID tag, and its page texts
+            deps = [role, proj.name if proj else "", tag, [(os.path.basename(pp), _file_stamp(pp)) for pp in pages]]
+            found[(sp.name, fpath)] = (sp, proj, role, pages, tag, (*stamp, short_hash(repr(deps), 16)))
+
+        def differences(rows: dict[tuple[str, str], tuple[int, tuple[Any, ...]]]) -> tuple[list[Any], list[Any]]:
+            changed = [key for key, item in found.items() if key not in rows or rows[key][1] != item[-1]]
+            removed = [key for key in rows if key not in found and before.get(key) == rows[key]]
+            return changed, removed
+
+        if not any(differences(before)):
+            with conn:
+                _set_meta(conn, last_sync=str(time.time()), policy=policy)
             return {"added": 0, "updated": 0, "removed": 0}
 
         # Serialize concurrent writers to the same vault SQLite file via host-local fcntl lock
         lock_parent = os.path.dirname(db_path)
         lock_name = f".{os.path.basename(db_path)}.lock"
         with locked_dir(lock_parent, lock_name=lock_name, shared=False):
-            existing_rows = conn.execute("SELECT file_id, space, path, mtime_ns, size FROM files").fetchall()
-            existing: dict[tuple[str, str], tuple[int, int, int]] = {
-                (r["space"], r["path"]): (r["file_id"], r["mtime_ns"], r["size"]) for r in existing_rows
-            }
-            seen_keys: set[tuple[str, str]] = set()
-            to_parse: list[tuple[Space, ProjectSpec | None, str, str, int, int, int | None]] = []
+            rows = self._indexed_files(conn)
+            changed, removed = differences(rows)
+            old_ids = [rows[key][0] for key in (*changed, *removed) if key in rows]
+            # An entry left out as a duplicate is read again once the file holding the used entry changes
+            for fid in old_ids:
+                for dup in conn.execute(
+                    "SELECT DISTINCT f.file_id, f.space, f.path FROM records r JOIN duplicates d ON d.rec_id = r.id "
+                    "JOIN files f ON f.file_id = d.file_id WHERE r.file_id = ?",
+                    (fid,),
+                ).fetchall():
+                    key = (dup["space"], dup["path"])
+                    if key in found and key not in changed:
+                        changed.append(key)
+                        old_ids.append(dup["file_id"])
 
-            for sp, proj, role, fpath in discovered:
-                try:
-                    st = os.stat(fpath)
-                except OSError:
-                    continue
-                key = (sp.name, fpath)
-                seen_keys.add(key)
-                prev = existing.get(key)
-                if prev is None:
-                    to_parse.append((sp, proj, role, fpath, st.st_mtime_ns, st.st_size, None))
-                elif prev[1] != st.st_mtime_ns or prev[2] != st.st_size:
-                    to_parse.append((sp, proj, role, fpath, st.st_mtime_ns, st.st_size, prev[0]))
-
-            removed_ids = [fid for key, (fid, _, _) in existing.items() if key not in seen_keys]
-            if not to_parse and not removed_ids:
-                conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('last_sync', ?)", (str(time.time()),))
-                conn.commit()
-                return {"added": 0, "updated": 0, "removed": 0}
-
-            parsed_batches: list[tuple[ParsedFile, int, int, int | None]] = []
-            for sp, proj, role, fpath, mtime_ns, sz, old_fid in to_parse:
-                pf = parse_discovered_file(sp, proj, role, fpath)
-                parsed_batches.append((pf, mtime_ns, sz, old_fid))
-
-            added_cnt = sum(1 for _, _, _, fid in parsed_batches if fid is None)
-            updated_cnt = sum(1 for _, _, _, fid in parsed_batches if fid is not None)
+            wanted = set(changed)
+            parsed: list[tuple[ParsedFile, tuple[Any, ...]]] = []
+            for key, (sp, proj, role, pages, tag, stamp) in found.items():
+                if key in wanted:
+                    parsed.append((parse_discovered_file(sp, proj, role, key[1], pages=pages, id_tag=tag), stamp))
 
             with conn:
-                for fid in removed_ids:
+                for fid in old_ids:
                     self._delete_file_rows(conn, fid)
-                for pf, mtime_ns, sz, old_fid in parsed_batches:
-                    if old_fid is not None:
-                        self._delete_file_rows(conn, old_fid)
+                for pf, stamp in parsed:
                     cur = conn.execute(
-                        "INSERT INTO files(space, project, role, path, mtime_ns, size) VALUES (?,?,?,?,?,?)",
-                        (pf.space, pf.project, pf.role, pf.path, mtime_ns, sz),
+                        "INSERT INTO files(space, project, role, path, mtime_ns, size, sig) VALUES (?,?,?,?,?,?,?)",
+                        (pf.space, pf.project, pf.role, pf.path, *stamp),
                     )
-                    fid = int(cur.lastrowid)
-                    self._insert_parsed_file(conn, fid, pf)
-                self._recompute_graph_statuses(conn)
-                conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('last_sync', ?)", (str(time.time()),))
+                    self._insert_parsed_file(conn, int(cur.lastrowid), pf)
+                if parsed or old_ids:
+                    self._recompute_graph_statuses(conn)
+                    _set_meta(conn, changed_at=str(time.time_ns()))
+                _set_meta(conn, last_sync=str(time.time()), policy=policy)
 
-        return {"added": added_cnt, "updated": updated_cnt, "removed": len(removed_ids)}
+        updated_cnt = sum(1 for key in changed if key in rows)
+        return {"added": len(changed) - updated_cnt, "updated": updated_cnt, "removed": len(removed)}
 
-    def _reconcile_cross_vault_premises(self, visible_spaces: list[Space]) -> None:
-        """Resolve ``depends`` edges from ``personal`` records pointing to records in mounted shared vaults."""
+    def _indexed_files(self, conn: sqlite3.Connection) -> dict[tuple[str, str], tuple[int, tuple[Any, ...]]]:
+        """``{(space, path): (file_id, (mtime_ns, size, sig))}`` of the files in the index."""
+        rows = conn.execute("SELECT file_id, space, path, mtime_ns, size, sig FROM files").fetchall()
+        return {(r["space"], r["path"]): (r["file_id"], (r["mtime_ns"], r["size"], r["sig"])) for r in rows}
+
+    def _reconcile_cross_vault_premises(self) -> None:
+        """Set ``stale_premise`` of personal records from the active records of the mounted, non-isolated vaults.
+
+        Runs again when one of these indexes or the set of mounted vaults changed since the last run."""
         p_conn = self.connect("personal")
-        cross_deps = p_conn.execute(
-            """
-            SELECT r.id AS src_id, e.dst_id
-            FROM edges e
-            JOIN records r ON r.id = e.src_id
-            WHERE r.status = 'active' AND e.rel = 'depends'
-            """
-        ).fetchall()
-        if not cross_deps:
+        vaults = [self.ws.personal, *(sp for sp in self.ws.shared_spaces.values() if not sp.isolated)]
+        state = " ".join(f"{sp.name}={_meta(self.connect(sp.name), 'changed_at')}" for sp in vaults)
+        if _meta(p_conn, "premise_state") == state:
             return
 
         active_ids: set[str] = set()
-        for sp in visible_spaces:
-            c = self.connect(sp.name)
-            for row in c.execute("SELECT lower(id) FROM records WHERE status = 'active'").fetchall():
-                active_ids.add(row[0])
-
-        by_src: dict[str, list[str]] = {}
-        for row in cross_deps:
-            by_src.setdefault(row["src_id"], []).append(row["dst_id"].lower())
+        for sp in vaults:
+            rows = self.connect(sp.name).execute("SELECT lower(id) FROM records WHERE status = 'active'")
+            active_ids.update(row[0] for row in rows)
 
         db_p = self._db_path_for("personal")
         with locked_dir(os.path.dirname(db_p), lock_name=f".{os.path.basename(db_p)}.lock", shared=False):
             with p_conn:
-                for src_id, dsts in by_src.items():
-                    stale = 1 if any(d not in active_ids for d in dsts) else 0
-                    p_conn.execute("UPDATE records SET stale_premise = ? WHERE id = ?", (stale, src_id))
+                stale: dict[str, tuple[int, int]] = {}
+                for row in p_conn.execute(
+                    "SELECT r.id, r.stale_premise, e.dst_id FROM edges e JOIN records r ON r.id = e.src_id "
+                    "WHERE r.status = 'active' AND e.rel = 'depends'"
+                ).fetchall():
+                    missing = int(row["dst_id"].lower() not in active_ids)
+                    stale[row["id"]] = (row["stale_premise"], max(missing, stale.get(row["id"], (0, 0))[1]))
+                p_conn.executemany(
+                    "UPDATE records SET stale_premise = ? WHERE id = ?",
+                    [(now, rid) for rid, (was, now) in stale.items() if was != now],
+                )
+                _set_meta(p_conn, premise_state=state)
 
     def _delete_file_rows(self, conn: sqlite3.Connection, file_id: int) -> None:
         rec_nums = [
             r[0] for r in conn.execute("SELECT rec_num FROM records WHERE file_id = ?", (file_id,)).fetchall()
         ]
-        if rec_nums:
-            conn.executemany("DELETE FROM records_fts WHERE rowid = ?", [(rn,) for rn in rec_nums])
+        for rn in rec_nums:
+            self._delete_fts_rows(conn, rn)
         conn.execute("DELETE FROM files WHERE file_id = ?", (file_id,))
 
+    def _delete_fts_rows(self, conn: sqlite3.Connection, rec_num: int) -> None:
+        pages = conn.execute("SELECT -page_num FROM pages WHERE rec_num = ?", (rec_num,)).fetchall()
+        conn.executemany("DELETE FROM records_fts WHERE rowid = ?", [(rec_num,), *(tuple(r) for r in pages)])
+
     def _insert_parsed_file(self, conn: sqlite3.Connection, file_id: int, pf: ParsedFile) -> None:
+        left_out: set[str] = set()
+        rec_nums: dict[str, int] = {}
+        duplicates = [(rid, line, file_id) for rid, line in pf.duplicates]
         for rec in pf.records:
-            existing = conn.execute("SELECT rec_num, base_status FROM records WHERE id = ?", (rec.id,)).fetchone()
+            existing = conn.execute(
+                "SELECT rec_num, base_status, line, file_id FROM records WHERE id = ?", (rec.id,)
+            ).fetchone()
             if existing is not None:
                 if existing["base_status"] != "active" and rec.status == "active":
-                    conn.execute("DELETE FROM records_fts WHERE rowid = ?", (existing["rec_num"],))
+                    duplicates.append((rec.id, existing["line"], existing["file_id"]))
+                    self._delete_fts_rows(conn, existing["rec_num"])
                     conn.execute("DELETE FROM records WHERE rec_num = ?", (existing["rec_num"],))
+                    for table, col in (("edges", "src_id"), ("rules", "rec_id"), ("names", "target_id")):
+                        conn.execute(
+                            f"DELETE FROM {table} WHERE {col} = ? AND file_id = ?", (rec.id, existing["file_id"])
+                        )
                 else:
+                    duplicates.append((rec.id, rec.line, file_id))
+                    left_out.add(rec.id)
                     continue
             cur = conn.execute(
                 """
@@ -445,7 +513,7 @@ class MemoDB:
                     rec.end_line,
                 ),
             )
-            rn = int(cur.lastrowid)
+            rn = rec_nums[rec.id] = int(cur.lastrowid)
             conn.execute(
                 "INSERT INTO records_fts(rowid, id_tok, title_tok, body_tok) VALUES (?,?,?,?)",
                 (
@@ -456,10 +524,24 @@ class MemoDB:
                 ),
             )
 
+        for pg in pf.pages:
+            if pg.rec_id not in rec_nums:
+                continue
+            cur = conn.execute(
+                "INSERT INTO pages(rec_num, label, path, line, body) VALUES (?,?,?,?,?)",
+                (rec_nums[pg.rec_id], pg.label, pg.path, pg.line, pg.body),
+            )
+            conn.execute(
+                "INSERT INTO records_fts(rowid, id_tok, title_tok, body_tok) VALUES (?,'','',?)",
+                (-int(cur.lastrowid), fts_tokens(pg.body)),
+            )
+
+        if duplicates:
+            conn.executemany("INSERT INTO duplicates(rec_id, line, file_id) VALUES (?,?,?)", duplicates)
         if pf.edges:
             conn.executemany(
                 "INSERT INTO edges(src_id, rel, dst_id, file_id) VALUES (?,?,?,?)",
-                [(e.src_id, e.rel, e.dst_id, file_id) for e in pf.edges],
+                [(e.src_id, e.rel, e.dst_id, file_id) for e in pf.edges if e.src_id not in left_out],
             )
         if pf.rules:
             conn.executemany(
@@ -468,12 +550,13 @@ class MemoDB:
                 [
                     (r.rec_id, r.space, r.project, r.rel_path, r.abs_path, int(r.is_dir), r.rule_text, file_id)
                     for r in pf.rules
+                    if r.rec_id not in left_out
                 ],
             )
         if pf.names:
             conn.executemany(
                 "INSERT INTO names(norm_key, kind, target_id, space, label, path, file_id) VALUES (?,?,?,?,?,?,?)",
-                [(n.norm_key, n.kind, n.target_id, n.space, n.label, n.path, file_id) for n in pf.names],
+                [(n.norm_key, n.kind, n.target_id, n.space, n.label, n.path, file_id) for n in pf.names if n.target_id not in left_out],
             )
         if pf.keywords:
             conn.executemany(
@@ -501,7 +584,9 @@ class MemoDB:
             )
 
     def _recompute_graph_statuses(self, conn: sqlite3.Connection) -> None:
-        conn.execute("UPDATE records SET status = base_status, stale_premise = 0")
+        conn.execute(
+            "UPDATE records SET status = base_status, stale_premise = 0 WHERE status != base_status OR stale_premise != 0"
+        )
         conn.execute(
             """
             UPDATE records
@@ -537,6 +622,38 @@ class MemoDB:
             return rows
         return [r for r in rows if not self.ws.is_hidden_for_caller(r.get("path", ""))]
 
+    def _best_rows(
+        self, conn: sqlite3.Connection, sql: str, params: list[Any], limit: int, spaces: set[str]
+    ) -> list[dict[str, Any]]:
+        """The first ``limit`` records of an ordered hit query that the caller may see, one row per record.
+
+        A hit on extracted page text gives its record with the page's ``path``, ``line``, ``page`` label and text."""
+        out: list[dict[str, Any]] = []
+        taken: set[int] = set()
+        conn.execute("BEGIN")  # one snapshot for the hits and the rows read for them
+        try:
+            for hit in conn.execute(sql, params):
+                if hit["rec_num"] in taken or hit["space"] not in spaces or self.ws.is_hidden_for_caller(hit["path"]):
+                    continue
+                page = None
+                if hit["page_num"] is not None:
+                    page = conn.execute("SELECT * FROM pages WHERE page_num = ?", (hit["page_num"],)).fetchone()
+                    if self.ws.is_hidden_for_caller(page["path"]):
+                        continue
+                taken.add(hit["rec_num"])
+                rec = dict(conn.execute("SELECT * FROM records WHERE rec_num = ?", (hit["rec_num"],)).fetchone())
+                rec["score"] = hit["score"]
+                rec["match_text"] = rec["body"]
+                if page is not None:
+                    rec.update(path=page["path"], line=page["line"], end_line=page["line"], page=page["label"])
+                    rec["match_text"] = page["body"]
+                out.append(rec)
+                if len(out) >= limit:
+                    break
+        finally:
+            conn.rollback()
+        return out
+
     def search(
         self,
         query: str = "",
@@ -562,6 +679,7 @@ class MemoDB:
 
         combined: list[dict[str, Any]] = []
         seen_conns: set[int] = set()
+        space_names = {sp.name for sp in self.ws.visible_spaces(space)}
         for sp, conn in self._visible_conns(space):
             if id(conn) in seen_conns:
                 continue
@@ -590,60 +708,56 @@ class MemoDB:
 
             where_sql = " AND ".join(where)
             if not q_clean:
-                sql = f"SELECT r.*, 0.0 AS score FROM records r WHERE {where_sql} ORDER BY r.date DESC, r.rec_num DESC LIMIT ?"
-                rows = [dict(x) for x in conn.execute(sql, (*params, limit * 2)).fetchall()]
+                sql = f"""
+                    SELECT r.rec_num, r.space, r.path, NULL AS page_num, 0.0 AS score
+                    FROM records r WHERE {where_sql} ORDER BY r.date DESC, r.rec_num DESC
+                """
             else:
                 sql = f"""
-                    SELECT r.*, bm25(records_fts, 8.0, 4.0, 1.0) AS score
+                    SELECT r.rec_num, r.space, r.path, p.page_num, bm25(records_fts, 8.0, 4.0, 1.0) AS score
                     FROM records_fts f
-                    JOIN records r ON r.rec_num = f.rowid
+                    LEFT JOIN pages p ON p.page_num = -f.rowid
+                    JOIN records r ON r.rec_num = COALESCE(p.rec_num, f.rowid)
                     WHERE records_fts MATCH ? AND {where_sql}
                     ORDER BY score ASC
-                    LIMIT ?
                 """
-                rows = [dict(x) for x in conn.execute(sql, (expr, *params, limit * 2)).fetchall()]
-            combined.extend(rows)
+                params.insert(0, expr)
+            combined.extend(self._best_rows(conn, sql, params, limit * 2, space_names))
 
         if q_clean:
+            q_norm = normalize(q_clean)
             combined.sort(
                 key=lambda r: (
-                    0 if r["id"].lower() == q_clean.lower() else 1,
-                    0 if r["kind"] in ("decision", "constraint", "rule", "incident") else 1,
-                    float(r.get("score") or 0.0),
+                    0 if r["id"].lower() == q_clean.lower() else 1 if normalize(r["title"]) == q_norm else 2,
+                    r["score"] * (KIND_BOOST if r["kind"] in BOOSTED_KINDS else 1.0),
                 )
             )
         else:
             combined.sort(key=lambda r: (r.get("date") or "", int(r.get("rec_num") or 0)), reverse=True)
 
-        filtered = self._filter_hidden(combined)[:limit]
-        for item in filtered:
-            item["snippet"] = snippet(item.get("body", ""), q_clean)
+        hits = combined[:limit]
+        for item in hits:
+            item["snippet"] = snippet(item.pop("match_text"), q_clean)
+            if item.get("page"):
+                item["snippet"] = f"[{item['page']}] {item['snippet'].removeprefix('[' + item['page'] + ']').strip()}"
             item["display_path"] = self.ws.display_path(item.get("path", ""))
-        return filtered
+        return hits
 
     def get_record(self, rec_id: str, *, space: str | None = None) -> dict[str, Any] | None:
         rid = rec_id.strip()
         conns = self._visible_conns(space)
-        for _, conn in conns:
-            row = conn.execute("SELECT * FROM records WHERE lower(id) = lower(?)", (rid,)).fetchone()
-            if row is not None:
+        candidates = [(conn, rid) for _, conn in conns]
+        if ":" in rid and "/" not in rid.split(":", 1)[0]:
+            candidates += [(conn, f"{sp.name}/{rid}") for sp, conn in conns if sp.name != "personal"]
+        space_names = {sp.name for sp in self.ws.visible_spaces(space)}
+        for conn, cand in candidates:
+            row = conn.execute("SELECT * FROM records WHERE lower(id) = lower(?)", (cand,)).fetchone()
+            if row is not None and row["space"] in space_names:
                 d = dict(row)
                 if self.ws.is_hidden_for_caller(d.get("path", "")):
                     return None
                 d["display_path"] = self.ws.display_path(d.get("path", ""))
                 return d
-
-        if ":" in rid and "/" not in rid.split(":", 1)[0]:
-            for sp, conn in conns:
-                if sp.name != "personal":
-                    cand = f"{sp.name}/{rid}"
-                    row = conn.execute("SELECT * FROM records WHERE lower(id) = lower(?)", (cand,)).fetchone()
-                    if row is not None:
-                        d = dict(row)
-                        if self.ws.is_hidden_for_caller(d.get("path", "")):
-                            return None
-                        d["display_path"] = self.ws.display_path(d.get("path", ""))
-                        return d
         return None
 
     def history_chain(self, rec_id: str, *, space: str | None = None) -> list[dict[str, Any]]:
@@ -733,7 +847,7 @@ class MemoDB:
                         SELECT r.id, r.project, r.kind, r.status, r.title, r.path, r.line
                         FROM edges e
                         JOIN records r ON r.id = e.src_id
-                        WHERE lower(e.dst_id) = ? AND e.rel IN ('depends', 'mentions') AND r.status = 'active'
+                        WHERE lower(e.dst_id) = ? AND e.rel = 'depends' AND r.status = 'active'
                         """,
                         (cur_low,),
                     ).fetchall()
@@ -779,16 +893,17 @@ class MemoDB:
         if not all_rules:
             return []
 
-        probes: list[tuple[str, list[tuple[str, str]]]] = []
+        # (space, project, path below the project root) of each target
+        probes: list[tuple[str, list[tuple[str, str, str]]]] = []
         vis_projects = [p for sp in self.ws.visible_spaces(space) for p in sp.projects.values()]
         for raw_p in paths:
             rp = os.path.realpath(os.path.abspath(raw_p))
-            rels: list[tuple[str, str]] = []
+            rels: list[tuple[str, str, str]] = []
             for pspec in vis_projects:
                 pr_real = os.path.realpath(pspec.root)
                 if rp == pr_real or rp.startswith(pr_real.rstrip(os.sep) + os.sep):
                     rel = os.path.relpath(rp, pr_real).replace(os.sep, "/")
-                    rels.append((pspec.name, "" if rel == "." else rel))
+                    rels.append((pspec.space, pspec.name, "" if rel == "." else rel))
             probes.append((rp, rels))
 
         matched: list[dict[str, Any]] = []
@@ -798,7 +913,9 @@ class MemoDB:
                 continue
             r_abs, r_proj, r_rel, is_dir = row["abs_path"], row["project"], row["rel_path"], bool(row["is_dir"])
             hit = False
-            for rp, rels in probes:
+            for rp, all_rels in probes:
+                # A rule covers its own vault's project and personal working copies of that project
+                rels = [(name, rel) for sp_name, name, rel in all_rels if sp_name in (row["space"], "personal")]
                 if r_proj and r_rel:
                     for p_name, p_rel in rels:
                         if p_name == r_proj and (p_rel == r_rel or (is_dir and p_rel.startswith(r_rel.rstrip("/") + "/"))):
@@ -841,8 +958,14 @@ class MemoDB:
             seen_targets.add(target_id)
             pointers.append({"kind": kind, "id": target_id, "label": label, "path": self.ws.display_path(path), "line": line})
 
-        for m in re.finditer(r"(?:([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?):)?(D(?:\d+|-\d{8}-[A-Za-z0-9_-]+)|S\d+)\b", text):
+        id_re = r"(?<![A-Za-z0-9_.-])(?:([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?):)?(D(?:\d+|-\d{8}-[A-Za-z0-9_-]+)|S\d+)\b"
+        for m in re.finditer(id_re, text):
             proj_part, item_part = m.group(1), m.group(2)
+            if not proj_part:
+                from .parse import is_chem_or_grade_token
+
+                if is_chem_or_grade_token(text, *m.span(2)):
+                    continue
             cand_id = f"{proj_part}:{item_part}" if proj_part else (f"{current_project}:{item_part}" if current_project else "")
             if cand_id:
                 rec = self.get_record(cand_id, space=space)
@@ -855,7 +978,20 @@ class MemoDB:
                 for r in conn.execute("SELECT * FROM names WHERE norm_key = ?", (doi,)).fetchall():
                     add_ptr("paper", r["target_id"], r["label"], r["path"])
 
+        for m in re.finditer(r"\barxiv\s*[:/]\s*(\d{4}\.\d{4,5})", text, re.I):
+            for _, conn in conns:
+                for r in conn.execute("SELECT * FROM names WHERE norm_key GLOB ?", (f"arxiv:{m.group(1)}*",)).fetchall():
+                    add_ptr("paper", r["target_id"], r["label"], r["path"])
+
         tokens = set(re.findall(r"[a-z0-9]+(?:[-_][a-z0-9]+)*", norm_text))
+        # Bookshelf entries by folder name; a plain word ("review") is no reference
+        for tok in sorted(t for t in tokens if len(t) >= 5 and re.search(r"[a-z]", t) and re.search(r"[0-9_-]", t)):
+            for _, conn in conns:
+                for r in conn.execute(
+                    "SELECT * FROM names WHERE norm_key = ? AND kind NOT IN ('project', 'decision', 'knowledge')", (tok,)
+                ).fetchall():
+                    add_ptr(r["kind"], r["target_id"], r["label"], r["path"])
+
         for p_sp, _ in conns:
             for p in p_sp.projects.values():
                 if p.name == current_project or p.qualified == current_project:
@@ -948,7 +1084,7 @@ class MemoDB:
                     if any(fnmatch.fnmatch(bn, g) or fnmatch.fnmatch(p, g) for g in globs):
                         triggered = True
                         break
-            if triggered and os.path.isfile(r["source_path"]):
+            if triggered and self._scene_source_allowed(r["space"], r["source_path"]):
                 seen_names.add(sname)
                 out.append(
                     {
@@ -959,6 +1095,17 @@ class MemoDB:
                     }
                 )
         return out
+
+    def _scene_source_allowed(self, space_name: str, path: str) -> bool:
+        """Whether a scene of vault ``space_name`` may show ``path`` now (links are followed at the time of use)."""
+        sp = self.ws.spaces.get(space_name)
+        return (
+            sp is not None
+            and os.path.isfile(path)
+            and self.ws.may_index(sp, path)
+            and not self.ws.is_excluded(path)
+            and not self.ws.is_hidden_for_caller(path)
+        )
 
     def integrity_check(self, *, space: str | None = None) -> dict[str, list[str]]:
         conns = self._visible_conns(space)
@@ -978,6 +1125,7 @@ class MemoDB:
         stale_premises: list[str] = []
         superseded_citations: list[str] = []
         broken_rules: list[str] = []
+        duplicate_ids: list[str] = []
         seen_c2: set[int] = set()
         for _, conn in conns:
             if id(conn) in seen_c2:
@@ -1002,29 +1150,51 @@ class MemoDB:
                 if rl["abs_path"] and not os.path.exists(rl["abs_path"]):
                     broken_rules.append(f"{rl['rec_id']}: rule target does not exist: {rl['rel_path'] or rl['abs_path']}")
 
+            # Log entries carry a content hash, so equal IDs there are copies; a catalog row may repeat an entry's ID
+            for d in conn.execute(
+                "SELECT d.rec_id, d.line, f.path, r.path AS used_path, r.line AS used_line "
+                "FROM duplicates d JOIN files f ON f.file_id = d.file_id JOIN records r ON r.id = d.rec_id "
+                "WHERE r.kind NOT IN ('log', 'incident') AND f.role != 'catalog' ORDER BY f.path, d.line"
+            ).fetchall():
+                duplicate_ids.append(
+                    f"Duplicate ID {d['rec_id']}: {self.ws.display_path(d['path'])}:{d['line']} is not indexed because "
+                    f"{self.ws.display_path(d['used_path'])}:{d['used_line']} uses the same ID"
+                )
+
         return {
+            "duplicate_ids": duplicate_ids,
             "stale_premises": stale_premises,
             "superseded_citations": superseded_citations,
             "broken_rule_paths": broken_rules,
         }
 
 
-def prune_stale_dbs(max_age_days: int = STALE_DB_DAYS) -> list[str]:
-    idx_dir = local_index_dir()
+def prune_stale_dbs(ws: Workspace, max_age_days: int = STALE_DB_DAYS) -> list[str]:
+    """Remove index files unused for ``max_age_days``, never those of the current configuration."""
+    idx_dir = ws.local_index_dir()
+    current = {ws.space_db_path(name) for name in ws.spaces}
     cutoff = time.time() - max_age_days * 86400
+
+    def last_use(path: str) -> float:
+        # An open WAL database keeps its -wal and -shm files, which change while the main file does not
+        return max(os.path.getmtime(path + sfx) for sfx in ("", "-wal", "-shm") if os.path.exists(path + sfx))
+
     removed: list[str] = []
     try:
         names = os.listdir(idx_dir)
     except OSError:
         return removed
     for fn in names:
-        if not (fn.startswith(("index-", "vault-")) and fn.endswith(".sqlite")):
-            continue
         full = os.path.join(idx_dir, fn)
+        if not (fn.startswith(("index-", "vault-")) and fn.endswith(".sqlite")) or full in current:
+            continue
         try:
-            if os.path.getmtime(full) < cutoff:
-                _discard_sqlite_files(full)
-                removed.append(full)
-        except OSError:
+            if last_use(full) >= cutoff:
+                continue
+            with locked_dir(idx_dir, lock_name=f".{fn}.lock", shared=False):
+                if last_use(full) < cutoff:
+                    _discard_sqlite_files(full)
+                    removed.append(full)
+        except (OSError, ValueError):
             pass
     return removed

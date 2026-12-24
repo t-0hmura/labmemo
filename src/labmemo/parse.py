@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import os
 import re
-from typing import Iterable
+from typing import Iterable, Iterator
 
 from .config import ProjectSpec, Space, Workspace, expand, is_within
 from .shelf import SHELF_META_NAMES, infer_shelf_type
@@ -35,19 +35,30 @@ IND_ATTR_RE = re.compile(r"^[ \t]{2,}[-*]\s+([A-Za-z_\u3040-\u9FFF ]+?)\s*[:：]
 RULE_BULLET_RE = re.compile(r"^\s*[-*]\s*(?:Rule|指示)\s*[:：]\s*(.+?)\s*$", re.I)
 ON_BULLET_RE = re.compile(r"^\s*[-*]\s*(?:On|対象)\s*[:：]\s*(.+?)\s*$", re.I)
 
-# Legacy inline markers inside a decision line
-TITLE_BRACKET_RE = re.compile(r"^(?:【([^】]+)】|\[([^\]]+)\])\s*[:：]?\s*")
-REPLACES_EN_RE = re.compile(r"\breplaces\s+(D[-\w]+(?:\s*[,、・/&\s]\s*D[-\w]+)*)\s*[:：·・]?\s*", re.I)
-REPLACES_JA_RE = re.compile(r"(D[-\w]+(?:\s*[・,、]\s*D[-\w]+)*)\s*を置き換え\s*[:：·・]?\s*")
-CORRECTS_EN_RE = re.compile(r"\bcorrects\s+(D[-\w]+(?:\s*[,、・/&\s]\s*D[-\w]+)*)\s*[:：·・]?\s*", re.I)
-CORRECTS_JA_RE = re.compile(r"(D[-\w]+(?:\s*[・,、]\s*D[-\w]+)*)\s*を訂正\s*[:：·・]?\s*")
+# Legacy inline markers inside a decision line. A relation counts only in a delimited position before the user's words:
+# the leading clause ("replaces D1: ..." / "D1 を置き換え：...", also after the title), a whole "·" field, and in
+# Japanese a closed noun clause ("...。D1 を置き換え · 「...」", "（D1 を置き換え）"). Running text gives no relation.
+TITLE_BRACKET_RE = re.compile(r"^(?:【([^】]+)】|\[((?:[^\[\]]|\[[^\[\]]*\])+)\])\s*[:：]?\s*")
+QUOTE_FIELD_RE = re.compile(r"·\s*[\"“「『]")
+_DID = r"D(?:\d+|-\d{8}-[A-Za-z0-9_-]+)"
+_DIDS = rf"{_DID}(?:[\s,、・/&]+{_DID})*"
+_REL_EN = rf"(?P<en>(?i:replaces|corrects))\s+(?P<en_ids>{_DIDS})"
+_REL_JA = rf"(?P<ja_ids>{_DIDS})\s*を(?P<ja>置き換え|訂正)"
+LEGACY_LEAD_RE = re.compile(rf"(?:{_REL_EN}|{_REL_JA})\s*(?:[:：。]\s*|(?=·)|$)")
+LEGACY_CLAUSE_RE = re.compile(rf"·\s*{_REL_EN}\s*(?=·|$)|(?<=[·。（(】])\s*{_REL_JA}\s*(?=[:：。）)·]|$)")
+REF_TOKEN_RE = re.compile(rf"(?:[^\s:]+:)?(?:{_DID}|S\d+)")
 RESTS_INLINE_RE = re.compile(r"[（(]\s*(?:rests\s+on|depends\s+on|前提)\s*[:：]?\s*([^)）]+)[)）]", re.I)
 DETAILS_INLINE_RE = re.compile(
     r"[（(]\s*((?:recorded\s+by|記録者|evidence|根拠|reopen\s+when|見直す条件|再検討条件)\s*[:：][^()（）]+)[)）]",
     re.I,
 )
-RETRACTED_MARK_RE = re.compile(r"(?:\[retracted\b|〔撤回|【撤回)", re.I)
-SUPERSEDED_MARK_RE = re.compile(r"(?:\[(?:replaced|superseded|corrected)\b|〔(?:置き換え|置換済み|訂正))", re.I)
+# A status mark opens a field of the decision's own text or closes the line
+_STATUS_MARK = (
+    r"(?:\[(?i:(retracted)|replaced|superseded|corrected)(?:\s+\d{4}-\d{2}-\d{2}(?:[^\[\]]|\[[^\[\]]*\])*)?\]"
+    r"|〔(?:(撤回)|置き換え|置換済み|訂正)[^〕]*〕|【(撤回)(?:\s*\d{4}-\d{2}-\d{2}[^】]*)?】)"
+)
+STATUS_FIELD_RE = re.compile(rf"(?:^|·\s*){_STATUS_MARK}")
+STATUS_END_RE = re.compile(rf"{_STATUS_MARK}\s*$")
 
 # Cross-reference extractors with scientific false-positive exclusion (e.g. DFT-D3, D3(BJ), vitamin D3, S1 state)
 QUALIFIED_REF_RE = re.compile(
@@ -57,6 +68,17 @@ BARE_DEC_REF_RE = re.compile(r"(?<![A-Za-z0-9_.-])(D(?:\d+|-\d{8}-[A-Za-z0-9_-]+
 CHEM_BEFORE_RE = re.compile(r"(?:DFT-|B3LYP-|PBE0?-|ωB97[A-Za-z0-9-]*-|M06-|vitamin\s+|ビタミン)\s*$", re.I)
 CHEM_AFTER_RE = re.compile(r"^\s*(?:\(BJ\)|分散|dispersion|補正|-BJ\b)", re.I)
 GRADE_AFTER_RE = re.compile(r"^\s*(?:在籍|進学|修了|課程|学年)")
+
+# Directory names never searched for records; a bookshelf entry of its own (holding SUMMARY.md) may still use one
+SKIP_DIRS = frozenset(
+    {"synced", "__pycache__", "tracks_snapshot", "cache", "state", "sessions", "inbox", "node_modules", "venv"}
+)
+SHELF_SKIP_DIRS = SKIP_DIRS | {"pages"}
+
+# Extracted text is indexed in pieces of at most this many characters
+PAGE_CHUNK_CHARS = 4000
+PAGE_MARK_RE = re.compile(r"^\[(Page \d+|Slide \d+(?: notes)?|Sheet: [^\]]+)\]")
+RULE_TEXT_CHARS = 400
 
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)")
 ARXIV_RE = re.compile(r"\barxiv\s*[:/]\s*(\d{4}\.\d{4,5}(?:v\d+)?)\b", re.I)
@@ -109,6 +131,17 @@ class RecordRow:
 
 
 @dataclass
+class PageRow:
+    """A bounded piece of a bookshelf document's extracted text."""
+
+    rec_id: str
+    label: str  # "Page 12", "Slide 3 notes", "Sheet: assay", or the text file's stem
+    path: str
+    line: int
+    body: str
+
+
+@dataclass
 class ParsedFile:
     space: str
     project: str
@@ -120,6 +153,23 @@ class ParsedFile:
     names: list[NameRow] = field(default_factory=list)
     keywords: list[tuple[str, str, str]] = field(default_factory=list)  # (rec_id, kw_norm, kw_raw)
     scenes: list[dict[str, str]] = field(default_factory=list)
+    pages: list[PageRow] = field(default_factory=list)
+    duplicates: list[tuple[str, int]] = field(default_factory=list)  # (rec_id, line) of entries left out of ``records``
+
+    def claim_id(self, seen: dict[str, RecordRow], rid: str, status: str, line: int) -> bool:
+        """Whether the entry at ``line`` may use ``rid``. The first active entry keeps a repeated ID; the other
+        entry is listed in ``duplicates`` and gives no record, edge or name."""
+        prev = seen.get(rid)
+        if prev is None:
+            return True
+        if prev.status == "active" or status != "active":
+            self.duplicates.append((rid, line))
+            return False
+        self.duplicates.append((rid, prev.line))
+        self.records.remove(prev)
+        self.edges = [e for e in self.edges if e.src_id != rid]
+        self.names = [n for n in self.names if n.target_id != rid]
+        return True
 
 
 def _read_lines(path: str) -> list[str] | None:
@@ -133,6 +183,12 @@ def _read_lines(path: str) -> list[str] | None:
 def _qualify_id(space: str, project: str, local_id: str) -> str:
     prefix = f"{space}/{project}" if space != "personal" and project else project
     return f"{prefix}:{local_id}" if prefix else local_id
+
+
+def _nth_id(rid: str, counts: dict[str, int]) -> str:
+    """``rid`` for its first use in a file, ``rid~2`` for the second, and so on."""
+    n = counts[rid] = counts.get(rid, 0) + 1
+    return rid if n == 1 else f"{rid}~{n}"
 
 
 def _resolve_ref_target(
@@ -153,6 +209,12 @@ def _resolve_ref_target(
     if not proj:
         return s
     return _qualify_id(default_space, proj, s)
+
+
+def is_chem_or_grade_token(text: str, start: int, end: int) -> bool:
+    """Whether ``text[start:end]`` (``D3``) belongs to a method, compound or school-grade name, not to a record ID."""
+    before, after = text[max(0, start - 20) : start], text[end : end + 20]
+    return bool(CHEM_BEFORE_RE.search(before) or CHEM_AFTER_RE.match(after) or GRADE_AFTER_RE.match(after))
 
 
 def extract_text_edges(
@@ -186,9 +248,7 @@ def extract_text_edges(
             start, end = m.span(1)
             if start > 0 and text[start - 1] == ":":
                 continue
-            before = text[max(0, start - 20) : start]
-            after = text[end : min(len(text), end + 20)]
-            if CHEM_BEFORE_RE.search(before) or CHEM_AFTER_RE.match(after) or GRADE_AFTER_RE.match(after):
+            if is_chem_or_grade_token(text, start, end):
                 continue
             add("mentions", _qualify_id(space, proj_for_bare, m.group(1)))
 
@@ -201,9 +261,14 @@ def extract_text_edges(
 
 
 def normalize_rule_target(raw_target: str, project_root: str, space_root: str) -> tuple[str, str, bool]:
-    """Return ``(rel_path, abs_path, is_dir)`` for a rule ``On:`` target, preferring project-relative paths."""
+    """Return ``(rel_path, abs_path, is_dir)`` for a rule ``On:`` target, preferring project-relative paths.
+
+    For a project inside the vault, a relative target that exists only below the vault root is read from there."""
     t = raw_target.strip()
     base = project_root or space_root
+    if project_root and space_root and is_within(project_root, space_root) and not os.path.exists(expand(t, project_root)):
+        if os.path.exists(expand(t, space_root)):
+            base = space_root
     abs_p = expand(t, base) if base else expand(t)
     rel_p = t.replace(os.sep, "/")
     if project_root and is_within(abs_p, project_root):
@@ -253,12 +318,13 @@ def parse_track_file(space: str, proj: ProjectSpec, path: str, decisions_project
         sections.append((cur_head, cur_start, len(lines), cur_lines))
 
     summary_parts: list[str] = []
+    seen: dict[str, RecordRow] = {}
+    c_idx = 0
     for head, s_line, e_line, body in sections:
         text_body = "\n".join(l for l in body if l.strip()).strip()
         if not text_body:
             continue
         if CONSTR_HEAD_RE.match(head):
-            c_idx = 0
             for offset, bline in enumerate(body, start=1):
                 stripped = bline.strip()
                 if not stripped or stripped.startswith("#"):
@@ -273,22 +339,23 @@ def parse_track_file(space: str, proj: ProjectSpec, path: str, decisions_project
                     continue
                 rid = _qualify_id(space, proj.name, cid_local)
                 lno = s_line + offset
-                pf.records.append(
-                    RecordRow(
-                        id=rid,
-                        space=space,
-                        project=proj.name,
-                        kind="constraint",
-                        status="active",
-                        date="",
-                        author="",
-                        title=f"{proj.name} {cid_local}",
-                        body=ctext,
-                        path=path,
-                        line=lno,
-                        end_line=lno,
-                    )
+                if not pf.claim_id(seen, rid, "active", lno):
+                    continue
+                seen[rid] = RecordRow(
+                    id=rid,
+                    space=space,
+                    project=proj.name,
+                    kind="constraint",
+                    status="active",
+                    date="",
+                    author="",
+                    title=f"{proj.name} {cid_local}",
+                    body=ctext,
+                    path=path,
+                    line=lno,
+                    end_line=lno,
                 )
+                pf.records.append(seen[rid])
                 pf.edges.extend(extract_text_edges(rid, ctext, space, proj.name, decisions_project))
         elif TODO_HEAD_RE.match(head):
             rid = _qualify_id(space, proj.name, "todo")
@@ -339,6 +406,31 @@ def _split_id_list(raw: str) -> list[str]:
     return [tok.strip() for tok in re.split(r"[,、・;；&\s]+", raw) if tok.strip()]
 
 
+def _own_text(rest: str) -> str:
+    """The recorder's part of a decision line, without the quoted user's words."""
+    m = QUOTE_FIELD_RE.search(rest)
+    return rest[: m.start()] if m else rest
+
+
+def _take_legacy_relations(own: str) -> tuple[str, list[str], list[str]]:
+    """Return ``(text without its leading relation, replaced IDs, corrected IDs)`` of the recorder's text."""
+    replaced: list[str] = []
+    corrected: list[str] = []
+
+    def add(m: re.Match[str]) -> None:
+        word = (m["en"] or m["ja"]).lower()
+        (replaced if word in ("replaces", "置き換え") else corrected).extend(re.findall(_DID, m["en_ids"] or m["ja_ids"]))
+
+    while m := LEGACY_LEAD_RE.match(own):
+        add(m)
+        own = own[m.end() :].lstrip("· ")
+    if (mt := TITLE_BRACKET_RE.match(own)) and (m := LEGACY_LEAD_RE.match(own, mt.end())) and m["en"]:
+        add(m)
+    for m in LEGACY_CLAUSE_RE.finditer(own):
+        add(m)
+    return own, replaced, corrected
+
+
 def parse_decisions_file(
     space: str,
     project: str,
@@ -355,7 +447,8 @@ def parse_decisions_file(
     in_rejected = False
     i = 0
     n = len(lines)
-    rej_counter = 0
+    seen: dict[str, RecordRow] = {}
+    rej_counts: dict[str, int] = {}
 
     while i < n:
         line = lines[i]
@@ -381,7 +474,6 @@ def parse_decisions_file(
                 dt, rest = mr.group(1), mr.group(2).strip()
             else:
                 dt, rest = "", stripped[2:].strip()
-            rej_counter += 1
             attrs: dict[str, str] = {}
             j = i + 1
             while j < n:
@@ -390,7 +482,7 @@ def parse_decisions_file(
                     break
                 attrs[ma.group(1).strip().lower()] = ma.group(2).strip()
                 j += 1
-            rid = _qualify_id(space, project, f"R{rej_counter}-{short_hash(rest, 6)}")
+            rid = _nth_id(_qualify_id(space, project, f"R-{short_hash(f'{dt}:{rest}', 8)}"), rej_counts)
             reopen = attrs.get("reopen_when") or attrs.get("再検討条件") or attrs.get("見直す条件") or ""
             author = attrs.get("by") or attrs.get("記録者") or ""
             title = rest.split("·", 1)[0].strip()[:80]
@@ -423,37 +515,26 @@ def parse_decisions_file(
             rid = _qualify_id(space, project, local_did)
 
             status = "superseded" if archived_file else "active"
-            if RETRACTED_MARK_RE.search(rest):
-                status = "retracted"
-            elif SUPERSEDED_MARK_RE.search(rest):
-                status = "superseded"
+            own = _own_text(rest)
+            words = rest[len(own) :]
+            mark = STATUS_END_RE.search(rest) or STATUS_FIELD_RE.search(own)
+            if mark:
+                status = "retracted" if any(mark.groups()) else "superseded"
 
-            replaces_targets: list[str] = []
-            corrects_targets: list[str] = []
             depends_targets: list[str] = []
             author = ""
             evidence = ""
             reopen_when = ""
 
-            # Parse legacy inline replaces/corrects prefixes
-            for pat, bucket in (
-                (REPLACES_JA_RE, replaces_targets),
-                (REPLACES_EN_RE, replaces_targets),
-                (CORRECTS_JA_RE, corrects_targets),
-                (CORRECTS_EN_RE, corrects_targets),
-            ):
-                m_rep = pat.search(rest)
-                if m_rep:
-                    bucket.extend(_split_id_list(m_rep.group(1)))
-                    if m_rep.start() == 0:
-                        rest = rest[m_rep.end() :].strip()
+            own, replaces_targets, corrects_targets = _take_legacy_relations(own)
+            rest = own + words if own else words.lstrip("· ")
 
             # Parse legacy inline (rests on ...) / （前提：...）
-            for m_prem in RESTS_INLINE_RE.finditer(rest):
-                depends_targets.extend(_split_id_list(m_prem.group(1)))
+            for m_prem in RESTS_INLINE_RE.finditer(own):
+                depends_targets.extend(t for t in _split_id_list(m_prem.group(1)) if REF_TOKEN_RE.fullmatch(t))
 
             # Parse legacy inline (recorded by: ...; evidence: ...; reopen when: ...)
-            for m_det in DETAILS_INLINE_RE.finditer(rest):
+            for m_det in DETAILS_INLINE_RE.finditer(own):
                 for chunk in re.split(r"[;；]", m_det.group(1)):
                     k, sep, val = chunk.partition(":")
                     if not sep:
@@ -512,25 +593,27 @@ def parse_decisions_file(
                 else:
                     break
 
+            i = j
+            if not pf.claim_id(seen, rid, status, start_line):
+                continue
             full_body = body_main if not extra_lines else (body_main + "\n" + "\n".join(extra_lines))
-            pf.records.append(
-                RecordRow(
-                    id=rid,
-                    space=space,
-                    project=project,
-                    kind="decision",
-                    status=status,
-                    date=dt,
-                    author=author,
-                    title=title or local_did,
-                    body=full_body,
-                    evidence=evidence,
-                    reopen_when=reopen_when,
-                    path=path,
-                    line=start_line,
-                    end_line=j,
-                )
+            seen[rid] = RecordRow(
+                id=rid,
+                space=space,
+                project=project,
+                kind="decision",
+                status=status,
+                date=dt,
+                author=author,
+                title=title or local_did,
+                body=full_body,
+                evidence=evidence,
+                reopen_when=reopen_when,
+                path=path,
+                line=start_line,
+                end_line=j,
             )
+            pf.records.append(seen[rid])
             pf.names.append(NameRow(normalize(rid), "decision", rid, space, title or local_did, path))
             if project:
                 pf.names.append(
@@ -546,7 +629,6 @@ def parse_decisions_file(
             pf.edges.extend(
                 extract_text_edges(rid, f"{full_body} {evidence}", space, project, decisions_project)
             )
-            i = j
             continue
 
         i += 1
@@ -585,13 +667,14 @@ def parse_log_file(
     if cur_dt:
         entries.append((cur_dt, cur_title, cur_start, len(lines), cur_body))
 
+    counts: dict[str, int] = {}
     for dt, head_rest, s_line, e_line, body_lines in entries:
         low_head = head_rest.lower()
         is_inc = low_head.startswith(("incident", "失敗"))
         kind = "incident" if is_inc else "log"
-        digest = short_hash(f"{dt}:{s_line}:{head_rest}", 6)
-        rid = _qualify_id(space, proj.name, f"log:{dt}:{digest}")
         body_str = "\n".join(l for l in body_lines if l.strip()).strip()
+        digest = short_hash(f"{head_rest}\n{body_str}", 6)
+        rid = _nth_id(_qualify_id(space, proj.name, f"log:{dt}:{digest}"), counts)
 
         rule_text = ""
         on_targets: list[str] = []
@@ -697,6 +780,17 @@ def _parse_front_matter(lines: list[str]) -> tuple[dict[str, str], int]:
     return {}, 0
 
 
+def _is_under(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _doc_rel(path: str, base_dir: str) -> str:
+    """``path`` below ``base_dir``, or the bare file stem of a file outside it."""
+    if _is_under(path, base_dir):
+        return os.path.relpath(path, base_dir).replace(os.sep, "/")
+    return os.path.splitext(os.path.basename(path))[0]
+
+
 def parse_knowledge_markdown(
     space: str,
     path: str,
@@ -705,6 +799,8 @@ def parse_knowledge_markdown(
     *,
     is_rules_file: bool = False,
     decisions_project: str = "",
+    projects: dict[str, ProjectSpec] | None = None,
+    id_tag: str = "",
 ) -> ParsedFile:
     pf = ParsedFile(space=space, project="", role="rules" if is_rules_file else "knowledge", path=path)
     lines = _read_lines(path)
@@ -713,8 +809,8 @@ def parse_knowledge_markdown(
 
     meta, start_idx = _parse_front_matter(lines)
     stem = os.path.splitext(os.path.basename(path))[0]
-    rel = os.path.relpath(path, base_dir).replace(os.sep, "/") if is_within(path, base_dir) else stem
-    prefix = f"{space}/doc:{rel}" if space != "personal" else f"doc:{rel}"
+    rel = _doc_rel(path, base_dir)
+    prefix = f"{space}/doc:{rel}{id_tag}" if space != "personal" else f"doc:{rel}{id_tag}"
 
     # Front-matter standalone note / knowhow / rule file (supports both new notes/*.md and legacy store/*.md)
     if meta and ("kind" in meta or "id" in meta):
@@ -727,13 +823,15 @@ def parse_knowledge_markdown(
         status = meta.get("status") or "active"
         dt = meta.get("date") or meta.get("created") or ""
         author = meta.get("by") or meta.get("author") or ""
-        proj = meta.get("project") or ""
+        proj = (meta.get("project") or "").removeprefix(f"{space}/")
         body_lines = lines[start_idx:]
         title = meta.get("title") or stem
-        for bl in body_lines[:5]:
+        text_lines = body_lines
+        for idx_bl, bl in enumerate(body_lines[:5]):
             m1 = H1_RE.match(bl)
             if m1:
                 title = m1.group(1).strip()
+                text_lines = body_lines[idx_bl + 1 :]
                 break
         body_text = "\n".join(body_lines).strip()
         pf.records.append(
@@ -756,8 +854,12 @@ def parse_knowledge_markdown(
         pf.edges.extend(extract_text_edges(rid, body_text, space, proj, decisions_project))
         on_val = meta.get("on") or ""
         if on_val and status == "active":
-            rel_p, abs_p, is_dir = normalize_rule_target(on_val, "", space_root)
-            pf.rules.append(RuleRow(rid, space, proj, rel_p, abs_p, is_dir, title))
+            spec = (projects or {}).get(proj)
+            rel_p, abs_p, is_dir = normalize_rule_target(on_val, spec.root if spec else "", space_root)
+            instruction = re.sub(r"\s+", " ", " ".join(text_lines)).strip()[:RULE_TEXT_CHARS]
+            rule_text = f"{title}: {instruction}" if instruction else title
+            pf.rules.append(RuleRow(rid, space, proj, rel_p, abs_p, is_dir, rule_text))
+            pf.edges.append(EdgeRow(rid, "rule_on", rel_p or abs_p))
         return pf
 
     # Standard multi-section Markdown document (knowledge/*, skills/*/SKILL.md, RULES.md, RESEARCH.md)
@@ -819,7 +921,57 @@ def parse_knowledge_markdown(
     return pf
 
 
-def parse_paper_abstract(space: str, path: str, shelf_root: str, decisions_project: str = "") -> ParsedFile:
+def split_page_text(lines: list[str]) -> Iterator[tuple[str, int, str]]:
+    """Split extracted text into ``(page label, first line, text)`` pieces of at most ``PAGE_CHUNK_CHARS`` characters.
+
+    A ``[Page n]`` / ``[Slide n]`` / ``[Sheet: name]`` marker always starts a new piece."""
+    label, start, buf, size = "", 1, [], 0
+    for lno, line in enumerate(lines, start=1):
+        mark = PAGE_MARK_RE.match(line)
+        if buf and (mark or size + len(line) > PAGE_CHUNK_CHARS):
+            yield label, start, "\n".join(buf)
+            buf, size = [], 0
+        if mark:
+            label = mark.group(1)
+        if not buf:
+            start = lno
+        while len(line) > PAGE_CHUNK_CHARS:
+            cut = line.rfind(" ", PAGE_CHUNK_CHARS - 500, PAGE_CHUNK_CHARS)
+            yield label, lno, line[:cut] if cut > 0 else line[:PAGE_CHUNK_CHARS]
+            # Without a space to cut at, the pieces overlap so that a word on the boundary stays whole in one of them
+            line = line[cut + 1 :] if cut > 0 else line[PAGE_CHUNK_CHARS - 50 :]
+        if line.strip():
+            buf.append(line)
+            size += len(line) + 1
+    if buf:
+        yield label, start, "\n".join(buf)
+
+
+def page_files(ws: Workspace, sp: Space, meta_path: str) -> list[str]:
+    """Extracted text files (``.pages/*.txt``, ``pages/*.txt``) of a bookshelf entry that ``sp`` may index."""
+    out: list[str] = []
+    for sub in (".pages", "pages"):
+        pdir = os.path.join(os.path.dirname(meta_path), sub)
+        try:
+            names = sorted(fn for fn in os.listdir(pdir) if fn.endswith(".txt"))
+        except OSError:
+            continue
+        for fn in names:
+            fp = os.path.join(pdir, fn)
+            if os.path.isfile(fp) and ws.may_index(sp, fp) and not ws.is_excluded(fp):
+                out.append(fp)
+    return out
+
+
+def parse_paper_abstract(
+    space: str,
+    path: str,
+    shelf_root: str,
+    decisions_project: str = "",
+    *,
+    pages: Iterable[str] = (),
+    id_tag: str = "",
+) -> ParsedFile:
     pf = ParsedFile(space=space, project="", role="paper", path=path)
     lines = _read_lines(path)
     if not lines:
@@ -828,7 +980,7 @@ def parse_paper_abstract(space: str, path: str, shelf_root: str, decisions_proje
     paper_dir = os.path.dirname(path)
     slug = os.path.relpath(paper_dir, shelf_root).replace(os.sep, "/")
     shelf_kind = infer_shelf_type(meta, slug)
-    rid_local = f"{shelf_kind}:{slug}"
+    rid_local = f"{shelf_kind}:{slug}{id_tag}"
     rid = f"{space}/{rid_local}" if space != "personal" else rid_local
     title = meta.get("title") or os.path.basename(paper_dir)
     body_lines = lines[start_idx:]
@@ -842,20 +994,10 @@ def parse_paper_abstract(space: str, path: str, shelf_root: str, decisions_proje
     if ext_src:
         body = (body + f"\nSource file: {ext_src}").strip()
 
-    # Attach extracted page/slide/sheet text if present (.pages/*.txt or pages/*.txt)
-    page_snippets: list[str] = []
-    for pdir_name in (".pages", "pages"):
-        pdir = os.path.join(paper_dir, pdir_name)
-        if os.path.isdir(pdir):
-            try:
-                for fn in sorted(os.listdir(pdir)):
-                    if fn.endswith(".txt"):
-                        ptxt = _read_lines(os.path.join(pdir, fn))
-                        if ptxt:
-                            page_snippets.append("\n".join(ptxt)[:20000])
-            except OSError:
-                pass
-    full_body = body if not page_snippets else (body + "\n\n" + "\n".join(page_snippets))[:32000]
+    for page_path in pages:
+        stem = os.path.splitext(os.path.basename(page_path))[0]
+        for label, lno, text in split_page_text(_read_lines(page_path) or []):
+            pf.pages.append(PageRow(rid, label or stem, page_path, lno, text))
 
     pf.records.append(
         RecordRow(
@@ -867,7 +1009,7 @@ def parse_paper_abstract(space: str, path: str, shelf_root: str, decisions_proje
             date=meta.get("date") or "",
             author=meta.get("by") or meta.get("author") or "",
             title=title,
-            body=full_body,
+            body=body,
             path=path,
             line=start_idx + 1,
             end_line=len(lines),
@@ -970,7 +1112,9 @@ def parse_keywords_tsv(space: str, path: str) -> ParsedFile:
 
 
 def parse_scenes_tsv(space: str, path: str, space_root: str) -> ParsedFile:
-    """Parse ``scenes.tsv`` task-rule triggers (`scene | prompt_re | cmd_re | path_globs | scope | source`)."""
+    """Parse ``scenes.tsv`` task-rule triggers (`scene | prompt_re | cmd_re | path_globs | scope | source`).
+
+    ``source`` is relative to the table's own directory. A shared vault's table may only name files in that vault."""
     pf = ParsedFile(space=space, project="", role="scenes", path=path)
     lines = _read_lines(path)
     if not lines:
@@ -988,7 +1132,9 @@ def parse_scenes_tsv(space: str, path: str, space_root: str) -> ParsedFile:
         scope_flt = cols[4].strip()
         raw_src = cols[5].strip()
         src_file, _, sec_name = raw_src.partition("#")
-        full_src = expand(src_file, space_root)
+        full_src = expand(src_file, os.path.dirname(os.path.abspath(path)))
+        if space != "personal" and not is_within(full_src, space_root):
+            continue
         pf.scenes.append(
             {
                 "space": space,
@@ -1004,6 +1150,44 @@ def parse_scenes_tsv(space: str, path: str, space_root: str) -> ParsedFile:
     return pf
 
 
+def knowledge_roots(sp: Space) -> list[str]:
+    """Knowledge sources of ``sp``; in a personal vault also the directory `record note` writes to by default."""
+    fallback = sp.default_knowledge_dir
+    return sp.knowledge if sp.shared or fallback in sp.knowledge else [*sp.knowledge, fallback]
+
+
+def shelf_roots(sp: Space) -> list[str]:
+    """Bookshelves of ``sp``; in a personal vault also the directory `record shelf` writes to by default."""
+    fallback = sp.default_bookshelf_dir
+    return sp.bookshelves if sp.shared or fallback in sp.bookshelves else [*sp.bookshelves, fallback]
+
+
+def _doc_base(sp: Space, role: str, path: str) -> str:
+    """The configured directory that holds a knowledge or bookshelf file, else the vault root."""
+    roots = shelf_roots(sp) if role == "paper" else knowledge_roots(sp)
+    base = next((d for d in roots if _is_under(path, d)), sp.root)
+    return os.path.dirname(base) if base == path else base
+
+
+def clashing_id_tags(discovered: Iterable[tuple[Space, ProjectSpec | None, str, str]]) -> dict[tuple[str, str], str]:
+    """``{(space, path): tag}`` for documents whose place below their directory equals that of an earlier document.
+
+    The first document in configuration order keeps the plain ID (``doc:README.md``); a later one gets a tag."""
+    used: set[tuple[str, str, str]] = set()
+    tags: dict[tuple[str, str], str] = {}
+    for sp, _, role, path in discovered:
+        if role not in ("knowledge", "rules", "paper"):
+            continue
+        base = _doc_base(sp, role, path)
+        is_paper = role == "paper"
+        key = (sp.name, "shelf" if is_paper else "doc", _doc_rel(os.path.dirname(path) if is_paper else path, base))
+        if key in used:
+            place = os.path.relpath(path, sp.root) if _is_under(path, sp.root) else path
+            tags[(sp.name, path)] = f"~{short_hash(place, 4)}"
+        used.add(key)
+    return tags
+
+
 def discover_candidate_files(
     ws: Workspace,
     spaces: Iterable[Space] | None = None,
@@ -1011,7 +1195,6 @@ def discover_candidate_files(
     """Discover authoritative files for ``spaces`` (defaults to ``ws.all_indexed_spaces()``)."""
     found: list[tuple[Space, ProjectSpec | None, str, str]] = []
     seen_paths: set[tuple[str, str]] = set()
-    skip_dirs = {"synced", "__pycache__", "tracks_snapshot", "cache", "state", "sessions", "inbox", "node_modules", "venv"}
 
     def emit(sp: Space, proj: ProjectSpec | None, role: str, fpath: str) -> None:
         ap = os.path.abspath(fpath)
@@ -1019,7 +1202,7 @@ def discover_candidate_files(
             return
         rp = os.path.realpath(ap)
         key = (sp.name, rp)
-        if key in seen_paths or ws.is_excluded(rp):
+        if key in seen_paths or ws.is_excluded(rp) or not ws.may_index(sp, rp):
             return
         seen_paths.add(key)
         found.append((sp, proj, role, ap))
@@ -1058,18 +1241,18 @@ def discover_candidate_files(
         # 2. Rules & Knowledge Markdown trees (excluding unaccepted inbox proposals & cache dirs)
         for rf in sp.rules_files:
             emit(sp, None, "rules", rf)
-        for kp in sp.knowledge:
+        for kp in knowledge_roots(sp):
             if os.path.isfile(kp) and kp.endswith(".md"):
                 emit(sp, None, "knowledge", kp)
             elif os.path.isdir(kp):
                 for root_d, dirs, files in os.walk(kp):
-                    dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in skip_dirs)
+                    dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS)
                     for fn in sorted(files):
                         if fn.endswith(".md") and fn != "reviews.md":
                             emit(sp, None, "knowledge", os.path.join(root_d, fn))
 
-        # 3. 5-Category Bookshelves (`SUMMARY.md`, `ABSTRACT.md`, or legacy `CATALOG.tsv`)
-        for shelf in sp.bookshelves:
+        # 3. Bookshelves (`SUMMARY.md`, `ABSTRACT.md`, or legacy `CATALOG.tsv`)
+        for shelf in shelf_roots(sp):
             if not os.path.isdir(shelf):
                 continue
             emit(sp, None, "catalog", os.path.join(shelf, "CATALOG.tsv"))
@@ -1084,11 +1267,21 @@ def discover_candidate_files(
                 if matched_meta:
                     dirs[:] = []
                 else:
-                    dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "pages" and d not in skip_dirs)
+                    dirs[:] = sorted(
+                        d
+                        for d in dirs
+                        if not d.startswith(".")
+                        and (
+                            d not in SHELF_SKIP_DIRS
+                            or any(os.path.isfile(os.path.join(root_d, d, mn)) for mn in SHELF_META_NAMES)
+                        )
+                    )
 
         # 4. Keywords & Scenes tables
         for kwf in sp.keyword_files:
             emit(sp, None, "keywords", kwf)
+        if not sp.keyword_files and sp.default_knowledge_dir in knowledge_roots(sp):
+            emit(sp, None, "keywords", os.path.join(sp.default_knowledge_dir, "keywords.tsv"))
         for scf in sp.scenes_files:
             emit(sp, None, "scenes", scf)
 
@@ -1100,8 +1293,13 @@ def parse_discovered_file(
     proj: ProjectSpec | None,
     role: str,
     path: str,
+    *,
+    pages: Iterable[str] = (),
+    id_tag: str = "",
 ) -> ParsedFile:
-    """Dispatch a single discovered file to its canonical parser."""
+    """Dispatch a single discovered file to its canonical parser.
+
+    ``pages`` are the entry's text files from :func:`page_files`, ``id_tag`` comes from :func:`clashing_id_tags`."""
     dp = sp.decisions_project
     if role == "track" and proj is not None:
         return parse_track_file(sp.name, proj, path, dp)
@@ -1118,13 +1316,18 @@ def parse_discovered_file(
         dt = f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else ""
         return parse_dated_note(sp.name, proj, path, dt, dp)
     if role in ("knowledge", "rules"):
-        base_d = next((k for k in sp.knowledge if is_within(path, k)), sp.root)
         return parse_knowledge_markdown(
-            sp.name, path, base_d, sp.root, is_rules_file=(role == "rules"), decisions_project=dp
+            sp.name,
+            path,
+            _doc_base(sp, role, path),
+            sp.root,
+            is_rules_file=(role == "rules"),
+            decisions_project=dp,
+            projects=sp.projects,
+            id_tag=id_tag,
         )
     if role == "paper":
-        shelf_d = next((b for b in sp.bookshelves if is_within(path, b)), sp.root)
-        return parse_paper_abstract(sp.name, path, shelf_d, dp)
+        return parse_paper_abstract(sp.name, path, _doc_base(sp, role, path), dp, pages=pages, id_tag=id_tag)
     if role == "catalog":
         return parse_catalog_tsv(sp.name, path)
     if role == "keywords":

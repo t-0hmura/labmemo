@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 import re
 
-# ASCII scientific/code identifiers (keeps hyphen/dot/slash inside tokens like D-MPNN, v0.2, gpu4pyscf, mol-prep:D3)
-_ASCII_TOK = re.compile(r"[A-Za-z0-9]+(?:[-_./:][A-Za-z0-9]+)*")
+# Latin/Greek scientific and code identifiers (keeps hyphen/dot/slash inside tokens like D-MPNN, γ-lactam, mol-prep:D3)
+_IDENT_TOK = re.compile(r"[A-Za-z0-9\u0370-\u03ff]+(?:[-_./:][A-Za-z0-9\u0370-\u03ff]+)*")
 # Kanji + short okurigana Hiragana runs (e.g. "遅い", "高い", "壊れた")
 _KANJI_OKU = re.compile(r"[\u4E00-\u9FFF][\u3040-\u309F]{1,3}")
 # Contiguous Kanji or Katakana (including prolonged sound mark ー) for overlapping character 2-grams + unigrams
@@ -14,7 +14,11 @@ _CJK_RUN = re.compile(r"[\u30A0-\u30FF\u4E00-\u9FFF\u3400-\u4DBF]+")
 # Contiguous Hiragana runs (>= 2 chars)
 _HIRA_RUN = re.compile(r"[\u3040-\u309F]{2,}")
 
-_FTS_SAFE = re.compile(r"[^0-9a-z\u3040-\u30ff\u3400-\u9fff]+")
+_FTS_SAFE = re.compile(r"[^0-9a-z\u0370-\u03ff\u3040-\u30ff\u3400-\u9fff]+")
+
+# Accented Latin and Greek letters; kana are outside these ranges, so their voicing marks stay
+_ACCENTED = re.compile(r"[\u00c0-\u03ff\u1e00-\u1fff]")
+_UNDECOMPOSED = {"ø": "o", "æ": "ae", "œ": "oe", "ł": "l", "đ": "d", "ß": "ss"}
 
 _CRED_WORDS = "|".join(
     ("PASS" + "WORD", "PASS" + "WD", "SEC" + "RET", "API_" + "KEY", "ACCESS_" + "KEY", "AUTH_" + "TOKEN", "PRIVATE_" + "KEY", "TO" + "KEN")
@@ -54,26 +58,46 @@ def normalize(text: str) -> str:
     return re.sub(r"[ \t]+", " ", s).strip()
 
 
+def fold_accents(text: str) -> str:
+    """Lowercase ``text`` with accented Latin and Greek letters reduced to their base letter (``ö`` to ``o``)."""
+    if text.isascii():
+        return text
+    import unicodedata
+
+    def base(m: re.Match[str]) -> str:
+        ch = m.group(0)
+        if unicodedata.combining(ch):
+            return ""
+        return _UNDECOMPOSED.get(ch) or unicodedata.normalize("NFD", ch)[0]
+
+    return _ACCENTED.sub(base, text)
+
+
 def short_hash(text: str, length: int = 8) -> str:
     """Deterministic lowercase hex digest prefix."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:length]
 
 
 def units(text: str, *, include_unigrams: bool = True) -> list[str]:
-    """Extract search units covering English/chemical identifiers and Japanese 1/2-character compounds."""
-    norm = normalize(text)
+    """Extract search units covering English/chemical identifiers and Japanese 1/2-character compounds.
+
+    A compound identifier gives itself and its parts of two or more characters: ``D-MPNN`` gives ``d_mpnn``, ``mpnn``.
+    """
+    norm = fold_accents(normalize(text))
     if not norm:
         return []
     out: list[str] = []
-    for m in _ASCII_TOK.finditer(norm):
+    for m in _IDENT_TOK.finditer(norm):
         whole = m.group(0)
         clean_whole = _FTS_SAFE.sub("_", whole).strip("_")
         if clean_whole:
             out.append(clean_whole)
         if any(ch in whole for ch in "-_./:"):
             for part in re.split(r"[-_./:]+", whole):
-                if part and part != clean_whole:
+                if len(part) > 1 and part != clean_whole:
                     out.append(part)
+        if not whole.isascii():
+            out.extend(re.findall(r"[a-z0-9]{2,}", whole))
     for m in _KANJI_OKU.finditer(norm):
         out.append(m.group(0))
     for m in _CJK_RUN.finditer(norm):
@@ -118,8 +142,8 @@ def snippet(body: str, query: str = "", max_chars: int = 220) -> str:
     if len(flat) <= max_chars:
         return flat
     if query:
-        q_norm = normalize(query)
-        f_norm = normalize(flat)
+        q_norm = fold_accents(normalize(query))
+        f_norm = fold_accents(normalize(flat))
         for cand in [q_norm] + [t for t in re.split(r"\s+", q_norm) if len(t) >= 1]:
             pos = f_norm.find(cand)
             if pos >= 0:
