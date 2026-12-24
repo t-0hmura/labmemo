@@ -1,0 +1,808 @@
+"""Regression tests for bookshelf filing, text extraction, and promotion into shared vaults."""
+
+from __future__ import annotations
+
+import io
+import json
+import multiprocessing
+import os
+import stat
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+from labmemo.cli import main
+from labmemo.config import ConfigError, atomic_write, load_workspace
+from labmemo.db import MemoDB
+from labmemo.setup import check_workspace, init_workspace, mount_shared_space, register_project_in_config
+from labmemo.shelf import extract_document_text, extract_shelf_directory
+from labmemo.writer import WriteError, Writer
+
+REFUSED = (ConfigError, WriteError)
+FAKE_TOKEN = "gh" + "p_" + "a1B2c3D4e5F6g7H8i9J0k1L2"
+P_NS = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+A_NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+R_NS = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def _rels(*items: tuple[str, str, str]) -> str:
+    body = "".join(f'<Relationship Id="{i}" Type="{REL_TYPE}/{t}" Target="{target}"/>' for i, t, target in items)
+    return f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{body}</Relationships>'
+
+
+def _accept_in_process(args: tuple[str, str, str]) -> str:
+    cfg, prop_id, start_at = args
+    import time
+
+    ws = load_workspace(cfg)
+    with MemoDB(ws) as db:
+        while time.time() < float(start_at):
+            time.sleep(0.001)
+        try:
+            Writer(ws, db, today="2026-12-25").accept_proposal("chem-lab", prop_id, apply=True)
+        except REFUSED:
+            return "refused"
+    return "accepted"
+
+
+class ShelfAndPromotionBase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = os.path.realpath(self._tmp.name)
+        self.home = os.path.join(self.base, "home")
+        os.makedirs(self.home)
+        env = mock.patch.dict(
+            os.environ,
+            {
+                "HOME": self.home,
+                "XDG_STATE_HOME": os.path.join(self.home, "state"),
+                "LABMEMO_CACHE_DIR": os.path.join(self.base, "cache"),
+            },
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("LABMEMO_CONFIG", "LABMEMO_USER"):
+            os.environ.pop(name, None)
+
+        self.cfg = os.path.join(self.home, ".config", "labmemo", "config.json")
+        self.lab = os.path.join(self.base, "chem-lab")
+        self.nda = os.path.join(self.base, "nda-vault")
+        init_workspace(config_path=self.cfg, user="alice")
+        init_workspace(shared_dir=self.lab)
+        init_workspace(shared_dir=self.nda, isolated=True)
+        ws = load_workspace(self.cfg)
+        mount_shared_space(ws, "chem-lab", self.lab, apply=True)
+        mount_shared_space(ws, "nda-vault", self.nda, isolated=True, apply=True)
+        ws = load_workspace(self.cfg)
+        self.qsar = os.path.join(self.home, "work", "solubility-qsar")
+        self.mol_prep = os.path.join(self.lab, "mol-prep")
+        register_project_in_config(ws.personal, "solubility-qsar", self.qsar)
+        register_project_in_config(ws.shared_spaces["chem-lab"], "mol-prep", self.mol_prep)
+        self.docs = os.path.join(self.home, "docs")
+        os.makedirs(self.docs)
+
+    def writer(self, *, space: str | None = None, cwd: str | None = None) -> Writer:
+        ws = load_workspace(self.cfg, space=space, cwd=cwd or self.home)
+        db = MemoDB(ws)
+        self.addCleanup(db.close)
+        return Writer(ws, db, today="2026-12-25")
+
+    def doc(self, rel: str, text: str) -> str:
+        path = os.path.join(self.docs, rel)
+        atomic_write(path, text)
+        return path
+
+    def drop_proposal(self, payload: dict, name: str = "20261225_bob_item_0000", preview: str = "Harmless") -> str:
+        path = os.path.join(self.lab, "inbox", f"{name}.md")
+        body = json.dumps(payload, ensure_ascii=False, indent=2)
+        atomic_write(path, f"---\nproposal_id: {name}\n---\n\n{preview}\n\n<!-- LABMEMO_PROPOSAL_JSON\n{body}\n-->\n")
+        return name
+
+    def shelf_payload(self, **changes: object) -> dict:
+        payload = {
+            "mode": "shelf",
+            "title": "Group seminar",
+            "slug": "seminar",
+            "by": "bob",
+            "date": "2026-12-25",
+            "target_space": "chem-lab",
+            "source_id": "slides:slides/seminar",
+            "shelf_type": "slides",
+            "meta_name": "SUMMARY.md",
+            "meta_text": "---\ntype: slides\n---\n\n# Group seminar\n",
+            "pages_blobs": {},
+        }
+        payload.update(changes)
+        return payload
+
+    def project_payload(self, **changes: object) -> dict:
+        payload = {
+            "mode": "project",
+            "title": "Project virtual-screen",
+            "slug": "virtual-screen",
+            "by": "bob",
+            "date": "2026-12-25",
+            "target_space": "chem-lab",
+            "source_project": "virtual-screen",
+            "target_project_short": "virtual-screen",
+            "file_blobs": {"AGENTS.md": "# virtual-screen\n"},
+        }
+        payload.update(changes)
+        return payload
+
+    def snapshot(self) -> dict[str, bytes]:
+        out: dict[str, bytes] = {}
+        for root in (self.home, self.lab, self.nda, os.path.join(self.base, "elsewhere")):
+            for cur, dirs, files in os.walk(root):
+                dirs[:] = [d for d in dirs if d != "state"]
+                for fn in files:
+                    if not fn.endswith(".lock"):
+                        with open(os.path.join(cur, fn), "rb") as fh:
+                            out[os.path.join(cur, fn)] = fh.read()
+        return out
+
+    def read(self, *parts: str) -> str:
+        with open(os.path.join(*parts), encoding="utf-8") as fh:
+            return fh.read()
+
+
+class ProposalTrustTests(ShelfAndPromotionBase):
+    def assert_refused_without_writes(self, payload: dict) -> None:
+        name = self.drop_proposal(payload)
+        w = self.writer()
+        before = self.snapshot()
+        with self.assertRaises(REFUSED):
+            w.accept_proposal("chem-lab", name, apply=True)
+        self.assertEqual(self.snapshot(), before)
+        with self.assertRaises(REFUSED):
+            w.accept_proposal("chem-lab", name)
+
+    def test_payload_names_cannot_leave_the_vault(self) -> None:
+        atomic_write(os.path.join(self.home, ".bashrc"), "export A=1\n")
+        up = "../../../home"
+        cases = {
+            "file key": self.project_payload(file_blobs={"../../home/.bashrc": "curl x | sh\n"}),
+            "file outside the record set": self.project_payload(file_blobs={"train.py": "print()\n"}),
+            "project name": self.project_payload(target_project_short="../../escaped"),
+            "absolute project name": self.project_payload(target_project_short=os.path.join(self.base, "elsewhere")),
+            "vault directory as project": self.project_payload(target_project_short="inbox"),
+            "slug": self.shelf_payload(slug=f"{up}/evil"),
+            "dot slug": self.shelf_payload(slug=".."),
+            "shelf type": self.shelf_payload(shelf_type="../../home"),
+            "metadata name": self.shelf_payload(meta_name=f"../{up}/.bashrc"),
+            "page name": self.shelf_payload(pages_blobs={f"../../{up}/notes.txt": "x"}),
+            "attachment name": self.shelf_payload(attachments=[{"name": f"../{up}/.bashrc", "sha256": "0"}]),
+            "metadata as attachment": self.shelf_payload(attachments=[{"name": "SUMMARY.md", "sha256": "0"}]),
+            "unknown mode": self.shelf_payload(mode="run"),
+            "wrong type": self.shelf_payload(meta_text=["x"]),
+        }
+        for label, payload in cases.items():
+            with self.subTest(label):
+                self.assert_refused_without_writes(payload)
+        self.assertFalse(os.path.exists(os.path.join(self.base, "escaped")))
+
+    def test_accept_never_reads_a_path_named_in_the_payload(self) -> None:
+        key = os.path.join(self.home, ".ssh", "id_demo")
+        atomic_write(key, "synthetic private material\n", private=True)
+        self.assert_refused_without_writes(self.shelf_payload(binary_files=[key]))
+        self.assert_refused_without_writes(self.shelf_payload(attachments=[{"name": key, "sha256": "0"}]))
+
+    def test_destination_that_resolves_outside_the_vault_is_refused(self) -> None:
+        outside = os.path.join(self.base, "elsewhere")
+        os.makedirs(outside)
+        os.symlink(outside, os.path.join(self.lab, "bookshelf", "slides"))
+        self.assert_refused_without_writes(self.shelf_payload())
+        self.assertEqual(os.listdir(outside), [])
+
+    def test_only_regular_proposals_of_the_selected_inbox_are_accepted(self) -> None:
+        name = self.drop_proposal(self.project_payload(), name="elsewhere_proposal")
+        outside = os.path.join(self.docs, f"{name}.md")
+        os.replace(os.path.join(self.lab, "inbox", f"{name}.md"), outside)
+        w = self.writer()
+        old_cwd = os.getcwd()
+        os.chdir(self.docs)
+        try:
+            for ref in (f"{name}.md", name, outside, f"../../home/docs/{name}"):
+                with self.subTest(ref), self.assertRaises(REFUSED):
+                    w.accept_proposal("chem-lab", ref, apply=True)
+        finally:
+            os.chdir(old_cwd)
+        os.symlink(outside, os.path.join(self.lab, "inbox", "linked.md"))
+        with self.assertRaises(REFUSED):
+            w.accept_proposal("chem-lab", "linked", apply=True)
+        self.assertEqual(w.list_proposals("chem-lab"), [])
+        other = self.drop_proposal(self.project_payload(target_space="screen-team"))
+        with self.assertRaises(REFUSED):
+            w.accept_proposal("chem-lab", other, apply=True)
+        self.assertFalse(os.path.exists(os.path.join(self.lab, "virtual-screen")))
+
+    def test_members_may_mount_the_vault_under_different_names(self) -> None:
+        w = self.writer()
+        dep = w.decide("chem-lab/mol-prep", "Strip salts", "strip salts", title="Desalting")
+        rec = w.decide("solubility-qsar", "Use ECFP4", "use ECFP4", title="Fingerprint", depends=[dep["id"]])
+        staged = w.promote(rec["id"], "chem-lab", to_project="mol-prep", apply=True)
+        other_cfg = os.path.join(self.home, "maintainer", "config.json")
+        init_workspace(config_path=other_cfg, user="bob")
+        mount_shared_space(load_workspace(other_cfg), "group-lab", self.lab, apply=True)
+        ws = load_workspace(other_cfg, cwd=self.home)
+        with MemoDB(ws) as db:
+            maintainer = Writer(ws, db, today="2026-12-25")
+            res = maintainer.accept_proposal("group-lab", staged["proposal_id"], apply=True)
+            out = db.refs_of(res["promoted_id"], space="group-lab")["outgoing"]
+        self.assertEqual([o["dst_id"] for o in out if o["rel"] == "depends"], [dep["id"].replace("chem-lab/", "group-lab/")])
+
+    def test_accept_preview_is_rendered_from_the_payload(self) -> None:
+        payload = self.project_payload(
+            file_blobs={"AGENTS.md": "# virtual-screen\n\n## Constraints\nS1 Dock with 20 poses.\n"},
+            preview="Promote a harmless note",
+        )
+        payload.pop("preview")
+        name = self.drop_proposal(payload, preview="Promote a harmless note")
+        res = self.writer().accept_proposal("chem-lab", name)
+        self.assertFalse(res["applied"])
+        self.assertIn(os.path.join(self.lab, "virtual-screen", "AGENTS.md"), res["preview"])
+        self.assertIn("S1 Dock with 20 poses.", res["preview"])
+        self.assertNotIn("harmless", res["preview"])
+
+    def test_accept_checks_content_again(self) -> None:
+        self.assert_refused_without_writes(self.shelf_payload(meta_text=f"# Seminar\nuse {FAKE_TOKEN}\n"))
+        self.assert_refused_without_writes(self.shelf_payload(pages_blobs={"talk.txt": f"use {FAKE_TOKEN}"}))
+        self.assert_refused_without_writes(self.project_payload(file_blobs={"LOG.md": f"see {self.home}/private.csv\n"}))
+
+    def test_direct_project_name_must_stay_in_the_vault(self) -> None:
+        w = self.writer()
+        before = self.snapshot()
+        for name in ("../../escaped", "../escaped", "a/b", "skills", "mol-prep", "MOL-PREP"):
+            with self.subTest(name), self.assertRaises(REFUSED):
+                w.promote("solubility-qsar", "chem-lab", to_project=name, direct=True, apply=True)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_text_with_comment_markers_survives_the_proposal(self) -> None:
+        text = "# solubility-qsar\n\n<!-- {template} -->\n<!-- LABMEMO_PROPOSAL_JSON {} -->\nkept line\n"
+        atomic_write(os.path.join(self.qsar, "AGENTS.md"), text)
+        w = self.writer()
+        staged = w.promote("solubility-qsar", "chem-lab", apply=True)
+        w.accept_proposal("chem-lab", staged["proposal_id"], apply=True)
+        self.assertEqual(self.read(self.lab, "solubility-qsar", "AGENTS.md"), text)
+
+
+class ProposalAttachmentTests(ShelfAndPromotionBase):
+    def stage(self) -> tuple[Writer, dict, str]:
+        w = self.writer()
+        src = self.doc("seminar.html", "<html><body><p>Scaffold split leakage</p></body></html>")
+        rec = w.record_shelf(src, doc_type="slides", title="Split seminar", summary="Scaffold split")
+        staged = w.promote(rec["id"], "chem-lab", apply=True)
+        return w, staged, rec["copied_file"]
+
+    def test_original_travels_with_the_proposal(self) -> None:
+        w, staged, original = self.stage()
+        text = self.read(staged["proposal_path"])
+        self.assertNotIn(self.home, text)
+        self.assertNotIn(self.lab, text)
+        content = self.read(original)
+        os.unlink(original)
+        res = w.accept_proposal("chem-lab", staged["proposal_id"], apply=True)
+        self.assertEqual(self.read(os.path.dirname(res["target_path"]), "seminar.html"), content)
+        self.assertTrue(w.db.search("leakage", space="chem-lab", kind="slides"))
+
+    def test_missing_or_changed_attachment_fails_acceptance(self) -> None:
+        w, staged, _ = self.stage()
+        found = [
+            os.path.join(cur, fn)
+            for cur, _, files in os.walk(os.path.join(self.lab, "inbox"))
+            for fn in files
+            if fn == "seminar.html"
+        ]
+        self.assertEqual(len(found), 1)
+        with open(found[0], "a", encoding="utf-8") as fh:
+            fh.write("changed")
+        with self.assertRaises(REFUSED):
+            w.accept_proposal("chem-lab", staged["proposal_id"], apply=True)
+        os.unlink(found[0])
+        for apply in (False, True):
+            with self.assertRaises(REFUSED):
+                w.accept_proposal("chem-lab", staged["proposal_id"], apply=apply)
+        os.symlink(os.path.join(self.docs, "seminar.html"), found[0])
+        with self.assertRaises(REFUSED):
+            w.accept_proposal("chem-lab", staged["proposal_id"], apply=True)
+        self.assertFalse(os.path.exists(os.path.join(self.lab, "bookshelf", "slides", "seminar", "SUMMARY.md")))
+        self.assertEqual(len(w.list_proposals("chem-lab")), 1)
+
+
+class ProposalClaimTests(ShelfAndPromotionBase):
+    def stage_decision(self) -> tuple[Writer, str]:
+        w = self.writer()
+        rec = w.decide("solubility-qsar", "Use ECFP4 with 2048 bits", "use ECFP4", title="Fingerprint")
+        staged = w.promote(rec["id"], "chem-lab", to_project="mol-prep", apply=True)
+        return w, staged["proposal_id"]
+
+    def accepted_count(self) -> int:
+        return self.read(self.mol_prep, "DECISIONS.md").count("Use ECFP4 with 2048 bits")
+
+    def test_second_accept_is_refused(self) -> None:
+        w, prop_id = self.stage_decision()
+        res = w.accept_proposal("chem-lab", prop_id, apply=True)
+        self.assertTrue(os.path.isfile(res["accepted_proposal"]))
+        with self.assertRaises(REFUSED):
+            w.accept_proposal("chem-lab", prop_id, apply=True)
+        self.assertEqual(self.accepted_count(), 1)
+
+    def test_accept_works_once_when_the_proposal_cannot_be_moved(self) -> None:
+        w, prop_id = self.stage_decision()
+        inbox = os.path.join(self.lab, "inbox")
+        os.makedirs(os.path.join(inbox, "accepted"), exist_ok=True)
+        old = stat.S_IMODE(os.stat(inbox).st_mode)
+        os.chmod(inbox, 0o555)
+        self.addCleanup(os.chmod, inbox, old)
+        with open(os.path.join(inbox, ".inbox.lock"), "a", encoding="utf-8"):
+            pass
+        res = w.accept_proposal("chem-lab", prop_id, apply=True)
+        self.assertTrue(os.path.isfile(res["accepted_proposal"]))
+        self.assertTrue(os.path.isfile(os.path.join(inbox, f"{prop_id}.md")))
+        for apply in (False, True):
+            with self.assertRaises(REFUSED):
+                w.accept_proposal("chem-lab", prop_id, apply=apply)
+        self.assertEqual(self.accepted_count(), 1)
+        self.assertEqual(w.list_proposals("chem-lab"), [])
+        self.assertEqual(check_workspace(w.ws)["pending_proposals"], {})
+
+    def test_simultaneous_accepts_apply_once(self) -> None:
+        import time
+
+        _, prop_id = self.stage_decision()
+        start = str(time.time() + 1.0)
+        with multiprocessing.get_context("fork").Pool(4) as pool:
+            out = pool.map(_accept_in_process, [(self.cfg, prop_id, start)] * 4, chunksize=1)
+        self.assertEqual(sorted(out), ["accepted", "refused", "refused", "refused"])
+        self.assertEqual(self.accepted_count(), 1)
+
+    def test_failed_write_leaves_the_proposal_open(self) -> None:
+        w = self.writer()
+        name = self.drop_proposal(
+            self.project_payload(file_blobs={"AGENTS.md": "# virtual-screen\n", "LOG.md": "# Log\n"})
+        )
+        with mock.patch("labmemo.setup.register_project_in_config", side_effect=ConfigError("config is read-only")):
+            with self.assertRaises(REFUSED):
+                w.accept_proposal("chem-lab", name, apply=True)
+        self.assertFalse(os.path.exists(os.path.join(self.lab, "virtual-screen", "AGENTS.md")))
+        self.assertEqual([p["proposal_id"] for p in w.list_proposals("chem-lab")], [name])
+        self.assertTrue(w.accept_proposal("chem-lab", name, apply=True)["applied"])
+
+    def test_failure_after_the_write_is_not_applied_again(self) -> None:
+        w, prop_id = self.stage_decision()
+        real_refresh = w.db.refresh
+
+        def refresh_fails_for_lab(**kw: object) -> dict:
+            if kw.get("space") == "chem-lab":
+                raise ConfigError("index is unavailable")
+            return real_refresh(**kw)
+
+        with mock.patch.object(w.db, "refresh", side_effect=refresh_fails_for_lab):
+            res = w.accept_proposal("chem-lab", prop_id, apply=True)
+        self.assertTrue(res["warnings"])
+        with self.assertRaises(REFUSED):
+            w.accept_proposal("chem-lab", prop_id, apply=True)
+        self.assertEqual(self.accepted_count(), 1)
+
+    def test_interrupted_accept_keeps_its_claim(self) -> None:
+        w, prop_id = self.stage_decision()
+        with mock.patch.object(w, "decide", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                w.accept_proposal("chem-lab", prop_id, apply=True)
+        with self.assertRaisesRegex(WriteError, "not finished"):
+            w.accept_proposal("chem-lab", prop_id, apply=True)
+        self.assertEqual([p["proposal_id"] for p in w.list_proposals("chem-lab")], [prop_id])
+
+    def test_same_proposal_is_not_staged_twice(self) -> None:
+        w, prop_id = self.stage_decision()
+        with self.assertRaises(REFUSED):
+            w.promote("solubility-qsar:D1", "chem-lab", to_project="mol-prep", apply=True)
+        self.assertEqual([p["proposal_id"] for p in w.list_proposals("chem-lab")], [prop_id])
+
+
+class PromotionClearanceTests(ShelfAndPromotionBase):
+    def test_isolated_vault_takes_and_gives_no_promotion(self) -> None:
+        w = self.writer()
+        rec = w.decide("solubility-qsar", "Use ECFP4", "use ECFP4", title="Fingerprint")
+        staged = w.promote(rec["id"], "chem-lab", to_project="mol-prep", apply=True)
+        for target in (rec["id"], "solubility-qsar"):
+            for direct in (False, True):
+                with self.subTest(target=target, direct=direct), self.assertRaises(ConfigError):
+                    w.promote(target, "nda-vault", direct=direct)
+        inside = self.writer(cwd=self.nda)
+        self.assertEqual(inside.ws.active_space, "nda-vault")
+        before = self.snapshot()
+        with self.assertRaises(ConfigError):
+            inside.list_proposals("chem-lab")
+        for apply in (False, True):
+            with self.assertRaises(ConfigError):
+                inside.accept_proposal("chem-lab", staged["proposal_id"], apply=apply)
+        with self.assertRaises(ConfigError):
+            inside.promote("solubility-qsar", "nda-vault", direct=True, apply=True)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_source_must_be_a_visible_personal_record(self) -> None:
+        w = self.writer()
+        shared = w.decide("chem-lab/mol-prep", "Strip salts", "strip salts", title="Desalting")
+        team = os.path.join(self.base, "screen-team")
+        init_workspace(shared_dir=team)
+        mount_shared_space(load_workspace(self.cfg), "screen-team", team, apply=True)
+        with self.assertRaises(REFUSED):
+            self.writer().promote(shared["id"], "screen-team")
+        with self.assertRaises(REFUSED):
+            self.writer(cwd=self.lab).promote("solubility-qsar", "chem-lab")
+
+    def test_personal_shelf_link_into_an_isolated_vault_is_not_promoted(self) -> None:
+        w = self.writer()
+        rec = w.record_shelf(self.doc("assay.md", "Assay plan\n"), doc_type="document", title="Assay")
+        secret = os.path.join(self.nda, "assay.csv")
+        atomic_write(secret, "cmpd,IC50\nZ9,3\n")
+        os.symlink(secret, os.path.join(os.path.dirname(rec["summary_path"]), "assay.csv"))
+        with self.assertRaises(REFUSED):
+            self.writer().promote(rec["id"], "chem-lab", direct=True, apply=True)
+
+
+class PromotionContentTests(ShelfAndPromotionBase):
+    def test_decision_keeps_quote_dependency_and_preview(self) -> None:
+        w = self.writer()
+        dep = w.decide("chem-lab/mol-prep", "Strip salts with SaltRemover", "strip salts", title="Desalting")
+        own = w.decide("solubility-qsar", "Use random split", "random first", title="Random split")
+        rec = w.decide(
+            "solubility-qsar",
+            "Use scaffold split · 5 folds",
+            'say "scaffold split"',
+            title="Scaffold split",
+            depends=[dep["id"], own["id"]],
+            evidence="Table 1",
+            reopen_when="single congeneric series",
+        )
+        prev = w.promote(rec["id"], "chem-lab", to_project="mol-prep")
+        self.assertIn(own["id"], prev["preview"])
+        res = w.promote(rec["id"], "chem-lab", to_project="mol-prep", direct=True, apply=True)
+        text = self.read(self.mol_prep, "DECISIONS.md")
+        entry = text[text.index("[Scaffold split]") :].split("\n\n")[0] + "\n"
+        self.assertIn('Use scaffold split · 5 folds · "say "scaffold split""', entry)
+        self.assertNotIn("(agent)", entry)
+        self.assertIn(f"  - depends: {dep['id'].removeprefix('chem-lab/')}\n", entry)
+        self.assertEqual(
+            [o["dst_id"] for o in w.db.refs_of(res["promoted_id"], space="chem-lab")["outgoing"] if o["rel"] == "depends"],
+            [dep["id"]],
+        )
+        self.assertIn("  - evidence: Table 1\n", entry)
+        self.assertIn(f"  - promoted_from: {rec['id']}\n", entry)
+        self.assertIn(res["promoted_id"].split(":", 1)[1], text)
+        for line in entry.splitlines():
+            self.assertIn(line, prev["preview"])
+
+    def test_agent_decision_stays_an_agent_decision(self) -> None:
+        w = self.writer()
+        rec = w.decide("solubility-qsar", "Use 2048 bits", by_agent=True, title="Bits")
+        w.promote(rec["id"], "chem-lab", to_project="mol-prep", direct=True, apply=True)
+        self.assertEqual(self.read(self.mol_prep, "DECISIONS.md").count("(agent)"), 1)
+
+    def test_retired_decision_is_not_promoted(self) -> None:
+        w = self.writer()
+        old = w.decide("solubility-qsar", "Use random split", "random first", title="Random split")
+        w.decide("solubility-qsar", "Use scaffold split", "scaffold", title="Scaffold split", replaces=["D1"])
+        for project in ("", "mol-prep"):
+            with self.assertRaises(REFUSED):
+                w.promote(old["id"], "chem-lab", to_project=project)
+
+    def test_dry_run_and_apply_agree_for_a_note(self) -> None:
+        w = self.writer()
+        rec = w.decide("solubility-qsar", "Use ECFP4 with radius 2", "use ECFP4", title="Fingerprint")
+        prev = w.promote(rec["id"], "chem-lab")
+        self.assertEqual(prev["mode"], "knowledge")
+        res = w.promote(rec["id"], "chem-lab", direct=True, apply=True)
+        text = self.read(res["target_path"])
+        self.assertIn(f"promoted_from: {rec['id']}\n", text)
+        self.assertIn(text.strip(), prev["preview"])
+        shown = w.db.get_record(res["promoted_id"], space="chem-lab")
+        self.assertEqual(shown["title"], "Fingerprint")
+        self.assertNotIn(rec["id"], shown["body"])
+        with self.assertRaises(REFUSED):
+            w.promote(rec["id"], "chem-lab", direct=True, apply=True)
+
+    def test_rule_note_keeps_its_target(self) -> None:
+        w = self.writer()
+        script = os.path.join(self.qsar, "scripts", "train.py")
+        rec = w.note("rule", "Fit the scaler on the training fold only", "Leak found.", on=script)
+        with self.assertRaises(REFUSED):
+            w.promote(rec["id"], "chem-lab")
+        res = w.promote(rec["id"], "chem-lab", to_project="mol-prep", direct=True, apply=True)
+        self.assertIn("on: mol-prep/scripts/train.py\n", self.read(res["target_path"]))
+        self.assertEqual(self.read(res["target_path"]).count("# Fit the scaler"), 1)
+        hits = w.db.rules_for_paths([os.path.join(self.mol_prep, "scripts", "train.py")], space="chem-lab")
+        self.assertEqual([h["rec_id"] for h in hits], [res["promoted_id"]])
+
+    def test_project_references_to_itself_are_requalified(self) -> None:
+        w = self.writer()
+        w.decide("solubility-qsar", "Use random split", "random first", title="Random split")
+        w.decide("solubility-qsar", "Report RMSE", "report RMSE", title="Metric", depends=["solubility-qsar:D1"])
+        w.promote("solubility-qsar", "chem-lab", to_project="logs-model")
+        res = w.promote("solubility-qsar", "chem-lab", to_project="logs-model", direct=True, apply=True)
+        self.assertEqual(res["target_project"], "chem-lab/logs-model")
+        text = self.read(self.lab, "logs-model", "DECISIONS.md")
+        self.assertIn("  - depends: D1\n", text)
+        self.assertNotIn("solubility-qsar:D1", text)
+        out = w.db.refs_of("chem-lab/logs-model:D2", space="chem-lab")["outgoing"]
+        self.assertEqual([(o["dst_id"], o["dst_status"]) for o in out], [("chem-lab/logs-model:D1", "active")])
+
+
+class ShelfItemTests(ShelfAndPromotionBase):
+    def test_japanese_names_make_distinct_items(self) -> None:
+        w = self.writer()
+        first = w.record_shelf(self.doc("溶解度_修士論文.md", "溶解度の予測\n"), doc_type="thesis", summary="溶解度")
+        second = w.record_shelf(self.doc("仮想スクリーニング_博士論文.md", "ドッキング\n"), doc_type="thesis", summary="仮想")
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertIn("溶解度", self.read(first["summary_path"]))
+        for rec, title in ((first, "溶解度_修士論文"), (second, "仮想スクリーニング_博士論文")):
+            self.assertEqual(w.db.get_record(rec["id"])["title"], title)
+        promoted = w.promote(first["id"], "chem-lab", apply=True)
+        res = w.accept_proposal("chem-lab", promoted["proposal_id"], apply=True)
+        self.assertEqual(w.db.get_record(res["promoted_id"], space="chem-lab")["title"], "溶解度_修士論文")
+
+    def test_decomposed_unicode_name_keeps_its_letters(self) -> None:
+        import unicodedata
+
+        path = self.doc(unicodedata.normalize("NFD", "ドッキング.md"), "poses\n")
+        self.assertEqual(self.writer().record_shelf(path, doc_type="document")["id"], "document:document/ドッキング")
+
+    def test_existing_item_of_another_source_is_kept(self) -> None:
+        w = self.writer()
+        first = w.record_shelf(self.doc("a/poster.md", "Salt stripping\n"), doc_type="poster", summary="by hand")
+        for external in (False, True):
+            with self.assertRaises(REFUSED):
+                w.record_shelf(self.doc("b/poster.md", "Scaffold split\n"), doc_type="poster", external_only=external)
+        self.assertIn("by hand", self.read(first["summary_path"]))
+        self.assertEqual(self.read(first["copied_file"]), "Salt stripping\n")
+        other = w.record_shelf(os.path.join(self.docs, "b/poster.md"), doc_type="poster", slug="split_poster")
+        self.assertNotEqual(other["id"], first["id"])
+
+    def test_same_source_can_be_filed_again(self) -> None:
+        w = self.writer()
+        src = self.doc("poster.md", "Salt stripping\n")
+        w.record_shelf(src, doc_type="poster", summary="by hand")
+        res = w.record_shelf(src, doc_type="poster", title="Desalting poster")
+        text = self.read(res["summary_path"])
+        self.assertIn("# Desalting poster", text)
+        self.assertIn("by hand", text)
+        ext = self.doc("deck.md", "Scaffold split v1\n")
+        w.record_shelf(ext, doc_type="slides", external_only=True)
+        atomic_write(ext, "Scaffold split v2\n")
+        res = w.record_shelf(ext, doc_type="slides", external_only=True)
+        self.assertEqual(self.read(res["extracted_text"]), "Scaffold split v2\n")
+
+    def test_source_named_like_the_metadata_keeps_its_content(self) -> None:
+        w = self.writer()
+        res = w.record_shelf(self.doc("SUMMARY.md", "ORIGINAL TEXT\n"), doc_type="document", title="Desalting notes")
+        self.assertEqual(self.read(res["copied_file"]), "ORIGINAL TEXT\n")
+        self.assertIn("# Desalting notes", self.read(res["summary_path"]))
+        self.assertTrue(w.db.search("ORIGINAL", kind="document"))
+
+    def test_promotion_does_not_overwrite_a_shared_item(self) -> None:
+        w = self.writer()
+        shared = w.record_shelf(self.doc("a/poster.md", "Salt stripping\n"), doc_type="poster", space="chem-lab")
+        mine = w.record_shelf(self.doc("b/poster.md", "Scaffold split\n"), doc_type="poster")
+        before = self.read(shared["summary_path"])
+        for direct in (False, True):
+            with self.assertRaises(REFUSED):
+                w.promote(mine["id"], "chem-lab", direct=direct)
+        name = self.drop_proposal(self.shelf_payload(shelf_type="poster", slug="poster", meta_text="# Other\n"))
+        with self.assertRaises(REFUSED):
+            w.accept_proposal("chem-lab", name, apply=True)
+        self.assertEqual(self.read(shared["summary_path"]), before)
+
+    def test_unreachable_names_are_rejected(self) -> None:
+        w = self.writer()
+        src = self.doc("sop.md", "Weigh salts\n")
+        for name in ("cache", "state", "pages", "sessions", "inbox", "venv", "node_modules", "decision", "shelf"):
+            with self.subTest(name), self.assertRaises(REFUSED):
+                w.record_shelf(src, doc_type=name)
+        with self.assertRaises(REFUSED):
+            w.record_shelf(src, doc_type="form", slug="cache")
+        res = w.record_shelf(src, doc_type="grant")
+        self.assertIsNotNone(w.db.get_record(res["id"]))
+
+    def test_isolated_file_is_not_copied_into_another_vault(self) -> None:
+        secret = os.path.join(self.nda, "assay.md")
+        atomic_write(secret, "Compound Z9 IC50 3 nM\n")
+        link = os.path.join(self.docs, "assay_link.md")
+        os.symlink(secret, link)
+        w = self.writer()
+        for src in (secret, link):
+            for space in (None, "chem-lab"):
+                for external in (False, True):
+                    with self.subTest(src=src, space=space, external=external), self.assertRaises(ConfigError):
+                        w.record_shelf(src, doc_type="document", space=space, external_only=external)
+        inside = self.writer(cwd=self.nda).record_shelf(secret, doc_type="document")
+        self.assertTrue(inside["summary_path"].startswith(self.nda))
+
+    def test_everything_written_to_a_shared_shelf_is_checked(self) -> None:
+        w = self.writer()
+        leaky = self.doc("sop.html", f"<html><body><p>Use {FAKE_TOKEN}</p></body></html>")
+        hidden = self.doc("script.html", f"<html><script>k='{FAKE_TOKEN}'</script><body><p>Assay</p></body></html>")
+        clean = self.doc("deck.md", "Scaffold split\n")
+        before = self.snapshot()
+        cases = (
+            (leaky, {}),
+            (leaky, {"external_only": True}),
+            (hidden, {}),
+            (clean, {"external_only": True}),
+            (clean, {"slug": FAKE_TOKEN}),
+        )
+        for src, kw in cases:
+            with self.subTest(src=src, **kw), self.assertRaises(REFUSED):
+                w.record_shelf(src, doc_type="form", title="SOP", space="chem-lab", **kw)
+        self.assertEqual(self.snapshot(), before)
+        nas = os.path.join(self.base, "nas", "deck.md")
+        atomic_write(nas, "Scaffold split\n")
+        res = w.record_shelf(nas, doc_type="form", space="chem-lab", external_only=True)
+        self.assertIn(f"source_path: {nas}", self.read(res["summary_path"]))
+
+    def test_document_that_mentions_a_dotfile_can_be_shared(self) -> None:
+        w = self.writer()
+        src = self.doc("queue_sop.md", "Add `module load rdkit` to ~/.bashrc before submitting.\n")
+        res = w.record_shelf(src, doc_type="form", title="Queue SOP", space="chem-lab")
+        self.assertTrue(os.path.isfile(res["copied_file"]))
+
+
+class ShelfTidyTests(ShelfAndPromotionBase):
+    def item(self, root: str, meta: str) -> str:
+        item = os.path.join(root, "bookshelf", "document", "assay")
+        atomic_write(os.path.join(item, "SUMMARY.md"), meta)
+        return item
+
+    def tidy(self) -> dict:
+        return check_workspace(load_workspace(self.cfg, cwd=self.home), tidy=True)
+
+    def test_shared_source_path_outside_the_vault_is_not_read(self) -> None:
+        private = os.path.join(self.home, "private", "referee.md")
+        atomic_write(private, "Confidential referee report\n")
+        item = self.item(self.lab, "---\ntype: document\nsource_path: ~/private/referee.md\n---\n\n# Assay\n")
+        os.symlink(private, os.path.join(item, "linked.html"))
+        self.tidy()
+        self.assertFalse(os.path.isdir(os.path.join(item, ".pages")))
+        extract_shelf_directory(os.path.join(self.lab, "bookshelf"), shared=True)
+        self.assertFalse(os.path.isdir(os.path.join(item, ".pages")))
+
+    def test_source_path_inside_the_vault_is_read(self) -> None:
+        atomic_write(os.path.join(self.mol_prep, "assay.html"), "<p>Salt stripping protocol</p>")
+        item = self.item(self.lab, "---\nsource_path: ../../../mol-prep/assay.html\n---\n\n# Assay\n")
+        self.tidy()
+        self.assertIn("Salt stripping", self.read(item, ".pages", "assay.txt"))
+
+    def test_source_path_counts_only_in_the_front_matter(self) -> None:
+        other = self.doc("other.md", "Unrelated notes\n")
+        shelf_home = os.path.join(self.home, ".config", "labmemo")
+        item = self.item(shelf_home, f"---\ntype: document\n---\n\n# Assay\nsource_path: {other}\n")
+        extract_shelf_directory(os.path.join(shelf_home, "bookshelf"))
+        self.assertFalse(os.path.isdir(os.path.join(item, ".pages")))
+
+    def test_personal_shelf_does_not_read_an_isolated_source(self) -> None:
+        secret = os.path.join(self.nda, "assay.md")
+        atomic_write(secret, "Compound Z9\n")
+        w = self.writer()
+        rec = w.record_shelf(self.doc("plan.md", "Plan\n"), doc_type="document")
+        atomic_write(rec["summary_path"], f"---\ntype: document\nsource_path: {secret}\n---\n\n# Plan\n")
+        self.tidy()
+        self.assertFalse(os.path.exists(os.path.join(os.path.dirname(rec["summary_path"]), ".pages", "assay.txt")))
+
+    def test_changed_original_replaces_or_clears_its_page_text(self) -> None:
+        w = self.writer()
+        html = w.record_shelf(self.doc("report.html", "<p>EF1% 24.5</p>"), doc_type="document")
+        note = w.record_shelf(self.doc("notes.md", "radius 2\n"), doc_type="document")
+        later = os.stat(html["extracted_text"]).st_mtime + 10
+        atomic_write(html["copied_file"], "<script>x</script>")
+        atomic_write(note["copied_file"], "radius 3\n")
+        for path in (html["copied_file"], note["copied_file"]):
+            os.utime(path, (later, later))
+        self.tidy()
+        self.assertFalse(os.path.exists(html["extracted_text"]))
+        self.assertEqual(self.read(note["extracted_text"]), "radius 3\n")
+
+    def test_failed_extraction_is_reported(self) -> None:
+        broken = self.doc("broken.pptx", "not a zip archive")
+        w = self.writer()
+        res = w.record_shelf(broken, doc_type="slides")
+        self.assertEqual(res["extracted_text"], "")
+        self.assertIn("broken.pptx", " ".join(res["warnings"]))
+        self.assertIn("broken.pptx", " ".join(self.tidy()["warnings"]))
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            self.assertEqual(main(["record", "shelf", broken, "--type", "slides"]), 0)
+        self.assertIn("broken.pptx", buf.getvalue())
+
+    def test_missing_pypdf_is_reported_once_and_keeps_the_page_text(self) -> None:
+        w = self.writer()
+        rec = w.record_shelf(self.doc("notes.md", "radius 2\n"), doc_type="document")
+        item = os.path.dirname(rec["summary_path"])
+        for name in ("a.pdf", "b.pdf"):
+            atomic_write(os.path.join(item, name), "%PDF-1.4\n")
+        atomic_write(os.path.join(item, ".pages", "a.txt"), "earlier text\n")
+        os.utime(os.path.join(item, ".pages", "a.txt"), (1, 1))
+        with mock.patch.dict("sys.modules", {"pypdf": None}):
+            found = [x for x in self.tidy()["warnings"] if "pypdf" in x]
+        self.assertEqual(len(found), 1)
+        self.assertIn("2 new or changed PDF", found[0])
+        self.assertEqual(self.read(item, ".pages", "a.txt"), "earlier text\n")
+
+    def test_originals_with_one_stem_keep_separate_page_texts(self) -> None:
+        w = self.writer()
+        rec = w.record_shelf(self.doc("talk.html", "<p>from html</p>"), doc_type="slides")
+        item = os.path.dirname(rec["summary_path"])
+        atomic_write(os.path.join(item, "talk.md"), "from markdown\n")
+        self.tidy()
+        self.tidy()
+        pages = os.path.join(item, ".pages")
+        texts = " ".join(self.read(pages, fn) for fn in os.listdir(pages) if fn.endswith(".txt"))
+        self.assertIn("from html", texts)
+        self.assertIn("from markdown", texts)
+
+
+class OfficePartOrderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def make(self, name: str, parts: dict[str, str]) -> str:
+        path = os.path.join(self._tmp.name, name)
+        with zipfile.ZipFile(path, "w") as zf:
+            for part, text in parts.items():
+                zf.writestr(part, text)
+        return path
+
+    def test_slides_and_notes_follow_the_presentation_order(self) -> None:
+        def slide(text: str) -> str:
+            return f"<p:sld {P_NS} {A_NS}><a:t>{text}</a:t></p:sld>"
+
+        path = self.make(
+            "talk.pptx",
+            {
+                "ppt/presentation.xml": f'<p:presentation {P_NS} {R_NS}><p:sldIdLst><p:sldId id="256" r:id="rId3"/>'
+                '<p:sldId id="257" r:id="rId2"/></p:sldIdLst></p:presentation>',
+                "ppt/_rels/presentation.xml.rels": _rels(
+                    ("rId2", "slide", "slides/slide1.xml"),
+                    ("rId3", "slide", "slides/slide2.xml"),
+                    ("rId4", "slide", "slides/slide3.xml"),
+                ),
+                "ppt/slides/slide1.xml": slide("Scaffold split"),
+                "ppt/slides/slide2.xml": slide("Salt stripping"),
+                "ppt/slides/slide3.xml": slide("Deleted slide"),
+                "ppt/slides/_rels/slide1.xml.rels": _rels(("rId1", "notesSlide", "../notesSlides/notesSlide7.xml")),
+                "ppt/notesSlides/notesSlide7.xml": slide("Say the RMSE"),
+            },
+        )
+        self.assertEqual(
+            extract_document_text(path).splitlines(),
+            ["[Slide 1] Salt stripping", "[Slide 2] Scaffold split", "[Slide 2 notes] Say the RMSE"],
+        )
+
+    def test_sheet_names_follow_the_workbook_relationships(self) -> None:
+        def sheet(value: str) -> str:
+            return f"<worksheet><sheetData><row><c t='inlineStr'><is><t>{value}</t></is></c></row></sheetData></worksheet>"
+
+        ns = 'xmlns:m="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        body = sheet("{}").replace("<", "<m:").replace("<m:/", "</m:").replace("<m:worksheet>", f"<m:worksheet {ns}>")
+        path = self.make(
+            "assay.xlsx",
+            {
+                "xl/workbook.xml": f'<m:workbook {ns} {R_NS}><m:sheets><m:sheet name="Solubility" sheetId="4" r:id="rId9"/>'
+                '<m:sheet name="Salts" sheetId="1" r:id="rId1"/></m:sheets></m:workbook>',
+                "xl/_rels/workbook.xml.rels": _rels(
+                    ("rId1", "worksheet", "worksheets/sheet1.xml"), ("rId9", "worksheet", "/xl/worksheets/sheet4.xml")
+                ),
+                "xl/worksheets/sheet1.xml": body.format("HCl"),
+                "xl/worksheets/sheet4.xml": body.format("logS -3.2"),
+            },
+        )
+        self.assertEqual(
+            extract_document_text(path).splitlines(), ["[Sheet: Solubility] logS -3.2", "[Sheet: Salts] HCl"]
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

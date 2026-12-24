@@ -17,14 +17,24 @@ from __future__ import annotations
 import os
 import re
 
-from .config import ConfigError, atomic_write, expand, makedirs_for
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Callable
+    import zipfile
+
+from .config import ConfigError, atomic_write, expand, is_within
 
 SHELF_TYPES = ("paper", "thesis", "slides", "poster", "document", "form")
 SHELF_META_NAMES = ("SUMMARY.md", "ABSTRACT.md")
-EXTRACTABLE_EXTS = (".pptx", ".docx", ".xlsx", ".html", ".htm", ".pdf")
+EXTRACTABLE_EXTS = (".pptx", ".docx", ".xlsx", ".html", ".htm", ".pdf", ".md")
 CUSTOM_SHELF_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+NO_PYPDF = "no text extracted, `pypdf` is not installed"
 RESERVED_NON_SHELF_KINDS = frozenset(
     {"decision", "rejection", "constraint", "status", "todo", "log", "incident", "note", "knowhow", "rule", "shelf"}
+)
+# Directory names that record discovery never enters (`discover_candidate_files`)
+UNINDEXED_DIR_NAMES = frozenset(
+    {"synced", "__pycache__", "tracks_snapshot", "cache", "state", "sessions", "inbox", "node_modules", "venv", "pages"}
 )
 
 _FOLDER_TYPE_MAP = {
@@ -69,6 +79,8 @@ def normalize_shelf_type(raw: str) -> str:
         )
     if cleaned in RESERVED_NON_SHELF_KINDS:
         raise ConfigError(f"Bookshelf category {cleaned!r} is reserved for non-bookshelf records")
+    if cleaned in UNINDEXED_DIR_NAMES:
+        raise ConfigError(f"Bookshelf category {cleaned!r} names a directory that is never indexed; choose another name")
     return cleaned
 
 
@@ -143,41 +155,75 @@ def _make_clean_html_parser():
     return _CleanHTMLTextParser()
 
 
+def _part_relations(zf: zipfile.ZipFile, part: str) -> dict[str, tuple[str, str]]:
+    """Return ``{relationship id: (type name, part name)}`` for an Office package part."""
+    import posixpath
+    import xml.etree.ElementTree as ET
+
+    folder, name = posixpath.split(part)
+    rels_name = f"{folder}/_rels/{name}.rels"
+    if rels_name not in zf.namelist():
+        return {}
+    out: dict[str, tuple[str, str]] = {}
+    for rel in ET.fromstring(zf.read(rels_name)):
+        target = rel.attrib.get("Target", "")
+        full = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
+        out[rel.attrib.get("Id", "")] = (rel.attrib.get("Type", "").rsplit("/", 1)[-1], full)
+    return out
+
+
+def _listed_parts(zf: zipfile.ZipFile, index_part: str, item_tag: str) -> list[tuple[str, str]]:
+    """Return ``(name attribute, part name)`` for each ``item_tag`` of ``index_part``, in document order."""
+    import xml.etree.ElementTree as ET
+
+    names = set(zf.namelist())
+    if index_part not in names:
+        return []
+    rels = _part_relations(zf, index_part)
+    out: list[tuple[str, str]] = []
+    for el in ET.fromstring(zf.read(index_part)).iter():
+        if el.tag.rsplit("}", 1)[-1] != item_tag:
+            continue
+        rid = next((v for k, v in el.attrib.items() if k.endswith("/relationships}id")), "")
+        part = rels.get(rid, ("", ""))[1]
+        if part in names:
+            out.append((el.attrib.get("name", ""), part))
+    return out
+
+
+def _numbered_parts(zf: zipfile.ZipFile, pattern: str) -> list[tuple[int, str]]:
+    return sorted((int(m.group(1)), n) for n in zf.namelist() if (m := re.match(pattern, n)))
+
+
 def _extract_pptx(path: str) -> str:
     import xml.etree.ElementTree as ET
     import zipfile
 
-    slide_re = re.compile(r"^ppt/slides/slide(\d+)\.xml$")
-    note_re = re.compile(r"^ppt/notesSlides/notesSlide(\d+)\.xml$")
-    slides: dict[int, list[str]] = {}
-    notes: dict[int, list[str]] = {}
-    with zipfile.ZipFile(path, "r") as zf:
-        for name in zf.namelist():
-            ms = slide_re.match(name)
-            mn = note_re.match(name)
-            if not ms and not mn:
-                continue
-            root = ET.fromstring(zf.read(name))
-            texts = [
-                re.sub(r"\s+", " ", (el.text or "")).strip()
-                for el in root.iter()
-                if el.tag.endswith("}t") and (el.text or "").strip()
-            ]
-            if not texts:
-                continue
-            if ms:
-                slides[int(ms.group(1))] = texts
-            elif mn:
-                notes[int(mn.group(1))] = texts
+    def part_text(zf: zipfile.ZipFile, name: str) -> str:
+        return " ".join(
+            re.sub(r"\s+", " ", (el.text or "")).strip()
+            for el in ET.fromstring(zf.read(name)).iter()
+            if el.tag.endswith("}t") and (el.text or "").strip()
+        )
 
     out: list[str] = []
-    for num in sorted(set(slides) | set(notes)):
-        body = " ".join(slides.get(num, ()))
-        if body:
-            out.append(f"[Slide {num}] {body}")
-        nbody = " ".join(notes.get(num, ()))
-        if nbody:
-            out.append(f"[Slide {num} notes] {nbody}")
+    with zipfile.ZipFile(path, "r") as zf:
+        slides = list(enumerate((part for _, part in _listed_parts(zf, "ppt/presentation.xml", "sldId")), start=1))
+        numbered_notes: dict[int, str] = {}
+        if not slides:
+            # Package without a readable slide list: fall back to the part numbers
+            slides = _numbered_parts(zf, r"^ppt/slides/slide(\d+)\.xml$")
+            numbered_notes = dict(_numbered_parts(zf, r"^ppt/notesSlides/notesSlide(\d+)\.xml$"))
+        names = set(zf.namelist())
+        for num, part in slides:
+            body = part_text(zf, part)
+            if body:
+                out.append(f"[Slide {num}] {body}")
+            linked = (target for kind, target in _part_relations(zf, part).values() if kind == "notesSlide")
+            note = next(linked, "") or numbered_notes.get(num, "")
+            nbody = part_text(zf, note) if note in names else ""
+            if nbody:
+                out.append(f"[Slide {num} notes] {nbody}")
     return "\n".join(out)
 
 
@@ -214,21 +260,17 @@ def _extract_xlsx(path: str) -> str:
                     txt = "".join(t.text for t in si.iter() if t.tag.endswith("}t") and t.text)
                     shared.append(re.sub(r"\s+", " ", txt).strip())
 
-        sheet_titles: dict[int, str] = {}
-        if "xl/workbook.xml" in names:
-            wroot = ET.fromstring(zf.read("xl/workbook.xml"))
-            idx = 0
-            for sh in wroot.iter():
-                if sh.tag.endswith("}sheet"):
-                    idx += 1
-                    sheet_titles[idx] = sh.attrib.get("name") or f"Sheet{idx}"
-
-        sheet_re = re.compile(r"^xl/worksheets/sheet(\d+)\.xml$")
-        sheet_files = sorted(
-            ((int(m.group(1)), n) for n in names if (m := sheet_re.match(n))),
-            key=lambda item: item[0],
-        )
-        for s_num, s_file in sheet_files:
+        sheets = _listed_parts(zf, "xl/workbook.xml", "sheet")
+        if not sheets:
+            # Workbook without relationships: pair the sheet names with the part numbers
+            titles: list[str] = []
+            if "xl/workbook.xml" in names:
+                wroot = ET.fromstring(zf.read("xl/workbook.xml"))
+                titles = [sh.attrib.get("name", "") for sh in wroot.iter() if sh.tag.endswith("}sheet")]
+            for s_num, part in _numbered_parts(zf, r"^xl/worksheets/sheet(\d+)\.xml$"):
+                title = titles[s_num - 1] if 0 < s_num <= len(titles) else ""
+                sheets.append((title or f"Sheet{s_num}", part))
+        for label, s_file in sheets:
             root = ET.fromstring(zf.read(s_file))
             vals: list[str] = []
             for cell in root.iter():
@@ -250,7 +292,6 @@ def _extract_xlsx(path: str) -> str:
                         elif raw_v:
                             vals.append(raw_v)
             if vals:
-                label = sheet_titles.get(s_num, f"Sheet{s_num}")
                 out.append(f"[Sheet: {label}] " + " | ".join(vals[:400]))
     return "\n".join(out)
 
@@ -264,10 +305,8 @@ def _extract_html(path: str) -> str:
 
 
 def _extract_pdf(path: str) -> str:
-    try:
-        from pypdf import PdfReader  # type: ignore
-    except ImportError:
-        return ""
+    from pypdf import PdfReader  # type: ignore
+
     reader = PdfReader(path)
     out: list[str] = []
     for idx, pg in enumerate(reader.pages, start=1):
@@ -277,8 +316,11 @@ def _extract_pdf(path: str) -> str:
     return "\n".join(out)
 
 
-def extract_document_text(path: str) -> str:
-    """Extract searchable plain text from ``.pptx``, ``.docx``, ``.xlsx``, ``.html``, ``.md``, or ``.pdf``."""
+def extract_document_text(path: str, failures: list[str] | None = None) -> str:
+    """Extract searchable plain text from ``.pptx``, ``.docx``, ``.xlsx``, ``.html``, ``.md``, or ``.pdf``.
+
+    Returns ``""`` when the document has no text or cannot be read; the reason for the latter is added to ``failures``.
+    """
     ext = os.path.splitext(path)[1].lower()
     try:
         if ext == ".pptx":
@@ -294,16 +336,37 @@ def extract_document_text(path: str) -> str:
         if ext in (".md", ".txt"):
             with open(path, encoding="utf-8", errors="replace") as fh:
                 return fh.read().strip()
-    except Exception:
-        return ""
+    except ImportError:
+        if failures is not None:
+            failures.append(f"{path}: {NO_PYPDF}")
+    except Exception as exc:
+        if failures is not None:
+            failures.append(f"{path}: text extraction failed ({type(exc).__name__}: {exc})")
     return ""
 
 
-def extract_shelf_directory(shelf_root: str, *, shared: bool = False) -> list[str]:
-    """Walk ``shelf_root`` and extract text into ``.pages/<stem>.txt`` for every item containing ``SUMMARY.md`` or ``ABSTRACT.md``."""
+def extract_shelf_directory(
+    shelf_root: str,
+    *,
+    shared: bool = False,
+    allow: Callable[[str], bool] | None = None,
+    failures: list[str] | None = None,
+) -> list[str]:
+    """Walk ``shelf_root`` and extract text into ``.pages/<stem>.txt`` for every item containing ``SUMMARY.md`` or ``ABSTRACT.md``.
+
+    ``allow`` decides which files may be read or written (`Workspace.may_index`); without it, a shared shelf is
+    limited to files that resolve inside ``shelf_root``. A page text is removed when its changed original has no text
+    left, and kept when the extraction fails; the reason goes to ``failures``.
+    """
+    from .parse import _parse_front_matter
+
     if not os.path.isdir(shelf_root):
         return []
+    if allow is None and shared:
+        allow = lambda p: is_within(p, shelf_root)  # noqa: E731
+    problems: list[str] = failures if failures is not None else []
     extracted: list[str] = []
+    pdfs_skipped = 0
     for root_d, dirs, files in os.walk(shelf_root):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         meta_fn = next((m for m in SHELF_META_NAMES if m in files), None)
@@ -313,34 +376,45 @@ def extract_shelf_directory(shelf_root: str, *, shared: bool = False) -> list[st
         candidates: list[str] = [
             os.path.join(root_d, fn)
             for fn in sorted(files)
-            if os.path.splitext(fn)[1].lower() in EXTRACTABLE_EXTS
+            if os.path.splitext(fn)[1].lower() in EXTRACTABLE_EXTS and fn not in SHELF_META_NAMES
         ]
         # Check optional external source_path in front-matter (for Git-tracked shelves offloading heavy binaries)
         meta_path = os.path.join(root_d, meta_fn)
         try:
             with open(meta_path, encoding="utf-8", errors="replace") as fh:
-                head_lines = [fh.readline() for _ in range(30)]
+                meta, _ = _parse_front_matter(fh.read().splitlines())
         except OSError:
-            head_lines = []
-        for ln in head_lines:
-            m_src = re.match(r"^\s*source_path\s*:\s*(.+?)\s*$", ln)
-            if m_src:
-                ext_p = expand(m_src.group(1).strip().strip("\"'"), root_d)
-                if os.path.isfile(ext_p) and ext_p not in candidates:
-                    candidates.append(ext_p)
+            meta = {}
+        if meta.get("source_path"):
+            ext_p = expand(meta["source_path"], root_d)
+            if os.path.isfile(ext_p) and ext_p not in candidates:
+                candidates.append(ext_p)
 
-        pdir = os.path.join(root_d, ".pages")
+        used_stems: set[str] = set()
         for src_p in candidates:
-            stem = os.path.splitext(os.path.basename(src_p))[0]
-            out_p = os.path.join(pdir, f"{stem}.txt")
+            name = os.path.basename(src_p)
+            stem = os.path.splitext(name)[0]
+            out_p = os.path.join(root_d, ".pages", f"{name if stem in used_stems else stem}.txt")
+            used_stems.add(stem)
+            if allow is not None and not (allow(src_p) and allow(out_p)):
+                continue
             try:
                 if os.path.isfile(out_p) and os.path.getmtime(out_p) >= os.path.getmtime(src_p):
                     continue
-            except OSError:
-                pass
-            txt = extract_document_text(src_p)
-            if txt:
-                makedirs_for(pdir, shared=shared)
-                atomic_write(out_p, txt.rstrip() + "\n", shared=shared)
-                extracted.append(out_p)
+                errors: list[str] = []
+                txt = extract_document_text(src_p, errors)
+                if errors and errors[0].endswith(NO_PYPDF):
+                    pdfs_skipped += 1
+                elif errors:
+                    kept = f"; {out_p} keeps the earlier text" if os.path.isfile(out_p) else ""
+                    problems.append(errors[0] + kept)
+                if txt:
+                    atomic_write(out_p, txt.rstrip() + "\n", shared=shared)
+                    extracted.append(out_p)
+                elif not errors and os.path.isfile(out_p):
+                    os.unlink(out_p)
+            except (OSError, ConfigError) as exc:
+                problems.append(f"{src_p}: page text not updated ({exc})")
+    if pdfs_skipped:
+        problems.append(f"{shelf_root}: {pdfs_skipped} new or changed PDF file(s): {NO_PYPDF}")
     return extracted

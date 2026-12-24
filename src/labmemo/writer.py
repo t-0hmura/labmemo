@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime
+import hashlib
 import itertools
 import json
 import os
@@ -25,24 +26,30 @@ from .config import (
     is_within,
     locked_dir,
     makedirs_for,
+    new_entry_mode,
 )
 from .db import MemoDB, prune_stale_dbs
 from .parse import (
     DECISION_LINE_RE,
+    DETAILS_INLINE_RE,
     H2_RE,
     IND_ATTR_RE,
     LOG_H2_RE,
     REJECT_HEAD_RE,
+    RESTS_INLINE_RE,
     STATE_HEAD_RE,
     TODO_HEAD_RE,
+    _parse_front_matter,
     normalize_rule_target,
 )
 from .shelf import (
     EXTRACTABLE_EXTS,
     SHELF_META_NAMES,
     SHELF_TYPES,
+    UNINDEXED_DIR_NAMES,
     extract_document_text,
     extract_shelf_directory,
+    infer_shelf_type,
     normalize_shelf_type,
 )
 from .text import detect_secret, normalize, short_hash
@@ -664,37 +671,30 @@ class Writer:
         src_abs = expand(source_file)
         if not os.path.isfile(src_abs):
             raise WriteError(f"Document file not found: {src_abs}")
+        self._refuse_isolated_source(src_abs, sp)
 
-        stem = os.path.splitext(os.path.basename(src_abs))[0]
-        clean_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", (slug.strip() or stem)).strip("_")[:48] or "doc"
-        doc_title = _one_line(title) or stem
-        sum_body = (summary or "").strip()
+        src_stem = os.path.splitext(os.path.basename(src_abs))[0]
+        clean_slug = _shelf_slug(slug.strip() or src_stem)
 
         shelf_root = sp.default_bookshelf_dir
         if shelf_root not in sp.bookshelves:
             sp.bookshelves.append(shelf_root)
         item_dir = os.path.join(shelf_root, doc_type, clean_slug)
+        self._require_destination(sp, item_dir)
         dt = self.today()
 
         ext_ptr = ""
         if external_only:
             ext_ptr = os.path.relpath(src_abs, item_dir).replace(os.sep, "/") if is_within(src_abs, sp.root) else src_abs
 
-        self.ws.check_shared_write(sp, f"{doc_title}\n{sum_body}")
-        makedirs_for(item_dir, shared=sp.shared)
-
-        with locked_dir(item_dir, shared=sp.shared):
-            copied_dst = ""
-            if not external_only:
-                copied_dst = os.path.join(item_dir, os.path.basename(src_abs))
-                if os.path.realpath(src_abs) != os.path.realpath(copied_dst):
-                    shutil.copy2(src_abs, copied_dst)
-                    if sp.shared:
-                        try:
-                            os.chmod(copied_dst, 0o664)
-                        except OSError:
-                            pass
-
+        old_meta_name, stored_name = _same_source_item(item_dir, src_abs)
+        old_text = _read_text(os.path.join(item_dir, old_meta_name)) if old_meta_name else ""
+        old_meta, old_title, old_body = _split_shelf_meta(old_text)
+        doc_title = _one_line(title) or old_title or src_stem
+        sum_body = (summary or "").strip() or old_body
+        if old_text and not title and not summary and old_meta.get("source_path", "") == ext_ptr:
+            meta_text = old_text
+        else:
             fm = [
                 "---",
                 f"type: {doc_type}",
@@ -706,16 +706,34 @@ class Writer:
             fm.extend(["---", "", f"# {doc_title}", ""])
             if sum_body:
                 fm.append(sum_body)
-            summary_md = os.path.join(item_dir, "SUMMARY.md")
-            atomic_write(summary_md, "\n".join(fm).rstrip() + "\n", shared=sp.shared)
+            meta_text = "\n".join(fm).rstrip() + "\n"
+        summary_md = os.path.join(item_dir, old_meta_name or "SUMMARY.md")
 
-            extracted_txt = extract_document_text(src_abs)
-            pages_file = ""
+        copied_dst = ""
+        if not external_only:
+            copied_dst = os.path.join(item_dir, stored_name or _stored_name(src_abs))
+        page_stem = os.path.splitext(os.path.basename(copied_dst or src_abs))[0]
+        problems: list[str] = []
+        extracted_txt = extract_document_text(src_abs, problems)
+
+        self.ws.check_shared_write(sp, f"{clean_slug}\n{os.path.basename(copied_dst)}\n{page_stem}\n{meta_text}")
+        if sp.shared:
+            self._check_document_text(sp, extracted_txt, _raw_text(src_abs) or "")
+
+        within = sp.root if sp.shared else None
+        makedirs_for(item_dir, shared=sp.shared)
+        with locked_dir(item_dir, shared=sp.shared):
+            _same_source_item(item_dir, src_abs)
+            if copied_dst and not stored_name:
+                _copy_file(src_abs, copied_dst, shared=sp.shared)
+            pages_file = os.path.join(item_dir, ".pages", f"{page_stem}.txt")
             if extracted_txt:
-                pdir = os.path.join(item_dir, ".pages")
-                makedirs_for(pdir, shared=sp.shared)
-                pages_file = os.path.join(pdir, f"{stem}.txt")
-                atomic_write(pages_file, extracted_txt.rstrip() + "\n", shared=sp.shared)
+                atomic_write(pages_file, extracted_txt.rstrip() + "\n", shared=sp.shared, within=within)
+            else:
+                if not problems and os.path.isfile(pages_file):
+                    os.unlink(pages_file)
+                pages_file = ""
+            atomic_write(summary_md, meta_text, shared=sp.shared, within=within)
 
         rel_slug = f"{doc_type}/{clean_slug}"
         rid = f"{sp.name}/{doc_type}:{rel_slug}" if sp.shared else f"{doc_type}:{rel_slug}"
@@ -727,9 +745,44 @@ class Writer:
             "copied_file": copied_dst,
             "extracted_text": pages_file,
             "external_only": external_only,
+            "warnings": problems,
         }
 
+    def _refuse_isolated_source(self, path: str, dest_sp: Space) -> None:
+        iso = self.ws.isolated_space_containing(path)
+        if iso is not None and iso.name != dest_sp.name:
+            raise ConfigError(
+                f"Clearance boundary: {path} belongs to isolated vault '{iso.name}' and cannot be copied into '{dest_sp.name}'"
+            )
+
+    def _require_destination(self, dest_sp: Space, path: str) -> None:
+        """Refuse a destination that does not resolve inside ``dest_sp`` (or resolves inside an isolated vault)."""
+        if not self.ws.may_index(dest_sp, path):
+            raise ConfigError(f"Refusing to write {path}: it does not resolve inside vault '{dest_sp.name}'")
+
+    def _check_document_text(self, dest_sp: Space, *texts: str) -> None:
+        """Apply the shared-write check to document text. ``~/`` in a document means the reader's own home."""
+        self.ws.check_shared_write(dest_sp, "\n".join(texts).replace("~/", ""))
+
     # --- 2-Mode Promotion: Proposal (`inbox/`) + Admin `--accept` + `--direct` ----------------------
+    def _promotion_vault(self, to_space: str) -> Space:
+        """Return the mounted, non-isolated shared vault this session may propose to, list, or accept for."""
+        if to_space not in self.ws.shared_spaces:
+            raise WriteError(
+                f"Target space {to_space!r} is not a mounted shared vault "
+                f"(mounted: {', '.join(self.ws.shared_spaces) or 'none'})"
+            )
+        dest_sp = self.ws.shared_spaces[to_space]
+        active = self.ws.spaces[self.ws.active_space]
+        if active.isolated and active.name != dest_sp.name:
+            raise ConfigError(
+                f"Clearance boundary: active vault '{active.name}' is isolated and cannot exchange records with '{dest_sp.name}'"
+            )
+        if dest_sp.isolated:
+            raise ConfigError(f"Clearance boundary: isolated vault '{dest_sp.name}' takes no promoted records")
+        self._require_destination(dest_sp, dest_sp.inbox_dir)
+        return dest_sp
+
     def promote(
         self,
         target: str = "",
@@ -745,158 +798,200 @@ class Writer:
           so a PI/maintainer (or Git PR review) can inspect and apply it with `promote --accept`.
         - Direct (`direct=True`): for maintainers or flat teams with write permissions, applies directly to
           the canonical shared destination.
-        - Always dry-run unless `apply=True`.
+        - Always dry-run unless `apply=True`. The dry run performs every check of the real run.
         """
-        if to_space not in self.ws.shared_spaces:
-            raise WriteError(
-                f"Target space {to_space!r} is not a mounted shared vault "
-                f"(mounted: {', '.join(self.ws.shared_spaces) or 'none'})"
-            )
-        dest_sp = self.ws.shared_spaces[to_space]
-        if self.ws.spaces[self.ws.active_space].isolated and self.ws.active_space != dest_sp.name:
+        dest_sp = self._promotion_vault(to_space)
+        if self.ws.personal not in self.ws.visible_spaces():
             raise ConfigError(
-                f"Clearance boundary: active vault '{self.ws.active_space}' is isolated and cannot promote to '{dest_sp.name}'"
+                f"Promotion reads personal records, which are not visible inside vault '{self.ws.active_space}': "
+                f"run it from a personal directory or with `--space personal`"
             )
         self.db.refresh()
 
-        payload = self._build_promotion_payload(target, dest_sp, to_project=to_project)
-        payload["applied"] = apply
-        payload["delivery"] = "direct" if direct else "proposal"
-
+        built, sources = self._build_promotion_payload(target, dest_sp, to_project=to_project)
+        payload = self._validated_payload(dest_sp, built)
+        self._check_promotion(dest_sp, payload, sources)
+        result = {
+            **payload,
+            **self._describe_promotion(dest_sp, payload, sources),
+            "applied": apply,
+            "delivery": "direct" if direct else "proposal",
+        }
         if not apply:
-            return payload
-
+            return result
         if direct:
-            return self._apply_promotion_payload(dest_sp, payload)
+            return {**result, **self._write_promotion(dest_sp, payload, sources)}
+        return {**result, **self._stage_proposal(dest_sp, payload, sources)}
 
-        # Proposal mode: deposit self-contained JSON+Markdown bundle into `<shared>/inbox/` (`03775` sticky)
+    def _stage_proposal(self, dest_sp: Space, payload: dict[str, Any], sources: dict[str, str]) -> dict[str, Any]:
+        """Write the proposal and copies of its originals into ``<shared>/inbox/`` (`03775` sticky)."""
         inbox_d = dest_sp.inbox_dir
         makedirs_for(inbox_d, shared=True, sticky=True)
         dt = self.today().replace("-", "")
         safe_u = re.sub(r"[^A-Za-z0-9_-]", "", self.ws.user)[:12] or "user"
-        slug = re.sub(r"[^A-Za-z0-9_-]+", "-", payload.get("slug") or "item").strip("-")[:28] or "item"
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "-", payload["slug"] or "item").strip("-")[:28] or "item"
         prop_id = f"{dt}_{safe_u}_{slug}_{short_hash(json.dumps(payload, sort_keys=True), 4)}"
         prop_path = os.path.join(inbox_d, f"{prop_id}.md")
-
+        # `<!--` and `-->` inside JSON strings are escaped so that the comment ends where the JSON ends
+        blob = json.dumps(payload, ensure_ascii=False, indent=2).replace("<!--", "\\u003c!--").replace("-->", "--\\u003e")
         bundle_doc = "\n".join(
             [
                 "---",
                 f"proposal_id: {prop_id}",
                 f"mode: {payload['mode']}",
-                f"target_space: {dest_sp.name}",
+                f"target_space: {payload['target_space']}",
                 f"target_project: {payload.get('target_project_short', '')}",
                 f"source_id: {payload.get('source_id') or payload.get('source_project', '')}",
                 f"by: {self.ws.user}",
                 f"date: {self.today()}",
                 "---",
                 "",
-                f"# Promotion Proposal: {payload.get('title', prop_id)}",
+                f"# Promotion Proposal: {payload['title']}",
                 "",
-                payload.get("preview", ""),
+                self._describe_promotion(dest_sp, payload, sources, relative=True)["preview"],
                 "",
                 "<!-- LABMEMO_PROPOSAL_JSON",
-                json.dumps(payload, ensure_ascii=False, indent=2),
+                blob,
                 "-->",
             ]
         )
         with locked_dir(inbox_d, lock_name=".inbox.lock", shared=True):
-            atomic_write(prop_path, bundle_doc + "\n", shared=True)
-
-        return {
-            **payload,
-            "proposal_id": prop_id,
-            "proposal_path": prop_path,
-        }
+            if os.path.lexists(prop_path) or _claim_state(dest_sp, prop_id):
+                raise WriteError(f"The same proposal is already in {inbox_d}: {prop_id}")
+            with _discard_on_error() as created:
+                for name, src in sources.items():
+                    dst = os.path.join(inbox_d, prop_id, name)
+                    self._require_destination(dest_sp, dst)
+                    makedirs_for(os.path.dirname(dst), shared=True)
+                    _copy_file(src, dst, shared=True)
+                    created.append(dst)
+                atomic_write(prop_path, bundle_doc + "\n", shared=True, within=dest_sp.root)
+        return {"proposal_id": prop_id, "proposal_path": prop_path}
 
     def list_proposals(self, to_space: str) -> list[dict[str, Any]]:
-        if to_space not in self.ws.shared_spaces:
-            raise WriteError(f"Unknown shared vault: {to_space!r}")
-        inbox_d = self.ws.shared_spaces[to_space].inbox_dir
-        if not os.path.isdir(inbox_d):
-            return []
+        dest_sp = self._promotion_vault(to_space)
         items: list[dict[str, Any]] = []
-        for fn in sorted(os.listdir(inbox_d)):
-            if not fn.endswith(".md"):
-                continue
-            fp = os.path.join(inbox_d, fn)
+        for prop_id in pending_proposals(dest_sp):
+            fp = os.path.join(dest_sp.inbox_dir, f"{prop_id}.md")
             data = _parse_proposal_bundle(fp)
             if data is not None:
                 items.append(
                     {
-                        "proposal_id": data.get("proposal_id") or os.path.splitext(fn)[0],
-                        "mode": data.get("mode", ""),
-                        "source": data.get("source_id") or data.get("source_project", ""),
-                        "by": data.get("by", ""),
-                        "date": data.get("date", ""),
-                        "title": data.get("title", ""),
+                        "proposal_id": prop_id,
+                        "mode": _one_line(str(data.get("mode", ""))),
+                        "source": _one_line(str(data.get("source_id") or data.get("source_project", ""))),
+                        "by": _one_line(str(data.get("by", ""))),
+                        "date": _one_line(str(data.get("date", ""))),
+                        "title": _one_line(str(data.get("title", ""))),
                         "path": fp,
                     }
                 )
         return items
 
     def accept_proposal(self, to_space: str, proposal_ref: str, *, apply: bool = False) -> dict[str, Any]:
-        """Preview or accept a pending `inbox/` proposal into the canonical shared Vault."""
-        if to_space not in self.ws.shared_spaces:
-            raise WriteError(f"Unknown shared vault: {to_space!r}")
-        dest_sp = self.ws.shared_spaces[to_space]
+        """Preview or accept a pending `inbox/` proposal into the canonical shared Vault.
+
+        The payload is rebuilt from known fields and checked like a direct promotion. An exclusive claim file
+        `inbox/accepted/<id>.json` is created before anything is applied, so a proposal is applied at most once even
+        when a sticky `inbox/` does not let the maintainer move it.
+        """
+        dest_sp = self._promotion_vault(to_space)
         inbox_d = dest_sp.inbox_dir
-        cand_paths = [
-            expand(proposal_ref),
-            os.path.join(inbox_d, proposal_ref),
-            os.path.join(inbox_d, f"{proposal_ref}.md"),
-        ]
-        prop_path = next((p for p in cand_paths if os.path.isfile(p)), "")
-        if not prop_path:
+        ref_dir, ref_name = os.path.split(proposal_ref.strip())
+        prop_id = ref_name[:-3] if ref_name.endswith(".md") else ref_name
+        prop_path = os.path.join(inbox_d, f"{prop_id}.md")
+        if ref_dir and os.path.realpath(expand(ref_dir)) != os.path.realpath(inbox_d):
+            raise WriteError(f"Proposals are accepted only from {inbox_d}: {proposal_ref!r}")
+        state = _claim_state(dest_sp, prop_id)
+        if state:
+            raise WriteError(_claim_message(dest_sp, prop_id, state))
+        if not prop_id or os.path.islink(prop_path) or not os.path.isfile(prop_path):
             raise WriteError(f"Proposal not found in {inbox_d}: {proposal_ref!r}")
-        payload = _parse_proposal_bundle(prop_path)
-        if payload is None:
+        raw = _parse_proposal_bundle(prop_path)
+        if raw is None:
             raise WriteError(f"Invalid proposal bundle format: {prop_path}")
 
+        payload = self._validated_payload(dest_sp, raw)
+        files_dir = os.path.join(inbox_d, prop_id)
+        sources = _proposal_attachments(files_dir, payload)
+        self._check_promotion(dest_sp, payload, sources)
+        result = {
+            **payload,
+            **self._describe_promotion(dest_sp, payload, sources),
+            "applied": apply,
+            "delivery": "accept",
+            "proposal_id": prop_id,
+            "proposal_path": prop_path,
+        }
         if not apply:
-            return {**payload, "applied": False, "delivery": "accept", "proposal_path": prop_path}
+            return result
 
-        applied_res = self._apply_promotion_payload(dest_sp, payload)
-        acc_dir = os.path.join(inbox_d, "accepted")
-        makedirs_for(acc_dir, shared=True)
+        claim = _claim_path(dest_sp, prop_id)
+        self._require_destination(dest_sp, claim)
+        receipt = {"proposal_id": prop_id, "state": "applying", "by": self.ws.user, "date": self.today()}
+        _create_claim(dest_sp, prop_id, receipt)
+        try:
+            written = self._write_promotion(dest_sp, payload, sources)
+        except Exception:
+            # Nothing was written. An interrupt (`KeyboardInterrupt`) keeps the claim, because the write may be complete
+            with contextlib.suppress(OSError):
+                os.unlink(claim)
+            raise
+        receipt.update(
+            state="accepted",
+            promoted_id=written.get("promoted_id", ""),
+            target=os.path.relpath(written["target_path"], dest_sp.root).replace(os.sep, "/"),
+        )
+        atomic_write(claim, json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", shared=True)
+
+        # In a sticky inbox only the owner can move a proposal; the claim already marks it as accepted
+        acc_dir = os.path.dirname(claim)
+        for src in (files_dir, prop_path):
+            with contextlib.suppress(OSError):
+                os.replace(src, os.path.join(acc_dir, os.path.basename(src)))
         archived_prop = os.path.join(acc_dir, os.path.basename(prop_path))
-        os.replace(prop_path, archived_prop)
-        return {**applied_res, "delivery": "accept", "accepted_proposal": archived_prop}
+        return {
+            **result,
+            **written,
+            "accepted_proposal": archived_prop if os.path.isfile(archived_prop) else prop_path,
+        }
 
-    def _build_promotion_payload(self, target: str, dest_sp: Space, *, to_project: str = "") -> dict[str, Any]:
+    def _build_promotion_payload(
+        self, target: str, dest_sp: Space, *, to_project: str = ""
+    ) -> tuple[dict[str, Any], dict[str, str]]:
+        """Return the promotion payload and the local originals to copy, as ``{file name: absolute path}``."""
         if not target or not target.strip():
             raise WriteError("Specify a personal record ID or project name to promote")
+        to_project = to_project.strip()
+        common = {"by": self.ws.user, "date": self.today(), "target_space": _vault_label(dest_sp)}
 
         # Case 1: Promoting an entire personal project
         if target in self.ws.personal.projects or (os.path.isdir(expand(target)) and expand(target) in {p.root for p in self.ws.personal.projects.values()}):
             src_proj = self.ws.resolve_project(target, space="personal")
             new_name = to_project or src_proj.name
-            dest_root = os.path.join(dest_sp.root, new_name)
+            # An ID qualified with the project itself becomes a bare ID, which stays valid under any project name
+            own_id = re.compile(
+                rf"(?<![A-Za-z0-9_/-])(?:personal/)?{re.escape(src_proj.name)}:(?=(?:D\d+|D-\d{{8}}-[\w-]+|S\d+)\b)", re.I
+            )
             file_blobs: dict[str, str] = {}
-            for rel_fn in ("AGENTS.md", "DECISIONS.md", "LOG.md"):
+            for rel_fn in PROJECT_RECORD_FILES:
                 src_f = os.path.join(src_proj.root, rel_fn)
                 if os.path.isfile(src_f):
+                    self._refuse_isolated_source(src_f, dest_sp)
                     txt = _read_text(src_f)
                     for prefix in (os.path.realpath(src_proj.root), src_proj.root):
                         txt = txt.replace(prefix.rstrip(os.sep) + os.sep, "")
                         txt = txt.replace(prefix, ".")
-                    self.ws.check_shared_write(dest_sp, txt, source_space="personal")
-                    file_blobs[rel_fn] = txt
-
+                    file_blobs[rel_fn] = own_id.sub("", txt)
             return {
+                **common,
                 "mode": "project",
                 "slug": new_name,
                 "title": f"Project {new_name}",
-                "by": self.ws.user,
-                "date": self.today(),
                 "source_project": src_proj.name,
-                "target_space": dest_sp.name,
-                "target_project": f"{dest_sp.name}/{new_name}",
                 "target_project_short": new_name,
-                "target_dir": dest_root,
-                "files": [os.path.join(dest_root, fn) for fn in file_blobs],
                 "file_blobs": file_blobs,
-                "preview": f"Promote project '{src_proj.name}' ({', '.join(file_blobs)}) -> {dest_root}",
-            }
+            }, {}
 
         # Case 2: Individual record (decision, note/knowhow/rule, or bookshelf item)
         rec = self.db.get_record(target, space="all")
@@ -904,8 +999,13 @@ class Writer:
             raise WriteError(f"Record or personal project not found: {target!r}")
         if rec["space"] == dest_sp.name:
             raise WriteError(f"{rec['id']} already belongs to shared vault '{dest_sp.name}'")
+        if rec["space"] != "personal":
+            raise WriteError(f"{rec['id']} belongs to vault '{rec['space']}'; only personal records can be promoted")
+        if rec["status"] in ("superseded", "retracted", "retired"):
+            raise WriteError(f"{rec['id']} is {rec['status']} and cannot be promoted")
+        self._refuse_isolated_source(rec["path"], dest_sp)
 
-        self.ws.check_shared_write(dest_sp, "", source_space=rec["space"])
+        common.update({"by": rec.get("author") or self.ws.user, "title": rec["title"], "source_id": rec["id"]})
         src_proj_spec = self.ws.personal.projects.get(rec["project"]) if rec["project"] else None
         clean_body = rec["body"]
         clean_ev = rec.get("evidence") or ""
@@ -914,185 +1014,382 @@ class Writer:
                 clean_body = clean_body.replace(prefix.rstrip(os.sep) + os.sep, "")
                 clean_ev = clean_ev.replace(prefix.rstrip(os.sep) + os.sep, "")
 
-        self.ws.check_shared_write(dest_sp, f"{rec['title']}\n{clean_body}\n{clean_ev}", source_space=rec["space"])
-
         if rec["kind"] == "decision" and (to_project or rec["project"] in dest_sp.projects):
-            dest_pname = to_project or rec["project"]
-            if dest_pname not in dest_sp.projects:
+            summary, quote, by_agent = _split_attribution(clean_body)
+            if not quote and not by_agent:
                 raise WriteError(
-                    f"Shared vault '{dest_sp.name}' has no project '{dest_pname}' "
-                    f"(pass `--project <shared_project>` or promote the project first)"
+                    f"{rec['id']} has neither the user's words in quotes nor (agent) at the end of its line: "
+                    f"add one in {rec['path']}:{rec['line']} before promoting it"
                 )
-            dest_proj = dest_sp.projects[dest_pname]
-            dec_path = os.path.join(dest_proj.root, "DECISIONS.md")
-            author = rec.get("author") or self.ws.user
-            preview_block = (
-                f"D-<git-id> {self.today()} · [{rec['title']}] {clean_body}\n"
-                f"  - promoted_from: {rec['id']}\n"
-                f"  - by: {author}"
-            )
+            depends = [o["dst_id"] for o in self.db.refs_of(rec["id"])["outgoing"] if o["rel"] == "depends"]
+            in_vault = [d for d in depends if d.startswith(f"{dest_sp.name}/")]
             return {
+                **common,
                 "mode": "decision",
                 "slug": rec["title"],
-                "title": rec["title"],
-                "by": author,
-                "date": self.today(),
-                "source_id": rec["id"],
-                "target_space": dest_sp.name,
-                "target_project_short": dest_pname,
-                "target_path": dec_path,
-                "clean_body": clean_body,
-                "clean_evidence": clean_ev,
+                "target_project_short": to_project or rec["project"],
+                "summary": summary,
+                "quote": quote,
+                "by_agent": by_agent,
+                "depends": [d.removeprefix(f"{dest_sp.name}/") for d in in_vault],
+                "omitted": [f"depends on {d}" for d in depends if d not in in_vault],
+                "evidence": clean_ev,
                 "reopen_when": rec.get("reopen_when") or "",
-                "preview": preview_block,
-            }
+            }, {}
 
         if os.path.isfile(rec["path"]) and os.path.basename(rec["path"]) in SHELF_META_NAMES:
-            src_item_dir = os.path.dirname(rec["path"])
-            meta_name = os.path.basename(rec["path"])
-            item_slug = os.path.basename(src_item_dir.rstrip(os.sep)) or "doc"
-            meta_text = _read_text(rec["path"])
-            pages_blobs: dict[str, str] = {}
-            pdir = os.path.join(src_item_dir, ".pages")
-            if os.path.isdir(pdir):
-                for fn in sorted(os.listdir(pdir)):
-                    if fn.endswith(".txt"):
-                        pages_blobs[fn] = _read_text(os.path.join(pdir, fn))
-            self.ws.check_shared_write(
-                dest_sp,
-                "\n".join([meta_text, *pages_blobs.values()]),
-                source_space=rec["space"],
-            )
-            binary_files = [
-                os.path.join(src_item_dir, fn)
-                for fn in sorted(os.listdir(src_item_dir))
-                if not fn.startswith(".")
-                and fn != meta_name
-                and os.path.isfile(os.path.join(src_item_dir, fn))
-            ]
-            dest_item_dir = os.path.join(dest_sp.default_bookshelf_dir, rec["kind"], item_slug)
-            return {
-                "mode": "shelf",
-                "shelf_type": rec["kind"],
-                "slug": item_slug,
-                "title": rec["title"],
-                "by": rec.get("author") or self.ws.user,
-                "date": self.today(),
-                "source_id": rec["id"],
-                "target_space": dest_sp.name,
-                "target_dir": dest_item_dir,
-                "meta_name": meta_name,
-                "meta_text": meta_text,
-                "pages_blobs": pages_blobs,
-                "binary_files": binary_files,
-                "preview": f"Promote [{rec['kind']}] '{rec['title']}' -> {dest_item_dir}",
-            }
+            return self._build_shelf_payload(rec, dest_sp, common)
 
-        note_kind = rec["kind"] if rec["kind"] in ("knowhow", "rule", "note") else "knowhow"
-        kdir = dest_sp.default_knowledge_dir
-        preview_body = f"{clean_body}\n\nPromoted from `{rec['id']}`."
+        note_meta, _ = _parse_front_matter(_read_text(rec["path"]).splitlines())
         return {
+            **common,
             "mode": "knowledge",
-            "note_kind": note_kind,
+            "note_kind": rec["kind"] if rec["kind"] in ("knowhow", "rule", "note") else "knowhow",
             "slug": rec["title"],
-            "title": rec["title"],
-            "by": rec.get("author") or self.ws.user,
-            "date": self.today(),
-            "source_id": rec["id"],
-            "target_space": dest_sp.name,
             "target_project_short": to_project,
-            "target_dir": kdir,
-            "clean_body": preview_body,
-            "preview": f"# {rec['title']}\n\n{preview_body}",
-        }
+            "on": self._shared_rule_target(note_meta.get("on", ""), dest_sp, to_project) if note_meta.get("kind") else "",
+            "clean_body": re.sub(rf"\A# {re.escape(rec['title'])}[ \t]*(?:\n+|\Z)", "", clean_body),
+        }, {}
 
-    def _apply_promotion_payload(self, dest_sp: Space, payload: dict[str, Any]) -> dict[str, Any]:
-        mode = payload["mode"]
+    def _shared_rule_target(self, on: str, dest_sp: Space, to_project: str) -> str:
+        """Express an absolute ``on:`` target relative to the shared vault root.
+
+        A path inside a personal project moves to the shared project ``to_project`` (default: the one of the same name).
+        """
+        if not os.path.isabs(os.path.expanduser(on)):
+            return on
+        path = expand(on)
+        if not is_within(path, dest_sp.root):
+            owner = next((p for p in self.ws.personal.projects.values() if is_within(path, p.root)), None)
+            dest_proj = dest_sp.projects.get(to_project or owner.name) if owner else None
+            if owner is None or dest_proj is None:
+                raise WriteError(
+                    f"Rule target {on!r} has no counterpart in '{dest_sp.name}': pass `--project <shared_project>` for a path "
+                    f"of a personal project, or set `on:` in the note to a path relative to the vault root"
+                )
+            path = os.path.join(dest_proj.root, os.path.relpath(os.path.realpath(path), os.path.realpath(owner.root)))
+        rel = os.path.relpath(path, dest_sp.root).replace(os.sep, "/")
+        return f"{rel}/" if on.endswith("/") else rel
+
+    def _build_shelf_payload(
+        self, rec: dict[str, Any], dest_sp: Space, common: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, str]]:
+        src_item_dir = os.path.dirname(rec["path"])
+        meta_name = os.path.basename(rec["path"])
+        item_slug = os.path.basename(src_item_dir.rstrip(os.sep)) or "doc"
+        meta_text = _read_text(rec["path"])
+        source_path = _split_shelf_meta(meta_text)[0].get("source_path", "")
+        if source_path:
+            original = expand(source_path, src_item_dir)
+            self._refuse_isolated_source(original, dest_sp)
+            if is_within(original, dest_sp.root):
+                original = os.path.relpath(original, os.path.join(dest_sp.default_bookshelf_dir, rec["kind"], item_slug))
+            meta_text = re.sub(
+                r"(?mi)^(\s*source_path\s*:).*$", lambda m: f"{m.group(1)} {original}", meta_text, count=1
+            )
+
+        pages_blobs: dict[str, str] = {}
+        pdir = os.path.join(src_item_dir, ".pages")
+        if os.path.isdir(pdir):
+            for fn in sorted(os.listdir(pdir)):
+                if fn.endswith(".txt"):
+                    self._refuse_isolated_source(os.path.join(pdir, fn), dest_sp)
+                    pages_blobs[fn] = _read_text(os.path.join(pdir, fn))
+
+        sources: dict[str, str] = {}
+        omitted: list[str] = []
+        for fn in sorted(os.listdir(src_item_dir)):
+            path = os.path.join(src_item_dir, fn)
+            if fn.startswith(".") or fn == meta_name:
+                continue
+            self._refuse_isolated_source(path, dest_sp)
+            if os.path.isfile(path):
+                sources[fn] = path
+            else:
+                omitted.append(fn)
+        return {
+            **common,
+            "mode": "shelf",
+            "shelf_type": rec["kind"],
+            "slug": item_slug,
+            "meta_name": meta_name,
+            "meta_text": meta_text.rstrip() + "\n",
+            "pages_blobs": pages_blobs,
+            "attachments": [{"name": fn, "sha256": _sha256(path)} for fn, path in sources.items()],
+            "omitted": omitted,
+        }, sources
+
+    def _validated_payload(self, dest_sp: Space, raw: dict[str, Any]) -> dict[str, Any]:
+        """Rebuild a payload from the known fields of its mode; raise ``WriteError`` for anything else.
+
+        Every name that becomes part of a path is checked to be a single component here.
+        """
+        mode = raw.get("mode")
+        fields = PROMOTION_FIELDS.get(mode) if isinstance(mode, str) else None
+        if fields is None:
+            raise WriteError(f"Unknown promotion mode: {mode!r}")
+        fields = {**PROMOTION_COMMON_FIELDS, **fields}
+        unknown = sorted(set(raw) - set(fields))
+        if unknown:
+            raise WriteError(f"Promotion payload has unknown fields: {', '.join(unknown)}")
+        data = {name: _payload_field(name, kind, raw.get(name)) for name, kind in fields.items()}
+
+        if data["target_space"] not in (_vault_label(dest_sp), dest_sp.name):
+            raise WriteError(f"Proposal was written for vault '{data['target_space']}', not '{_vault_label(dest_sp)}'")
+        if not data["title"]:
+            raise WriteError("Promotion payload has no title")
+        pname = data.get("target_project_short", "")
+
         if mode == "project":
-            new_name = payload["target_project_short"]
-            dest_root = os.path.join(dest_sp.root, new_name)
-            file_blobs: dict[str, str] = payload["file_blobs"]
-            if os.path.exists(dest_root) and any(os.path.exists(os.path.join(dest_root, fn)) for fn in file_blobs):
-                raise WriteError(f"Destination {dest_root} already contains project record files")
-            makedirs_for(dest_root, shared=True)
-            with locked_dir(dest_root, shared=True):
-                for rel_fn, txt in file_blobs.items():
-                    atomic_write(os.path.join(dest_root, rel_fn), txt, shared=True)
-            from .setup import register_project_in_config
-
-            register_project_in_config(dest_sp, new_name, dest_root)
-            # Reload dest_sp project spec in memory so immediate queries see it
-            dest_sp.projects[new_name] = ProjectSpec(new_name, dest_sp.name, dest_root)
-            self.db.refresh(space=dest_sp.name)
-            return {**payload, "applied": True}
+            _safe_name(pname, "project name")
+            if pname in SHARED_VAULT_DIRS:
+                raise WriteError(f"{pname!r} is a standard directory of a shared vault and cannot be a project name")
+            if not data["file_blobs"] or not set(data["file_blobs"]) <= set(PROJECT_RECORD_FILES):
+                raise WriteError(f"A promoted project consists of {', '.join(PROJECT_RECORD_FILES)} only")
+        elif pname and pname not in dest_sp.projects:
+            raise WriteError(
+                f"Shared vault '{dest_sp.name}' has no project '{pname}' "
+                f"(pass `--project <shared_project>` or promote the project first)"
+            )
 
         if mode == "decision":
-            dest_pname = payload["target_project_short"]
+            if not pname or not data["summary"] or not (data["quote"] or data["by_agent"]):
+                raise WriteError("A promoted decision needs a project, a summary, and the user's words or an agent mark")
+            for dep in data["depends"]:
+                if not re.fullmatch(r"[^\s/:,]+:D[-\w]+", dep):
+                    raise WriteError(f"Dependency {dep!r} is not a decision of '{dest_sp.name}'")
+        elif mode == "shelf":
+            stype, slug = data["shelf_type"], _safe_name(data["slug"], "shelf item name")
+            if normalize_shelf_type(stype) != stype:
+                raise WriteError(f"Invalid bookshelf category: {stype!r}")
+            if data["meta_name"] not in SHELF_META_NAMES:
+                raise WriteError(f"Bookshelf metadata must be one of {', '.join(SHELF_META_NAMES)}")
+            if infer_shelf_type(_split_shelf_meta(data["meta_text"])[0], f"{stype}/{slug}") != stype:
+                raise WriteError(f"The `type` in {data['meta_name']} differs from the bookshelf category {stype!r}")
+            for fn in data["pages_blobs"]:
+                if not _safe_name(fn, "page text name").endswith(".txt"):
+                    raise WriteError(f"Page text name must end with .txt: {fn!r}")
+            names = [_safe_name(att["name"], "attachment name") for att in data["attachments"]]
+            taken = {"summary.md", data["meta_name"].casefold()}
+            if len(set(names)) != len(names) or any(fn.casefold() in taken for fn in names):
+                raise WriteError("Attachment names must be unique and differ from the bookshelf metadata")
+        elif mode == "knowledge":
+            if data["note_kind"] not in ("knowhow", "rule", "note"):
+                raise WriteError("Note kind must be one of: knowhow, rule, note")
+            on = data["on"]
+            if on.startswith("~") or not is_within(os.path.join(dest_sp.root, on), dest_sp.root):
+                raise WriteError(f"Rule target {on!r} is outside '{dest_sp.name}'")
+        return data
+
+    def _promotion_target(self, dest_sp: Space, payload: dict[str, Any]) -> str:
+        """Return the file or directory a validated payload is written to."""
+        mode = payload["mode"]
+        if mode == "project":
+            return os.path.join(dest_sp.root, payload["target_project_short"])
+        if mode == "decision":
+            return os.path.join(dest_sp.projects[payload["target_project_short"]].root, "DECISIONS.md")
+        if mode == "shelf":
+            return os.path.join(dest_sp.default_bookshelf_dir, payload["shelf_type"], payload["slug"])
+        seed = "\n".join(payload[k] for k in ("source_id", "by", "title", "clean_body", "on"))
+        fname = f"{payload['note_kind']}-{self.today().replace('-', '')}-{short_hash(seed, 6)}.md"
+        return os.path.join(dest_sp.default_knowledge_dir, fname)
+
+    def _refuse_existing(self, dest_sp: Space, payload: dict[str, Any]) -> None:
+        """Refuse to replace a project, bookshelf item, or note that the shared vault already has."""
+        mode, target = payload["mode"], self._promotion_target(dest_sp, payload)
+        if mode == "project":
+            name = payload["target_project_short"]
+            if name.casefold() in {p.casefold() for p in dest_sp.projects}:
+                raise WriteError(f"Shared vault '{dest_sp.name}' already has a project '{name}'")
+            if any(os.path.lexists(os.path.join(target, fn)) for fn in PROJECT_RECORD_FILES):
+                raise WriteError(f"Destination {target} already contains project record files")
+        elif mode == "shelf" and _shelf_item_files(target):
+            raise WriteError(f"The shared bookshelf already has {target}: rename the personal item to file it separately")
+        elif mode == "knowledge" and os.path.lexists(target):
+            raise WriteError(f"The shared vault already has this note: {target}")
+
+    def _check_promotion(self, dest_sp: Space, payload: dict[str, Any], sources: dict[str, str]) -> None:
+        """Run the checks of the real write: destination, conflicts, and all content. ``source_id`` is provenance and
+        may name a personal project; only its local part is checked."""
+        self._require_destination(dest_sp, self._promotion_target(dest_sp, payload))
+        self._refuse_existing(dest_sp, payload)
+        strict = [payload["title"], payload["slug"], payload["by"], payload.get("source_id", "").partition(":")[2]]
+        for key in ("target_project_short", "summary", "quote", "evidence", "reopen_when", "on", "clean_body", "meta_text"):
+            strict.append(payload.get(key, ""))
+        strict.extend(payload.get("depends", ()))
+        strict.extend(payload.get("file_blobs", {}).values())
+        strict.extend([*sources, *payload.get("pages_blobs", {})])
+        self.ws.check_shared_write(dest_sp, "\n".join(strict))
+        texts = dict(payload.get("pages_blobs", {}))
+        for fn, path in sources.items():
+            raw = _raw_text(path)
+            if raw is None and f"{os.path.splitext(fn)[0]}.txt" not in texts:
+                raw = extract_document_text(path)
+            texts[f"{fn} (original)"] = raw or ""
+        self._check_document_text(dest_sp, *texts.values())
+
+    def _promoted_note_text(self, payload: dict[str, Any], path: str) -> str:
+        fm = [
+            "---",
+            f"id: doc:{os.path.splitext(os.path.basename(path))[0]}",
+            f"kind: {payload['note_kind']}",
+            "status: active",
+            f"date: {self.today()}",
+            f"by: {payload['by']}",
+        ]
+        if payload["target_project_short"]:
+            fm.append(f"project: {payload['target_project_short']}")
+        if payload["on"]:
+            fm.append(f"on: {payload['on']}")
+        fm.extend([f"promoted_from: {payload['source_id']}", "---", "", f"# {payload['title']}", ""])
+        return "\n".join([*fm, payload["clean_body"].strip()]).rstrip() + "\n"
+
+    def _describe_promotion(
+        self, dest_sp: Space, payload: dict[str, Any], sources: dict[str, str], *, relative: bool = False
+    ) -> dict[str, Any]:
+        """Render the preview from a validated payload, with real (or vault-``relative``) destination paths."""
+        mode, target = payload["mode"], self._promotion_target(dest_sp, payload)
+
+        def show(path: str) -> str:
+            return os.path.relpath(path, dest_sp.root).replace(os.sep, "/") if relative else path
+
+        def block(name: str, text: str, limit: int) -> list[str]:
+            lines = text.splitlines()
+            more = [f"... ({len(lines) - limit} more lines)"] if len(lines) > limit else []
+            return [f"--- {show(name)} ({len(lines)} lines)", *lines[:limit], *more]
+
+        out: list[str] = []
+        extra: dict[str, Any] = {"target_space": dest_sp.name, "target_path": target}
+        if mode == "project":
+            extra["target_project"] = f"{dest_sp.name}/{payload['target_project_short']}"
+            for fn, txt in payload["file_blobs"].items():
+                out.extend(block(os.path.join(target, fn), txt, 40))
+            out.append("Not copied: log/ (replaced decisions, rotated logs) and all other files of the project directory")
+        elif mode == "decision":
+            title = _decision_title(payload)
+            words = f'"{payload["quote"]}"' if payload["quote"] else "(agent)"
+            out.append(f"--- {show(target)}")
+            out.append(f"D-<git-id> {self.today()} · {f'[{title}] ' if title else ''}{payload['summary']} · {words}")
+            for key, value in (
+                ("depends", ", ".join(payload["depends"])),
+                ("evidence", payload["evidence"]),
+                ("reopen_when", payload["reopen_when"]),
+                ("promoted_from", payload["source_id"]),
+                ("by", payload["by"]),
+            ):
+                if value:
+                    out.append(f"  - {key}: {value}")
+        elif mode == "shelf":
+            out.extend(block(os.path.join(target, payload["meta_name"]), payload["meta_text"], 40))
+            for fn, txt in payload["pages_blobs"].items():
+                out.extend(block(os.path.join(target, ".pages", fn), txt, 5))
+            for fn, path in sources.items():
+                out.append(f"--- {show(os.path.join(target, fn))} ({os.path.getsize(path)} bytes)")
+        else:
+            out.extend(block(target, self._promoted_note_text(payload, target), 80))
+        if payload.get("omitted"):
+            out.append(f"Not copied: {', '.join(payload['omitted'])}")
+        return {**extra, "preview": "\n".join(out)}
+
+    def _write_promotion(self, dest_sp: Space, payload: dict[str, Any], sources: dict[str, str]) -> dict[str, Any]:
+        """Write a checked payload. An exception means that nothing of it was written."""
+        writers = {
+            "project": self._write_promoted_project,
+            "decision": self._write_promoted_decision,
+            "shelf": self._write_promoted_shelf_item,
+            "knowledge": self._write_promoted_note,
+        }
+        try:
+            written = writers[payload["mode"]](dest_sp, payload, sources)
+        except OSError as exc:
+            raise WriteError(f"Cannot write to vault '{dest_sp.name}': {exc}") from exc
+        if "warnings" not in written:
+            try:
+                self.db.refresh(space=dest_sp.name)
+            except Exception as exc:
+                written["warnings"] = [_index_warning(exc)]
+        return written
+
+    def _write_promoted_project(self, dest_sp: Space, payload: dict[str, Any], _: dict[str, str]) -> dict[str, Any]:
+        from .setup import register_project_in_config
+
+        name = payload["target_project_short"]
+        dest_root = self._promotion_target(dest_sp, payload)
+        makedirs_for(dest_root, shared=True)
+        with locked_dir(dest_root, shared=True):
+            self._refuse_existing(dest_sp, payload)
+            with _discard_on_error() as created:
+                for rel_fn, txt in payload["file_blobs"].items():
+                    path = os.path.join(dest_root, rel_fn)
+                    atomic_write(path, txt, shared=True, within=dest_sp.root)
+                    created.append(path)
+                register_project_in_config(dest_sp, name, dest_root)
+        # Reload dest_sp project spec in memory so immediate queries see it
+        dest_sp.projects[name] = ProjectSpec(name, dest_sp.name, dest_root)
+        return {"target_path": dest_root}
+
+    def _write_promoted_decision(self, dest_sp: Space, payload: dict[str, Any], _: dict[str, str]) -> dict[str, Any]:
+        dec_path = self._promotion_target(dest_sp, payload)
+        before = _read_text(dec_path).count(payload["source_id"])
+        try:
             res = self.decide(
-                f"{dest_sp.name}/{dest_pname}",
-                payload["clean_body"],
-                by_agent=True,
-                title=payload["title"],
-                evidence=payload.get("clean_evidence", ""),
-                reopen_when=payload.get("reopen_when", ""),
+                f"{dest_sp.name}/{payload['target_project_short']}",
+                payload["summary"],
+                payload["quote"],
+                by_agent=payload["by_agent"],
+                title=_decision_title(payload),
+                depends=payload["depends"],
+                evidence=payload["evidence"],
+                reopen_when=payload["reopen_when"],
                 promoted_from=payload["source_id"],
-                author_override=payload.get("by", ""),
+                author_override=payload["by"],
                 space=dest_sp.name,
             )
-            return {
-                **payload,
-                "applied": True,
-                "promoted_id": res["id"],
-                "target_path": res["path"],
-                "preview": res["entry"],
-            }
+        except Exception as exc:
+            if _read_text(dec_path).count(payload["source_id"]) == before:
+                raise
+            return {"target_path": dec_path, "warnings": [_index_warning(exc)]}
+        omitted = f"\nNot copied: {', '.join(payload['omitted'])}" if payload["omitted"] else ""
+        written = {"promoted_id": res["id"], "target_path": res["path"], "preview": res["entry"] + omitted}
+        if res.get("write_warnings"):
+            written["warnings"] = res["write_warnings"]
+        return written
 
-        if mode == "shelf":
-            stype = payload["shelf_type"]
-            islug = payload["slug"]
-            shelf_root = dest_sp.default_bookshelf_dir
-            if shelf_root not in dest_sp.bookshelves:
-                dest_sp.bookshelves.append(shelf_root)
-            dest_item_dir = os.path.join(shelf_root, stype, islug)
-            makedirs_for(dest_item_dir, shared=True)
-            meta_dst = os.path.join(dest_item_dir, payload.get("meta_name") or "SUMMARY.md")
-            with locked_dir(dest_item_dir, shared=True):
-                atomic_write(meta_dst, payload["meta_text"].rstrip() + "\n", shared=True)
-                pblobs: dict[str, str] = payload.get("pages_blobs") or {}
-                if pblobs:
-                    pdir = os.path.join(dest_item_dir, ".pages")
-                    makedirs_for(pdir, shared=True)
-                    for fn, txt in pblobs.items():
-                        atomic_write(os.path.join(pdir, fn), txt.rstrip() + "\n", shared=True)
-                for bsrc in payload.get("binary_files") or ():
-                    if os.path.isfile(bsrc):
-                        bdst = os.path.join(dest_item_dir, os.path.basename(bsrc))
-                        if os.path.realpath(bsrc) != os.path.realpath(bdst):
-                            shutil.copy2(bsrc, bdst)
-                            try:
-                                os.chmod(bdst, 0o664)
-                            except OSError:
-                                pass
-            self.db.refresh(space=dest_sp.name)
-            return {
-                **payload,
-                "applied": True,
-                "promoted_id": f"{dest_sp.name}/{stype}:{stype}/{islug}",
-                "target_path": meta_dst,
-            }
+    def _write_promoted_shelf_item(
+        self, dest_sp: Space, payload: dict[str, Any], sources: dict[str, str]
+    ) -> dict[str, Any]:
+        shelf_root = dest_sp.default_bookshelf_dir
+        if shelf_root not in dest_sp.bookshelves:
+            dest_sp.bookshelves.append(shelf_root)
+        item_dir = self._promotion_target(dest_sp, payload)
+        meta_dst = os.path.join(item_dir, payload["meta_name"])
+        digests = {att["name"]: att["sha256"] for att in payload["attachments"]}
+        makedirs_for(item_dir, shared=True)
+        with locked_dir(item_dir, shared=True):
+            self._refuse_existing(dest_sp, payload)
+            with _discard_on_error() as created:
+                for fn, src in sources.items():
+                    path = os.path.join(item_dir, fn)
+                    _copy_file(src, path, shared=True, sha256=digests[fn])
+                    created.append(path)
+                for fn, txt in payload["pages_blobs"].items():
+                    path = os.path.join(item_dir, ".pages", fn)
+                    atomic_write(path, txt.rstrip() + "\n", shared=True, within=dest_sp.root)
+                    created.append(path)
+                atomic_write(meta_dst, payload["meta_text"], shared=True, within=dest_sp.root)
+        stype = payload["shelf_type"]
+        return {"promoted_id": f"{dest_sp.name}/{stype}:{stype}/{payload['slug']}", "target_path": meta_dst}
 
-        res_note = self.note(
-            payload.get("note_kind", "knowhow"),
-            payload["title"],
-            payload["clean_body"],
-            project=payload.get("target_project_short", ""),
-            space=dest_sp.name,
-        )
+    def _write_promoted_note(self, dest_sp: Space, payload: dict[str, Any], _: dict[str, str]) -> dict[str, Any]:
+        path = self._promotion_target(dest_sp, payload)
+        kdir = os.path.dirname(path)
+        makedirs_for(kdir, shared=True)
+        with locked_dir(kdir, shared=True):
+            self._refuse_existing(dest_sp, payload)
+            atomic_write(path, self._promoted_note_text(payload, path), shared=True, within=dest_sp.root)
         return {
-            **payload,
-            "applied": True,
-            "promoted_id": res_note["id"],
-            "target_path": res_note["path"],
+            "promoted_id": f"{dest_sp.name}/doc:{os.path.splitext(os.path.basename(path))[0]}",
+            "target_path": path,
         }
 
     def _append_keywords(self, sp: Space, rec_id: str, kws: list[str]) -> None:
@@ -1120,21 +1417,300 @@ class Writer:
             atomic_write(kw_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
 
 
+# --- Bookshelf and promotion helpers ----------------------------------------------------------------
+PROJECT_RECORD_FILES = ("AGENTS.md", "DECISIONS.md", "LOG.md")
+SHARED_VAULT_DIRS = frozenset({"inbox", "bookshelf", "papers", "knowledge", "skills"})
+
+# Fields of a promotion payload (the JSON of an `inbox/` proposal): line, text, flag, or a list/dict of them
+PROMOTION_COMMON_FIELDS = {k: "line" for k in ("mode", "title", "slug", "by", "date", "target_space")}
+PROMOTION_FIELDS: dict[str, dict[str, str]] = {
+    "project": {"source_project": "line", "target_project_short": "line", "file_blobs": "texts"},
+    "decision": {
+        "source_id": "line",
+        "target_project_short": "line",
+        "summary": "line",
+        "quote": "line",
+        "by_agent": "flag",
+        "depends": "lines",
+        "omitted": "lines",
+        "evidence": "line",
+        "reopen_when": "line",
+    },
+    "shelf": {
+        "source_id": "line",
+        "shelf_type": "line",
+        "meta_name": "line",
+        "meta_text": "text",
+        "pages_blobs": "texts",
+        "attachments": "files",
+        "omitted": "lines",
+    },
+    "knowledge": {
+        "source_id": "line",
+        "target_project_short": "line",
+        "note_kind": "line",
+        "on": "line",
+        "clean_body": "text",
+    },
+}
+
+
+def _payload_field(name: str, kind: str, value: Any) -> Any:
+    """Return ``value`` checked against its field kind; a missing field becomes the empty value of the kind."""
+    empty: dict[str, Any] = {"line": "", "text": "", "flag": False, "lines": [], "texts": {}, "files": []}
+    if value is None:
+        return empty[kind]
+    if isinstance(value, type(empty[kind])):
+        if kind == "line":
+            return _one_line(value)
+        if kind == "lines" and all(isinstance(x, str) for x in value):
+            return [_one_line(x) for x in value]
+        if kind == "texts" and all(isinstance(x, str) for x in value.values()):
+            return dict(value)
+        if kind == "files" and all(
+            isinstance(x, dict) and set(x) == {"name", "sha256"} and all(isinstance(v, str) for v in x.values())
+            for x in value
+        ):
+            return [dict(x) for x in value]
+        if kind in ("text", "flag"):
+            return value
+    raise WriteError(f"Promotion payload field {name!r} is malformed")
+
+
+def _safe_name(value: str, what: str) -> str:
+    """Return ``value`` if it is one visible path component that record discovery enters."""
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeError:
+        size = 0
+    if (
+        not 0 < size <= 200
+        or value != value.strip()
+        or value.startswith((".", "~"))
+        or re.search(r"[/\\\x00-\x1f\x7f]", value)
+        or value in UNINDEXED_DIR_NAMES
+    ):
+        raise WriteError(f"Invalid {what}: {value!r}")
+    return value
+
+
+def _stored_name(src: str) -> str:
+    """File name of a copied original, distinct from dotfiles and from the generated metadata."""
+    name = os.path.basename(src).lstrip(".") or "document"
+    reserved = {m.casefold() for m in SHELF_META_NAMES}
+    return f"original-{name}" if name.casefold() in reserved else name
+
+
+def _shelf_slug(raw: str) -> str:
+    """Directory name of a bookshelf item: Unicode letters and digits are kept, other characters become ``_``."""
+    import unicodedata
+
+    name = unicodedata.normalize("NFC", raw)
+    slug = re.sub(r"[^\w-]+", "_", name).strip("_")[:48] or f"doc-{short_hash(name, 6)}"
+    if slug in UNINDEXED_DIR_NAMES:
+        raise WriteError(f"Shelf folder {slug!r} is never indexed: pass another name with `--slug`")
+    return slug
+
+
+def _shelf_item_files(item_dir: str) -> list[str]:
+    """Visible entries of an item directory, plus ``.pages``."""
+    if not os.path.isdir(item_dir):
+        return []
+    return sorted(fn for fn in os.listdir(item_dir) if not fn.startswith(".") or fn == ".pages")
+
+
+def _split_shelf_meta(text: str) -> tuple[dict[str, str], str, str]:
+    """Split ``SUMMARY.md`` into its front matter, title, and body."""
+    lines = text.splitlines()
+    meta, start = _parse_front_matter(lines)
+    body = "\n".join(lines[start:]).strip()
+    m = re.match(r"#[ \t]+(.+?)[ \t]*(?:\n|\Z)", body)
+    return (meta, m.group(1), body[m.end() :].strip()) if m else (meta, "", body)
+
+
+def _same_source_item(item_dir: str, src: str) -> tuple[str, str]:
+    """Return ``(metadata name, name of the stored copy)`` of an item filed earlier from ``src``.
+
+    Both are empty for a new item. An item that holds another document raises ``WriteError``.
+    """
+    import filecmp
+
+    entries = _shelf_item_files(item_dir)
+    if not entries:
+        return "", ""
+    meta_name = next((m for m in SHELF_META_NAMES if m in entries), "")
+    for fn in entries:
+        path = os.path.join(item_dir, fn)
+        if fn not in SHELF_META_NAMES and os.path.isfile(path) and filecmp.cmp(src, path, shallow=False):
+            return meta_name, fn
+    if meta_name:
+        source_path = _split_shelf_meta(_read_text(os.path.join(item_dir, meta_name)))[0].get("source_path", "")
+        if source_path and os.path.realpath(expand(source_path, item_dir)) == os.path.realpath(src):
+            return meta_name, ""
+    raise WriteError(
+        f"{item_dir} already holds another document: pass `--slug <name>` to file this one separately, "
+        f"or replace the original there and run `labmemo check --tidy` to update its text"
+    )
+
+
+def _raw_text(path: str) -> str | None:
+    """Content of a text file; None for a binary document."""
+    with open(path, "rb") as fh:
+        head = fh.read(4096)
+    return None if b"\0" in head or head.startswith((b"%PDF", b"PK")) else _read_text(path)
+
+
+def _sha256(path: str) -> str:
+    with open(path, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+def _copy_file(src: str, dst: str, *, shared: bool, sha256: str = "") -> None:
+    """Copy ``src`` to ``dst`` through a temporary file in the same directory."""
+    import tempfile
+
+    parent = os.path.dirname(dst)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=parent)
+    os.close(fd)
+    try:
+        shutil.copy2(src, tmp)
+        if sha256 and _sha256(tmp) != sha256:
+            raise WriteError(f"{src} changed while it was copied")
+        if shared:
+            os.chmod(tmp, new_entry_mode(parent, is_dir=False))
+        os.replace(tmp, dst)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+
+
+@contextlib.contextmanager
+def _discard_on_error() -> Iterator[list[str]]:
+    """Yield a list for the paths of newly created files; they are removed when the block raises."""
+    created: list[str] = []
+    try:
+        yield created
+    except BaseException:
+        for path in created:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+        raise
+
+
+def _split_attribution(body: str) -> tuple[str, str, bool]:
+    """Split a decision body into its summary, the user's quoted words, and whether an agent made the choice."""
+    head, *rest = body.splitlines() or [""]
+    quote, by_agent, tail = "", False, ""
+    m_agent = re.match(r"^(.+?)\s*·\s*[(（]\s*(?:by\s+)?agent[^()（）]*[)）]\s*(.*)$", head, re.I)
+    m_quote = re.match(r"^(.+?)\s*·\s*[\"“「](.*)[\"”」]\s*((?:[(（][^()（）]*[)）]\s*)*)$", head)
+    if m_quote:
+        head, quote, tail = m_quote.groups()
+    elif m_agent:
+        head, by_agent, tail = m_agent.group(1), True, m_agent.group(2)
+    # Inline details of the v0.1 format are carried as separate attributes
+    tail = RESTS_INLINE_RE.sub("", DETAILS_INLINE_RE.sub("", tail)).strip()
+    notes = [ln.lstrip("- ") for ln in rest if not re.match(r"^-\s*(?:promoted_from|昇格元)\s*[:：]", ln)]
+    return _one_line(" ".join([head, tail, *notes])), quote.strip(), by_agent
+
+
+def _vault_label(sp: Space) -> str:
+    """Name of a vault in a proposal: its directory name, because each member chooses the mount name."""
+    return os.path.basename(os.path.realpath(sp.root))
+
+
+def _decision_title(payload: dict[str, Any]) -> str:
+    """Bracketed title of a promoted decision; empty when the title is just the start of the summary."""
+    return "" if payload["summary"].startswith(payload["title"]) else payload["title"]
+
+
+def _index_warning(exc: Exception) -> str:
+    return f"The records were written, but the index was not refreshed ({exc}); run `labmemo check`"
+
+
 def _parse_proposal_bundle(path: str) -> dict[str, Any] | None:
+    """Return the JSON payload at the end of a proposal file, or None when there is none."""
     txt = _read_text(path)
-    m = re.search(r"<!-- LABMEMO_PROPOSAL_JSON\s*(\{.*?\})\s*-->", txt, re.S)
+    start = txt.rfind("<!-- LABMEMO_PROPOSAL_JSON")
+    m = re.match(r"<!-- LABMEMO_PROPOSAL_JSON\s*(\{.*\})\s*-->\s*\Z", txt[start:], re.S) if start >= 0 else None
     if not m:
         return None
     try:
         d = json.loads(m.group(1))
-        if isinstance(d, dict):
-            m_id = re.search(r"^proposal_id:\s*(.+)$", txt, re.M)
-            if m_id:
-                d["proposal_id"] = m_id.group(1).strip()
-            return d
     except ValueError:
         return None
-    return None
+    return d if isinstance(d, dict) else None
+
+
+def _proposal_attachments(files_dir: str, payload: dict[str, Any]) -> dict[str, str]:
+    """Return ``{name: path}`` of the originals stored with a proposal; a missing or changed one raises."""
+    out: dict[str, str] = {}
+    for att in payload.get("attachments", ()):
+        path = os.path.join(files_dir, att["name"])
+        if os.path.islink(files_dir) or os.path.islink(path) or not os.path.isfile(path):
+            raise WriteError(f"The proposal is incomplete: {path} is missing")
+        if _sha256(path) != att["sha256"]:
+            raise WriteError(f"{path} differs from the file that was proposed")
+        out[att["name"]] = path
+    return out
+
+
+def _claim_path(sp: Space, prop_id: str) -> str:
+    return os.path.join(sp.inbox_dir, "accepted", f"{prop_id}.json")
+
+
+def _claim_state(sp: Space, prop_id: str) -> dict[str, Any]:
+    """Return the acceptance claim of a proposal, ``{}`` when nobody has claimed it."""
+    path = _claim_path(sp, prop_id)
+    if not os.path.lexists(path):
+        return {}
+    try:
+        data = json.loads(_read_text(path))
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) and data else {"state": "applying"}
+
+
+def _claim_message(sp: Space, prop_id: str, state: dict[str, Any]) -> str:
+    who = f"by {state.get('by') or 'another session'} on {state.get('date') or 'an unknown date'}"
+    if state.get("state") == "accepted":
+        return f"Proposal {prop_id} was already accepted {who}: {state.get('promoted_id') or state.get('target', '')}"
+    return (
+        f"Proposal {prop_id} was claimed {who} and is not finished. If that run was interrupted, "
+        f"check the destination and delete {_claim_path(sp, prop_id)} to retry"
+    )
+
+
+def _create_claim(sp: Space, prop_id: str, receipt: dict[str, Any]) -> None:
+    """Create the claim file exclusively; only one session can succeed."""
+    path = _claim_path(sp, prop_id)
+    acc_dir = os.path.dirname(path)
+    try:
+        makedirs_for(acc_dir, shared=True)
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        raise WriteError(_claim_message(sp, prop_id, _claim_state(sp, prop_id))) from None
+    except OSError as exc:
+        raise WriteError(f"Cannot record the acceptance in {acc_dir}: {exc}") from exc
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with contextlib.suppress(OSError):
+            os.fchmod(fd, new_entry_mode(acc_dir, is_dir=False))
+        json.dump(receipt, fh, ensure_ascii=False)
+
+
+def pending_proposals(sp: Space) -> list[str]:
+    """IDs of the proposals in the vault's inbox that have not been accepted."""
+    try:
+        names = sorted(os.listdir(sp.inbox_dir))
+    except OSError:
+        return []
+    return [
+        fn[:-3]
+        for fn in names
+        if fn.endswith(".md")
+        and os.path.isfile(os.path.join(sp.inbox_dir, fn))
+        and not os.path.islink(os.path.join(sp.inbox_dir, fn))
+        and _claim_state(sp, fn[:-3]).get("state") != "accepted"
+    ]
 
 
 # --- Mechanical upkeep (`labmemo check --tidy`) -----------------------------------------------------
@@ -1150,6 +1726,7 @@ def tidy_workspace(
     trimmed_tracks: list[str] = []
     extracted_docs: list[str] = []
     skipped: list[str] = []
+    shelf_failures: list[str] = []
 
     for sp in ws.visible_spaces(space):
         for proj in sp.projects.values():
@@ -1170,7 +1747,11 @@ def tidy_workspace(
         for shelf in sp.bookshelves:
             if os.path.isdir(shelf):
                 try:
-                    extracted_docs.extend(extract_shelf_directory(shelf, shared=sp.shared))
+                    extracted_docs.extend(
+                        extract_shelf_directory(
+                            shelf, shared=sp.shared, allow=lambda p, s=sp: ws.may_index(s, p), failures=shelf_failures
+                        )
+                    )
                 except (OSError, ValueError) as exc:
                     skipped.append(f"Bookshelf {shelf} was not tidied: {exc}")
 
@@ -1181,6 +1762,7 @@ def tidy_workspace(
         "rotated_logs": rotated_logs,
         "trimmed_tracks": trimmed_tracks,
         "extracted_docs": extracted_docs,
+        "shelf_failures": shelf_failures,
         "pruned_sqlite": pruned_dbs,
         "pruned_sessions": pruned_sessions,
         "skipped": skipped,

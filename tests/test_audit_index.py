@@ -598,7 +598,7 @@ class SceneAndDiscoveryTests(IndexCase):
 
     def test_minimal_config_finds_what_it_wrote(self) -> None:
         ws = self.workspace()
-        doc = self.write("raw", "state.html", text="<p>UNIQUESHELF text</p>")
+        doc = self.write("raw", "assay-protocol.html", text="<p>UNIQUESHELF text</p>")
         with MemoDB(ws) as db:
             w = Writer(ws, db, today="2026-12-25")
             note = w.note("knowhow", "UNIQUENOTE tip", "Fit on train.")

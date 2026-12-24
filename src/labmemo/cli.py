@@ -597,6 +597,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                     formatter=lambda r: (
                         f"{'Accepted' if r['applied'] else 'Preview accept (pass --apply to write)'} [{r['mode']}]: "
                         f"{r.get('promoted_id') or r.get('target_project') or r.get('title')}\n{r.get('preview', '')}"
+                        + "".join(f"\nWARN: {w}" for w in r.get("warnings", ()))
                     ),
                 )
                 return 0
@@ -615,6 +616,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 f"[{r['mode']} · {r['delivery']}]: {r.get('source_id') or r.get('source_project')} -> {r['target_space']}"
                 + (f"\nProposal: {r['proposal_path']}" if r.get("proposal_path") else "")
                 + f"\n{r.get('preview', '')}"
+                + "".join(f"\nWARN: {w}" for w in r.get("warnings", ()))
             ),
         )
         return 0
@@ -881,7 +883,8 @@ def _cmd_record(ws: Workspace, args: argparse.Namespace) -> int:
             _emit(
                 res,
                 as_json=args.json,
-                formatter=lambda r: f"Filed [{r['type']}] {r['id']} -> {r['summary_path']}",
+                formatter=lambda r: f"Filed [{r['type']}] {r['id']} -> {r['summary_path']}"
+                + "".join(f"\nWARN: {w}" for w in r["warnings"]),
             )
             return 0
 

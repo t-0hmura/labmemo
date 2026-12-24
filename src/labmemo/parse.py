@@ -263,11 +263,13 @@ def extract_text_edges(
 def normalize_rule_target(raw_target: str, project_root: str, space_root: str) -> tuple[str, str, bool]:
     """Return ``(rel_path, abs_path, is_dir)`` for a rule ``On:`` target, preferring project-relative paths.
 
-    For a project inside the vault, a relative target that exists only below the vault root is read from there."""
+    For a project inside the vault, a relative target is read from the vault root when it exists only there, or
+    when read from there it points into the project (the form `record note` and `promote` write)."""
     t = raw_target.strip()
     base = project_root or space_root
     if project_root and space_root and is_within(project_root, space_root) and not os.path.exists(expand(t, project_root)):
-        if os.path.exists(expand(t, space_root)):
+        in_vault = expand(t, space_root)
+        if os.path.exists(in_vault) or is_within(in_vault, project_root):
             base = space_root
     abs_p = expand(t, base) if base else expand(t)
     rel_p = t.replace(os.sep, "/")

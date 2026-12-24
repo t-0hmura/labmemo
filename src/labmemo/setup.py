@@ -29,7 +29,7 @@ from .config import (
     makedirs_for,
 )
 from .db import MemoDB
-from .writer import scaffold_project_files, tidy_workspace
+from .writer import pending_proposals, scaffold_project_files, tidy_workspace
 
 AGY_WRITE_TOOL_MATCHER = (
     "write_file|write_to_file|create_file|edit_file|replace_file_content|"
@@ -849,7 +849,7 @@ def check_workspace(
         if sp.shared and not os.path.isdir(sp.root):
             errors.append(f"Shared vault '{sp.name}' root directory is missing: {sp.root}")
         if sp.shared and os.path.isdir(sp.inbox_dir):
-            cnt = sum(1 for fn in os.listdir(sp.inbox_dir) if fn.endswith(".md"))
+            cnt = len(pending_proposals(sp))
             if cnt > 0:
                 pending_inbox[sp.name] = cnt
         for proj in sp.projects.values():
@@ -865,6 +865,7 @@ def check_workspace(
         if tidy:
             tidy_report = tidy_workspace(ws, db, space=space)
             warnings.extend(f"check --tidy: {msg}" for msg in tidy_report["skipped"])
+            warnings.extend(tidy_report["shelf_failures"])
         graph = db.integrity_check(space=space)
         rec_count, edge_count = db.total_counts(space=space)
         hidden_ids = _ids_hidden_from_caller(ws, db, space)
