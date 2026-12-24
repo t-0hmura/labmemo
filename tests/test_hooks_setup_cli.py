@@ -1,4 +1,4 @@
-"""Tests for 3-client hooks (`claude`, `codex`, `agy`), shared skill sync in `setup`, and 9-command CLI."""
+"""Tests for 3-client hooks (`claude`, `codex`, `agy`), shared skill sync in `setup`, and the command-line interface."""
 
 from __future__ import annotations
 

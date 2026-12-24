@@ -1,4 +1,4 @@
-"""Tests for atomic Markdown Writer, 2-mode `inbox/` & `--direct` promote, 5-type bookshelf, and concurrency."""
+"""Tests for atomic Markdown Writer, 2-mode `inbox/` & `--direct` promote, bookshelf filing, and concurrency."""
 
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ class WriterAndPromoteTests(IsolatedTestCase):
     def test_distributed_shared_ids_and_two_mode_promote_workflow(self) -> None:
         with MemoDB(self.ws) as db:
             w = Writer(self.ws, db, today="2026-12-25")
-            # Shared decision defaults to collision-free distributed Git ID (`D-YYYYMMDD-user-hash`)
+            # Shared decision defaults to a distributed Git ID (`D-YYYYMMDD-user-hash`)
             r_sh = w.decide("chem-lab/mol-prep", "Strip salts with RDKit SaltRemover", "strip salts", title="Desalting")
             self.assertRegex(r_sh["id"], r"^chem-lab/mol-prep:D-20261225-alice-[0-9a-f]{4}$")
 
@@ -177,7 +177,7 @@ class WriterAndPromoteTests(IsolatedTestCase):
             with self.assertRaises(ConfigError):
                 w_n.promote(r_nda["id"], "chem-lab", to_project="mol-prep", direct=True, apply=True)
 
-    def test_5_type_bookshelf_extraction_external_only_and_promotion(self) -> None:
+    def test_bookshelf_extraction_external_only_and_promotion(self) -> None:
         docs_dir = os.path.join(self.base, "raw_docs")
         os.makedirs(docs_dir)
         pptx_p = os.path.join(docs_dir, "group_seminar_2026.pptx")

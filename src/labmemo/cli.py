@@ -236,7 +236,7 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--reopen-when", default="", help="Condition under which to reconsider this decision")
     rd.add_argument("--keywords", default="", help="Optional comma-separated lookup keywords")
     rd_id = rd.add_mutually_exclusive_group()
-    rd_id.add_argument("--git-id", action="store_true", default=None, help="Force collision-free distributed ID (default in shared vaults)")
+    rd_id.add_argument("--git-id", action="store_true", default=None, help="Force a distributed ID `D-YYYYMMDD-user-hash` (default in shared vaults)")
     rd_id.add_argument("--sequential-id", action="store_true", help="Force sequential D<n> ID even in a shared vault")
     rd.add_argument("--json", action="store_true", help="Output JSON")
 
@@ -376,6 +376,10 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, WriteError) as exc:
         sys.stderr.write(f"labmemo: {exc}\n")
         return 2
+    except OSError as exc:
+        # A full disk or a permission error: report it in one line instead of a traceback
+        sys.stderr.write(f"labmemo: {exc}\n")
+        return 1
 
 
 def _dispatch(args: argparse.Namespace) -> int:
