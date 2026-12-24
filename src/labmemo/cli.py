@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from typing import Any
 
 from . import __version__
-from .config import ConfigError, Workspace, expand, load_workspace
+from .config import ConfigError, ProjectSpec, Space, Workspace, expand, load_workspace
 from .db import MemoDB
-from .hook import build_project_brief, run_hook_cli
+from .hook import build_project_brief, run_hook_cli, visible_scenes
 from .setup import (
     check_workspace,
     init_workspace,
@@ -22,6 +23,9 @@ from .setup import (
 )
 from .shelf import CUSTOM_SHELF_RE, SHELF_TYPES
 from .writer import WriteError, Writer
+
+# A record ID: anything with a colon, or a bare decision / constraint number
+_RECORD_ID_RE = re.compile(r":|^(?:[DS]\d+|D-\d{8}-\S+)$")
 
 # The 10 documented primary CLI commands of labmemo v0.2
 PRIMARY_COMMANDS = ("init", "join", "setup", "project", "search", "show", "record", "promote", "check", "hook")
@@ -54,6 +58,19 @@ def _fast_hook(argv: list[str]) -> int | None:
     return None
 
 
+def _refuse_legacy(tail: list[str], flags: tuple[str, ...], guidance: str) -> None:
+    for tok in tail:
+        if tok.split("=", 1)[0] in flags:
+            raise ConfigError(f"{tok.split('=', 1)[0]} is no longer supported: {guidance}")
+
+
+def _legacy_id(tail: list[str]) -> list[str]:
+    """Join the legacy form ``PROJECT ID`` into ``PROJECT:ID``; flags and qualified IDs stay as they are."""
+    if len(tail) >= 2 and not any(tok.startswith("-") or ":" in tok for tok in tail[:2]):
+        return [f"{tail[0]}:{tail[1]}", *tail[2:]]
+    return tail
+
+
 def _rewrite_legacy_argv(argv: list[str]) -> list[str]:
     prefix: list[str] = []
     i = 0
@@ -76,25 +93,12 @@ def _rewrite_legacy_argv(argv: list[str]) -> list[str]:
     if cmd == "decisions":
         proj = tail[0] if tail and not tail[0].startswith("-") else ""
         extra = tail[1:] if proj else tail
-        clean_extra = []
-        skip = False
-        for tok in extra:
-            if skip:
-                skip = False
-                continue
-            if tok == "--offset":
-                skip = True
-                continue
-            clean_extra.append(tok)
-        return [*prefix, "search", *(["-p", proj] if proj else []), "-k", "decision", "-n", "200", *clean_extra]
+        _refuse_legacy(tail, ("--offset",), "list more at once with `labmemo search -p PROJECT -k decision -n N`")
+        return [*prefix, "search", *(["-p", proj] if proj else []), "-k", "decision", "-n", "200", *extra]
     if cmd == "history":
-        if len(tail) >= 2 and not tail[0].startswith("-"):
-            return [*prefix, "show", f"{tail[0]}:{tail[1]}", "--history", *tail[2:]]
-        return [*prefix, "show", *tail, "--history"]
+        return [*prefix, "show", *_legacy_id(tail), "--history"]
     if cmd == "dependents":
-        if len(tail) >= 2 and not tail[0].startswith("-"):
-            return [*prefix, "show", f"{tail[0]}:{tail[1]}", "--refs", *tail[2:]]
-        return [*prefix, "show", *tail, "--refs"]
+        return [*prefix, "show", *_legacy_id(tail), "--refs"]
     if cmd == "recall":
         return [*prefix, "show", *tail]
     if cmd == "brief":
@@ -102,13 +106,19 @@ def _rewrite_legacy_argv(argv: list[str]) -> list[str]:
     if cmd == "precheck":
         return [*prefix, "show", *tail]
     if cmd == "refs":
+        _refuse_legacy(
+            tail, ("--cites", "--used-in", "--edges"), "`labmemo show ID --refs` prints the references in both directions"
+        )
         if "--check" in tail:
-            return [*prefix, "check"]
-        clean = [x for x in tail if x not in ("--cites", "--used-in", "--edges")]
-        return [*prefix, "show", *clean, "--refs"]
+            return [*prefix, "check", *(x for x in tail if x != "--check")]
+        return [*prefix, "show", *tail, "--refs"]
     if cmd == "papers":
-        if "--update" in tail:
-            return [*prefix, "check", "--tidy"]
+        _refuse_legacy(
+            tail,
+            ("--update",),
+            "`labmemo record shelf FILE` extracts the text of one document; `labmemo check --tidy` extracts all of them, "
+            "and also rotates logs and trims AGENTS.md",
+        )
         return [*prefix, "search", "-k", "shelf", *tail]
     if cmd == "note":
         return [*prefix, "record", "note", *tail]
@@ -152,6 +162,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 4. project
     s_proj = sub.add_parser("project", help="Manage registered projects and mounted shared/NDA vaults")
+    s_proj.set_defaults(json=False)
     p_sub = s_proj.add_subparsers(dest="proj_action", metavar="ACTION")
 
     pa_add = p_sub.add_parser("add", help="Register a project directory and scaffold missing Markdown files")
@@ -224,8 +235,9 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--evidence", default="", help="Supporting file/table/citation (parentheses and semicolons allowed)")
     rd.add_argument("--reopen-when", default="", help="Condition under which to reconsider this decision")
     rd.add_argument("--keywords", default="", help="Optional comma-separated lookup keywords")
-    rd.add_argument("--git-id", action="store_true", default=None, help="Force collision-free distributed ID (default in shared vaults)")
-    rd.add_argument("--sequential-id", action="store_true", help="Force sequential D<n> ID even in a shared vault")
+    rd_id = rd.add_mutually_exclusive_group()
+    rd_id.add_argument("--git-id", action="store_true", default=None, help="Force collision-free distributed ID (default in shared vaults)")
+    rd_id.add_argument("--sequential-id", action="store_true", help="Force sequential D<n> ID even in a shared vault")
     rd.add_argument("--json", action="store_true", help="Output JSON")
 
     rr = r_sub.add_parser("reject", help="Record a rejected alternative in DECISIONS.md")
@@ -253,14 +265,14 @@ def build_parser() -> argparse.ArgumentParser:
     rlog.add_argument("--json", action="store_true", help="Output JSON")
 
     rinc = r_sub.add_parser("incident", help="Record an incident and its project-relative prevention rule in LOG.md")
+    p.incident_parser = rinc  # type: ignore[attr-defined]
     rinc.add_argument("--minor", action="store_true", help="Record a one-line self-corrected minor incident")
     rinc.add_argument("project", help="Project name or path")
     rinc.add_argument("title", help="Incident heading")
     rinc.add_argument("lines", nargs="*", help="Problem / Impact / Cause / Fix lines")
     rinc.add_argument("--rule", default="", help="One-sentence rule surfaced before editing `--on` targets")
-    rinc.add_argument("--on", action="append", default=[], help="Target project-relative path(s), or `none`")
+    rinc.add_argument("--on", action="append", default=[], help="Target project-relative path, or `none` (repeat --on for each path)")
     rinc.add_argument("--affects", default="", help="Optional search scope & affected file summary")
-    rinc.add_argument("extra_reason", nargs="?", default="", help="Optional reason when `--affects none`")
     rinc.add_argument("--json", action="store_true", help="Output JSON")
 
     rnote = r_sub.add_parser("note", help="Create a cross-project knowhow, rule, or note Markdown file")
@@ -292,8 +304,9 @@ def build_parser() -> argparse.ArgumentParser:
     s_prom.add_argument("--to", required=True, dest="to_space", help="Target mounted shared vault name")
     s_prom.add_argument("--project", default="", help="Target project name inside the shared vault")
     s_prom.add_argument("--direct", action="store_true", help="Write directly to canonical shared files instead of staging in inbox/")
-    s_prom.add_argument("--list", dest="list_inbox", action="store_true", help="List pending promotion proposals in <shared>/inbox/")
-    s_prom.add_argument("--accept", metavar="PROPOSAL", default="", help="Accept a pending proposal ID or file from <shared>/inbox/")
+    prom_inbox = s_prom.add_mutually_exclusive_group()
+    prom_inbox.add_argument("--list", dest="list_inbox", action="store_true", help="List pending promotion proposals in <shared>/inbox/")
+    prom_inbox.add_argument("--accept", metavar="PROPOSAL", default="", help="Accept a pending proposal ID or file from <shared>/inbox/")
     s_prom.add_argument("--apply", action="store_true", help="Execute write (default is safe dry-run preview)")
     s_prom.add_argument("--json", action="store_true", help="Output JSON")
 
@@ -312,6 +325,24 @@ def build_parser() -> argparse.ArgumentParser:
     s_hk.add_argument("--command", dest="cmd_match", default="", help="Shell command for --dry-run")
 
     return p
+
+
+def _parse_args(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
+    """Parse ``argv``; the body lines of ``record incident`` may stand before, between, or after its options."""
+    i = 0
+    while i < len(argv) and argv[i].split("=", 1)[0] in ("--config", "--space"):
+        i += 1 if "=" in argv[i] else 2
+    if argv[i : i + 2] != ["record", "incident"]:
+        return parser.parse_args(argv)
+    args = parser.parse_args(argv[:i])
+    args.command, args.rec_action = "record", "incident"
+    return parser.incident_parser.parse_intermixed_args(argv[i + 2 :], args)  # type: ignore[attr-defined]
+
+
+def _looks_like_path(text: str) -> bool:
+    if re.fullmatch(r"[\w.~+@*-]*[/.][\w./~+@*-]*[\w/*]", text):
+        return True
+    return bool(text.strip()) and os.path.exists(expand(text))
 
 
 def _split_csv(val: str) -> list[str]:
@@ -335,14 +366,12 @@ def main(argv: list[str] | None = None) -> int:
     if fast_rc is not None:
         return fast_rc
 
-    norm_args = _rewrite_legacy_argv(raw_args)
     parser = build_parser()
-    args = parser.parse_args(norm_args)
-    if not args.command:
-        parser.print_help()
-        return 0
-
     try:
+        args = _parse_args(parser, _rewrite_legacy_argv(raw_args))
+        if not args.command:
+            parser.print_help()
+            return 0
         return _dispatch(args)
     except (ConfigError, WriteError) as exc:
         sys.stderr.write(f"labmemo: {exc}\n")
@@ -353,6 +382,8 @@ def _dispatch(args: argparse.Namespace) -> int:
     cmd = args.command
 
     if cmd == "init":
+        if args.isolated and not args.shared:
+            raise ConfigError("--isolated marks a shared vault: pass --shared DIR as well")
         res = init_workspace(
             config_path=args.config,
             shared_dir=args.shared,
@@ -419,6 +450,13 @@ def _dispatch(args: argparse.Namespace) -> int:
 
     if cmd == "project":
         act = args.proj_action or "list"
+
+        def visible_paths(paths: list[str]) -> list[str]:
+            return [p for p in paths if not ws.is_hidden_for_caller(p)]
+
+        def visible_projects(sp: Space) -> dict[str, str]:
+            return {k: p.root for k, p in sp.projects.items() if not ws.is_hidden_for_caller(p.root)}
+
         if act == "add":
             sp_name = args.space or ws.active_space
             if sp_name not in ws.spaces:
@@ -445,6 +483,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                     formatter=lambda r: f"{'Mounted' if r['applied'] else 'Preview mount'} vault '{r['space']}' -> {r['root']}",
                 )
                 return 0
+            listed = _listed_spaces(ws, args.space)
             rows = [
                 {
                     "name": sp.name,
@@ -452,9 +491,9 @@ def _dispatch(args: argparse.Namespace) -> int:
                     "isolated": sp.isolated,
                     "active": sp.name == ws.active_space,
                     "root": sp.root,
-                    "projects": len(sp.projects),
+                    "projects": len(visible_projects(sp)),
                 }
-                for sp in ws.all_indexed_spaces()
+                for sp in listed
             ]
             _emit(
                 rows,
@@ -476,13 +515,13 @@ def _dispatch(args: argparse.Namespace) -> int:
                     "isolated": sp.isolated,
                     "root": sp.root,
                     "db_path": ws.space_db_path(sp.name),
-                    "projects": {k: p.root for k, p in sp.projects.items()},
-                    "skills": sp.skills_dirs,
-                    "bookshelves": sp.bookshelves,
+                    "projects": visible_projects(sp),
+                    "skills": visible_paths(sp.skills_dirs),
+                    "bookshelves": visible_paths(sp.bookshelves),
                     "shelf_types": sp.shelf_types,
-                    "knowledge": sp.knowledge,
+                    "knowledge": visible_paths(sp.knowledge),
                 }
-                for sp in ws.all_indexed_spaces()
+                for sp in _listed_spaces(ws, args.space)
             },
         }
         _emit(
@@ -609,6 +648,27 @@ def _dispatch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _listed_spaces(ws: Workspace, space: str | None) -> list[Space]:
+    """The vaults a listing covers; the number of mounted vaults left out goes to stderr."""
+    listed = ws.visible_spaces(space)
+    left_out = len(ws.spaces) - len(listed)
+    if left_out:
+        sys.stderr.write(
+            f"labmemo: {left_out} more mounted vault{'s' if left_out > 1 else ''} not listed "
+            "(run from inside the vault, or name it with --space)\n"
+        )
+    return listed
+
+
+def _names_project(proj: ProjectSpec, target: str) -> bool:
+    names = (proj.name, proj.qualified, f"{proj.space}/{proj.name}", *proj.aliases)
+    return target.strip().lower() in {n.lower() for n in names}
+
+
+def _capped(lines: list[str], limit: int = 20) -> list[str]:
+    return lines if len(lines) <= limit else [*lines[:limit], f"  … {len(lines) - limit} more (`--json` lists all)"]
+
+
 def _cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
     targets = list(args.targets or ())
     with MemoDB(ws) as db:
@@ -653,11 +713,20 @@ def _cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
                             lines.append(f"  {o['rel']} -> {o['dst_id']} ({o.get('dst_status') or 'external'})")
                     if refs["incoming"]:
                         lines.append("\nCited / depended on by:")
-                        for inc in refs["incoming"][:20]:
-                            lines.append(f"  {inc['id']} [{inc['rel']} · {inc['status']}]: {inc['title']}")
+                        lines += _capped(
+                            [f"  {inc['id']} [{inc['rel']} · {inc['status']}]: {inc['title']}" for inc in refs["incoming"]]
+                        )
+                    indirect = [d for d in refs["active_impact"] if d["depth"] > 1]
+                    if indirect:
+                        lines.append("\nIndirect active dependents:")
+                        lines += _capped([f"  {d['id']} ({d['depth']} hops): {d['title']}" for d in indirect])
                 results.append(item)
                 text_blocks.append("\n".join(lines))
                 continue
+
+            abs_p = expand(tgt)
+            if _RECORD_ID_RE.search(tgt.strip()) and not os.path.exists(abs_p):
+                raise ConfigError(f"No visible record has the ID {tgt!r}")
 
             proj_match = None
             try:
@@ -665,7 +734,9 @@ def _cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
             except ConfigError:
                 pass
 
-            if proj_match is not None and (not os.path.isfile(expand(tgt)) or os.path.isdir(expand(tgt))):
+            if proj_match is not None and (
+                os.path.isdir(abs_p) or (_names_project(proj_match, tgt) and not os.path.isfile(abs_p))
+            ):
                 brief = build_project_brief(ws, db, proj_match, include_body=not args.brief)
                 t_lines = [brief]
                 item_p: dict[str, Any] = {"type": "project", "project": proj_match.qualified, "brief": brief}
@@ -677,7 +748,10 @@ def _cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
                         for h in hits:
                             t_lines.append(f"- {h['id']} ({h['kind']}): {h['title']} · {h['snippet']}")
                 if args.task or args.cmd_match:
-                    scenes = db.match_scenes(prompt=args.task, command=args.cmd_match, active_project=proj_match)
+                    scenes = visible_scenes(
+                        ws, db, prompt=args.task, command=args.cmd_match, active_project=proj_match
+                    )
+                    item_p["task_rules"] = scenes
                     if scenes:
                         t_lines.append("\nMatching task rules:")
                         for sc in scenes:
@@ -686,10 +760,9 @@ def _cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
                 text_blocks.append("\n".join(t_lines))
                 continue
 
-            abs_p = expand(tgt)
             rules = db.rules_for_paths([abs_p], space=args.space)
             mentions = db.search(os.path.basename(abs_p), space=args.space, limit=5) if os.path.basename(abs_p) else []
-            if rules or os.path.exists(abs_p):
+            if rules or (os.path.exists(abs_p) and not ws.is_hidden_for_caller(abs_p)):
                 item_f = {"type": "path", "path": abs_p, "rules": rules, "mentions": mentions}
                 flines = [f"Path check: {ws.display_path(abs_p)}"]
                 if rules:
@@ -769,9 +842,14 @@ def _cmd_record(ws: Workspace, args: argparse.Namespace) -> int:
 
         if act == "incident":
             lines = list(args.lines or ())
+            path_like = next((x for x in lines if args.on and _looks_like_path(x)), "")
+            if path_like:
+                raise ConfigError(
+                    f"{path_like!r} looks like a path: repeat `--on` for each path (`--on A --on B`), "
+                    "and write a body line as a sentence"
+                )
             if args.affects:
-                aff = f"{args.affects} ({args.extra_reason})" if args.extra_reason else args.affects
-                lines.append(f"Affects: {aff}")
+                lines.append(f"Affects: {args.affects}")
             res = w.incident(
                 args.project,
                 args.title,

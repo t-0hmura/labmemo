@@ -1,0 +1,575 @@
+"""Regression tests for hook session state, tool-target parsing, output budget, clearance, and CLI parsing."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import multiprocessing
+import os
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from labmemo.cli import main
+from labmemo.config import ConfigError, Workspace, atomic_write, load_workspace
+from labmemo.db import MemoDB
+from labmemo.hook import (
+    build_project_brief,
+    extract_tool_targets,
+    handle_hook_event,
+    normalize_client_event,
+    queue_for_agy,
+    run_hook_cli,
+)
+from labmemo.setup import init_workspace, mount_shared_space, register_project_in_config
+from labmemo.writer import Writer
+
+ENV_KEYS = ("LABMEMO_CONFIG", "LABMEMO_CACHE_DIR", "XDG_STATE_HOME", "LABMEMO_WORKER", "CLAUDE_CONFIG_DIR")
+
+
+class AuditCase(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = os.path.realpath(tmp.name)
+        self.cfg = os.path.join(self.base, "config", "config.json")
+        self.state = os.path.join(self.base, "state", "labmemo")
+        env = mock.patch.dict(
+            os.environ,
+            {
+                "LABMEMO_CONFIG": self.cfg,
+                "LABMEMO_CACHE_DIR": os.path.join(self.base, "cache"),
+                "XDG_STATE_HOME": os.path.join(self.base, "state"),
+                "CLAUDE_CONFIG_DIR": os.path.join(self.base, "claude"),
+            },
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("LABMEMO_WORKER", None)
+        init_workspace(config_path=self.cfg, user="alice")
+        self.proj = os.path.join(self.base, "work", "solubility-qsar")
+        register_project_in_config(load_workspace(self.cfg).personal, "solubility-qsar", self.proj)
+
+    # --- helpers ---
+    def add_vault(self, name: str, *, isolated: bool = False, project: str = "mol-prep") -> str:
+        root = os.path.join(self.base, name)
+        init_workspace(shared_dir=root, isolated=isolated)
+        mount_shared_space(load_workspace(self.cfg), name, root, isolated=isolated, apply=True)
+        pdir = os.path.join(root, project)
+        register_project_in_config(load_workspace(self.cfg).shared_spaces[name], project, pdir)
+        return pdir
+
+    def edit_config(self, **keys: object) -> None:
+        with open(self.cfg, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data.update(keys)
+        atomic_write(self.cfg, json.dumps(data))
+
+    def add_rule(self, target: str, rule: str, title: str = "Scaler overwrite", project: str = "solubility-qsar") -> None:
+        ws = load_workspace(self.cfg)
+        with MemoDB(ws) as db:
+            Writer(ws, db, today="2026-12-25").incident(project, title, ["Problem: x"], rule=rule, on=[target])
+
+    def event(self, client: str, cwd: str, name: str, **payload: object) -> str:
+        """Send one hook event through the same steps as ``labmemo hook`` and return the context text."""
+        base = {"hook_event_name": name, "session_id": "s1", "cwd": cwd, **payload}
+        ev = normalize_client_event(client, {k: v for k, v in base.items() if v is not None})
+        ws = load_workspace(self.cfg, cwd=cwd)
+        with MemoDB(ws) as db:
+            db.refresh()
+            return handle_hook_event(ws, db, ev)[0]
+
+    def edit(self, path: str, client: str = "claude", **payload: object) -> str:
+        return self.event(client, self.proj, "PreToolUse", tool_name="Edit", tool_input={"file_path": path}, **payload)
+
+    def cli(self, *args: str, cwd: str | None = None) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        old = os.getcwd()
+        os.chdir(cwd or self.base)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    rc = main(list(args))
+                except SystemExit as exc:
+                    rc = int(exc.code or 0)
+        finally:
+            os.chdir(old)
+        return rc, out.getvalue(), err.getvalue()
+
+    def stored_state(self) -> str:
+        text = ""
+        for root, _, names in os.walk(self.state):
+            for fn in names:
+                with open(os.path.join(root, fn), encoding="utf-8") as fh:
+                    text += fh.read()
+        return text
+
+
+class SessionStateTests(AuditCase):
+    def test_prompts_stay_in_the_vault_they_were_typed_in(self) -> None:
+        nda = self.add_vault("nda", isolated=True, project="virtual-screen")
+        lab = self.add_vault("chem-lab")
+        self.event("claude", self.proj, "UserPromptSubmit", prompt="personal-marker")
+        self.event("claude", nda, "UserPromptSubmit", prompt="nda-marker")
+        for cwd, own in ((nda, "nda-marker"), (lab, None), (self.proj, "personal-marker")):
+            out = self.event("claude", cwd, "SessionStart", source="compact")
+            for marker in ("nda-marker", "personal-marker"):
+                self.assertEqual(marker in out, marker == own, (cwd, marker))
+
+    def test_no_state_without_a_session_id(self) -> None:
+        for client in ("claude", "codex", "agy"):
+            self.event(client, self.proj, "UserPromptSubmit", prompt="anonymous-marker", session_id=None)
+        self.assertNotIn("anonymous-marker", self.stored_state())
+        out = self.event("claude", self.proj, "SessionStart", source="compact", session_id=None)
+        self.assertNotIn("anonymous-marker", out)
+
+    def test_sessions_with_a_common_id_prefix_and_other_clients_are_separate(self) -> None:
+        self.event("claude", self.proj, "UserPromptSubmit", prompt="first-marker", session_id="a" * 70 + "1")
+        for client, sid in (("claude", "a" * 70 + "2"), ("codex", "a" * 70 + "1")):
+            out = self.event(client, self.proj, "SessionStart", source="compact", session_id=sid)
+            self.assertNotIn("first-marker", out)
+
+    def test_secret_across_the_clip_boundary_is_redacted(self) -> None:
+        self.event("claude", self.proj, "UserPromptSubmit", prompt="x" * 385 + " sk-proj-" + "a1" * 30)
+        self.assertNotIn("sk-proj", self.stored_state())
+
+    def test_private_key_body_is_redacted(self) -> None:
+        head, tail = "-----BEGIN RSA " + "PRIVATE KEY-----", "-----END RSA " + "PRIVATE KEY-----"
+        self.event("claude", self.proj, "UserPromptSubmit", prompt=f"use {head}\nMIIEkeybody\n{tail} for the server")
+        self.event("claude", self.proj, "UserPromptSubmit", prompt=f"cut off {head}\nMIIEkeybody")
+        self.assertNotIn("MIIEkeybody", self.stored_state())
+        self.assertIn("for the server", self.stored_state())
+
+    def test_parallel_events_of_one_session_keep_every_prompt(self) -> None:
+        self.event("claude", self.proj, "SessionStart", source="startup")
+        original = MemoDB.match_prompt_references
+
+        def slow(self: MemoDB, *args: object, **kwargs: object) -> object:
+            time.sleep(0.1)
+            return original(self, *args, **kwargs)
+
+        ctx = multiprocessing.get_context("fork")
+        with mock.patch.object(MemoDB, "match_prompt_references", slow):
+            procs = [
+                ctx.Process(target=self.event, args=("claude", self.proj, "UserPromptSubmit"), kwargs={"prompt": f"parallel-{i}"})
+                for i in range(5)
+            ]
+            for p in procs:
+                p.start()
+            for p in procs:
+                p.join()
+        for i in range(5):
+            self.assertIn(f"parallel-{i}", self.stored_state())
+
+    def test_rule_shown_to_a_subagent_is_still_shown_to_the_main_agent(self) -> None:
+        self.add_rule("scripts/featurize.py", "Never pass --fit on test CSV.")
+        target = os.path.join(self.proj, "scripts", "featurize.py")
+        self.assertIn("Never pass --fit", self.edit(target, agent_id="sub-1"))
+        self.assertIn("Never pass --fit", self.edit(target))
+        self.assertEqual(self.edit(target), "")
+
+    def test_compaction_shows_rules_again_in_every_vault(self) -> None:
+        lab = self.add_vault("chem-lab")
+        self.add_rule("scripts/featurize.py", "Never pass --fit on test CSV.")
+        target = os.path.join(self.proj, "scripts", "featurize.py")
+        for cwd in (self.proj, lab):
+            self.assertIn("Never pass --fit", self.edit(target))
+            self.assertEqual(self.edit(target), "")
+            self.event("claude", cwd, "SessionStart", source="compact")
+        self.assertIn("Never pass --fit", self.edit(target))
+
+    def test_replayed_prompts_are_labelled_as_excerpts(self) -> None:
+        self.event("claude", self.proj, "UserPromptSubmit", prompt="scaffold split " * 60)
+        out = self.event("claude", self.proj, "SessionStart", source="compact")
+        self.assertIn("excerpts", out)
+        self.assertIn("…", out)
+
+
+class ToolTargetTests(AuditCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for rel in ("scripts/f.py", "scripts/g.py", "data/train set.csv", "Makefile"):
+            os.makedirs(os.path.dirname(os.path.join(self.proj, rel)), exist_ok=True)
+            atomic_write(os.path.join(self.proj, rel), "x\n")
+
+    def targets(self, tool: str, **tool_input: object) -> list[str]:
+        return [os.path.relpath(p, self.proj) for p in extract_tool_targets(tool, tool_input, self.proj)[0]]
+
+    def test_codex_patch_in_command(self) -> None:
+        patch = (
+            "*** Begin Patch\n*** Update File: data/train set.csv\n*** Move to: data/train.csv\n@@\n-python scripts/f.py\n"
+            "*** Add File: Makefile\n*** End Patch\n"
+        )
+        self.assertEqual(self.targets("apply_patch", command=patch), ["data/train set.csv", "data/train.csv", "Makefile"])
+        self.assertEqual(extract_tool_targets("apply_patch", {"command": patch}, self.proj)[1], "")
+        shell = f"cd data && apply_patch <<'EOF'\n{patch.replace('data/', '')}EOF\n"
+        self.assertEqual(self.targets("Bash", command=shell), ["data/train set.csv", "data/train.csv", "data/Makefile"])
+
+    def test_shell_commands(self) -> None:
+        for command, expected in (
+            ("cat x > scripts/f.py", ["scripts/f.py"]),
+            ("cat scripts/g.py >> Makefile 2>&1", ["Makefile"]),
+            ("cd scripts && python f.py", ["scripts/f.py"]),
+            ("cat scripts/f.py | tee scripts/g.py", ["scripts/g.py"]),
+            ("cat scripts/f.py  # see scripts/g.py\npython scripts/g.py", ["scripts/g.py"]),
+            ("cat > scripts/f.py <<'EOF'\nit's scripts/g.py\nEOF\npython Makefile.py", ["scripts/f.py", "Makefile.py"]),
+            ("python \\\n  scripts/f.py", ["scripts/f.py"]),
+            ("cat scripts/f.py; grep x scripts/g.py 2>/dev/null", []),
+            ("python scripts/f.py", ["scripts/f.py"]),
+            ("echo x>scripts/f.py", ["scripts/f.py"]),
+            ("(cd scripts && sed -i s/a/b/ f.py) && ls scripts/g.py", ["scripts/f.py"]),
+            ("git commit -m \"$(cat <<'EOF'\nFix scripts/f.py; isn't it\nEOF\n)\"", []),
+            ("cd \"$(git rev-parse --show-toplevel)\" && python scripts/f.py", ["scripts/f.py"]),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.targets("Bash", command=command), expected)
+
+    def test_working_directory_of_the_tool_call(self) -> None:
+        self.assertEqual(self.targets("exec_command", cmd="python f.py", workdir="scripts"), ["scripts/f.py"])
+        self.assertEqual(self.targets("run_command", CommandLine="python f.py", Cwd="scripts"), ["scripts/f.py"])
+
+
+class OutputBudgetTests(AuditCase):
+    def test_any_positive_limit_holds(self) -> None:
+        for limit in (1, 10, 14, 15, 23, 24, 60):
+            self.edit_config(max_chars=limit)
+            out = self.event("claude", self.proj, "SessionStart", source="startup", session_id=f"s{limit}")
+            self.assertTrue(out)
+            self.assertLessEqual(len(out), limit)
+
+    def test_a_clipped_rule_is_shown_at_the_next_edit(self) -> None:
+        self.add_rule("scripts/featurize.py", "First rule. " + "a" * 150, title="One")
+        self.add_rule("scripts/featurize.py", "Second rule. " + "b" * 150, title="Two")
+        self.edit_config(max_chars=450)
+        target = os.path.join(self.proj, "scripts", "featurize.py")
+        shown = [self.edit(target) for _ in range(3)]
+        for full in ("a" * 150, "b" * 150):
+            self.assertEqual(sum(full in out for out in shown), 1)
+        self.assertEqual(shown[2], "")
+
+    def test_a_rule_longer_than_the_limit_is_shown_once(self) -> None:
+        self.add_rule("scripts/featurize.py", "Long rule. " + "a" * 300)
+        self.edit_config(max_chars=200)
+        target = os.path.join(self.proj, "scripts", "featurize.py")
+        self.assertIn("Long rule.", self.edit(target))
+        self.assertEqual(self.edit(target), "")
+
+    def test_agy_queue_keeps_what_did_not_fit(self) -> None:
+        self.edit_config(max_chars=400)
+        targets = []
+        for name, letter in (("one.py", "a"), ("two.py", "b")):
+            self.add_rule(f"scripts/{name}", f"Rule {letter * 200}", title=f"Case {name}")
+            targets.append(os.path.join(self.proj, "scripts", name))
+        for t in targets:
+            self.assertEqual(self.edit(t, client="agy"), "")
+        shown = [self.event("agy", self.proj, "PreInvocation", invocationNum=n) for n in (1, 2, 3)]
+        for letter in "ab":
+            self.assertEqual(sum(letter * 200 in out for out in shown), 1)
+        self.assertEqual(shown[2], "")
+
+
+class AgyQueueTests(AuditCase):
+    def test_queued_notice_reaches_the_agent_it_was_queued_for(self) -> None:
+        ws = load_workspace(self.cfg, cwd=self.proj)
+        queue_for_agy(ws, "s1", "root-notice")
+        queue_for_agy(ws, "s1", "subagent-notice", agent_id="sub-1")
+        for conversation, own, other in (("sub-1", "subagent-notice", "root-notice"), ("s1", "root-notice", "subagent-notice")):
+            out = self.event(
+                "agy", self.proj, "PreInvocation", conversationId=conversation, rootConversationId="s1", invocationNum=1
+            )
+            self.assertIn(own, out)
+            self.assertNotIn(other, out)
+
+
+class ClearanceTests(AuditCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.hidden = os.path.join(self.base, "work", "virtual-screen")
+        register_project_in_config(load_workspace(self.cfg).personal, "virtual-screen", self.hidden)
+        for root, marker in ((self.hidden, "hidden-marker"), (self.proj, "open-marker")):
+            atomic_write(os.path.join(root, "AGENTS.md"), f"# p\n\n## State\n- s\n\n## Constraints\n- S1: {marker}\n")
+        self.restricted = os.path.join(self.base, "config", "restricted.txt")
+        atomic_write(self.restricted, self.hidden + "\n")
+        self.edit_config(restricted_lists=["restricted.txt"])
+        self.nda = self.add_vault("nda", isolated=True)
+        with MemoDB(load_workspace(self.cfg)) as db:
+            db.refresh()
+
+    def test_worker_sees_nothing_of_a_restricted_project(self) -> None:
+        for args in (("show", "virtual-screen", "--brief"), ("show", self.hidden), ("show",)):
+            self.assertIn("hidden-marker", self.cli(*args, cwd=self.hidden)[1])
+        with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
+            for args in (
+                ("show", "virtual-screen", "--brief"),
+                ("show", self.hidden),
+                ("show",),
+                ("hook", "claude", "--dry-run", "--cwd", self.hidden),
+                ("project", "list"),
+                ("project", "list", "--json"),
+            ):
+                with self.subTest(args=args):
+                    _, out, _ = self.cli(*args, cwd=self.hidden)
+                    self.assertNotIn("hidden-marker", out)
+                    self.assertNotIn("virtual-screen", out)
+            self.assertIn("projects=1", self.cli("project", "space", "list")[1])
+            self.assertIn("open-marker", self.cli("show", "solubility-qsar", "--brief")[1])
+
+    def test_worker_brief_omits_restricted_files_of_a_visible_project(self) -> None:
+        ws = load_workspace(self.cfg)
+        with MemoDB(ws) as db:
+            w = Writer(ws, db, today="2026-12-25")
+            w.decide("solubility-qsar", "Use ECFP4", "use ECFP4", title="ECFP4")
+            w.decide("solubility-qsar", "Use D-MPNN", "use D-MPNN", title="D-MPNN", depends=["solubility-qsar:D9"])
+        atomic_write(self.restricted, os.path.join(self.proj, "DECISIONS.md") + "\n")
+        self.assertIn("Active decisions: 2", self.cli("show", "solubility-qsar")[1])
+        with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
+            out = self.cli("show", "solubility-qsar")[1]
+        self.assertIn("Active decisions: 0", out)
+        self.assertNotIn("Check premise", out)
+
+    def test_worker_gets_no_task_rules_from_a_restricted_file(self) -> None:
+        rules = os.path.join(self.hidden, "RULES.md")
+        atomic_write(rules, "# Rules\n\n## Docking\n- docking-marker\n")
+        atomic_write(
+            os.path.join(self.base, "config", "scenes.tsv"),
+            f"scene\tprompt_re\tcmd_re\tpath_globs\tscope\tsource\ndocking\tdock\tdock\t\t*\t{rules}#Docking\n",
+        )
+        self.edit_config(scenes=["scenes.tsv"])
+        for worker in (False, True):
+            with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"} if worker else {}):
+                hook = self.event("claude", self.proj, "UserPromptSubmit", prompt="dock the ligands", session_id=f"w{worker}")
+                show = self.cli("show", "solubility-qsar", "--task", "dock")[1]
+                dry = self.cli("hook", "claude", "--dry-run", "--cwd", self.proj, "--command", "dock run")[1]
+            self.assertEqual("docking-marker" in hook, not worker)
+            self.assertEqual("docking: " in show, not worker)
+            self.assertEqual("scene:docking" in dry, not worker)
+
+    def test_brief_follows_the_visibility_predicate_for_any_caller(self) -> None:
+        track = os.path.join(self.proj, "AGENTS.md")
+        atomic_write(track, "# p\n\n## State\n- state-marker\n\n## Constraints\n- S1: open-marker\n")
+        ws = load_workspace(self.cfg)
+        with MemoDB(ws) as db:
+            Writer(ws, db, today="2026-12-25").decide(
+                "solubility-qsar", "Use ECFP4", "use ECFP4", title="title-marker", depends=["solubility-qsar:D9"]
+            )
+        markers = {track: ("state-marker", "open-marker"), os.path.join(self.proj, "DECISIONS.md"): ("title-marker", "decisions: 1")}
+        for hidden in (None, *markers):
+            with mock.patch.object(Workspace, "is_hidden_for_caller", lambda _, path, hidden=hidden: path == hidden):
+                outputs = (
+                    self.cli("show", "solubility-qsar")[1],
+                    self.cli("hook", "claude", "--dry-run", "--cwd", self.proj)[1],
+                    self.event("claude", self.proj, "SessionStart", source="startup"),
+                )
+            for out in outputs:
+                for path, texts in markers.items():
+                    for text in texts:
+                        self.assertEqual(text in out, path != hidden, (hidden, text))
+
+    def test_listings_cover_visible_vaults_only(self) -> None:
+        for args in (("project", "list"), ("project", "list", "--json"), ("project", "space", "list")):
+            with self.subTest(args=args):
+                _, out, err = self.cli(*args)
+                self.assertIn("personal", out)
+                self.assertNotIn("nda", out)
+                self.assertIn("1 more mounted vault", err)
+                _, out, _ = self.cli(*args, cwd=self.nda)
+                self.assertIn("nda", out)
+                self.assertNotIn(os.path.dirname(self.cfg), out)
+
+    def test_vault_nested_in_a_personal_project_shows_no_personal_brief(self) -> None:
+        outer = os.path.join(self.base, "work")
+        register_project_in_config(load_workspace(self.cfg).personal, "monorepo", outer)
+        atomic_write(os.path.join(outer, "AGENTS.md"), "# m\n\n## Constraints\n- S1: outer-marker\n")
+        for name, isolated in (("client-x", True), ("team-y", False)):
+            # The personal index is filled first, so that a leak would have something to show
+            self.assertIn("outer-marker", self.event("claude", outer, "SessionStart", source="startup"))
+            root = os.path.join(outer, name)
+            init_workspace(shared_dir=root, isolated=isolated)
+            mount_shared_space(load_workspace(self.cfg), name, root, isolated=isolated, apply=True)
+            with self.subTest(vault=name):
+                for event, extra in (("SessionStart", {"source": "startup"}), ("UserPromptSubmit", {"prompt": "go"})):
+                    self.assertNotIn("outer-marker", self.event("claude", root, event, **extra))
+                self.assertNotIn("outer-marker", self.cli("hook", "claude", "--dry-run", "--cwd", root)[1])
+                self.assertNotIn("outer-marker", self.cli("show", cwd=root)[1])
+                ws = load_workspace(self.cfg, cwd=root)
+                with MemoDB(ws) as db, self.assertRaises(ConfigError):
+                    build_project_brief(ws, db, ws.personal.projects["monorepo"])
+
+    def test_hook_brief_requires_a_visible_vault(self) -> None:
+        payload = json.dumps({"hook_event_name": "SessionStart", "session_id": "s1", "cwd": self.proj, "source": "startup"})
+        for space, shown in (("personal", True), ("nda", False)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                run_hook_cli("claude", config_path=self.cfg, space=space, stdin_text=payload)
+            self.assertEqual("open-marker" in out.getvalue(), shown)
+
+
+class HookFailureTests(AuditCase):
+    def test_failure_leaves_one_line_and_exit_0(self) -> None:
+        atomic_write(self.cfg, "<<<<<<< HEAD\n{}\n")
+        payload = json.dumps({"hook_event_name": "SessionStart", "session_id": "s1", "cwd": self.proj})
+        for _ in range(2):
+            self.assertEqual(run_hook_cli("claude", config_path=self.cfg, stdin_text=payload), 0)
+        with open(os.path.join(self.state, "hook-error.log"), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("claude", lines[0])
+        self.assertIn("invalid JSON", lines[0])
+
+    def test_dry_run_reports_the_failure(self) -> None:
+        atomic_write(self.cfg, "{broken")
+        rc, _, err = self.cli("hook", "claude", "--dry-run")
+        self.assertEqual(rc, 2)
+        self.assertIn("invalid JSON", err)
+
+
+class ClaudeInstructionLoadingTests(AuditCase):
+    def test_status_is_not_repeated_when_claude_loads_agents_md(self) -> None:
+        atomic_write(os.path.join(self.proj, "AGENTS.md"), "# p\n\n## State\n- state-marker\n\n## Constraints\n- S1: rule-marker\n")
+        first = self.event("claude", self.proj, "SessionStart", source="startup")
+        self.assertIn("state-marker", first)
+        for plugin in ("agents-md@builtin", "cc-plugin-agents-md@builtin"):
+            for mode, repeated in (("claude-md-and-agents-md", False), ("claude-md", True)):
+                settings = {"pluginConfigs": {plugin: {"options": {"instructionFiles": mode}}}}
+                atomic_write(os.path.join(self.base, "claude", "settings.json"), json.dumps(settings))
+                out = self.event("claude", self.proj, "SessionStart", source="startup")
+                self.assertEqual("state-marker" in out, repeated, (plugin, mode))
+                self.assertIn("rule-marker", out)
+
+
+class CommandLineTests(AuditCase):
+    def log_text(self) -> str:
+        with open(os.path.join(self.proj, "LOG.md"), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_bare_project_lists(self) -> None:
+        rc, out, _ = self.cli("project")
+        self.assertEqual(rc, 0)
+        self.assertIn("solubility-qsar", out)
+
+    def test_incident_body_after_the_options(self) -> None:
+        rc, _, err = self.cli(
+            "record", "incident", "solubility-qsar", "Scaler overwrite", "Problem: --fit ran on test",
+            "--rule", "Never pass --fit.", "--on", "scripts/f.py", "Impact: RMSE changed", "Fix: reran", "--json",
+        )  # fmt: skip
+        self.assertEqual(rc, 0, err)
+        rc, _, err = self.cli(
+            f"--config={self.cfg}", "--space", "personal", "record", "incident", "--minor", "solubility-qsar", "Seed typo"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Seed typo", self.log_text())
+        text = self.log_text()
+        for part in ("Problem: --fit ran on test", "Impact: RMSE changed", "Fix: reran", "On: scripts/f.py"):
+            self.assertIn(part, text)
+
+    def test_incident_reason_after_affects_none_is_kept(self) -> None:
+        rc, _, err = self.cli(
+            "record", "incident", "solubility-qsar", "Seed mix-up", "--rule", "Fix the seed.", "--on", "none",
+            "--affects", "none", "No file names the seed",
+        )  # fmt: skip
+        self.assertEqual(rc, 0, err)
+        self.assertIn("No file names the seed", self.log_text())
+        self.assertIn("Affects: none", self.log_text())
+
+    def test_second_path_after_one_on_is_refused_with_guidance(self) -> None:
+        before = self.log_text()
+        rc, _, err = self.cli(
+            "record", "incident", "solubility-qsar", "Overwrite", "Problem: x", "--rule", "R.", "--on", "scripts/f.py", "scripts/g.py"
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("--on", err)
+        self.assertIn("scripts/g.py", err)
+        self.assertEqual(self.log_text(), before)
+
+    def test_incident_usage_errors_and_help(self) -> None:
+        self.assertEqual(self.cli("record", "incident", "solubility-qsar")[0], 2)
+        self.assertEqual(self.cli("record", "incident", "solubility-qsar", "T", "--nope")[0], 2)
+        rc, out, _ = self.cli("record", "incident", "--help")
+        self.assertEqual(rc, 0)
+        self.assertIn("project title", out)
+
+    def test_conflicting_options_are_refused(self) -> None:
+        for args in (
+            ("record", "decide", "solubility-qsar", "Use ECFP4", "use ECFP4", "--git-id", "--sequential-id"),
+            ("promote", "--to", "chem-lab", "--list", "--accept", "p1"),
+            ("init", "--isolated"),
+        ):
+            with self.subTest(args=args):
+                rc, out, err = self.cli(*args)
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn("--", err)
+
+    def test_unknown_ids_are_errors(self) -> None:
+        lab = self.add_vault("chem-lab")
+        self.add_rule(".", "Keep raw data read-only.")
+        for cwd in (self.proj, lab):
+            for target in ("solubility-qsar:D99", "chem-lab/mol-prep:D99", "D99", "D-20261225-alice-1a2b", "doc:no-such-note"):
+                with self.subTest(cwd=cwd, target=target):
+                    rc, out, err = self.cli("show", target, cwd=cwd)
+                    self.assertEqual((rc, out), (2, ""))
+                    self.assertIn(target, err)
+        self.assertIn("Keep raw data", self.cli("show", "scripts/new.py", cwd=self.proj)[1])
+
+    def test_legacy_history_and_dependents_accept_both_id_forms(self) -> None:
+        self.assertEqual(self.cli("record", "decide", "solubility-qsar", "Use ECFP4", "use ECFP4")[0], 0)
+        for command, key in (("history", "history"), ("dependents", "refs")):
+            for target in (("solubility-qsar", "D1"), ("solubility-qsar:D1",), ("solubility-qsar:D1", "solubility-qsar:D1")):
+                with self.subTest(command=command, target=target):
+                    rc, out, err = self.cli(command, *target, "--json")
+                    self.assertEqual(rc, 0, err)
+                    self.assertIn(key, json.loads(out)[0])
+
+    def test_legacy_forms_without_an_equivalent_are_refused(self) -> None:
+        with mock.patch("labmemo.cli.check_workspace") as check:
+            for args in (
+                ("papers", "--update"),
+                ("decisions", "solubility-qsar", "--offset", "5"),
+                ("decisions", "solubility-qsar", "--offset=5"),
+                ("refs", "solubility-qsar:D1", "--cites"),
+                ("refs", "solubility-qsar:D1", "--used-in"),
+                ("refs", "--check", "--edges"),
+            ):
+                with self.subTest(args=args):
+                    rc, out, err = self.cli(*args)
+                    self.assertEqual((rc, out), (2, ""))
+                    self.assertTrue(err)
+            check.assert_not_called()
+        self.assertEqual(self.cli("decisions", "solubility-qsar")[0], 0)
+
+
+class ShowOutputTests(AuditCase):
+    def test_refs_text_shows_indirect_dependents_and_remainders(self) -> None:
+        ws = load_workspace(self.cfg)
+        with MemoDB(ws) as db:
+            w = Writer(ws, db, today="2026-12-25")
+            w.decide("solubility-qsar", "Use scaffold split", "scaffold split", title="Split")
+            w.decide("solubility-qsar", "Use ECFP4", "ECFP4", title="Fingerprint", depends=["solubility-qsar:D1"])
+            w.decide("solubility-qsar", "Use D-MPNN", "D-MPNN", title="Model", depends=["solubility-qsar:D2"])
+        rc, out, _ = self.cli("show", "solubility-qsar:D1", "--refs")
+        self.assertEqual(rc, 0)
+        self.assertIn("solubility-qsar:D3 (2 hops", out)
+        with MemoDB(ws) as db:
+            w = Writer(ws, db, today="2026-12-25")
+            for i in range(24):
+                w.decide("solubility-qsar", f"Variant {i}", "yes", title=f"Variant {i}", depends=["solubility-qsar:D1"])
+        out = self.cli("show", "solubility-qsar:D1", "--refs")[1]
+        self.assertIn("5 more", out)
+
+    def test_task_rules_are_in_json(self) -> None:
+        atomic_write(os.path.join(self.base, "config", "RULES.md"), "# Rules\n\n## Splitting\n- Use scaffold split.\n")
+        atomic_write(
+            os.path.join(self.base, "config", "scenes.tsv"),
+            "scene\tprompt_re\tcmd_re\tpath_globs\tscope\tsource\nsplit\tscaffold\ttrain\\.py\t\t*\tRULES.md#Splitting\n",
+        )
+        self.edit_config(scenes=["scenes.tsv"])
+        for option, value in (("--task", "scaffold split"), ("--command", "python train.py")):
+            with self.subTest(option=option):
+                self.assertIn("split: ", self.cli("show", "solubility-qsar", option, value)[1])
+                item = json.loads(self.cli("show", "solubility-qsar", option, value, "--json")[1])[0]
+                self.assertEqual([r["name"] for r in item["task_rules"]], ["split"])
+
+
+if __name__ == "__main__":
+    unittest.main()

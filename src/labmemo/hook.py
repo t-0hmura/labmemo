@@ -1,28 +1,30 @@
 """Unified 3-event passive memory hooks for Claude Code, Codex CLI, and Antigravity (`agy`).
 
-Events handled (<35 ms warm, zero tool denial, zero custom shell parser, zero Stop apology blocking):
+Events handled (<35 ms warm, zero tool denial, shell commands split with ``shlex``, zero Stop apology blocking):
 1. ``SessionStart`` (and post-compaction resume): concise project status, constraints, domain rules,
    stale-premise alerts, and (if ``keep_prompts``) redacted user instructions from before compaction.
 2. ``UserPromptSubmit`` (and ``agy`` turn-start ``PreInvocation``): up to 5 one-line pointers for named
    projects, record IDs, DOIs/arXiv IDs, papers, 2-keyword matches, and matching task/scene rules.
 3. ``PreToolUse`` (write/edit/exec tools): past-failure ``Rule:`` lines for target files/directories
-   plus matching task/scene ``Required`` / ``必須`` sections, emitted once per session.
+   plus matching task/scene ``Required`` / ``必須`` sections, emitted once per session, subagent, and compaction.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import sys
 import time
 
-from .config import ProjectSpec, Workspace, atomic_write, expand, load_workspace, locked_dir
+from .config import ConfigError, ProjectSpec, Workspace, atomic_write, expand, load_workspace, locked_dir
 from .db import MemoDB
 from .text import SECRET_PATTERNS, short_hash
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from typing import Any
 
 _H2_RE = re.compile(r"^##\s+(.+?)\s*$")
@@ -49,6 +51,20 @@ WRITE_OR_EXEC_TOOLS = frozenset(
 )
 
 _AGY_REREAD_BYTES = 256 << 10
+_CLIP_MARK = "\n… (truncated)"
+_PROMPT_CHARS = 400
+_PROMPTS_REPLAYED = 8
+
+# Commands that only read their arguments: reading a file never shows its edit rules
+_READ_ONLY_COMMANDS = frozenset({"cat", "head", "tail", "less", "grep", "rg", "ls", "stat", "wc", "diff"})
+_SHELL_OPERATORS = "();<>|&\n"
+_HEREDOC_RE = re.compile(
+    r"(?<!<)<<-?[ \t]*(['\"\\]?)([A-Za-z_][\w.-]*)\1?([^\n]*)\n.*?(?:^[ \t]*\2[ \t]*$|\Z)", re.M | re.S
+)
+_PATCH_FILE_RE = re.compile(r"^\*\*\* (?:(?:Update|Add|Delete) File|Move to):[ \t]*(.+?)[ \t\r]*$", re.M)
+_PRIVATE_KEY_RE = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S
+)
 
 
 def normalize_client_event(client: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -63,7 +79,7 @@ def normalize_client_event(client: str, payload: dict[str, Any]) -> dict[str, An
                 t_args = json.loads(t_args)
             except ValueError:
                 t_args = {}
-        conv = str(payload.get("conversationId") or payload.get("session_id") or "default")
+        conv = str(payload.get("conversationId") or payload.get("session_id") or "")
         root_conv = str(payload.get("rootConversationId") or conv)
         is_subagent = bool(conv and root_conv and conv != root_conv)
         if ev_raw == "PreInvocation":
@@ -99,7 +115,7 @@ def normalize_client_event(client: str, payload: dict[str, Any]) -> dict[str, An
         "client": client,
         "event": ev,
         "raw_event": ev,
-        "session_id": str(payload.get("session_id") or payload.get("thread_id") or "default"),
+        "session_id": str(payload.get("session_id") or payload.get("thread_id") or ""),
         "agent_id": str(payload.get("agent_id") or ""),
         "transcript_path": str(payload.get("transcript_path") or ""),
         "cwd": str(payload.get("cwd") or os.getcwd()),
@@ -171,64 +187,103 @@ def _agy_is_repeated_prompt(st: dict[str, Any], prompt: str, newest: str) -> tup
     return False, True
 
 
-def extract_tool_targets(tool_name: str, tool_input: dict[str, Any], cwd: str) -> tuple[list[str], str]:
-    """Extract target file paths and shell command string using structured keys + ``shlex.split``."""
-    paths: list[str] = []
-    cmd_str = ""
+def _shell_targets(command: str, cwd: str) -> tuple[list[str], str]:
+    """Paths a shell command line may change: ``>`` targets and the arguments of commands that are not read-only.
 
+    Each command of the line is judged on its own, relative to the directory set by an earlier ``cd``.
+    Also returns the directory after the last command.
+    """
+    import shlex
+
+    script = _HEREDOC_RE.sub(r"\3\n", command.replace("\\\n", " "))
+    lexer = shlex.shlex(script, posix=True, punctuation_chars=_SHELL_OPERATORS)
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        tokens = script.split()
+
+    paths: list[str] = []
+    here = cwd
+    words: list[str] = []
+    redirect = comment = False
+
+    def add(word: str) -> None:
+        cand = expand(word.strip("\"'"), here)
+        if os.path.exists(cand) or os.path.isdir(os.path.dirname(cand)):
+            paths.append(cand)
+
+    for tok in [*tokens, "\n"]:
+        if tok and not tok.strip(_SHELL_OPERATORS):
+            comment = comment and "\n" not in tok
+            redirect = ">" in tok and "(" not in tok
+            if comment or redirect or tok == "<":
+                continue
+            name = os.path.basename(words[0]) if words else ""
+            if name == "cd":
+                dest = next((expand(w, here) for w in words[1:] if not w.startswith("-")), here)
+                here = dest if os.path.isdir(dest) else here
+            elif name not in _READ_ONLY_COMMANDS:
+                for w in words[1:]:
+                    if not w.startswith("-") and "://" not in w and "=" not in w and ("/" in w or "." in w):
+                        add(w)
+            words = []
+        elif comment or tok.startswith("#"):
+            comment = True
+        elif redirect:
+            redirect = False
+            if tok != "-" and not tok.isdigit() and not tok.startswith("/dev/"):
+                add(tok)
+        else:
+            words.append(tok)
+    return paths, here
+
+
+def extract_tool_targets(tool_name: str, tool_input: dict[str, Any], cwd: str) -> tuple[list[str], str]:
+    """Extract target file paths and the shell command string (empty for a patch) from a tool call."""
+    base = next(
+        (expand(v.strip(), cwd) for k in ("workdir", "cwd", "Cwd") if isinstance(v := tool_input.get(k), str) and v.strip()),
+        cwd,
+    )
+    paths: list[str] = []
     for key in ("file_path", "path", "notebook_path", "Path", "TargetFile", "AbsolutePath", "FilePath"):
         val = tool_input.get(key)
         if isinstance(val, str) and val.strip():
-            paths.append(expand(val.strip(), cwd))
+            paths.append(expand(val.strip(), base))
 
-    # Codex apply_patch header extraction
-    patch_txt = tool_input.get("patch") or tool_input.get("input") or ""
-    if tool_name == "apply_patch" and isinstance(patch_txt, str):
-        for m in re.finditer(r"^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$", patch_txt, re.M):
-            paths.append(expand(m.group(1).strip(), cwd))
-
-    for ckey in ("command", "cmd", "CommandLine"):
-        val = tool_input.get(ckey)
-        if isinstance(val, str) and val.strip():
-            cmd_str = val.strip()
-            break
-
+    cmd_str = next(
+        (v.strip() for k in ("command", "cmd", "CommandLine") if isinstance(v := tool_input.get(k), str) and v.strip()),
+        "",
+    )
+    # Codex sends the patch of ``apply_patch`` in ``command``; a shell command can also carry one
+    patch_txt = cmd_str if "*** Begin Patch" in cmd_str else ""
+    if tool_name == "apply_patch":
+        patch_txt = str(tool_input.get("patch") or tool_input.get("input") or cmd_str)
+        cmd_str = ""
     if cmd_str:
-        import shlex
-
-        try:
-            toks = shlex.split(cmd_str, comments=True, posix=True)
-        except ValueError:
-            toks = cmd_str.split()
-        # Skip pure read-only inspection commands so reading files never spams edit rules
-        read_only_cmds = {"cat", "head", "tail", "less", "grep", "rg", "ls", "stat", "wc", "diff"}
-        first_cmd = os.path.basename(toks[0]) if toks else ""
-        if first_cmd not in read_only_cmds:
-            for tok in toks[1:]:
-                if tok.startswith("-") or "://" in tok or "=" in tok:
-                    continue
-                if "/" in tok or "." in tok:
-                    cand = expand(tok.strip("\"'"), cwd)
-                    if os.path.exists(cand) or os.path.isdir(os.path.dirname(cand)):
-                        paths.append(cand)
-
+        found, base = _shell_targets(cmd_str, base)
+        paths.extend(found)
+    paths.extend(expand(m.group(1), base) for m in _PATCH_FILE_RE.finditer(patch_txt))
     return list(dict.fromkeys(paths)), cmd_str
 
 
 def redact_secrets(text: str) -> str:
-    out = text
+    out = _PRIVATE_KEY_RE.sub("[REDACTED]", text)
     for _, pat in SECRET_PATTERNS:
         out = pat.sub("[REDACTED]", out)
     return out
 
 
 def _client_autoloads_agents_md(client: str, proj_root: str, cwd: str) -> bool:
-    """Avoid injecting ``AGENTS.md`` twice when Codex, Antigravity, or Claude (`@AGENTS.md`) already loaded it."""
+    """Avoid injecting ``AGENTS.md`` twice when Codex, Antigravity, or Claude (`@AGENTS.md`, or the instruction
+    setting written by ``labmemo setup claude``) already loaded it."""
     if os.path.realpath(proj_root) != os.path.realpath(cwd):
         return False
     if client in ("codex", "agy") and os.path.isfile(os.path.join(proj_root, "AGENTS.md")):
         return True
     if client == "claude":
+        if os.path.isfile(os.path.join(proj_root, "AGENTS.md")) and _claude_loads_both_files():
+            return True
         cm = os.path.join(proj_root, "CLAUDE.md")
         if os.path.isfile(cm):
             try:
@@ -237,6 +292,20 @@ def _client_autoloads_agents_md(client: str, proj_root: str, cwd: str) -> bool:
                         return True
             except OSError:
                 pass
+    return False
+
+
+def _claude_loads_both_files() -> bool:
+    """Whether the user settings of Claude Code load ``AGENTS.md`` together with ``CLAUDE.md``."""
+    settings = os.path.join(expand(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"), "settings.json")
+    try:
+        with open(settings, encoding="utf-8") as fh:
+            plugins = json.load(fh)["pluginConfigs"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    for plugin in ("cc-plugin-agents-md@builtin", "agents-md@builtin"):
+        with contextlib.suppress(KeyError, TypeError):
+            return plugins[plugin]["options"]["instructionFiles"] == "claude-md-and-agents-md"
     return False
 
 
@@ -268,56 +337,105 @@ def _read_must_section(path: str, section_name: str = "") -> str:
 
 
 class SessionState:
-    """Lightweight per-session JSON state in local ``state_dir/sessions/<sid>.json`` (`0600`)."""
+    """JSON state of one client session in ``state_dir/sessions/`` (`0600`), with one bucket per vault and subagent.
 
-    def __init__(self, state_dir: str, session_id: str) -> None:
-        safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:64] or "default"
-        self.dir = os.path.join(state_dir, "sessions")
-        self.path = os.path.join(self.dir, f"{safe_id}.json")
+    Without a session ID nothing is read or stored.
+    """
 
-    def load(self) -> dict[str, Any]:
-        if not os.path.isfile(self.path):
-            return {"shown_projects": [], "shown_rules": [], "shown_scenes": [], "prompts": [], "agy_queue": []}
-        try:
-            with open(self.path, encoding="utf-8") as fh:
-                d = json.load(fh)
-            if isinstance(d, dict):
-                d.setdefault("shown_projects", [])
-                d.setdefault("shown_rules", [])
-                d.setdefault("shown_scenes", [])
-                d.setdefault("prompts", [])
-                d.setdefault("agy_queue", [])
-                return d
-        except (OSError, ValueError):
-            pass
-        return {"shown_projects": [], "shown_rules": [], "shown_scenes": [], "prompts": [], "agy_queue": []}
+    def __init__(self, ws: Workspace, client: str, session_id: str, agent_id: str = "") -> None:
+        sp = ws.spaces.get(ws.active_space, ws.personal)
+        self.bucket = f"{sp.name}|{os.path.realpath(sp.root)}|{agent_id}"
+        self.buckets: dict[str, dict[str, Any]] = {}
+        self.dir = os.path.join(ws.state_dir, "sessions")
+        self.path = ""
+        if session_id:
+            safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:40]
+            key = short_hash(f"{client}\n{session_id}\n{os.path.realpath(ws.config_path)}\n{ws.is_worker}", 12)
+            self.path = os.path.join(self.dir, f"{client}-{safe_id}-{key}.json")
 
-    def save(self, data: dict[str, Any]) -> None:
+    @contextlib.contextmanager
+    def locked(self) -> Iterator[dict[str, Any]]:
+        """Yield the current bucket, holding the session lock from loading to the end of the block."""
+        if not self.path:
+            yield self._current()
+            return
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
-        with locked_dir(self.dir, lock_name=".session.lock", shared=False):
-            atomic_write(self.path, json.dumps(data, ensure_ascii=False), private=True)
+        with locked_dir(self.dir, lock_name=f".{os.path.basename(self.path)}.lock", shared=False):
+            try:
+                with open(self.path, encoding="utf-8") as fh:
+                    loaded = json.load(fh)["buckets"]
+                self.buckets = {k: v for k, v in loaded.items() if isinstance(v, dict)}
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                self.buckets = {}
+            yield self._current()
+
+    def _current(self) -> dict[str, Any]:
+        st = self.buckets.setdefault(self.bucket, {})
+        for key in ("shown_projects", "shown_rules", "shown_scenes", "prompts", "agy_queue"):
+            st.setdefault(key, [])
+        return st
+
+    def forget_shown(self) -> None:
+        """Mark everything as not shown yet: a compaction drops it from the context of the whole session."""
+        for st in self.buckets.values():
+            st.update(shown_projects=[], shown_rules=[], shown_scenes=[])
+
+    def save(self) -> None:
+        if self.path:
+            atomic_write(self.path, json.dumps({"buckets": self.buckets}, ensure_ascii=False), private=True)
 
 
-def queue_for_agy(ws: Workspace, session_id: str, text: str) -> None:
-    """Helper allowing external tool guards on Antigravity (`agy`) to queue context for next ``PreInvocation``."""
+def queue_for_agy(ws: Workspace, session_id: str, text: str, *, agent_id: str = "") -> None:
+    """Helper allowing external tool guards on Antigravity (`agy`) to queue context for next ``PreInvocation``.
+
+    ``session_id`` is the root conversation; ``agent_id`` is the subagent's own conversation, empty for the root.
+    """
     if not text or not text.strip():
         return
-    st_store = SessionState(ws.state_dir, session_id)
-    st = st_store.load()
-    st["agy_queue"].append(text.strip())
-    st_store.save(st)
+    store = SessionState(ws, "agy", session_id, agent_id)
+    with store.locked() as st:
+        st["agy_queue"].append(text.strip())
+        store.save()
+
+
+def _prompt_replay(prompts: list[str]) -> str:
+    return (
+        f"labmemo · User prompts before compaction (excerpts: at most the last {_PROMPTS_REPLAYED}, credentials redacted, "
+        f"first {_PROMPT_CHARS} characters each):\n" + "\n".join(prompts[-_PROMPTS_REPLAYED:])
+    )
+
+
+def visible_scenes(ws: Workspace, db: MemoDB, **query: Any) -> list[dict[str, Any]]:
+    """Matching task rules whose source file the caller may see."""
+    return [sc for sc in db.match_scenes(**query) if not ws.is_hidden_for_caller(sc["source_path"])]
+
+
+def _visible_project(ws: Workspace, proj: ProjectSpec | None) -> ProjectSpec | None:
+    """``proj`` when the caller may see it from the active vault."""
+    if proj is None or ws.is_hidden_for_caller(proj.root):
+        return None
+    return proj if any(sp.name == proj.space for sp in ws.visible_spaces()) else None
 
 
 def build_project_brief(ws: Workspace, db: MemoDB, proj: ProjectSpec, *, include_body: bool = True) -> str:
-    """Build Block 1: concise project status, constraints, domain rules, decision count, and stale premises."""
+    """Build Block 1: concise project status, constraints, domain rules, decision count, and stale premises.
+
+    Raises ``ConfigError`` for a project the caller may not see.
+    """
+    if _visible_project(ws, proj) is None:
+        raise ConfigError(f"Project {proj.qualified!r} is not visible from vault {ws.active_space!r}")
     conn = db.connect(proj.space)
-    active_decs = conn.execute(
-        "SELECT COUNT(*) AS n, SUM(stale_premise) AS stale FROM records "
-        "WHERE space = ? AND project = ? AND kind = 'decision' AND status = 'active'",
-        (proj.space, proj.name),
-    ).fetchone()
-    n_dec = int(active_decs["n"] or 0) if active_decs else 0
-    n_stale = int(active_decs["stale"] or 0) if active_decs else 0
+    active_decs = [
+        r
+        for r in conn.execute(
+            "SELECT path, COUNT(*) AS n, SUM(stale_premise) AS stale FROM records "
+            "WHERE space = ? AND project = ? AND kind = 'decision' AND status = 'active' GROUP BY path",
+            (proj.space, proj.name),
+        ).fetchall()
+        if not ws.is_hidden_for_caller(r["path"])
+    ]
+    n_dec = sum(int(r["n"]) for r in active_decs)
+    n_stale = sum(int(r["stale"] or 0) for r in active_decs)
 
     lines: list[str] = [
         f"labmemo · {proj.qualified} ({ws.display_path(proj.status_path)})"
@@ -328,11 +446,15 @@ def build_project_brief(ws: Workspace, db: MemoDB, proj: ProjectSpec, *, include
             excerpt_lines = status_rec["body"].splitlines()[:12]
             lines.extend(excerpt_lines)
 
-    constraints = conn.execute(
-        "SELECT id, body FROM records WHERE space = ? AND project = ? AND kind = 'constraint' AND status = 'active' "
-        "ORDER BY line ASC",
-        (proj.space, proj.name),
-    ).fetchall()
+    constraints = [
+        r
+        for r in conn.execute(
+            "SELECT id, body, path FROM records WHERE space = ? AND project = ? AND kind = 'constraint' "
+            "AND status = 'active' ORDER BY line ASC",
+            (proj.space, proj.name),
+        ).fetchall()
+        if not ws.is_hidden_for_caller(r["path"])
+    ]
     if constraints:
         lines.append("Constraints:")
         for c in constraints[:8]:
@@ -342,18 +464,22 @@ def build_project_brief(ws: Workspace, db: MemoDB, proj: ProjectSpec, *, include
     sp = ws.spaces.get(proj.space)
     if sp and proj.domains:
         for dom in proj.domains:
-            if dom in sp.domain_rules:
+            if dom in sp.domain_rules and not ws.is_hidden_for_caller(sp.domain_rules[dom]):
                 lines.append(f"Domain rules ({dom}): {ws.display_path(sp.domain_rules[dom])}")
 
     dec_path = ws.display_path(os.path.join(proj.root, "DECISIONS.md"))
     lines.append(f"Active decisions: {n_dec} (`labmemo search -p {proj.qualified} -k decision`, source: {dec_path})")
     if n_stale > 0:
-        stale_rows = conn.execute(
-            "SELECT id, title FROM records WHERE space = ? AND project = ? AND kind = 'decision' "
-            "AND status = 'active' AND stale_premise = 1 LIMIT 5",
-            (proj.space, proj.name),
-        ).fetchall()
-        ids = ", ".join(f"{r['id']} ({r['title']})" for r in stale_rows)
+        stale_rows = [
+            r
+            for r in conn.execute(
+                "SELECT id, title, path FROM records WHERE space = ? AND project = ? AND kind = 'decision' "
+                "AND status = 'active' AND stale_premise = 1",
+                (proj.space, proj.name),
+            ).fetchall()
+            if not ws.is_hidden_for_caller(r["path"])
+        ]
+        ids = ", ".join(f"{r['id']} ({r['title']})" for r in stale_rows[:5])
         lines.append(f"Check premise (depends on a replaced/retracted decision): {ids}")
     return "\n".join(lines)
 
@@ -361,16 +487,39 @@ def build_project_brief(ws: Workspace, db: MemoDB, proj: ProjectSpec, *, include
 def handle_hook_event(ws: Workspace, db: MemoDB, ev: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     """Process a normalized hook event and return ``(plain_context, client_json_response_or_None)``."""
     db.refresh(min_interval_sec=30.0)
-    st_store = SessionState(ws.state_dir, ev["session_id"])
-    st = st_store.load()
+    store = SessionState(ws, ev["client"], ev["session_id"], ev.get("agent_id", ""))
+    with store.locked() as st:
+        return _handle_event(ws, db, ev, store, st)
+
+
+def _handle_event(
+    ws: Workspace, db: MemoDB, ev: dict[str, Any], store: SessionState, st: dict[str, Any]
+) -> tuple[str, dict[str, Any] | None]:
     dirty = False
     blocks: list[str] = []
+    # (state key, value, text): the value counts as shown once the text is in the clipped output
+    marks: list[tuple[str, str, str]] = []
 
     client = ev["client"]
     event_name = ev["event"]
     cwd = ev["cwd"]
     proj = ws.project_for_cwd(cwd)
     agent_id = ev.get("agent_id", "")
+    brief_proj = _visible_project(ws, proj)
+
+    def add_brief() -> None:
+        if brief_proj is None or any(key == "shown_projects" for key, _, _ in marks):
+            return
+        include_body = not _client_autoloads_agents_md(client, brief_proj.root, cwd)
+        blocks.append(build_project_brief(ws, db, brief_proj, include_body=include_body))
+        marks.append(("shown_projects", brief_proj.qualified, blocks[-1].split("\n", 1)[0]))
+
+    def add_scenes(**query: Any) -> None:
+        for sc in visible_scenes(ws, db, active_project=proj, **query):
+            must_txt = "" if sc["name"] in st["shown_scenes"] else _read_must_section(sc["source_path"], sc["section_name"])
+            if must_txt:
+                blocks.append(f"labmemo · Task rules ({sc['name']} — {sc['display_source']}):\n{must_txt}")
+                marks.append(("shown_scenes", sc["name"], blocks[-1]))
 
     # Subagent sessions on agy skip root SessionStart
     if client == "agy" and agent_id and event_name == "SessionStart":
@@ -383,39 +532,28 @@ def handle_hook_event(ws: Workspace, db: MemoDB, ev: dict[str, Any]) -> tuple[st
         if tx_dirty:
             dirty = True
         if compacted:
-            st["shown_projects"] = []
-            st["shown_scenes"] = []
+            store.forget_shown()
             dirty = True
-            if proj is not None and not ws.is_hidden_for_caller(proj.root):
-                include_body = not _client_autoloads_agents_md(client, proj.root, cwd)
-                blocks.append(build_project_brief(ws, db, proj, include_body=include_body))
-                st["shown_projects"].append(proj.qualified)
+            add_brief()
             if ws.keep_prompts and st["prompts"]:
-                blocks.append("labmemo · User prompts before compaction:\n" + "\n".join(st["prompts"][-8:]))
+                blocks.append(_prompt_replay(st["prompts"]))
 
-    # Flush any queued agy PreToolUse context at PreInvocation
-    q_key = f"agy_queue:{agent_id}" if agent_id else "agy_queue"
-    if client == "agy" and event_name in ("UserPromptSubmit", "PreInvocationFollowup") and st.get(q_key):
-        blocks.extend(st[q_key])
-        st[q_key] = []
-        dirty = True
+    # Flush queued agy PreToolUse context at PreInvocation; entries that do not fit wait for the next one
+    if client == "agy" and event_name in ("UserPromptSubmit", "PreInvocationFollowup"):
+        queue = st["agy_queue"]
+        while queue and (not blocks or len("\n\n".join([*blocks, queue[0]])) <= ws.max_chars):
+            blocks.append(queue.pop(0))
+            dirty = True
 
     # 1. SessionStart (or compaction resume / entering a new project)
     if event_name == "SessionStart":
         is_compact = ev["source"] == "compact"
         if is_compact:
-            st["shown_projects"] = []
-            st["shown_scenes"] = []
+            store.forget_shown()
             dirty = True
-        if proj is not None and not ws.is_hidden_for_caller(proj.root):
-            include_body = not _client_autoloads_agents_md(client, proj.root, cwd)
-            blocks.append(build_project_brief(ws, db, proj, include_body=include_body))
-            if proj.qualified not in st["shown_projects"]:
-                st["shown_projects"].append(proj.qualified)
-                dirty = True
+        add_brief()
         if is_compact and ws.keep_prompts and st["prompts"]:
-            recent = st["prompts"][-8:]
-            blocks.append("labmemo · User prompts before compaction:\n" + "\n".join(recent))
+            blocks.append(_prompt_replay(st["prompts"]))
 
     # 2. UserPromptSubmit (or agy turn-start PreInvocation)
     elif event_name == "UserPromptSubmit":
@@ -426,16 +564,14 @@ def handle_hook_event(ws: Workspace, db: MemoDB, ev: dict[str, Any]) -> tuple[st
             if rep_dirty:
                 dirty = True
 
-        if proj is not None and proj.qualified not in st["shown_projects"] and not ws.is_hidden_for_caller(proj.root):
-            include_body = not _client_autoloads_agents_md(client, proj.root, cwd)
-            blocks.append(build_project_brief(ws, db, proj, include_body=include_body))
-            st["shown_projects"].append(proj.qualified)
-            dirty = True
+        if brief_proj is not None and brief_proj.qualified not in st["shown_projects"]:
+            add_brief()
 
         if prompt and not is_repeat:
             if ws.keep_prompts:
                 stamp = time.strftime("%m/%d %H:%M")
-                entry = f"[{stamp}] {redact_secrets(prompt[:400])}"
+                text = redact_secrets(prompt)
+                entry = f"[{stamp}] {text[:_PROMPT_CHARS]}{'…' if len(text) > _PROMPT_CHARS else ''}"
                 if not st["prompts"] or st["prompts"][-1] != entry:
                     st["prompts"].append(entry)
                     st["prompts"] = st["prompts"][-20:]
@@ -452,13 +588,7 @@ def handle_hook_event(ws: Workspace, db: MemoDB, ev: dict[str, Any]) -> tuple[st
                     ptr_lines.append(f"- [{p['kind']}] {p['id']} · {p['label']} ({p['path']}:{p['line']})")
                 blocks.append("\n".join(ptr_lines))
 
-            for sc in db.match_scenes(prompt=prompt, active_project=proj):
-                if sc["name"] not in st["shown_scenes"]:
-                    must_txt = _read_must_section(sc["source_path"], sc["section_name"])
-                    if must_txt:
-                        blocks.append(f"labmemo · Task rules ({sc['name']} — {sc['display_source']}):\n{must_txt}")
-                        st["shown_scenes"].append(sc["name"])
-                        dirty = True
+            add_scenes(prompt=prompt)
 
     # 3. PreToolUse (write / edit / exec tools only)
     elif event_name == "PreToolUse":
@@ -471,34 +601,33 @@ def handle_hook_event(ws: Workspace, db: MemoDB, ev: dict[str, Any]) -> tuple[st
                 rlines = ["labmemo · Past-failure rules for target path:"]
                 for r in new_rules[:5]:
                     rlines.append(f"- {r['rule_text']} ({r['rec_id']} · {r['display_source']}:{r['source_line']})")
-                    st["shown_rules"].append(r["rec_id"])
+                    marks.append(("shown_rules", r["rec_id"], rlines[-1]))
                 blocks.append("\n".join(rlines))
-                dirty = True
-
-            for sc in db.match_scenes(command=cmd_str, paths=targets, active_project=proj):
-                if sc["name"] not in st["shown_scenes"]:
-                    must_txt = _read_must_section(sc["source_path"], sc["section_name"])
-                    if must_txt:
-                        blocks.append(f"labmemo · Task rules ({sc['name']} — {sc['display_source']}):\n{must_txt}")
-                        st["shown_scenes"].append(sc["name"])
-                        dirty = True
+            add_scenes(command=cmd_str, paths=targets)
 
     text_out = "\n\n".join(b for b in blocks if b.strip()).strip()
     if len(text_out) > ws.max_chars:
-        text_out = text_out[: ws.max_chars - 24].rstrip() + "\n… (truncated)"
+        keep = ws.max_chars - len(_CLIP_MARK)
+        text_out = text_out[:keep].rstrip() + _CLIP_MARK if keep > 0 else text_out[: ws.max_chars]
+    for i, (key, value, text) in enumerate(marks):
+        # An item that opens the output had the whole budget: repeating it would show no more of it
+        if text in text_out or (i == 0 and text in blocks[0]):
+            if value not in st[key]:
+                st[key].append(value)
+                dirty = True
 
     # On Antigravity, PreToolUse cannot inject context directly; queue for the next PreInvocation!
     # Return no stdout so Antigravity's own user permission policy applies untouched.
     if client == "agy" and event_name == "PreToolUse":
         if text_out:
-            st.setdefault(q_key, []).append(text_out)
+            st["agy_queue"].append(text_out)
             dirty = True
         if dirty:
-            st_store.save(st)
+            store.save()
         return "", None
 
     if dirty:
-        st_store.save(st)
+        store.save()
 
     if not text_out:
         return "", None
@@ -522,6 +651,15 @@ def handle_hook_event(ws: Workspace, db: MemoDB, ev: dict[str, Any]) -> tuple[st
     return text_out, None
 
 
+def _note_failure(state_dir: str, client: str, exc: Exception) -> None:
+    """Keep the latest hook failure as one line in ``state_dir/hook-error.log`` (`0600`)."""
+    message = redact_secrets(" ".join(f"{type(exc).__name__}: {exc}".split()))[:500]
+    with contextlib.suppress(Exception):
+        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+        line = f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {client} {message}\n"
+        atomic_write(os.path.join(state_dir, "hook-error.log"), line, private=True)
+
+
 def run_hook_cli(
     client: str,
     *,
@@ -534,16 +672,21 @@ def run_hook_cli(
     command: str = "",
     stdin_text: str | None = None,
 ) -> int:
-    """Entry point for ``labmemo hook <claude|codex|agy>`` (fails open with exit 0 on unexpected errors)."""
+    """Entry point for ``labmemo hook <claude|codex|agy>`` (fails open with exit 0 on unexpected errors).
+
+    A failure is noted in the state directory; with ``dry_run`` it is raised to the caller instead.
+    """
+    ws: Workspace | None = None
     try:
         if dry_run:
             ws = load_workspace(config_path, space=space, cwd=cwd)
             with MemoDB(ws) as db:
                 db.refresh()
                 proj = ws.project_for_cwd(cwd)
+                brief_proj = _visible_project(ws, proj)
                 parts: list[str] = []
-                if proj is not None and not prompt and not target_path and not command:
-                    parts.append(build_project_brief(ws, db, proj, include_body=True))
+                if brief_proj is not None and not prompt and not target_path and not command:
+                    parts.append(build_project_brief(ws, db, brief_proj, include_body=True))
                 if prompt:
                     for p in db.match_prompt_references(prompt, current_project=proj.name if proj else "", limit=5):
                         parts.append(f"- [{p['kind']}] {p['id']} · {p['label']} ({p['path']}:{p['line']})")
@@ -551,7 +694,7 @@ def run_hook_cli(
                     t_paths = [expand(target_path, cwd or os.getcwd())] if target_path else []
                     for r in db.rules_for_paths(t_paths):
                         parts.append(f"- [rule] {r['rule_text']} ({r['rec_id']})")
-                    for sc in db.match_scenes(prompt=prompt, command=command, paths=t_paths, active_project=proj):
+                    for sc in visible_scenes(ws, db, prompt=prompt, command=command, paths=t_paths, active_project=proj):
                         parts.append(f"- [scene:{sc['name']}] {sc['display_source']}")
                 out = "\n".join(parts).strip()
                 if out:
@@ -573,7 +716,11 @@ def run_hook_cli(
         elif plain:
             sys.stdout.write(plain + "\n")
         sys.stdout.flush()
-    except Exception:
+    except Exception as exc:
+        if dry_run:
+            raise
         # Hooks must never break the user's coding agent session on unexpected errors
+        default_dir = os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state", "labmemo")
+        _note_failure(ws.state_dir if ws is not None else expand(default_dir), client, exc)
         return 0
     return 0
