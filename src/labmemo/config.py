@@ -89,6 +89,9 @@ SHARED_FORBIDDEN_KEYS = frozenset(
     {"judge", "sessions", "user", "cache_dir", "state_dir", "index_dir", "spaces", "restricted_lists"}
 )
 
+# Directories under the default store ~/.labmemo that never hold labmemo 0.1 record files
+LEGACY_STORE_SKIP = frozenset({"cache", "state", "bookshelf", "knowledge", "skills", "inbox", "index", "tmp"})
+
 NETWORK_FS_TYPES = frozenset({"nfs", "nfs4", "lustre", "gpfs", "cifs", "smb", "smbfs", "afs", "fuse.sshfs"})
 WORKER_ENV_VARS = ("LABMEMO_WORKER", "HARNESS_SUBAGENT", "SHIELD_WORKER")
 
@@ -618,7 +621,7 @@ class Workspace:
     def project_for_cwd(self, cwd: str | None = None) -> ProjectSpec | None:
         here = os.path.abspath(cwd or os.getcwd())
         best: ProjectSpec | None = None
-        for sp in self.all_indexed_spaces():
+        for sp in self.visible_spaces():
             for p in sp.projects.values():
                 if is_within(here, p.root):
                     if best is None or len(p.root) > len(best.root):
@@ -938,13 +941,33 @@ def _populate_space_sources(
         p = accept_path(raw["store"], "store")
         if p and os.path.isdir(p) and os.path.basename(p.rstrip(os.sep)) != ".labmemo" and p not in sp.knowledge:
             sp.knowledge.append(p)
-    elif not sp.shared and os.path.realpath(sp.config_path) == os.path.realpath(expand(DEFAULT_CONFIG)):
-        cand_kn = expand("~/.labmemo/knowledge")
-        if os.path.isdir(cand_kn) and cand_kn not in sp.knowledge:
+    elif not sp.shared:
+        # The directories `record note` / `record shelf` write to by default (Space.default_*_dir)
+        is_default = os.path.realpath(sp.config_path) == os.path.realpath(expand(DEFAULT_CONFIG))
+        home_dir = expand("~/.labmemo") if is_default else os.path.dirname(sp.config_path)
+        cand_kn = os.path.join(home_dir, "knowledge")
+        if cand_kn not in sp.knowledge:
             sp.knowledge.append(cand_kn)
-        cand_bs = expand("~/.labmemo/bookshelf")
+        cand_bs = os.path.join(home_dir, "bookshelf")
         if os.path.isdir(cand_bs) and cand_bs not in sp.bookshelves:
             sp.bookshelves.append(cand_bs)
+        if is_default:
+            # Records of labmemo 0.1 live in <store>/<project or _shared>/<id>.md under the default store ~/.labmemo
+            try:
+                legacy = sorted(os.listdir(home_dir))
+            except OSError:
+                legacy = []
+            for name in legacy:
+                cand = os.path.join(home_dir, name)
+                if name.startswith(".") or name in LEGACY_STORE_SKIP or not os.path.isdir(cand):
+                    continue
+                if cand not in sp.knowledge:
+                    sp.knowledge.append(cand)
+
+    default_kw = os.path.join(sp.default_knowledge_dir, "keywords.tsv")
+    if os.path.isfile(default_kw) and default_kw not in sp.keyword_files:
+        if not enforce_root or is_within(default_kw, enforce_root):
+            sp.keyword_files.append(default_kw)
 
     raw_sources = raw.get("sources")
     if isinstance(raw_sources, list):
