@@ -33,7 +33,14 @@ from .parse import (
     TODO_HEAD_RE,
     normalize_rule_target,
 )
-from .shelf import EXTRACTABLE_EXTS, SHELF_TYPES, extract_document_text, extract_shelf_directory
+from .shelf import (
+    EXTRACTABLE_EXTS,
+    SHELF_META_NAMES,
+    SHELF_TYPES,
+    extract_document_text,
+    extract_shelf_directory,
+    normalize_shelf_type,
+)
 from .text import normalize, short_hash
 
 
@@ -505,18 +512,20 @@ class Writer:
         external_only: bool = False,
         space: str | None = None,
     ) -> dict[str, Any]:
-        """Register a paper, PhD/master thesis, seminar slide deck, report, or admin/SOP document on the bookshelf.
+        """Register a document on the bookshelf (6 standard categories + any user-defined custom category slug).
 
-        Extracts searchable slide/page/sheet text into ``.pages/<stem>.txt`` immediately. With ``external_only=True``,
-        heavy binaries (``.pdf``, ``.pptx``, ``.docx``) remain at their external/NAS path while ``SUMMARY.md`` and
-        extracted ``.pages/*.txt`` stay lightweight and Git-committable.
+        Standard categories: ``paper``, ``thesis`` (PhD/master/bachelor), ``slides``, ``poster``,
+        ``document`` (reports, seminar handouts, short memos), and ``admin`` (SOPs, office docs, fellowship/grant applications).
+        Custom categories (e.g. ``--type grant``, ``--type protocol``) are accepted automatically.
         """
-        if doc_type not in SHELF_TYPES:
-            raise WriteError(f"Unsupported shelf type: {doc_type!r} (expected one of {', '.join(SHELF_TYPES)})")
+        norm_type = normalize_shelf_type(doc_type)
         sp_name = space or self.ws.active_space
         if sp_name not in self.ws.spaces:
             raise WriteError(f"Unknown space: {sp_name!r}")
         sp = self.ws.spaces[sp_name]
+        if norm_type not in sp.shelf_types:
+            sp.shelf_types.append(norm_type)
+        doc_type = norm_type
 
         src_abs = expand(source_file)
         if not os.path.isfile(src_abs):
@@ -804,7 +813,7 @@ class Writer:
                 "preview": preview_block,
             }
 
-        if rec["kind"] in SHELF_TYPES and os.path.isfile(rec["path"]):
+        if os.path.isfile(rec["path"]) and os.path.basename(rec["path"]) in SHELF_META_NAMES:
             src_item_dir = os.path.dirname(rec["path"])
             meta_name = os.path.basename(rec["path"])
             item_slug = os.path.basename(src_item_dir.rstrip(os.sep)) or "doc"

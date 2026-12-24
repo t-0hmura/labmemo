@@ -51,13 +51,13 @@ labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
 ```
 
 ### `labmemo search`
-BM25 full-text search across decisions, rejections, constraints, statuses, open work, logs, incidents, notes, know-how, rules, and five-category bookshelves within clearance-visible vaults.
+BM25 full-text search across decisions, rejections, constraints, statuses, open work, logs, incidents, notes, know-how, rules, and bookshelves within clearance-visible vaults.
 
 ```bash
 labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status STATUS] [-n|--limit N] [--json]
 ```
 
-- `--kind`: `decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf` (all five bookshelf types), `paper`, `thesis`, `slides`, `report`, `admin`.
+- `--kind`: `decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf` (all bookshelf items, including custom categories), `paper`, `thesis`, `slides`, `poster`, `document`, `admin`, or any custom bookshelf category slug (such as `grant`).
 - `--status`: `active` (default), `superseded`, `retracted`, `all`.
 
 ### `labmemo show`
@@ -85,7 +85,7 @@ labmemo record done <PROJECT> <NUMBER> [--json]
 labmemo record log <PROJECT> <TITLE> <LINE> [LINE ...] [--json]
 labmemo record incident [--minor] <PROJECT> <TITLE> [LINE ...] [--rule TEXT] [--on PATH ...] [--affects TEXT] [--json]
 labmemo record note {knowhow,rule,note} <TITLE> [--body TEXT|-] [--project PROJECT] [--on PATH] [--json]
-labmemo record shelf <FILE> [--type {paper,thesis,slides,report,admin}] [--title TITLE] [--slug SLUG] \
+labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
   [--summary TEXT] [--external-only] [--json]
 ```
 
@@ -123,10 +123,11 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 | `user` | `string` | Recorder identifier written to `- by:` (default: `$LABMEMO_USER` or OS login name) |
 | `language` | `"en" \| "ja"` | Language for newly scaffolded headings (`parse` always accepts both languages) |
 | `projects` | `object \| string` | Map `{name: path \| {path, aliases, domains}}` or path to a `projects.tsv` registry |
-| `spaces` | `object` | Mounted vaults `{name: "/shared/chem-lab" \| {"path": "/nda/x", "isolated": true}}` |
-| `isolated` | `boolean` | Optional clearance isolation flag when a standalone config acts as an NDA vault |
+| `spaces` | `object` | Optional mounted shared/NDA vaults `{name: "/shared/chem-lab" \| {"path": "/nda/x", "isolated": true}}` (omitted in solo personal setups) |
+| `isolated` | `boolean` | Optional clearance isolation flag for NDA vaults (unneeded in personal setups) |
 | `skills` | `string[]` | Personal custom skill directories (`skills/<name>/SKILL.md`) synced by `labmemo setup` |
 | `bookshelves` | `string[]` | Bookshelf directories containing `<type>/<slug>/SUMMARY.md` (`ABSTRACT.md` or `CATALOG.tsv`) |
+| `shelf_types` | `string[]` | Optional custom bookshelf category slugs added alongside the 6 built-in categories (`paper`, `thesis`, `slides`, `poster`, `document`, `admin`) |
 | `knowledge` | `string[]` | Cross-project Markdown note directories (`~/.labmemo/knowledge` by default) |
 | `rules` | `string[]` | Always-indexed global or domain rule Markdown files |
 | `excludes` | `string[]` | Directories excluded from indexing across all vaults (personal exclusions always win) |
@@ -136,7 +137,7 @@ Advanced optional keys for multi-project lab harnesses: `scenes` (`scenes.tsv` p
 
 ### Shared `<shared_dir>/.labmemo/config.json`
 
-Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes` (and legacy `sources`). All paths inside a shared configuration must be relative to `<shared_dir>` and resolve inside it; personal or execution keys (`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`) are stripped with a warning.
+Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes` (and legacy `sources`). All paths inside a shared configuration must be relative to `<shared_dir>` and resolve inside it; personal or execution keys (`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`) are stripped with a warning.
 
 ### Environment variables and host-local SQLite storage
 

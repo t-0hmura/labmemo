@@ -196,6 +196,30 @@ class SpaceAndSQLiteTests(unittest.TestCase):
         with MemoDB(ws_worker) as db_w:
             self.assertEqual(len(db_w.search("X99")), 0)
 
+    def test_solo_personal_workspace_needs_zero_clearance_config(self) -> None:
+        solo_cfg = os.path.join(self.base, "solo", "config.json")
+        init_workspace(config_path=solo_cfg, user="solo-researcher")
+        with open(solo_cfg, encoding="utf-8") as fh:
+            raw_cfg = json.load(fh)
+        # Solo configuration has zero clearance / shared-vault boilerplate keys
+        self.assertNotIn("isolated", raw_cfg)
+        self.assertNotIn("spaces", raw_cfg)
+
+        ws = load_workspace(solo_cfg)
+        self.assertEqual(ws.active_space, "personal")
+        self.assertEqual(ws.shared_spaces, {})
+        solo_proj = os.path.join(self.base, "solo_work", "qsar-solo")
+        register_project_in_config(ws.personal, "qsar-solo", solo_proj)
+        ws = load_workspace(solo_cfg)
+        with MemoDB(ws) as db:
+            db.refresh()
+            # Exactly one local SQLite file created for solo user
+            sqlite_files = [f for f in os.listdir(self.cache_dir) if f.endswith(".sqlite")]
+            self.assertEqual(len(sqlite_files), 1)
+            chk = check_workspace(ws)
+            self.assertTrue(chk["ok"])
+            self.assertEqual(len(chk["vault_dbs"]), 1)
+
     def test_per_vault_sqlite_files_and_3_tier_clearance_isolation(self) -> None:
         p_cfg = os.path.join(self.base, "personal", "config.json")
         lab_root = os.path.join(self.base, "chem-lab")

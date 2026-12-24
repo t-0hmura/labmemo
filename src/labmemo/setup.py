@@ -94,8 +94,6 @@ def init_workspace(
             "user": user.strip() or default_user(),
             "language": lang,
             "projects": {},
-            "spaces": {},
-            "skills": [],
             "bookshelves": [def_bs],
             "knowledge": [def_kn],
         }

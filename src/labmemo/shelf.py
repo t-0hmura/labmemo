@@ -1,14 +1,15 @@
-"""5-category laboratory bookshelf (`paper`, `thesis`, `slides`, `report`, `admin`) & stdlib text extraction.
+"""Laboratory & personal bookshelf (6 standard categories + custom user categories) & stdlib text extraction.
 
-Supports:
-- Metadata files: ``SUMMARY.md`` or ``ABSTRACT.md`` (with optional YAML front-matter ``type:`` and ``source_path:``
-  so heavy PDFs/PPTXs can live on external NAS/shared storage while lightweight extracted ``.pages/*.txt`` live in Git).
-- Zero-dependency extraction via Python stdlib (``zipfile``, ``xml.etree.ElementTree``, ``html.parser``) for:
-  - ``.pptx`` -> ``[Slide 1] ...`` (plus speaker notes)
-  - ``.docx`` -> paragraphs and table rows
-  - ``.xlsx`` -> ``[Sheet: Name] ...``
-  - ``.html`` / ``.htm`` -> visible headings and body paragraphs
-- Optional ``.pdf`` page extraction (``[Page 1] ...``) when ``pypdf`` is installed.
+Standard categories (`SHELF_TYPES`):
+- ``paper``    : journal articles, preprints
+- ``thesis``   : doctoral (PhD), master's, and bachelor's theses / dissertations
+- ``slides``   : presentation and talk slide decks
+- ``poster``   : conference posters (A0 `.pptx` / `.pdf`)
+- ``document`` : reports, group-meeting / seminar handouts, short technical memos
+- ``admin``    : administrative documents, lab SOPs, equipment manuals, fellowship & grant applications
+
+Users and labs can also pass any custom category slug (e.g. ``--type grant``, ``--type protocol``, ``--type patent``)
+or list custom categories under ``"shelf_types"`` in ``config.json``.
 """
 
 from __future__ import annotations
@@ -16,11 +17,15 @@ from __future__ import annotations
 import os
 import re
 
-from .config import atomic_write, expand, makedirs_for
+from .config import ConfigError, atomic_write, expand, makedirs_for
 
-SHELF_TYPES = ("paper", "thesis", "slides", "report", "admin")
+SHELF_TYPES = ("paper", "thesis", "slides", "poster", "document", "admin")
 SHELF_META_NAMES = ("SUMMARY.md", "ABSTRACT.md")
 EXTRACTABLE_EXTS = (".pptx", ".docx", ".xlsx", ".html", ".htm", ".pdf")
+CUSTOM_SHELF_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+RESERVED_NON_SHELF_KINDS = frozenset(
+    {"decision", "rejection", "constraint", "status", "todo", "log", "incident", "note", "knowhow", "rule", "shelf"}
+)
 
 _FOLDER_TYPE_MAP = {
     "paper": "paper",
@@ -30,34 +35,73 @@ _FOLDER_TYPE_MAP = {
     "theses": "thesis",
     "dissertation": "thesis",
     "dissertations": "thesis",
+    "phd": "thesis",
+    "master": "thesis",
+    "masters": "thesis",
+    "bachelor": "thesis",
     "slide": "slides",
     "slides": "slides",
-    "seminar": "slides",
-    "seminars": "slides",
     "talk": "slides",
     "talks": "slides",
-    "report": "report",
-    "reports": "report",
+    "poster": "poster",
+    "posters": "poster",
+    "document": "document",
+    "documents": "document",
+    "doc": "document",
+    "docs": "document",
+    "report": "document",
+    "reports": "document",
+    "handout": "document",
+    "handouts": "document",
+    "seminar": "document",
+    "seminars": "document",
     "admin": "admin",
     "sop": "admin",
     "sops": "admin",
     "manual": "admin",
     "manuals": "admin",
     "office": "admin",
+    "application": "admin",
+    "applications": "admin",
+    "grant": "admin",
+    "grants": "admin",
+    "fellowship": "admin",
+    "fellowships": "admin",
 }
 
 
+def normalize_shelf_type(raw: str) -> str:
+    """Validate and normalize a standard or user-defined bookshelf category slug."""
+    cleaned = re.sub(r"[\s/]+", "-", (raw or "").strip().lower()).strip("-")
+    if not cleaned or not CUSTOM_SHELF_RE.match(cleaned):
+        raise ConfigError(
+            f"Invalid bookshelf category {raw!r}: use lowercase letters, digits, '-' or '_' (e.g. paper, poster, grant)"
+        )
+    if cleaned in RESERVED_NON_SHELF_KINDS:
+        raise ConfigError(f"Bookshelf category {cleaned!r} is reserved for non-bookshelf records")
+    return cleaned
+
+
 def infer_shelf_type(meta: dict[str, str], rel_slug: str) -> str:
-    """Resolve one of ``('paper', 'thesis', 'slides', 'report', 'admin')`` from metadata or folder path."""
-    raw = (meta.get("type") or meta.get("doc_type") or meta.get("category") or meta.get("kind") or "").strip().lower()
-    if raw in SHELF_TYPES:
-        return raw
-    if raw in _FOLDER_TYPE_MAP:
-        return _FOLDER_TYPE_MAP[raw]
-    for part in rel_slug.replace("\\", "/").split("/"):
-        low = part.strip().lower()
-        if low in _FOLDER_TYPE_MAP:
-            return _FOLDER_TYPE_MAP[low]
+    """Resolve a standard or custom bookshelf category from front-matter metadata or folder path."""
+    raw = re.sub(
+        r"[\s/]+",
+        "-",
+        (meta.get("type") or meta.get("doc_type") or meta.get("category") or meta.get("kind") or "").strip().lower(),
+    ).strip("-")
+    if raw:
+        if raw in SHELF_TYPES:
+            return raw
+        if CUSTOM_SHELF_RE.match(raw) and raw not in RESERVED_NON_SHELF_KINDS:
+            return raw
+        if raw in _FOLDER_TYPE_MAP:
+            return _FOLDER_TYPE_MAP[raw]
+    parts = [p.strip().lower() for p in rel_slug.replace("\\", "/").split("/") if p.strip()]
+    for part in parts:
+        if part in _FOLDER_TYPE_MAP:
+            return _FOLDER_TYPE_MAP[part]
+    if len(parts) >= 2 and CUSTOM_SHELF_RE.match(parts[0]) and parts[0] not in RESERVED_NON_SHELF_KINDS:
+        return parts[0]
     return "paper"
 
 

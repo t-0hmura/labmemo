@@ -2,11 +2,11 @@
 
 English | [日本語](guide.ja.md) · [README](../README.md) · [Reference](reference.md)
 
-`labmemo` keeps project decisions, constraints, failure rules, five-category bookshelves, and cross-project know-how in plain Markdown files while indexing each vault in its own host-local SQLite database. It supports individual researchers, university laboratories, and industrial R&D teams (up to ~10 people) working across **Claude Code**, **Codex CLI**, and **Antigravity (`agy`)**.
+`labmemo` keeps project decisions, constraints, failure rules, extensible bookshelves, and cross-project know-how in plain Markdown files while indexing them in host-local SQLite. It scales from an individual researcher (zero clearance configuration required) to university laboratories and industrial R&D teams (up to ~10 people) working across **Claude Code**, **Codex CLI**, and **Antigravity (`agy`)**.
 
-## 1. Personal setup in four commands
+## 1. Personal setup in four commands (zero clearance setup)
 
-Install `labmemo`, create your personal configuration (`~/.config/labmemo/config.json`), register a project directory, and wire your coding client(s):
+When working solo, you never configure vaults or clearance tiers: `labmemo init` writes a minimal `~/.config/labmemo/config.json` and maintains a single local SQLite index automatically.
 
 ```bash
 uv tool install labmemo
@@ -30,7 +30,7 @@ Members of a research group often use different coding agents, personal LLM acco
 ├── skills/                     # custom workflows synced across Claude, Codex, and agy
 │   ├── qsar-split/SKILL.md
 │   └── mol-standardize/SKILL.md
-├── bookshelf/                  # 5-category shelf (paper, thesis, slides, report, admin)
+├── bookshelf/                  # extensible shelf (paper, thesis, slides, poster, document, admin, + custom)
 ├── knowledge/                  # shared cross-project notes and know-how (*.md)
 ├── inbox/                      # sticky (03775) staging folder for promotion proposals
 ├── mol-prep/                   # shared project (AGENTS.md, DECISIONS.md, LOG.md)
@@ -65,9 +65,9 @@ Claude Code (`~/.claude/skills/`), Codex CLI (`~/.agents/skills/`), and Antigrav
 
 ## 3. Three-tier clearance, permissions, and two-mode promotion
 
-### Per-vault SQLite isolation and clearance rules
+### Per-vault SQLite isolation and clearance rules (team & NDA use)
 
-Each vault is indexed into a separate `0600` local SQLite file (`vault-<space>-<hash>-v2.sqlite`) so clearance boundaries hold structurally:
+Solo users have only one personal SQLite file and can skip this section. When shared or NDA vaults are mounted via `labmemo join`, each vault is indexed into its own `0600` local SQLite file (`vault-<space>-<hash>-v2.sqlite`) so clearance boundaries hold automatically:
 
 1. Personal session (`~/work/...`): reads and searches `personal` plus non-isolated shared vaults (`chem-lab`), allowing `--depends "chem-lab/mol-prep:D-..."`. Isolated NDA vaults are never opened.
 2. Shared lab/team session (`/shared/chem-lab/...` or `--space chem-lab`): searches and writes only inside `chem-lab` so private personal drafts never mix into shared work. Shared decisions default to branch-safe distributed IDs (`D-20261225-alice-9f1a`) so concurrent Git branches merge without numbering conflicts.
@@ -92,7 +92,7 @@ labmemo promote --to chem-lab --accept 20261225_alice_Scaffold-split_4f2a --appl
 labmemo promote solubility-qsar --to chem-lab --direct --apply
 ```
 
-## 4. Authoritative Markdown files and five-category bookshelf
+## 4. Authoritative Markdown files and extensible bookshelf
 
 ### `AGENTS.md`, `DECISIONS.md`, and `LOG.md`
 
@@ -112,12 +112,24 @@ D3 2026-12-25 · [Scaffold split] Use Bemis-Murcko scaffold split for evaluation
 
 Indented attributes allow chemical formulas (`DFT-D3(BJ)`), parentheses, and semicolons without escaping. Replaced decisions move verbatim to `log/decisions_replaced.md`, and dependent active decisions automatically display `[check-premise]`. Incident rules in `LOG.md` store project-relative `On:` paths (`On: scripts/featurize.py`) so every clone receives the warning before editing that file.
 
-### Five-category `bookshelf` (`paper`, `thesis`, `slides`, `report`, `admin`)
+### Extensible `bookshelf` (6 built-in categories + custom categories)
 
-File papers, doctoral/master's theses, group-meeting slides, reports, and lab administrative manuals/SOPs with `labmemo record shelf`:
+`labmemo record shelf` ships with six standard categories and also accepts any custom category slug (`--type <custom>`):
+
+| Category | Typical contents |
+|---|---|
+| `paper` | Journal articles, preprints |
+| `thesis` | Doctoral (PhD), master's, and bachelor's theses / dissertations |
+| `slides` | Talk, conference, and progress-report slide decks |
+| `poster` | Conference posters (A0 `.pptx` or `.pdf`) |
+| `document` | Reports, group-meeting / seminar handouts, short technical memos |
+| `admin` | Administrative forms, lab SOPs, manuals, fellowship and research-grant applications |
+| `<custom>` | Any user- or lab-defined slug (`--type grant`, `--type protocol`, `--type patent`, or `"shelf_types"` in `config.json`) |
 
 ```bash
 labmemo record shelf ~/talks/qsar-seminar.pptx --type slides --title "QSAR Split Seminar" --summary "Slide 4 covers scaffold leakage"
+labmemo record shelf ~/posters/icbbs-a0.pptx --type poster --title "ICBBS Poster"
+labmemo record shelf ~/grants/jsps-dc2.docx --type grant --title "JSPS Fellowship Application"
 labmemo --space chem-lab record shelf /nas/theses/smith-phd-2026.pdf --type thesis --title "Smith PhD Thesis" --external-only
 labmemo search "scaffold leakage" -k shelf
 ```

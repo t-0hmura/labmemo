@@ -8,15 +8,15 @@
 
 研究プロジェクトの自律実行に向けた機能として、次の仕組みを備えています。
 
-- プロジェクトごとの現状・今後の作業・制約（`AGENTS.md`）、ユーザーの言葉と前提・根拠を残す決定（`DECISIONS.md`）、作業経緯と対象をプロジェクト相対パスで示す再発防止の指示（`LOG.md`）をプレーンテキストで保持
-- 個人・共用チーム・完全隔離 NDA（`isolated`）の 3 段クリアランスに応じて物理分離された空間別ローカル SQLite 索引（FTS5 全文検索＋参照グラフ `edges` 表）により、英語・化学識別子・日本語熟語を高速検索
+- プロジェクトごとの現状・今後の作業・制約（`AGENTS.md`）、ユーザーの言葉と前提・根拠を残す決定（`DECISIONS.md`）、作業経緯に加え、対象をプロジェクト相対パスで示す再発防止の指示（`LOG.md`）をプレーンテキストで保持
+- ホストローカルの SQLite 索引（FTS5 全文検索＋参照グラフ `edges` 表）による英語・化学識別子・日本語熟語の高速検索（個人単独利用ではクリアランス設定不要で単一 DB で完結し、共用・NDA Vault 接続時のみ空間別に自動分離）
 - セッション開始・圧縮後の現状と直前発言の復元、別プロジェクトや資料への言及時の 1 行参照（`file:line`）、編集・実行前の再発防止規則の提示を担う 3 つの受動 hook
-- 論文や文献、資料のファイルを要約とプロジェクトにかかわるメモと一緒に保存した bookshelf（論文 `paper`・学位論文 `thesis`・ゼミのスライド `slides`・レポート `report`・事務資料/SOP `admin` の 5 区分と、標準ライブラリによる `.pptx` / `.docx` / `.xlsx` / `.html` / `.md` 本文抽出に対応）
+- 論文や文献、資料のファイルを要約とプロジェクトにかかわるメモと一緒に保存した bookshelf（既定の 6 区分：論文 `paper`・博論/修論/卒論 `thesis`・スライド `slides`・ポスター `poster`・レポート/ゼミ資料/短報 `document`・事務/SOP/奨学金や研究費の申請書 `admin` に加え、`--type <任意の区分>` で自由に区分を追加でき、標準ライブラリによる `.pptx` / `.docx` / `.xlsx` / `.html` / `.md` 本文抽出に対応）
 - 新メンバーが 2 コマンドで参加できる `labmemo join` ＋ `labmemo setup`（3 クライアントへの独自 `skills/` 一括同期）と、POSIX/Git 権限に合わせて記録を共用 Vault へ反映する 2 モードの `labmemo promote`（既定の `inbox/` 提案＋管理者 `--accept`、および権限者向け `--direct`）
 
 Linux と macOS の Python 3.11 以降で、標準ライブラリのみで動作します（任意の `pip install "labmemo[pdf]"` で PDF ページ抽出に対応）。
 
-<img src="docs/figures/overview.ja.svg" alt="左：各自の環境でClaude Code・Codex・agyを動かし、labmemo joinとsetupでAGENTS.mdと独自skillを接続する。中央：3段クリアランスに従って空間別のローカルSQLite索引から3つの受動hookへ抜粋を渡し、search・showが横断検索の結果を返し、record・promoteがMarkdownを更新する。右：個人Vaultと共用・NDA Vault（skills/・共用project・5種bookshelf/）のファイルが唯一の正本となる。" width="820">
+<img src="docs/figures/overview.ja.svg" alt="左：各自の環境でClaude Code・Codex・agyを動かし、labmemo setupとjoinでAGENTS.mdと独自skillを接続する。中央：ローカルのSQLite索引（個人単独では1つ、共有時はVault別に自動分離）から3つの受動hookへ抜粋を渡し、search・showが横断検索の結果を返し、record・promoteがMarkdownを更新する。右：個人のプロジェクトと任意の共用Vault（skills/・共用project・拡張可能なbookshelf/）のファイルが唯一の正本となる。" width="820">
 
 ## 使用例
 
@@ -53,7 +53,9 @@ Related active decisions:
 
 ## クイックスタート
 
-### 個人の導入手順
+### 個人の導入手順（クリアランス設定不要）
+
+個人単独で使う場合は Vault 分離やクリアランスの設定は一切不要で、下の 4 コマンドだけで完結します。
 
 ```bash
 uv tool install labmemo                 # pipx install labmemo / pip install labmemo も可
@@ -79,7 +81,7 @@ labmemo join /shared/chem-lab --language ja
 labmemo setup all --apply
 ```
 
-統一 Vault と 3 段クリアランスの設計・記録の 2 モード昇格・5 区分本棚・安全な解除手順は [docs/guide.ja.md](docs/guide.ja.md) を参照してください。全 10 コマンドと設定キーの仕様は [docs/reference.ja.md](docs/reference.ja.md) にまとめています。
+個人利用と統一 Vault 共有の運用手順・記録の 2 モード昇格・6 区分＋任意拡張の本棚・安全な解除手順は [docs/guide.ja.md](docs/guide.ja.md) を参照してください。全 10 コマンドと設定キーの仕様は [docs/reference.ja.md](docs/reference.ja.md) にまとめています。
 
 ## ライセンス
 

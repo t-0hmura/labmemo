@@ -28,7 +28,7 @@ labmemo join <DIRECTORY> [--name NAME] [--isolated] [--language {en,ja}] [--user
 ```
 
 ### `labmemo setup`
-各クライアント向けの 3 受動 hook、`skills/labmemo/SKILL.md`、および共用・個人の独自 `skills/` リンクを確認・適用・解除します。既定は dry-run で、`--apply` 指定時は既存設定の `.bak` 控えを作成してから更新します。
+各クライアントへの 3 受動 hook、`skills/labmemo/SKILL.md`、および共用・個人の独自 `skills/` の登録内容を確認・適用・解除します。既定は dry-run で、`--apply` 指定時は既存設定の `.bak` 控えを作成してから更新します。
 
 ```bash
 labmemo setup {claude,codex,agy,all} [--apply] [--uninstall] [--json]
@@ -51,13 +51,13 @@ labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
 ```
 
 ### `labmemo search`
-クリアランス範囲内の Vault にわたり、決定・却下・制約・現状・今後の作業・履歴・incident・ノート・知見・規則・5 区分本棚を BM25 全文検索します。
+クリアランス範囲内の Vault にわたり、決定・却下・制約・現状・今後の作業・履歴・incident・ノート・知見・規則・本棚資料を BM25 全文検索します。
 
 ```bash
 labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status STATUS] [-n|--limit N] [--json]
 ```
 
-- `--kind`：`decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf`（本棚 5 区分すべて）, `paper`, `thesis`, `slides`, `report`, `admin`。
+- `--kind`：`decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf`（カスタム区分を含む本棚資料すべて）, `paper`, `thesis`, `slides`, `poster`, `document`, `admin`, または任意のカスタム本棚区分（`grant` 等）。
 - `--status`：`active`（既定）, `superseded`, `retracted`, `all`。
 
 ### `labmemo show`
@@ -85,7 +85,7 @@ labmemo record done <PROJECT> <NUMBER> [--json]
 labmemo record log <PROJECT> <TITLE> <LINE> [LINE ...] [--json]
 labmemo record incident [--minor] <PROJECT> <TITLE> [LINE ...] [--rule TEXT] [--on PATH ...] [--affects TEXT] [--json]
 labmemo record note {knowhow,rule,note} <TITLE> [--body TEXT|-] [--project PROJECT] [--on PATH] [--json]
-labmemo record shelf <FILE> [--type {paper,thesis,slides,report,admin}] [--title TITLE] [--slug SLUG] \
+labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
   [--summary TEXT] [--external-only] [--json]
 ```
 
@@ -123,10 +123,11 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 | `user` | `string` | `- by:` に記録するユーザー識別子（既定：`$LABMEMO_USER` または OS ログイン名） |
 | `language` | `"en" \| "ja"` | 新規作成する見出しの既定言語（読み取りは常に日英両対応） |
 | `projects` | `object \| string` | `{名前: パス \| {path, aliases, domains}}` または `projects.tsv` 台帳へのパス |
-| `spaces` | `object` | マウントする Vault `{名前: "/shared/chem-lab" \| {"path": "/nda/x", "isolated": true}}` |
-| `isolated` | `boolean` | 単独設定を完全隔離 NDA Vault として扱う場合のフラグ（任意） |
+| `spaces` | `object` | マウントする共用／NDA Vault `{名前: "/shared/chem-lab" \| {"path": "/nda/x", "isolated": true}}`（個人単独利用では設定不要） |
+| `isolated` | `boolean` | NDA Vault 用の完全隔離フラグ（個人単独利用では設定不要） |
 | `skills` | `string[]` | `labmemo setup` で同期する個人の独自 skill ディレクトリ（`skills/<name>/SKILL.md`） |
 | `bookshelves` | `string[]` | `<type>/<slug>/SUMMARY.md`（`ABSTRACT.md`・`CATALOG.tsv` も対応）を格納する本棚ディレクトリ |
+| `shelf_types` | `string[]` | 既定 6 区分（`paper`, `thesis`, `slides`, `poster`, `document`, `admin`）に追加する任意のカスタム本棚区分一覧（省略時も `--type <区分>` で随時追加可） |
 | `knowledge` | `string[]` | プロジェクト横断の Markdown 知見ディレクトリ（既定：`~/.labmemo/knowledge`） |
 | `rules` | `string[]` | 常時索引化する全体・分野別の規則 Markdown ファイル |
 | `excludes` | `string[]` | 全 Vault を通して索引から除外するディレクトリ（個人の除外設定が常に最優先） |
@@ -136,7 +137,7 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 
 ### 共用 Vault 設定 `<shared_dir>/.labmemo/config.json`
 
-許可キー：`language`, `isolated`, `projects`, `skills`, `bookshelves`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes`（および旧互換 `sources`）。共用設定内のパスはすべて `<shared_dir>` からの相対パスかつ Vault ルート内に限定され、個人・実行系キー（`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`）は警告を出して無視されます。
+許可キー：`language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes`（および旧互換 `sources`）。共用設定内のパスはすべて `<shared_dir>` からの相対パスかつ Vault ルート内に限定され、個人・実行系キー（`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`）は警告を出して無視されます。
 
 ### 環境変数とローカル SQLite 保存先
 

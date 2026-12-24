@@ -20,7 +20,7 @@ from .setup import (
     register_project_in_config,
     setup_client,
 )
-from .shelf import SHELF_TYPES
+from .shelf import CUSTOM_SHELF_RE, SHELF_TYPES
 from .writer import WriteError, Writer
 
 # The 10 documented primary CLI commands of labmemo v0.2
@@ -173,29 +173,18 @@ def build_parser() -> argparse.ArgumentParser:
     pa_sp.add_argument("--json", action="store_true", help="Output JSON")
 
     # 5. search
-    s_search = sub.add_parser("search", help="Full-text BM25 search across decisions, logs, notes, rules, and 5-type bookshelves")
+    s_search = sub.add_parser("search", help="Full-text BM25 search across decisions, logs, notes, rules, and bookshelves")
     s_search.add_argument("query", nargs="*", help="Search words, chemical terms, DOIs, or record IDs")
     s_search.add_argument("-p", "--project", default="", help="Filter by project")
     s_search.add_argument(
         "-k",
         "--kind",
         default="",
-        choices=(
-            "",
-            "decision",
-            "rejection",
-            "constraint",
-            "status",
-            "todo",
-            "log",
-            "incident",
-            "note",
-            "knowhow",
-            "rule",
-            "shelf",
-            *SHELF_TYPES,
+        metavar="KIND",
+        help=(
+            "Filter by record kind: decision, rejection, constraint, status, todo, log, incident, note, knowhow, rule, "
+            f"shelf (all bookshelf items), {', '.join(SHELF_TYPES)}, or any custom bookshelf category"
         ),
-        help="Filter by record kind (`shelf` matches all 5 bookshelf types: paper, thesis, slides, report, admin)",
     )
     s_search.add_argument(
         "-s",
@@ -282,9 +271,15 @@ def build_parser() -> argparse.ArgumentParser:
     rnote.add_argument("--on", default="", help="Optional path trigger for a rule note")
     rnote.add_argument("--json", action="store_true", help="Output JSON")
 
-    rshelf = r_sub.add_parser("shelf", help="File a paper, thesis, slide deck, report, or admin/SOP doc on the bookshelf")
+    rshelf = r_sub.add_parser("shelf", help="File a paper, thesis, slide deck, poster, document, admin/grant doc, or custom type on the bookshelf")
     rshelf.add_argument("file", help="Path to document (.pdf, .pptx, .docx, .xlsx, .html, .md)")
-    rshelf.add_argument("--type", dest="doc_type", choices=SHELF_TYPES, default="paper", help="Document category (default: paper)")
+    rshelf.add_argument(
+        "--type",
+        dest="doc_type",
+        default="paper",
+        metavar="TYPE",
+        help=f"Bookshelf category ({', '.join(SHELF_TYPES)}, or any custom slug such as 'grant'; default: paper)",
+    )
     rshelf.add_argument("--title", default="", help="Document title (default: filename stem)")
     rshelf.add_argument("--slug", default="", help="Shelf folder slug (default: normalized filename stem)")
     rshelf.add_argument("--summary", default="", help="Summary / DOI / notes stored in SUMMARY.md")
@@ -486,6 +481,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                     "projects": {k: p.root for k, p in sp.projects.items()},
                     "skills": sp.skills_dirs,
                     "bookshelves": sp.bookshelves,
+                    "shelf_types": sp.shelf_types,
                     "knowledge": sp.knowledge,
                 }
                 for sp in ws.all_indexed_spaces()
@@ -507,12 +503,15 @@ def _dispatch(args: argparse.Namespace) -> int:
 
     if cmd == "search":
         q = " ".join(args.query or ()).strip()
+        k_flt = (args.kind or "").strip().lower()
+        if k_flt and not CUSTOM_SHELF_RE.match(k_flt):
+            raise ConfigError(f"Invalid --kind filter: {args.kind!r}")
         with MemoDB(ws) as db:
             db.refresh(space=args.space)
             hits = db.search(
                 q,
                 project=args.project or None,
-                kind=args.kind or None,
+                kind=k_flt or None,
                 status=args.status,
                 space=args.space,
                 limit=args.limit,

@@ -8,7 +8,7 @@ import re
 from typing import Iterable
 
 from .config import ProjectSpec, Space, Workspace, expand, is_within
-from .shelf import SHELF_META_NAMES, SHELF_TYPES, infer_shelf_type
+from .shelf import SHELF_META_NAMES, infer_shelf_type
 from .text import normalize, short_hash
 
 DATE_DIR_RE = re.compile(r"^(\d{4})(\d{2})(\d{2})(?:[_-].*)?$")

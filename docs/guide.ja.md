@@ -2,11 +2,11 @@
 
 [English](guide.md) | 日本語 · [README](../README.ja.md) · [参照資料](reference.ja.md)
 
-`labmemo` は、プロジェクトごとの決定・制約・過去の失敗を踏まえた再発防止の指示・5 区分本棚・横断知見をプレーンな Markdown ファイルに保ち、空間（Vault）ごとに分離したホストローカル SQLite で高速に索引化します。個人の研究者、大学の研究室、企業の研究チーム（10 人規模まで）が **Claude Code**・**Codex CLI**・**Antigravity（`agy`）** を併用する運用に対応しています。
+`labmemo` は、プロジェクトごとの決定・制約・過去の失敗を踏まえた再発防止の指示・拡張可能な本棚・横断知見をプレーンな Markdown ファイルに保ち、ホストローカルの SQLite で高速に索引化します。個人の研究者による単独利用（クリアランス設定不要）から、大学の研究室や企業の研究チーム（10 人規模まで）での共同利用まで、**Claude Code**・**Codex CLI**・**Antigravity（`agy`）** を併用する運用に対応します。
 
-## 1. 個人環境の導入（4コマンド）
+## 1. 個人環境の導入（4コマンド・クリアランス設定不要）
 
-`labmemo` を導入し、個人設定（`~/.config/labmemo/config.json`）を初期化してプロジェクトを登録し、使用するクライアントへ接続します。
+個人単独で使う場合、Vault 分離やクリアランスに関する設定は一切不要です。`labmemo init` は最小限の個人設定（`~/.config/labmemo/config.json`）を作成し、単一のローカル SQLite 索引だけで動作します。
 
 ```bash
 uv tool install labmemo
@@ -30,7 +30,7 @@ labmemo setup all --apply
 ├── skills/                     # Claude / Codex / agy の 3 種へ一括同期する独自 skill 群
 │   ├── qsar-split/SKILL.md
 │   └── mol-standardize/SKILL.md
-├── bookshelf/                  # 5 区分本棚（paper / thesis / slides / report / admin）
+├── bookshelf/                  # 本棚（paper / thesis / slides / poster / document / admin ＋ 任意区分）
 ├── knowledge/                  # プロジェクト横断の知見・ノート（*.md）
 ├── inbox/                      # 昇格提案の受付フォルダ（sticky 権限 03775）
 ├── mol-prep/                   # 共用プロジェクト（AGENTS.md, DECISIONS.md, LOG.md）
@@ -65,13 +65,13 @@ Claude Code（`~/.claude/skills/`）・Codex CLI（`~/.agents/skills/`）・Anti
 
 ## 3. 3 段クリアランス・権限管理・記録の 2 モード昇格
 
-### 空間別 SQLite 分離とクリアランス境界
+### 空間別 SQLite 分離とクリアランス境界（共用・NDA 利用時）
 
-各 Vault の索引をホストローカルの別々の SQLite ファイル（`vault-<space>-<hash>-v2.sqlite`、権限 `0600`）に分離し、次の 3 段クリアランスに従って参照範囲を制御します。
+個人単独利用ではローカル SQLite は 1 つだけで、本節の設定は不要です。`labmemo join` 等で共用または NDA Vault を追加したときのみ、各 Vault の索引が別々のローカル SQLite ファイル（`vault-<space>-<hash>-v2.sqlite`、権限 `0600`）に自動分離され、次の 3 段クリアランスに従って参照範囲を制御します。
 
 1. 個人セッション（`~/work/...`）：`personal` に加え、非隔離の共用 Vault（`chem-lab`）を読み取り専用で横断検索できます。`--depends "chem-lab/mol-prep:D-..."` の依存指定も可能で、`isolated` な NDA Vault の DB は開かれません。
 2. 共用チームセッション（`/shared/chem-lab/...` または `--space chem-lab`）：`chem-lab` のみを検索・更新し、個人の未整理メモが混入しません。共用 Vault の決定 ID は Git ブランチの並行作業でも重複しない分散 ID（`D-20261225-alice-9f1a`）が既定になります。
-3. 完全隔離 NDA Vault（`--isolated` 指定）：他空間との双方向の検索・参照・`promote` を遮断し、共同研究や顧客 NDA データの漏洩を構造的に防ぎます。
+3. 完全隔離 NDA Vault（`--isolated` 指定）：他空間との双方向の検索・参照・`promote` を遮断し、共同研究データや顧客 NDA データの漏洩を構造的に防ぎます。
 
 ### POSIX / Git 権限と 2 モードの `labmemo promote`
 
@@ -92,7 +92,7 @@ labmemo promote --to chem-lab --accept 20261225_alice_Scaffold-split_4f2a --appl
 labmemo promote solubility-qsar --to chem-lab --direct --apply
 ```
 
-## 4. 正本 Markdown 書式と 5 区分本棚
+## 4. 正本 Markdown 書式と拡張可能な本棚
 
 ### `AGENTS.md`・`DECISIONS.md`・`LOG.md` の構成
 
@@ -112,12 +112,24 @@ D3 2026-12-25 · [骨格分割での評価] テスト評価には Bemis-Murcko �
 
 属性はインデント箇条書きで保持されるため、化学式（`DFT-D3(BJ)`）や括弧・セミコロンをそのまま記述できます。置き換えた旧決定は `log/decisions_replaced.md` へ移動し、前提が失効した決定には `[check-premise]` が付きます。`LOG.md` の incident に記録する `対象:`（`On:`）はプロジェクト相対パス（`scripts/featurize.py`）で保存されるため、別メンバーの環境でも同じファイルを編集・実行する直前に指示が出ます。
 
-### 5 区分本棚（`paper`・`thesis`・`slides`・`report`・`admin`）
+### 本棚の既定 6 区分と任意のカスタム区分追加
 
-論文（`paper`）、博論・修論（`thesis`）、ゼミや進捗報告のスライド（`slides`）、技術レポート（`report`）、実験 SOP・機器マニュアル・事務資料（`admin`）を `labmemo record shelf` で登録できます。
+`labmemo record shelf` は次の既定 6 区分を備えるほか、`--type <任意の区分名>`（英小文字・数字・ハイフン・アンダースコア）を渡すだけで新しい区分を自由に追加できます。
+
+| 区分 | 想定する資料 |
+|---|---|
+| `paper` | 学術論文・プレプリント |
+| `thesis` | 博論・修論・卒論（学位論文） |
+| `slides` | 学会発表・講演・進捗報告のスライド |
+| `poster` | 学会ポスター（A0 `.pptx`・`.pdf` 等） |
+| `document` | レポート・ゼミ資料・短めの報告書 |
+| `admin` | 事務資料・実験 SOP・機器マニュアル・奨学金や研究費（科研費等）の申請書 |
+| `<任意の区分>` | `--type grant`・`--type protocol`・`--type patent` など任意の区分名（`config.json` の `"shelf_types"` への記載も可） |
 
 ```bash
 labmemo record shelf ~/talks/qsar-seminar.pptx --type slides --title "QSAR分割ゼミ発表" --summary "スライド4で骨格リークを比較"
+labmemo record shelf ~/posters/icbbs-a0.pptx --type poster --title "ICBBS学会ポスター"
+labmemo record shelf ~/grants/jsps-dc2.docx --type grant --title "学振DC2申請書"
 labmemo --space chem-lab record shelf /nas/theses/smith-phd-2026.pdf --type thesis --title "Smith博論" --external-only
 labmemo search "骨格リーク" -k shelf
 ```

@@ -207,6 +207,7 @@ class WriterAndPromoteTests(unittest.TestCase):
         with MemoDB(self.ws) as db:
             w = Writer(self.ws, db, today="2026-12-25")
             r_sl = w.record_shelf(pptx_p, doc_type="slides", title="Weekly QSAR Seminar", summary="Scaffold split slides")
+            r_po = w.record_shelf(pptx_p, doc_type="poster", slug="icbbs_poster", title="ICBBS A0 Poster", summary="A0 vertical poster")
             r_th = w.record_shelf(
                 docx_p,
                 doc_type="thesis",
@@ -214,25 +215,37 @@ class WriterAndPromoteTests(unittest.TestCase):
                 external_only=True,
             )
             r_ad = w.record_shelf(xlsx_p, doc_type="admin", title="DMSO Assay SOP", space="chem-lab")
-            r_rp = w.record_shelf(html_p, doc_type="report", title="Q4 Screening Report")
+            r_doc = w.record_shelf(html_p, doc_type="document", title="Q4 Screening Short Report")
+            # User-defined arbitrary custom category (e.g. `grant` for KAKENHI / fellowship application)
+            grant_md = os.path.join(docs_dir, "kakenhi_dc2.md")
+            atomic_write(grant_md, "# JSPS DC2 Fellowship Proposal\nAim: scaffold-generalizable logS prediction.\n")
+            r_gr = w.record_shelf(grant_md, doc_type="grant", title="JSPS DC2 Application")
 
             self.assertTrue(os.path.isfile(r_sl["extracted_text"]))
             self.assertEqual(r_th["copied_file"], "")  # heavy binary kept external!
             self.assertTrue(os.path.isfile(r_th["extracted_text"]))
 
-            # Verify extracted slide numbers, speaker notes, thesis text, SOP sheet names, and HTML report text
+            # Verify all 6 standard categories + custom `grant` category via exact `-k` AND umbrella `-k shelf`
             self.assertTrue(any(h["id"] == r_sl["id"] for h in db.search("counterion stripping", kind="slides")))
+            self.assertTrue(any(h["id"] == r_po["id"] for h in db.search("ICBBS", kind="poster")))
             self.assertTrue(any(h["id"] == r_th["id"] for h in db.search("Doctoral Thesis Chapter", kind="thesis")))
             self.assertTrue(any(h["id"] == r_ad["id"] for h in db.search("ReagentSOP DMSO", kind="admin")))
-            self.assertTrue(any(h["id"] == r_rp["id"] for h in db.search("enrichment 24.5x", kind="report")))
+            self.assertTrue(any(h["id"] == r_doc["id"] for h in db.search("enrichment 24.5x", kind="document")))
+            self.assertTrue(any(h["id"] == r_gr["id"] for h in db.search("JSPS DC2", kind="grant")))
+            self.assertTrue(any(h["id"] == r_gr["id"] for h in db.search("JSPS DC2", kind="shelf")))
             self.assertEqual(len(db.search("ignore_me", kind="shelf")), 0)
 
-            # Promote personal seminar slide deck to shared lab bookshelf
+            # Promote both standard `slides` and custom `grant` bookshelf items to shared lab bookshelf
             prom_sl = w.promote(r_sl["id"], "chem-lab", direct=True, apply=True)
             self.assertTrue(prom_sl["promoted_id"].startswith("chem-lab/slides:"))
             self.assertTrue(os.path.isfile(prom_sl["target_path"]))
             self.assertTrue(
                 any(h["id"] == prom_sl["promoted_id"] for h in db.search("Seminar Overview", space="chem-lab", kind="slides"))
+            )
+            prom_gr = w.promote(r_gr["id"], "chem-lab", direct=True, apply=True)
+            self.assertTrue(prom_gr["promoted_id"].startswith("chem-lab/grant:"))
+            self.assertTrue(
+                any(h["id"] == prom_gr["promoted_id"] for h in db.search("JSPS DC2", space="chem-lab", kind="grant"))
             )
 
     def test_tidy_rotates_logs_and_trims_8kb_track(self) -> None:

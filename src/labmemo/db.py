@@ -8,7 +8,6 @@ import sqlite3
 import time
 
 from .config import ProjectSpec, Space, Workspace, local_index_dir, locked_dir
-from .shelf import SHELF_TYPES
 from .text import fts_query, fts_tokens, normalize, snippet
 
 TYPE_CHECKING = False
@@ -580,9 +579,7 @@ class MemoDB:
                 params.append(project)
 
             if kind == "shelf":
-                ph = ",".join("?" for _ in SHELF_TYPES)
-                where.append(f"r.kind IN ({ph})")
-                params.extend(SHELF_TYPES)
+                where.append("r.file_id IN (SELECT file_id FROM files WHERE role IN ('paper', 'catalog'))")
             elif kind:
                 where.append("r.kind = ?")
                 params.append(kind)

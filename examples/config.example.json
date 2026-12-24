@@ -8,18 +8,15 @@
       "domains": ["cheminfo"]
     }
   },
-  "spaces": {
-    "chem-lab": "/shared/chem-lab",
-    "nda-partner": {
-      "path": "/nda/partner-series",
-      "isolated": true
-    }
-  },
   "skills": [
     "~/work/custom-skills"
   ],
   "bookshelves": [
     "~/.labmemo/bookshelf"
+  ],
+  "shelf_types": [
+    "grant",
+    "protocol"
   ],
   "knowledge": [
     "~/.labmemo/knowledge"

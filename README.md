@@ -9,14 +9,14 @@ English | [日本語](README.ja.md) · [Guide](docs/guide.md) | [Reference](docs
 For autonomous research workflows, `labmemo` provides:
 
 - Plain Markdown project files storing current state and constraints (`AGENTS.md`), active decisions with the user's words and indented attributes (`DECISIONS.md`), and chronological work logs with project-relative failure rules (`LOG.md`).
-- Per-vault host-local SQLite indexes combining FTS5 full-text search (English, chemical identifiers, and Japanese two-character terms) with a typed reference graph (`replaces`, `corrects`, `depends`, `mentions`, `cites_doi`, `rule_on`) across three clearance tiers (`personal`, shared lab/team vaults, and `isolated` NDA vaults).
+- Host-local SQLite indexing combining FTS5 full-text search (English, chemical identifiers, and Japanese two-character terms) with a typed reference graph (`replaces`, `corrects`, `depends`, `mentions`, `cites_doi`, `rule_on`). Solo users get a single zero-config local database; mounting shared or `--isolated` NDA vaults automatically separates per-vault SQLite indexes by clearance tier.
 - Three passive hooks that add project state on session start or compaction, one-line `file:line` pointers when a prompt mentions another project or document, and past-failure rules right before editing or running matching files.
-- A five-category `bookshelf` (`paper`, `thesis`, `slides`, `report`, `admin`) storing papers, dissertations, seminar slides, technical reports, and SOPs alongside summaries, project notes, and stdlib-extracted text (`.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, plus optional `pypdf`).
-- Unified relative-path vaults with one-command onboarding (`labmemo join`), custom `skills/` synchronization across all three coding clients (`labmemo setup`), and two-mode sanitized promotion (`inbox/` proposals with maintainer `--accept`, or `--direct`).
+- An extensible `bookshelf` covering six built-in categories (`paper`, `thesis` for PhD/Master's/Bachelor's theses, `slides`, `poster`, `document` for reports/seminar handouts/short memos, and `admin` for SOPs/office forms/fellowship & grant applications) plus any user-defined custom category (`--type <custom>`), storing summaries, project notes, and stdlib-extracted text (`.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, plus optional `pypdf`).
+- Optional team sharing over Git or NFS using unified relative-path vaults, one-command onboarding (`labmemo join`), custom `skills/` synchronization across all three coding clients (`labmemo setup`), and two-mode sanitized promotion (`inbox/` proposals with maintainer `--accept`, or `--direct`).
 
 Runs on Linux and macOS with Python 3.11 or later using only the Python standard library (optional `pip install "labmemo[pdf]"` adds PDF page extraction).
 
-<img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with AGENTS.md and custom skills linked by labmemo join and setup. Center: labmemo on the local host with 3 passive hooks, per-vault local SQLite indexes enforcing 3-tier clearance, and atomic record and promote writers. Right: Authoritative Markdown files, custom skills, and 5-type bookshelves across personal, shared, and NDA vaults on Git or NFS." width="820">
+<img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with AGENTS.md and custom skills linked by labmemo setup and join. Center: labmemo on the local host with 3 passive hooks, a local SQLite index separated per vault when shared, and atomic record and promote writers. Right: Authoritative Markdown files, custom skills, and extensible bookshelves across personal projects and optional shared vaults on Git or NFS." width="820">
 
 ## Examples
 
@@ -53,7 +53,9 @@ Related active decisions:
 
 ## Quick start
 
-### Individual researcher
+### Individual researcher (zero clearance configuration)
+
+Solo use requires no vault or clearance configuration: `labmemo init` sets up your personal configuration and a single local SQLite index immediately.
 
 ```bash
 uv tool install labmemo                 # or: pipx install labmemo / pip install labmemo
@@ -79,7 +81,7 @@ labmemo join /shared/chem-lab
 labmemo setup all --apply
 ```
 
-See [docs/guide.md](docs/guide.md) for unified vault layouts, clearance tiers, `inbox/` and `--direct` promotion, five-category bookshelves, and safe uninstallation, and [docs/reference.md](docs/reference.md) for all 10 commands, configuration keys, and hook contracts.
+See [docs/guide.md](docs/guide.md) for solo and team workflows, extensible bookshelves, `inbox/` and `--direct` promotion, and safe uninstallation, and [docs/reference.md](docs/reference.md) for all 10 commands, configuration keys, and hook contracts.
 
 ## License
 

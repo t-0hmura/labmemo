@@ -28,6 +28,7 @@ KNOWN_CONFIG_KEYS = frozenset(
         "spaces",
         "skills",
         "bookshelves",
+        "shelf_types",
         "knowledge",
         "rules",
         "excludes",
@@ -74,6 +75,7 @@ SHARED_ALLOWED_KEYS = frozenset(
         "projects",
         "skills",
         "bookshelves",
+        "shelf_types",
         "knowledge",
         "rules",
         "scenes",
@@ -354,6 +356,7 @@ class Space:
         self.projects: dict[str, ProjectSpec] = {}
         self.skills_dirs: list[str] = []
         self.bookshelves: list[str] = []
+        self.shelf_types: list[str] = ["paper", "thesis", "slides", "poster", "document", "admin"]
         self.knowledge: list[str] = []
         self.rules_files: list[str] = []
         self.scenes_files: list[str] = []
@@ -778,6 +781,13 @@ def _populate_space_sources(
                 continue
             if p_dir:
                 sp.projects[str(name)] = ProjectSpec(str(name), sp.name, p_dir, "", aliases, domains)
+
+    if isinstance(raw.get("shelf_types"), list):
+        for item in raw["shelf_types"]:
+            if isinstance(item, str):
+                cleaned = re.sub(r"[\s/]+", "-", item.strip().lower()).strip("-")
+                if re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", cleaned) and cleaned not in sp.shelf_types:
+                    sp.shelf_types.append(cleaned)
 
     list_targets = (
         ("skills", sp.skills_dirs),
