@@ -71,6 +71,7 @@ labmemo check
 
 ```bash
 labmemo init --shared /shared/chem-lab --language ja
+labmemo join /shared/chem-lab
 labmemo --space chem-lab project add /shared/chem-lab/mol-prep
 ```
 

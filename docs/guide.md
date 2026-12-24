@@ -50,6 +50,7 @@ A PI or team lead initializes the shared vault once (pass `--isolated` for a con
 
 ```bash
 labmemo init --shared /shared/chem-lab
+labmemo join /shared/chem-lab
 labmemo --space chem-lab project add /shared/chem-lab/mol-prep
 labmemo --space chem-lab project add /shared/chem-lab/virtual-screen
 ```

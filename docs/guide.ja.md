@@ -50,6 +50,7 @@ labmemo setup all --apply
 
 ```bash
 labmemo init --shared /shared/chem-lab --language ja
+labmemo join /shared/chem-lab
 labmemo --space chem-lab project add /shared/chem-lab/mol-prep
 labmemo --space chem-lab project add /shared/chem-lab/virtual-screen
 ```
