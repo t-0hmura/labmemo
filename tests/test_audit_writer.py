@@ -1,0 +1,590 @@
+"""Regression tests for record writing: decisions, retraction, logs, notes, keywords, and `check --tidy`."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import re
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+from labmemo import writer as writer_mod
+from labmemo.cli import main
+from labmemo.config import ConfigError, atomic_write, load_workspace
+from labmemo.db import MemoDB
+from labmemo.setup import check_workspace, init_workspace, mount_shared_space, register_project_in_config
+from labmemo.writer import WriteError, Writer, scaffold_project_files, tidy_workspace
+
+TODAY = "2026-12-25"
+FAKE_CREDENTIAL = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2"
+
+
+def _read(path: str) -> str:
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _write_bytes(path: str, data: bytes) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+
+
+def _read_bytes(path: str) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def _fail_write_to(basename: str):
+    """Patch ``atomic_write`` in the writer so that writing a file called ``basename`` fails."""
+
+    def fake(path: str, content: str, **kw: object) -> None:
+        if os.path.basename(path) == basename:
+            raise OSError(28, "No space left on device", path)
+        atomic_write(path, content, **kw)
+
+    return mock.patch.object(writer_mod, "atomic_write", fake)
+
+
+class WriterTestBase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = os.path.realpath(self._tmp.name)
+        self.cfg = os.path.join(self.base, "personal", "config.json")
+        env = {"LABMEMO_CACHE_DIR": os.path.join(self.base, "cache"), "LABMEMO_CONFIG": self.cfg}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.lab = os.path.join(self.base, "chem-lab")
+        self.nda = os.path.join(self.base, "nda-vault")
+        init_workspace(config_path=self.cfg, user="alice")
+        init_workspace(shared_dir=self.lab)
+        init_workspace(shared_dir=self.nda, isolated=True)
+        ws = load_workspace(self.cfg)
+        mount_shared_space(ws, "chem-lab", self.lab, apply=True)
+        mount_shared_space(ws, "nda-vault", self.nda, isolated=True, apply=True)
+        ws = load_workspace(self.cfg)
+        self.qsar = os.path.join(self.base, "work", "solubility-qsar")
+        self.screen = os.path.join(self.base, "work", "virtual-screen")
+        self.prep = os.path.join(self.lab, "mol-prep")
+        register_project_in_config(ws.personal, "solubility-qsar", self.qsar)
+        register_project_in_config(ws.personal, "virtual-screen", self.screen)
+        register_project_in_config(ws.shared_spaces["chem-lab"], "mol-prep", self.prep)
+        self.ws = load_workspace(self.cfg)
+        self.db = MemoDB(self.ws)
+        self.addCleanup(self.db.close)
+        self.w = Writer(self.ws, self.db, today=TODAY)
+
+    def decisions(self, root: str) -> str:
+        return _read(os.path.join(root, "DECISIONS.md"))
+
+    def archive(self, root: str) -> str:
+        path = os.path.join(root, "log", "decisions_replaced.md")
+        return _read(path) if os.path.isfile(path) else ""
+
+    def run_cli(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+
+class ArchiveOrderTests(WriterTestBase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.w.decide("solubility-qsar", "Use a random split", "random first", title="Random split")
+        self.w.decide("solubility-qsar", "Use ECFP4 features", "ecfp4", title="ECFP4")
+
+    def test_failed_archive_write_leaves_the_active_decision(self) -> None:
+        before = self.decisions(self.qsar)
+        with _fail_write_to("decisions_replaced.md"):
+            with self.assertRaises(OSError):
+                self.w.retract("solubility-qsar", "D2", "Superseded by D-MPNN")
+            with self.assertRaises(OSError):
+                self.w.decide("solubility-qsar", "Use a scaffold split", "scaffold", replaces=["D1"])
+        self.assertEqual(self.decisions(self.qsar), before)
+        nxt = self.w.decide("solubility-qsar", "Strip salts first", "strip")
+        self.assertEqual(nxt["id"], "solubility-qsar:D3")
+
+    def test_unusable_log_directory_is_refused_before_any_write(self) -> None:
+        before = self.decisions(self.qsar)
+        log_path = os.path.join(self.qsar, "log")
+        atomic_write(log_path, "output of a docking run\n")
+        with self.assertRaisesRegex(WriteError, "log"):
+            self.w.decide("solubility-qsar", "Use a scaffold split", "scaffold", replaces=["D1"])
+        with self.assertRaisesRegex(WriteError, "log"):
+            self.w.retract("solubility-qsar", "D1", "No longer used")
+        self.assertEqual(self.decisions(self.qsar), before)
+        self.assertEqual(_read(log_path), "output of a docking run\n")
+
+    def test_retry_after_failed_active_write_archives_once(self) -> None:
+        with _fail_write_to("DECISIONS.md"):
+            with self.assertRaises(OSError):
+                self.w.decide("solubility-qsar", "Use a scaffold split", "scaffold", replaces=["D1"])
+            with self.assertRaises(OSError):
+                self.w.retract("solubility-qsar", "D2", "First reason")
+        self.assertIn("Use a random split", self.decisions(self.qsar))
+        self.assertIn("Use ECFP4 features", self.decisions(self.qsar))
+
+        res = self.w.decide("solubility-qsar", "Use a scaffold split", "scaffold", replaces=["D1"])
+        self.assertEqual(res["id"], "solubility-qsar:D3")
+        self.w.retract("solubility-qsar", "D2", "Second reason")
+        archive = self.archive(self.qsar)
+        self.assertEqual(archive.count("Use a random split"), 1)
+        self.assertEqual(archive.count("Use ECFP4 features"), 1)
+        self.assertIn("[retracted 2026-12-25: Second reason]", archive)
+        self.assertNotIn("First reason", archive)
+        self.assertEqual(archive.count("  - status: retracted"), 1)
+        active = self.decisions(self.qsar)
+        self.assertNotIn("Use a random split", active)
+        self.assertNotIn("Use ECFP4 features", active)
+
+
+class QualifiedIdTests(WriterTestBase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.w.decide("solubility-qsar", "Use a random split", "random first")
+        self.w.decide("virtual-screen", "Dock with rigid receptors", "rigid")
+        self.shared_id = self.w.decide("chem-lab/mol-prep", "Strip salts", "strip", sequential_id=True)["id"]
+        self.assertEqual(self.shared_id, "chem-lab/mol-prep:D1")
+
+    def test_ids_of_other_projects_and_vaults_are_refused(self) -> None:
+        before = self.decisions(self.qsar)
+        for foreign in ("virtual-screen:D1", "chem-lab/mol-prep:D1", "chem-lab/solubility-qsar:D1"):
+            with self.subTest(foreign=foreign):
+                with self.assertRaisesRegex(WriteError, re.escape(foreign)):
+                    self.w.decide("solubility-qsar", "Use a scaffold split", "scaffold", replaces=[foreign])
+                with self.assertRaisesRegex(WriteError, re.escape(foreign)):
+                    self.w.decide("solubility-qsar", "Use a scaffold split", "scaffold", corrects=[foreign])
+                with self.assertRaisesRegex(WriteError, re.escape(foreign)):
+                    self.w.retract("solubility-qsar", foreign, "Wrong project")
+        self.assertEqual(self.decisions(self.qsar), before)
+        self.assertEqual(self.archive(self.qsar), "")
+
+    def test_own_qualified_ids_are_accepted(self) -> None:
+        res = self.w.decide("solubility-qsar", "Use a scaffold split", "scaffold", replaces=["solubility-qsar:D1"])
+        self.assertIn("  - replaces: D1\n", res["entry"] + "\n")
+        self.assertEqual(self.db.get_record("solubility-qsar:D1")["status"], "superseded")
+        self.w.retract("solubility-qsar", "personal/solubility-qsar:D2", "Not needed")
+        self.assertEqual(self.db.get_record("solubility-qsar:D2")["status"], "retracted")
+        self.w.retract("chem-lab/mol-prep", "chem-lab/mol-prep:D1", "Not needed")
+        self.assertEqual(self.db.get_record("chem-lab/mol-prep:D1")["status"], "retracted")
+
+    def test_same_vault_dependency_is_written_without_the_mount_name(self) -> None:
+        res = self.w.decide("chem-lab/mol-prep", "Neutralize after stripping", "neutralize", depends=[self.shared_id])
+        self.assertIn("  - depends: mol-prep:D1\n", res["entry"] + "\n")
+
+        other_cfg = os.path.join(self.base, "bob", "config.json")
+        init_workspace(config_path=other_cfg, user="bob")
+        mount_shared_space(load_workspace(other_cfg), "chemlab-vault", self.lab, apply=True)
+        res2 = check_workspace(load_workspace(other_cfg))
+        self.assertEqual([x for x in res2["warnings"] if "mol-prep" in x], [])
+
+    def test_bare_project_name_selects_only_the_active_vault(self) -> None:
+        before = self.decisions(self.prep)
+        for call in (
+            lambda: self.w.decide("mol-prep", "Keep counterions", "keep"),
+            lambda: self.w.log("mol-prep", "Salt stripping", ["done"]),
+            lambda: self.w.retract("mol-prep", "D1", "No"),
+        ):
+            with self.assertRaisesRegex(ConfigError, "chem-lab"):
+                call()
+        self.assertEqual(self.decisions(self.prep), before)
+        ok = self.w.decide("mol-prep", "Keep counterions", "keep", space="chem-lab")
+        self.assertTrue(ok["id"].startswith("chem-lab/mol-prep:D-"))
+
+
+class EncodingTests(WriterTestBase):
+    SJIS = "# 溶解度\n\n## 2026-12-01 塩の除去\n- 対イオンを除去\n".encode("cp932")
+
+    def assert_refused_unchanged(self, path: str, call) -> None:
+        _write_bytes(path, self.SJIS)
+        with self.assertRaisesRegex(WriteError, "UTF-8"):
+            call()
+        self.assertEqual(_read_bytes(path), self.SJIS)
+
+    def test_non_utf8_files_are_refused_unchanged(self) -> None:
+        w = self.w
+        w.decide("solubility-qsar", "Use a random split", "random first")
+        dec, log = os.path.join(self.qsar, "DECISIONS.md"), os.path.join(self.qsar, "LOG.md")
+        good_log = _read_bytes(log)
+        self.assert_refused_unchanged(log, lambda: w.log("solubility-qsar", "Salt stripping", ["done"]))
+        track = os.path.join(self.qsar, "AGENTS.md")
+        track_before = _read_bytes(track)
+        self.assert_refused_unchanged(log, lambda: w.done("solubility-qsar", 1))
+        self.assertEqual(_read_bytes(track), track_before)
+        _write_bytes(log, good_log)
+
+        self.assert_refused_unchanged(track, lambda: w.done("solubility-qsar", 1))
+        good_dec = _read_bytes(dec)
+        arch = os.path.join(self.qsar, "log", "decisions_replaced.md")
+        self.assert_refused_unchanged(arch, lambda: w.retract("solubility-qsar", "D1", "No"))
+        self.assert_refused_unchanged(arch, lambda: w.decide("solubility-qsar", "Scaffold", "ok", replaces=["D1"]))
+        self.assertEqual(_read_bytes(dec), good_dec)
+        self.assert_refused_unchanged(dec, lambda: w.decide("solubility-qsar", "Scaffold", "ok"))
+        self.assert_refused_unchanged(dec, lambda: w.reject("solubility-qsar", "Random split", "Leaks"))
+
+    def test_non_utf8_keyword_table_is_left_unchanged(self) -> None:
+        table = os.path.join(self.ws.personal.default_knowledge_dir, "keywords.tsv")
+        _write_bytes(table, "solubility-qsar:D9\t塩\n".encode("cp932"))
+        before = _read_bytes(table)
+        res = self.w.decide("solubility-qsar", "Use a random split", "random", keywords=["split"])
+        self.assertEqual(res["id"], "solubility-qsar:D1")
+        self.assertTrue(any("UTF-8" in x for x in res["write_warnings"]))
+        self.assertEqual(_read_bytes(table), before)
+
+    def test_tidy_skips_a_non_utf8_log(self) -> None:
+        log = os.path.join(self.qsar, "LOG.md")
+        _write_bytes(log, self.SJIS)
+        res = tidy_workspace(self.ws, self.db, today="2027-01-02")
+        self.assertEqual(_read_bytes(log), self.SJIS)
+        self.assertFalse(os.path.exists(os.path.join(self.qsar, "log", "2026-12.md")))
+        self.assertTrue(any("solubility-qsar" in s and "UTF-8" in s for s in res["skipped"]))
+
+
+class DistributedIdTests(WriterTestBase):
+    def test_colliding_suffixes_get_distinct_ids(self) -> None:
+        with mock.patch.object(writer_mod.time, "time_ns", return_value=1):
+            first = self.w.decide("chem-lab/mol-prep", "Strip salts", "strip")["id"]
+            second = self.w.decide("chem-lab/mol-prep", "Strip salts", "strip again")["id"]
+            self.assertNotEqual(first, second)
+            self.w.retract("chem-lab/mol-prep", first, "Duplicate")
+            third = self.w.decide("chem-lab/mol-prep", "Strip salts", "strip a third time")["id"]
+        self.assertEqual(len({first, second, third}), 3)
+        for rid in (first, second, third):
+            self.assertRegex(rid, r"^chem-lab/mol-prep:D-20261225-alice-[0-9a-f]{4}$")
+            self.assertIsNotNone(self.db.get_record(rid))
+
+
+class NoteTests(WriterTestBase):
+    def test_same_title_and_body_for_two_projects_make_two_notes(self) -> None:
+        a = self.w.note("knowhow", "Salt stripping", "Strip before splitting.", project="solubility-qsar")
+        b = self.w.note("knowhow", "Salt stripping", "Strip before splitting.", project="virtual-screen")
+        self.assertNotEqual(a["path"], b["path"])
+        self.assertIn("project: solubility-qsar\n", _read(a["path"]))
+        self.assertIn("project: virtual-screen\n", _read(b["path"]))
+        again = self.w.note("knowhow", "Salt stripping", "Strip before splitting.", project="solubility-qsar")
+        self.assertEqual(again["path"], a["path"])
+
+    def test_edited_note_is_not_overwritten(self) -> None:
+        a = self.w.note("knowhow", "Salt stripping", "Strip before splitting.")
+        edited = _read(a["path"]) + "\nKeep zwitterions.\n"
+        atomic_write(a["path"], edited)
+        b = self.w.note("knowhow", "Salt stripping", "Strip before splitting.")
+        self.assertNotEqual(a["path"], b["path"])
+        self.assertEqual(_read(a["path"]), edited)
+
+    def test_rule_target_is_resolved_against_the_project(self) -> None:
+        for proj, root, space in (
+            ("solubility-qsar", self.qsar, None),
+            ("mol-prep", self.prep, "chem-lab"),
+        ):
+            with self.subTest(project=proj):
+                target = os.path.join(root, "scripts", "featurize.py")
+                atomic_write(target, "print('featurize')\n")
+                self.w.note(
+                    "rule", f"Scaler rule for {proj}", "Never fit on test data.", project=proj,
+                    on="scripts/featurize.py", space=space,
+                )
+                hits = self.db.rules_for_paths([target])
+                self.assertEqual([h["project"] for h in hits], [proj])
+        self.assertEqual(self.db.integrity_check()["broken_rule_paths"], [])
+
+    def test_rule_target_without_project_is_resolved_against_the_cwd(self) -> None:
+        script = os.path.join(self.screen, "scripts", "dock.py")
+        os.makedirs(os.path.dirname(script))
+        atomic_write(script, "print('dock')\n")
+        old = os.getcwd()
+        os.chdir(self.screen)
+        self.addCleanup(os.chdir, old)
+        self.w.note("rule", "Docking box", "Reuse the box file.", on="scripts/dock.py")
+        self.assertEqual(len(self.db.rules_for_paths([script])), 1)
+
+    def test_shared_rule_target_is_stored_relative_to_the_vault(self) -> None:
+        note = self.w.note("rule", "Salt list", "Do not edit.", project="chem-lab/mol-prep", on="salts/", space="chem-lab")
+        text = _read(note["path"])
+        self.assertIn("on: mol-prep/salts/\n", text)
+        self.assertNotIn(self.base, text)
+
+    def test_unknown_project_with_a_target_is_refused(self) -> None:
+        with self.assertRaisesRegex(WriteError, "mol-perp"):
+            self.w.note("rule", "Salt list", "Do not edit.", project="mol-perp", on="salts/")
+
+    def test_note_from_an_isolated_vault_stays_there(self) -> None:
+        ws = load_workspace(self.cfg, space="nda-vault")
+        with MemoDB(ws) as db:
+            w = Writer(ws, db, today=TODAY)
+            kdir = ws.personal.default_knowledge_dir
+            before = sorted(os.listdir(kdir)) if os.path.isdir(kdir) else []
+            with self.assertRaises(ConfigError):
+                w.note("knowhow", "Lead series", "Confidential.", space="personal")
+            self.assertEqual(sorted(os.listdir(kdir)) if os.path.isdir(kdir) else [], before)
+
+    def test_incident_target_in_another_project_of_the_vault_round_trips(self) -> None:
+        target = os.path.join(self.lab, "assay", "plates.csv")
+        os.makedirs(os.path.dirname(target))
+        atomic_write(target, "plate\n")
+        inc = self.w.incident("chem-lab/mol-prep", "Plate map edited", ["Problem: rows shifted"],
+                              rule="Do not edit plate maps.", on=[target])
+        self.assertNotIn(self.base, inc["entry"])
+        self.assertEqual([h["rule_text"] for h in self.db.rules_for_paths([target])], ["Do not edit plate maps."])
+
+
+class SharedCheckTests(WriterTestBase):
+    def test_every_written_field_is_checked(self) -> None:
+        w = self.w
+        before = self.decisions(self.prep)
+        for field, value in (
+            ("topic", FAKE_CREDENTIAL),
+            ("keywords", ["salt", FAKE_CREDENTIAL]),
+            ("title", FAKE_CREDENTIAL),
+            ("evidence", FAKE_CREDENTIAL),
+            ("reopen_when", FAKE_CREDENTIAL),
+            ("author_override", FAKE_CREDENTIAL),
+            ("promoted_from", FAKE_CREDENTIAL),
+            ("topic", f"{self.qsar}/data"),
+            ("keywords", [f"{self.qsar}/data"]),
+        ):
+            with self.subTest(field=field, value=value):
+                with self.assertRaises((ConfigError, WriteError)):
+                    w.decide("chem-lab/mol-prep", "Strip salts", "strip", **{field: value})
+        self.assertEqual(self.decisions(self.prep), before)
+        for kw in ({"project": FAKE_CREDENTIAL}, {"project": f"{self.qsar}x"}, {"on": f"{self.qsar}/data.csv"}):
+            with self.subTest(note=kw):
+                with self.assertRaises((ConfigError, WriteError)):
+                    w.note("knowhow", "Salt stripping", "Strip first.", space="chem-lab", **kw)
+        with self.assertRaises(ConfigError):
+            w.decide("solubility-qsar", "Use a random split", "random", topic=FAKE_CREDENTIAL)
+
+    def test_topic_with_a_line_break_stays_one_heading(self) -> None:
+        self.w.decide("solubility-qsar", "Use a random split", "random", topic="Splits\n## Rejected")
+        self.assertIn("## Splits ## Rejected\n", self.decisions(self.qsar))
+
+
+class TitleTests(WriterTestBase):
+    def test_titles_with_brackets_round_trip(self) -> None:
+        for title in ("[2+2] cycloaddition filter", "SMARTS [OH] rule", "Plain title", "塩【対イオン】の除去"):
+            with self.subTest(title=title):
+                res = self.w.decide("virtual-screen", "Drop matching products", "drop them", title=title)
+                rec = self.db.get_record(res["id"])
+                self.assertEqual(rec["title"], title)
+                self.assertTrue(rec["body"].startswith("Drop matching products"), rec["body"])
+
+    def test_title_with_both_bracket_kinds_is_not_truncated(self) -> None:
+        res = self.w.decide("virtual-screen", "Drop matching products", "drop", title="【rule】 [OH] SMARTS")
+        rec = self.db.get_record(res["id"])
+        self.assertTrue(rec["title"].endswith("SMARTS"), rec["title"])
+        self.assertTrue(rec["body"].startswith("Drop matching products"), rec["body"])
+
+
+class CommitReportTests(WriterTestBase):
+    def test_threads_do_not_lose_decisions(self) -> None:
+        self.db.refresh()  # the index files exist before the threads open them
+
+        def slow_write(path: str, content: str, **kw: object) -> None:
+            time.sleep(0.02)
+            atomic_write(path, content, **kw)
+
+        errors: list[BaseException] = []
+
+        def work(k: int) -> None:
+            try:
+                ws = load_workspace(self.cfg)
+                with MemoDB(ws) as db:
+                    for i in range(4):
+                        Writer(ws, db, today=TODAY).decide("solubility-qsar", f"Decision {k}-{i}", "ok")
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        with mock.patch.object(writer_mod, "atomic_write", slow_write):
+            threads = [threading.Thread(target=work, args=(k,)) for k in range(3)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(errors, [])
+        ids = re.findall(r"(?m)^(D\d+) ", self.decisions(self.qsar))
+        self.assertEqual(sorted(ids, key=lambda x: int(x[1:])), [f"D{n}" for n in range(1, 13)])
+
+    def test_committed_id_is_returned_when_keywords_or_index_fail(self) -> None:
+        with mock.patch.object(Writer, "_append_keywords", side_effect=OSError("disk full")):
+            res = self.w.decide("solubility-qsar", "Use a random split", "random", keywords=["split", "random"])
+        self.assertEqual(res["id"], "solubility-qsar:D1")
+        self.assertTrue(any("disk full" in x for x in res["write_warnings"]))
+
+        with mock.patch.object(MemoDB, "refresh", side_effect=sqlite3.OperationalError("database is locked")):
+            for call in (
+                lambda: self.w.decide("solubility-qsar", "Use ECFP4 features", "ecfp4"),
+                lambda: self.w.retract("solubility-qsar", "D1", "No"),
+                lambda: self.w.reject("solubility-qsar", "Leave-one-out", "Too slow"),
+                lambda: self.w.log("solubility-qsar", "Salt stripping", ["done"]),
+                lambda: self.w.done("solubility-qsar", 1),
+                lambda: self.w.note("knowhow", "Salt stripping", "Strip first."),
+            ):
+                self.assertTrue(any("database is locked" in x for x in call()["write_warnings"]))
+        self.assertIn("D2 2026-12-25", self.decisions(self.qsar))
+
+    def test_cli_prints_the_id_and_the_warning(self) -> None:
+        with mock.patch.object(MemoDB, "refresh", side_effect=sqlite3.OperationalError("database is locked")):
+            rc, out, err = self.run_cli("record", "decide", "solubility-qsar", "Use a random split", "random", "--json")
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["id"], "solubility-qsar:D1")
+        self.assertIn("database is locked", err)
+
+    def test_result_has_no_warning_key_when_all_steps_succeed(self) -> None:
+        self.assertNotIn("write_warnings", self.w.decide("solubility-qsar", "Use a random split", "random"))
+
+    def test_scaffold_does_not_overwrite_a_file_created_meanwhile(self) -> None:
+        proj = self.ws.personal.projects["solubility-qsar"]
+        dec = os.path.join(self.qsar, "DECISIONS.md")
+        os.unlink(dec)
+        real_lock = writer_mod.locked_dir
+
+        @contextlib.contextmanager
+        def lock_after_other_writer(directory: str, *a: object, **kw: object):
+            atomic_write(dec, "D1 2026-12-25 · Use a random split · \"random\"\n")
+            with real_lock(directory, *a, **kw) as p:
+                yield p
+
+        with mock.patch.object(writer_mod, "locked_dir", lock_after_other_writer):
+            scaffold_project_files(proj)
+        self.assertIn("Use a random split", _read(dec))
+
+
+class TidyTests(WriterTestBase):
+    OLD_LOG = "# Log\n\n## 2026-11-10 Salt stripping\n- Stripped 1204 salts\n"
+
+    def put_old_log(self, root: str) -> str:
+        path = os.path.join(root, "LOG.md")
+        atomic_write(path, self.OLD_LOG)
+        return path
+
+    def big_track(self, bullets: list[str], todo: str = "1. Next milestone") -> str:
+        path = os.path.join(self.qsar, "AGENTS.md")
+        body = "\n".join(bullets)
+        atomic_write(path, f"# solubility-qsar\n\n## State\n{body}\n\n## Open work\n{todo}\n\n## Constraints\n")
+        self.assertGreater(os.path.getsize(path), 8192)
+        return path
+
+    def test_space_filter_limits_the_projects(self) -> None:
+        personal, shared = self.put_old_log(self.qsar), self.put_old_log(self.prep)
+        rc, _, _ = self.run_cli("--space", "personal", "check", "--tidy")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Salt stripping", _read(personal))
+        self.assertEqual(_read(shared), self.OLD_LOG)
+
+    def test_one_failing_project_does_not_stop_the_rest(self) -> None:
+        first, second = self.put_old_log(self.qsar), self.put_old_log(self.screen)
+        atomic_write(os.path.join(self.qsar, "log"), "output of a docking run\n")
+        res = check_workspace(self.ws, tidy=True)
+        self.assertEqual(_read(first), self.OLD_LOG)
+        self.assertNotIn("Salt stripping", _read(second))
+        self.assertTrue(os.path.isfile(os.path.join(self.screen, "log", "2026-11.md")))
+        self.assertTrue(any("solubility-qsar" in x and "tidy" in x for x in res["warnings"]))
+
+    def test_oldest_state_is_archived_in_both_orders(self) -> None:
+        for order in ("ascending", "descending"):
+            with self.subTest(order=order):
+                days = [f"2026-{m:02d}-{d:02d}" for m in range(1, 13) for d in (5, 15, 25)]
+                bullets = [f"- {d}: Evaluated batch {d} (" + "x" * 260 + ")" for d in days]
+                path = self.big_track(bullets if order == "ascending" else bullets[::-1])
+                tidy_workspace(self.ws, self.db, today=TODAY)
+                kept = re.findall(r"(?m)^- (2026-\d\d-\d\d):", _read(path))
+                self.assertLess(len(kept), len(days))
+                self.assertEqual(sorted(kept), days[-len(kept):])
+
+    def test_undated_state_is_archived_after_dated_state(self) -> None:
+        bullets = [f"- 2026-{m:02d}-01: Batch {m} (" + "x" * 900 + ")" for m in range(1, 11)]
+        path = self.big_track([*bullets, "- **Best model**: D-MPNN, RMSE 0.48"])
+        tidy_workspace(self.ws, self.db, today=TODAY)
+        self.assertIn("- **Best model**: D-MPNN, RMSE 0.48", _read(path))
+        self.assertNotIn("- 2026-01-01:", _read(path))
+
+    def test_state_referenced_by_a_distributed_id_is_kept(self) -> None:
+        did = "D-20260105-alice-ab12"
+        bullets = [f"- 2026-{m:02d}-15: Batch {m} (" + "x" * 900 + ")" for m in range(10, 0, -1)]
+        bullets.append(f"- 2026-01-05: Split follows {did}.")
+        path = self.big_track(bullets, todo=f"1. Re-evaluate {did} on new data")
+        tidy_workspace(self.ws, self.db, today=TODAY)
+        self.assertIn(bullets[-1], _read(path))
+        self.assertLessEqual(os.path.getsize(path), 8192)
+
+    def test_only_whole_reference_tokens_protect_state(self) -> None:
+        for cited, todo in (
+            ("D1", "1. Re-evaluate D10 on new data"),
+            ("D3", "1. Compare DFT-D3 with DFT-D4 energies"),
+            ("D-20260105-alice-ab12", "1. Re-evaluate D-20260105-alice-ab123"),
+        ):
+            with self.subTest(cited=cited, todo=todo):
+                bullets = [f"- 2026-{m:02d}-15: Batch {m} (" + "x" * 900 + ")" for m in range(10, 0, -1)]
+                bullets.append(f"- 2026-01-05: Split follows {cited}.")
+                path = self.big_track(bullets, todo=todo)
+                tidy_workspace(self.ws, self.db, today=TODAY)
+                self.assertNotIn(bullets[-1], _read(path))
+                self.assertIn(f"Split follows {cited}.", _read(os.path.join(self.qsar, "LOG.md")))
+
+    def test_only_labmemo_session_files_are_pruned(self) -> None:
+        sess = os.path.join(self.ws.state_dir, "sessions")
+        os.makedirs(sess, exist_ok=True)
+        state = json.dumps({"shown_projects": [], "shown_rules": [], "shown_scenes": [], "prompts": [], "agy_queue": []})
+        files = {
+            "old-session.json": state,
+            "new-session.json": state,
+            ".session.lock": "",
+            "notes.txt": "kept by the user",
+            "other-tool.json": '{"cursor": 3}',
+            "broken.json": "{",
+        }
+        for fn, txt in files.items():
+            atomic_write(os.path.join(sess, fn), txt)
+            if fn != "new-session.json":
+                old = time.time() - 40 * 86400
+                os.utime(os.path.join(sess, fn), (old, old))
+        res = tidy_workspace(self.ws, self.db, today=TODAY)
+        self.assertEqual([os.path.basename(p) for p in res["pruned_sessions"]], ["old-session.json"])
+        self.assertEqual(set(files) - set(os.listdir(sess)), {"old-session.json"})
+
+    def test_rotation_retry_does_not_duplicate_entries(self) -> None:
+        log = self.put_old_log(self.qsar)
+        with _fail_write_to("LOG.md"):
+            tidy_workspace(self.ws, self.db, today=TODAY)
+        self.assertEqual(_read(log), self.OLD_LOG)
+        tidy_workspace(self.ws, self.db, today=TODAY)
+        self.assertNotIn("Salt stripping", _read(log))
+        self.assertEqual(_read(os.path.join(self.qsar, "log", "2026-11.md")).count("Stripped 1204 salts"), 1)
+
+    def test_trim_retry_does_not_duplicate_entries(self) -> None:
+        path = self.big_track([f"- 2026-{m:02d}-01: Batch {m} (" + "x" * 900 + ")" for m in range(1, 13)])
+        with _fail_write_to("AGENTS.md"):
+            tidy_workspace(self.ws, self.db, today=TODAY)
+        tidy_workspace(self.ws, self.db, today=TODAY)
+        self.assertNotIn("2026-01-01: Batch 1 ", _read(path))
+        self.assertEqual(_read(os.path.join(self.qsar, "LOG.md")).count("2026-01-01: Batch 1 "), 1)
+
+    def test_done_retry_does_not_duplicate_the_log_entry(self) -> None:
+        with _fail_write_to("AGENTS.md"):
+            with self.assertRaises(OSError):
+                self.w.done("solubility-qsar", 1)
+        self.w.done("solubility-qsar", 1)
+        self.assertEqual(_read(os.path.join(self.qsar, "LOG.md")).count("Define initial milestones"), 1)
+
+    def test_done_keeps_an_item_that_extends_a_logged_one(self) -> None:
+        track = os.path.join(self.qsar, "AGENTS.md")
+        for item in ("1. Strip salts from set A", "1. Strip salts"):
+            atomic_write(track, f"# solubility-qsar\n\n## State\n- ok\n\n## Open work\n{item}\n")
+            self.w.done("solubility-qsar", 1)
+        logged = _read(os.path.join(self.qsar, "LOG.md")).splitlines()
+        self.assertIn("- 1. Strip salts from set A", logged)
+        self.assertIn("- 1. Strip salts", logged)
+
+
+if __name__ == "__main__":
+    unittest.main()

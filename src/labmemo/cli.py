@@ -319,6 +319,8 @@ def _split_csv(val: str) -> list[str]:
 
 
 def _emit(data: Any, *, as_json: bool, formatter: Any = None) -> None:
+    for msg in data.get("write_warnings") or () if isinstance(data, dict) else ():
+        sys.stderr.write(f"WARN: {msg}\n")
     if as_json:
         sys.stdout.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     elif formatter:

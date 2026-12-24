@@ -649,7 +649,8 @@ def check_workspace(
     with MemoDB(ws) as db:
         sync_stats = db.refresh(space=space)
         if tidy:
-            tidy_report = tidy_workspace(ws, db)
+            tidy_report = tidy_workspace(ws, db, space=space)
+            warnings.extend(f"check --tidy: {msg}" for msg in tidy_report["skipped"])
         graph = db.integrity_check(space=space)
         rec_count, edge_count = db.total_counts(space=space)
 
