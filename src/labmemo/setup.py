@@ -89,10 +89,10 @@ def init_workspace(
         cfg_file = os.path.join(root, SHARED_CONFIG_REL)
         if os.path.isfile(cfg_file):
             isolated = _stored_isolation(cfg_file, isolated)
-        dir_mode = 0o2770 if isolated else None
+        dir_mode = 0o2770 if isolated else 0o2775
         for sub in ("", os.path.dirname(SHARED_CONFIG_REL), "skills", "bookshelf", "knowledge"):
             makedirs_for(os.path.join(root, sub) if sub else root, shared=True, mode=dir_mode)
-        makedirs_for(os.path.join(root, "inbox"), shared=True, sticky=True, mode=0o3770 if isolated else None)
+        makedirs_for(os.path.join(root, "inbox"), shared=True, sticky=True, mode=0o3770 if isolated else 0o3775)
         if not os.path.isfile(cfg_file):
             data: dict[str, Any] = {
                 "language": lang,

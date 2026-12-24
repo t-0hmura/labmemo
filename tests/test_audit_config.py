@@ -113,6 +113,22 @@ class ModeTests(Base):
         makedirs_for(os.path.join(d, "nda"), mode=0o2770)
         self.assertEqual(mode_of(os.path.join(d, "nda")), 0o2770)
 
+    def test_directories_in_a_git_clone_of_a_vault_are_not_widened(self) -> None:
+        clone = self.mkdir("clone", 0o755)
+        makedirs_for(os.path.join(clone, "mol-prep", "log"), shared=True)
+        makedirs_for(os.path.join(clone, "inbox"), shared=True, sticky=True)
+        self.assertEqual(mode_of(os.path.join(clone, "mol-prep", "log")), 0o755)
+        self.assertEqual(mode_of(os.path.join(clone, "inbox")), 0o1755)
+
+    def test_init_sets_the_vault_modes(self) -> None:
+        for isolated, root_mode, inbox_mode in ((False, 0o2775, 0o3775), (True, 0o2770, 0o3770)):
+            with self.subTest(isolated=isolated):
+                root = os.path.join(self.base, f"vault-{isolated}")
+                init_workspace(shared_dir=root, isolated=isolated)
+                self.assertEqual(mode_of(root), root_mode)
+                self.assertEqual(mode_of(os.path.join(root, "knowledge")), root_mode)
+                self.assertEqual(mode_of(os.path.join(root, "inbox")), inbox_mode)
+
     def test_symlinks_and_containment(self) -> None:
         d = self.mkdir("proj", 0o755)
         with open(os.path.join(d, "CLAUDE.md"), "w", encoding="utf-8") as fh:

@@ -198,8 +198,9 @@ def new_entry_mode(parent: str, *, is_dir: bool, lock: bool = False) -> int:
 def makedirs_for(path: str, *, shared: bool = False, sticky: bool = False, mode: int | None = None) -> None:
     """Create directory ``path`` and its missing parents; an existing directory keeps its mode.
 
-    ``mode`` sets the new directory's mode exactly. Otherwise it follows :func:`new_entry_mode`; with ``shared`` a
-    directory created outside any setgid tree starts a team tree (`02775`), and ``sticky`` adds the sticky bit.
+    ``mode`` sets the new directory's mode exactly (`labmemo init --shared` passes `02775`, or `02770` for an
+    isolated vault). Otherwise the mode follows the parent (:func:`new_entry_mode`), so a directory made later in a
+    Git clone of a vault is not widened; ``sticky`` adds the sticky bit.
     """
     if os.path.isdir(path):
         return
@@ -208,8 +209,6 @@ def makedirs_for(path: str, *, shared: bool = False, sticky: bool = False, mode:
         makedirs_for(parent, shared=shared)
     if mode is None:
         mode = new_entry_mode(parent, is_dir=True)
-        if shared and not mode & stat.S_ISGID:
-            mode = 0o2775
         if sticky:
             mode |= stat.S_ISVTX
     try:
