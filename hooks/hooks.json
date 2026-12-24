@@ -29,49 +29,7 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/labmemo\" hook claude"
           }
         ],
-        "matcher": "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch"
-      }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/labmemo\" hook claude"
-          }
-        ],
-        "matcher": "AskUserQuestion"
-      }
-    ],
-    "PostToolUseFailure": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/labmemo\" hook claude"
-          }
-        ],
-        "matcher": "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch"
-      }
-    ],
-    "PreCompact": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/labmemo\" hook claude"
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/labmemo\" hook claude"
-          }
-        ]
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit"
       }
     ]
   }

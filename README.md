@@ -1,81 +1,86 @@
-# labmemo — Shared memory for AI agents across research projects
+# labmemo — Portable Markdown memory for researchers, laboratories, and R&D teams
 
-[![License](https://img.shields.io/github/license/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/blob/main/LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest)
+[![License](https://img.shields.io/github/license/t-0hmura/labmemo)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest)
 
-English | [日本語](https://github.com/t-0hmura/labmemo/blob/main/README.ja.md)
+English | [日本語](README.ja.md) · [Guide](docs/guide.md) | [Reference](docs/reference.md)
 
-**labmemo** lets **AI agents** record **decisions, rules and know-how** and recall them **across research projects**. An agent working on one project can look up what was previously decided, tried or read in another.
+**labmemo** gives AI coding agents (**Claude Code**, **Codex CLI**, and **Antigravity `agy`**) persistent memory across research projects while keeping plain Markdown files on disk as the sole source of truth. Designed for individual researchers, university laboratories, and industrial R&D teams (up to ~10 members), each person runs their own preferred LLM client and account while sharing project decisions, custom `SKILL.md` workflows, and bookshelves over Git or a shared filesystem.
 
-For running research projects autonomously, labmemo provides:
+For autonomous research workflows, `labmemo` provides:
 
-- Project records: the state, next steps and constraints (`AGENTS.md`), decisions with the user's words (`DECISIONS.md`), and the history of the work and its failures (`LOG.md`), indexed as they are in Markdown
-- Shared rules and skills: rules for all projects or for one field, and work procedures; a hook gives the agent only those that apply to its tool call, and holds the operations you choose until the agent has read them
-- Rules from past failures: the first time the agent writes or runs a file with a rule from a past incident, the call waits until the agent has read the rule; rules for a directory come with the call, and rules for an error right after a call fails
-- Bookshelf: papers, literature and other documents, stored with a summary and notes on how they bear on each project
-- Knowledge: findings and notes shared across projects
-- Recall: at the start of work and after a compaction, a hook adds the project's state and the user's own words to the session
+- Plain Markdown project files storing current state and constraints (`AGENTS.md`), active decisions with the user's words and indented attributes (`DECISIONS.md`), and chronological work logs with project-relative failure rules (`LOG.md`).
+- Per-vault host-local SQLite indexes combining FTS5 full-text search (English, chemical identifiers, and Japanese two-character terms) with a typed reference graph (`replaces`, `corrects`, `depends`, `mentions`, `cites_doi`, `rule_on`) across three clearance tiers (`personal`, shared lab/team vaults, and `isolated` NDA vaults).
+- Three passive hooks that add project state on session start or compaction, one-line `file:line` pointers when a prompt mentions another project or document, and past-failure rules right before editing or running matching files.
+- A five-category `bookshelf` (`paper`, `thesis`, `slides`, `report`, `admin`) storing papers, dissertations, seminar slides, technical reports, and SOPs alongside summaries, project notes, and stdlib-extracted text (`.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, plus optional `pypdf`).
+- Unified relative-path vaults with one-command onboarding (`labmemo join`), custom `skills/` synchronization across all three coding clients (`labmemo setup`), and two-mode sanitized promotion (`inbox/` proposals with maintainer `--accept`, or `--direct`).
 
-labmemo includes a CLI, a skill, and hooks for Claude Code, Codex, and agy. It runs on Linux and macOS with Python 3.11 or later, using only the standard library.
+Runs on Linux and macOS with Python 3.11 or later using only the Python standard library (optional `pip install "labmemo[pdf]"` adds PDF page extraction).
 
-<img src="https://raw.githubusercontent.com/t-0hmura/labmemo/main/docs/figures/overview.svg" alt="You prompt the agent, and the agent asks you questions. The agent uses labmemo record for project decisions, rejections, log entries and incidents, and labmemo note for know-how and rule proposals in shared records. The index combines project files with shared rules, skills, a bookshelf of papers and other documents, and knowledge files. Hooks add project status at the start of work, one-line references when a record is mentioned, task rules at a tool call, and project status, rules and saved messages after compaction. The agent uses recall, search and read to look up other records." width="830">
-
+<img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with AGENTS.md and custom skills linked by labmemo join and setup. Center: labmemo on the local host with 3 passive hooks, per-vault local SQLite indexes enforcing 3-tier clearance, and atomic record and promote writers. Right: Authoritative Markdown files, custom skills, and 5-type bookshelves across personal, shared, and NDA vaults on Git or NFS." width="820">
 
 ## Examples
 
-When a prompt mentions another project or a paper, a hook gives the agent a one-line reference to its record.
+When a prompt mentions another project or a document on the shared bookshelf, the hook adds one-line `file:line` pointers instead of loading whole files into the context:
 
-> Match the protonation states to petase-md. Is the MACE paper (arXiv 2206.07697) worth reading for this?
-
-```text
-labmemo: references (read the path before relying on one)
-- project petase-md · Run MD of PETase with a bound PET fragment. · named in the message, not the project in work; its status file ~/work/petase-md/AGENTS.md · 2026-11-22
-- on the bookshelf Batatia_et_al_2022_mace · MACE: Higher Order Equivariant Message Passing Neural Networks for Fas · ~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22
-```
-
----
-
-When you make a decision, the agent records it in `DECISIONS.md` by default, preserving your exact words. labmemo also shows active decisions on the same topic and matching decisions from other projects.
-
-> Use ωB97M-V/def2-TZVPD single points for the barrier.
+> Match the salt-stripping protocol to `mol-prep`, and check whether the Bemis-Murcko paper (`10.1021/jm9602928`) covers ring systems with exocyclic double bonds.
 
 ```text
-Current decisions under ## Path (2; use --replaces D<n> to replace one):
-  D2 2026-11-24 · Check each TS with IRC before reporting · "IRC every TS"
-  D1 2026-11-20 · Start the path from a petase-md snapshot · "start from the MD"
-Added to DECISIONS.md (~/work/petase-path/DECISIONS.md):
-D3 2026-11-28 · Use ωB97M-V/def2-TZVPD for the barrier · "Use ωB97M-V/def2-TZVPD single points for the barrier."
-Active decisions of other projects on the same subject (matched by words):
-mlip-bench D1 ~/work/mlip-bench/DECISIONS.md:4 Use ωB97M-V/def2-TZVPD for the reference · "the level of the training data"
+labmemo · Relevant references:
+- [project] chem-lab/mol-prep · Standardized SMILES desalting and tautomer canonicalization (/shared/chem-lab/mol-prep/AGENTS.md:1)
+- [paper] chem-lab/paper:paper/bemis-murcko-1996 · The Properties of Known Drugs. 1. Molecular Frameworks (/shared/chem-lab/bookshelf/paper/bemis-murcko-1996/SUMMARY.md:1)
 ```
 
-A decision can also carry its evidence and the condition for reconsidering it. When new evidence speaks against a decision, `record challenge` marks it as challenged: every later lookup says so, and no other decision can rest on it until you decide.
-
-## Installation
+When a scientific or engineering decision is settled, the agent records it atomically in `DECISIONS.md` with its premises and supporting evidence, and `labmemo` lists related active decisions across projects:
 
 ```bash
-uv tool install labmemo        # or pipx install labmemo, or pip install labmemo
-labmemo init
+labmemo record decide solubility-qsar \
+  "Use Bemis-Murcko scaffold split rather than random split for test evaluation" \
+  "Evaluate generalization on Bemis-Murcko scaffolds" \
+  --title "Scaffold split" \
+  --depends "chem-lab/mol-prep:D-20261220-bob-4c1e" \
+  --evidence "runs/split-check/README.md Table 1 (random RMSE 0.48 vs scaffold RMSE 0.61 logS)"
 ```
 
-Next, connect the hooks and skill to your client. Follow the six-step guide in [docs/quickstart.md](https://github.com/t-0hmura/labmemo/blob/main/docs/quickstart.md), see [docs/setup.md](https://github.com/t-0hmura/labmemo/blob/main/docs/setup.md) for plugin and manual setup, or ask your AI agent to "install https://github.com/t-0hmura/labmemo".
+```text
+Recorded solubility-qsar:D3 in ~/work/solubility-qsar/DECISIONS.md:
+D3 2026-12-25 · [Scaffold split] Use Bemis-Murcko scaffold split rather than random split for test evaluation · "Evaluate generalization on Bemis-Murcko scaffolds"
+  - depends: chem-lab/mol-prep:D-20261220-bob-4c1e
+  - evidence: runs/split-check/README.md Table 1 (random RMSE 0.48 vs scaffold RMSE 0.61 logS)
+  - by: alice
+Related active decisions:
+  - chem-lab/virtual-screen:D-20261218-carol-8a2b: Hold out Murcko scaffolds shared with known actives
+```
 
-After registering a project, run `labmemo check` to verify the setup. Set `"write_project_files": false` to save new decisions and incidents in shared records.
+## Quick start
 
-These instructions apply to labmemo 0.1.2. Check your version with `labmemo --version`.
+### Individual researcher
 
+```bash
+uv tool install labmemo                 # or: pipx install labmemo / pip install labmemo
+labmemo init
+labmemo project add ~/work/solubility-qsar
+labmemo setup all --apply               # or select one client: claude | codex | agy
+labmemo check
+```
 
-## Usage
+### University laboratory or R&D team
 
-Restart your client, name the project in a prompt, and work as usual. Hooks automatically give the agent the project status when work starts, the task rules that apply to a tool call, and your earlier prompts after compaction.
+1. A maintainer initializes a shared vault once on a team Git repository or shared NFS directory (creating `.labmemo/config.json`, `skills/`, `bookshelf/`, `knowledge/`, and a sticky `03775` `inbox/`):
 
-See [docs/quickstart.md](https://github.com/t-0hmura/labmemo/blob/main/docs/quickstart.md) for a sample project walkthrough, [docs/migrate.md](https://github.com/t-0hmura/labmemo/blob/main/docs/migrate.md) for migrating existing projects, and [docs/reference.md](https://github.com/t-0hmura/labmemo/blob/main/docs/reference.md) for all hooks and commands.
+```bash
+labmemo init --shared /shared/chem-lab
+labmemo --space chem-lab project add /shared/chem-lab/mol-prep
+```
 
+2. Each team member joins the vault and wires their coding client(s) in two commands:
+
+```bash
+labmemo join /shared/chem-lab
+labmemo setup all --apply
+```
+
+See [docs/guide.md](docs/guide.md) for unified vault layouts, clearance tiers, `inbox/` and `--direct` promotion, five-category bookshelves, and safe uninstallation, and [docs/reference.md](docs/reference.md) for all 10 commands, configuration keys, and hook contracts.
 
 ## License
 
-labmemo is distributed under the Apache License 2.0. It includes code based on [projectmem](https://github.com/riponcm/projectmem) (MIT License). See [LICENSE](https://github.com/t-0hmura/labmemo/blob/main/LICENSE) and [NOTICE](https://github.com/t-0hmura/labmemo/blob/main/NOTICE) for details.
-
-
-## Help
-
-Please post questions, bug reports, or feature requests in [Issues](https://github.com/t-0hmura/labmemo/issues).
+Apache License 2.0. Includes ideas adapted from [projectmem](https://github.com/riponcm/projectmem) (MIT License); see [LICENSE](LICENSE) and [NOTICE](NOTICE).

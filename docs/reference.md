@@ -1,136 +1,156 @@
-# Reference
+# CLI, Configuration & Hook Reference
 
-English | [日本語](reference.ja.md)
+English | [日本語](reference.ja.md) · [README](../README.md) · [Guide](guide.md)
 
-## Hooks
-
-<img src="figures/session-hooks.svg" alt="One session as a chat: naming a project injects its state; naming another project or asking about a paper adds one-line references; a web search for a paper on the shelf gets the copy on the shelf; an ordinary prompt adds nothing; an sbatch command gets the applicable task rules; a turn that ends after a refused tool call is handed back once to record the incident; and after a compaction the hook restores the state, what the user said and the decisions recorded in the session." width="830">
-
-Hooks inject context into the conversation without a tool call. Each injected block starts with `labmemo:`; ordinary prompts add nothing. The hook resolves names using a SQLite reference index in `index_dir`, which `labmemo` commands and a detached hook subprocess rebuild whenever records change.
-
-### Context the hooks add
-
-- **State.** Injects a project's purpose, two latest status entries, to-dos, and constraints from its project status file (`AGENTS.md`), followed by the active decision count and how to list them (up to 6,000 characters). If the project belongs to a domain with shared rules, the state also includes the lines from that domain's rules file that apply to the project (such as the existing workspace's research rules). The state shows the file's last modification date and, like `recall` text output, tells the agent to report conflicts among records, files or code, decisions, and constraints.
-  - *Start of work:* A project becomes active in the session when a prompt names it while no project is active (up to two projects), when a later prompt switches to it ("next, petase-md", "back to petase-path"), or when a tool writes a project file outside its decision, log, and archive records.
-  - *After a compaction:* Injects a condensed state for the project last worked in: the title line in `AGENTS.md` and constraints, domain rules, and decision lookup instructions. Other projects of the session appear on one line with the path of their status file, and their condensed state comes with the first write in them. Constraints and rules relevant to user messages since the previous compaction appear in full, ranked by relevance up to `compact_state_max` characters (default 1,500); the rest appear as their ID and leading phrase.
-  - *Repeated state:* Resuming a session restores the prior conversation, so the hook re-injects state only for projects whose status file changed since last shown. Prompts asking about past decisions ("do you remember", "what did we decide", or 「覚えてる？」 with `"language": "ja"`; customizable via `"hook": {"recall_words": "…"}`) also re-inject the state; file changes do not.
-  - *Stage plans:* A `PLAN.md` listed in `AGENTS.md` under `## To-do` is injected once per context, and only for a project the session has written to. Starting a session or compacting resets this tracking; resuming preserves it.
-- **Rules.** With a matching tool call, injects each instruction under the rules file's `## Required rules` heading (the text after the arrow, stripped of quotes and parenthesized dates) along with the path to the full file. Shown once per context, and again on the next matching call after a compaction. Claude Code and Codex pass this text to the model with the result of the call, so it guides the calls after the first one; to have the rules read before the first call runs, set `step` to `hold`.
-  - *Later calls:* Subsequent calls matching a task rule definition's `operation` receive only instructions not yet shown since the last compaction—one instruction line per rule (for `"what went wrong → what to do"` incident lines, only the part after the arrow, omitting parenthesized dates), sharing `op_max` characters per call (default 400).
-  - *Triggers and subagents:* When a prompt matches a task rule definition's `prompt`, its rules are injected with the next tool call. A matching call that spawns a new subagent (Claude Code's `Agent` tool, excluding forks that share context) is handed back once with the rules so the agent can fold applicable rules into the subagent request. When matching project names in shell commands, the hook ignores the `labmemo` executable name while checking its arguments.
-- **References.** When a prompt mentions another project, a knowledge file, a skill, or a decision ID (`D12`, `petase-path:D12`), injects a one-line reference with its path (up to five lines and 600 characters). Decision references include the recorded date; file references include the modification date if known and space remains.
-  - *Papers and shelves:* Injects a reference to a named paper or shelf when the prompt also includes a literature term (such as `paper` or `論文`), a DOI, or an arXiv ID. Papers match by record name, distinctive title word, DOI, or arXiv ID. The same reference is injected before a web search, web fetch, or download command targeting a paper already on the shelf.
-  - *Keywords table:* When `"keywords"` is configured, prompts and subagent requests containing a record's keyword also receive its one-line reference. Each table line maps a record ID (`petase-path:D12`, `skill:sbatch`, or any ID printed by `labmemo search`) to comma-separated keywords, separated by a tab. A `project:petase-md` entry injects that project's reference without activating it; a project's decisions and constraints match only while the project is active. One keyword match triggers a reference by default; `keyword_hits` under `hook.layers` sets a higher threshold globally or per record kind (`{"skill": 1, "project": 1, "*": 2}`). `record decide … --keywords "a, b"` appends the new decision to the table containing that project's entries, or else to the first configured table.
-- **Past failures.** When a tool call modifies a file or runs a script, shows counts and the latest failed or partial attempt—once per context, and again whenever those counts or the latest attempt change. A call that runs `labmemo` itself gets no such line for its own executable or arguments. The agent can read the full history with `labmemo precheck FILE`.
-- **Rules from incidents.** When a tool call writes or executes a file or directory targeted by an incident rule (`On:`), or runs a command that builds, tests, publishes, or changes such a directory (`make`, `pytest`, `git commit`, `git push`, inline code that writes), injects the rule (`Rule:`), target, and record ID once per context. The first call on a file that a rule names is held once per context: it does not run, and the agent makes it again after reading the rules. `"hold": false` under `hook.layers` turns this off. Read-only calls (Read, Grep, Glob, or read-only shell commands such as `cat`, `grep`, `ls`, and `git log`) trigger no rules. File rules appear first, followed by parent-directory rules (excluding directories that span multiple projects). Rules for other files in the same dated directory (`YYYYMMDD_…`) appear only in `precheck`. Up to `ref_lines` rules (default five) share `rule_max` characters; any remainder is reported as a count alongside the `labmemo precheck` command to view them.
-  - *After a failure:* In Claude Code, right after a tool call fails (unless interrupted), injects up to four rules: first those whose `Error:` excerpt appears in the error output, then those for a file the call read, wrote, or ran (rules for a directory and paths appearing only in error output are ignored). A rule already shown before the call may appear once more here.
-- **Saved messages.** By default, saves each user prompt and each answer to a question (up to 4,000 characters each) in a private file next to session state (`<state_dir>/hook/<session>.ledger.jsonl`); set `"hook": {"ledger": false}` to disable saving and replay. Recognized credentials in saved messages and session caches are replaced with `[REDACTED]`; set `ledger.redact` to `false` to disable redaction, or add secret-matching regexes to `ledger.redact_patterns` (default `[]`). `ledger.keep_days` sets the modification-time age in days at which `labmemo nightly --apply` moves saved message files and session caches to `<state_dir>/archive/` (default `0`, keeping all files in place). After a compaction, the hook replays saved messages from unfinished turns, their answers (only the latest one if a question was asked again), and messages since the previous compaction (outside Codex), with the path of the file that holds the rest, keeping the newer entries within 4,000 characters and showing them oldest first. The replay includes the IDs of decisions recorded in the session and notes that approvals or answers in the compaction summary count only if their original words are in these messages, that file, or recorded decisions. Before a compaction in Claude Code, the hook also appends the always-on rules' Compact Instructions to the summary instructions.
-- **Handover.** In Claude Code, at each prompt after a compaction, the hook counts tool calls and issues (guard refusals, user rejections, and recorded incidents) in the transcript. At most once per segment between compactions, it asks the agent to write handover notes into `AGENTS.md` and the dated directory's README, to say whether the project status has changed since compaction, and to suggest starting a new session. This triggers when either (1) the segment's issue rate reaches `clear_ratio` (1.5) times the session-wide rate, with at least `clear_calls` (30) calls and `clear_events` (3) issues in the segment, or (2) work reaches a natural break (closing words such as "thanks" or "that's all", or switching to another project).
-- **Unrecorded failures.** In Claude Code, if a turn ends after an apparent failure (a guard-refused tool call or the agent admitting an error) without recording an incident, the hook asks the agent once to record it or explain why it does not qualify as an incident.
-
-### Configuration
-
-- **Project status at startup.** At startup, the hook omits the state of the working directory's project because the client loads that project's `AGENTS.md` directly (Claude Code v2.1.277+ reads it natively when no `CLAUDE.md` exists in or above the working directory, or via an `@AGENTS.md` import when one does). Set `"hook": {"startup_track": true}` to inject it at startup anyway.
-- **Limits.** `"hook": {"layers": {…}}` configures context limits (`state_max`, `state_entries`, `compact_state_max`, `rule_max`, `op_max`, `ref_lines`, `ref_max`, `ledger_max`) and handover thresholds (`clear_ratio`, `clear_calls`, `clear_events`).
-- **Cache directory.** `"cache_dir"` (overridden by `LABMEMO_CACHE_DIR`; defaults to `state_dir`) sets where parsed records and search-term counts are cached; hook state, saved messages, and reports remain in `state_dir`.
-- **Judging model.** `"judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120}` defines a command that reads a prompt from stdin and outputs a single JSON object. `labmemo judge` and `nightly` use it to draft rules and evaluate records; hooks never call it. If unset, those steps are skipped.
-- **Existing workspaces.** When using a source of type `"harness"`, enable only one set of hooks, either the existing workspace's or labmemo's.
-- **agy.** agy hooks lack prompt and compaction events and cannot inject context during tool calls. Instead, the hook reads the prompt and injects context before the turn's first model call (`PreInvocation`), and delivers tool-call context before the next model call. It detects compactions and notification-started turns from agy's transcript. Refused tool calls return `"decision": "deny"` with the reason; other tool calls produce no output at that point, so agy applies its own approval flow.
-
-### The client's own memory
-
-- **Status files that Claude Code loads.** Claude Code (v2.1.277+) automatically loads `AGENTS.md` from the session's starting directory and parent directories, and reloads it after compaction. When the hook detects this—the file lies in or above the session's starting directory, and no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` there or above overrides it (`~/.claude/CLAUDE.md` is ignored, and a project `CLAUDE.md` that imports `@AGENTS.md` preserves loading)—it replaces the full state with a one-line notice naming the file, decision lookup instructions, and domain rules.
-- **Projects below the session's directory.** For a project below the session's starting directory, Claude Code attaches its status file once the agent reads a file there. When no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` overrides it (in the project directory, the session directory, or above), the hook replaces the full state with a notice to that effect alongside decision lookup instructions and domain rules, and injects the condensed state after a compaction.
-- **Exceptions and Codex.** Status files listed in Claude Code's `claudeMdExcludes` still receive the full state. Set `"hook": {"native_track": "off"}` to always inject the state (for example, on older Claude Code versions or custom **Project instructions** settings). Codex and agy sessions receive the standard state.
-- **Auto memory.** Claude Code's auto memory stores agent-written notes per repository and machine in `~/.claude/projects/<project>/memory/`, loading the first 200 lines or 25 KB of `MEMORY.md` (whichever comes first) when enabled. Codex stores generated memories under `$CODEX_HOME` (off by default). `labmemo` neither reads nor writes either client's memory store; record binding decisions and rules in project files with `labmemo record`.
-
-### Task rules and shared rules
-
-Task rules pair triggers with a file whose `Required rules` section (`必須` when `"language": "ja"`) holds the rules. A source of type `"harness"` loads definitions from `scenes.tsv`. Add other definitions under `"scenes"`.
-
-```json
-"scenes": [{"name": "sbatch", "prompt": "sbatch|submit", "command": "sbatch", "paths": ["*.slurm"],
-            "operation": "^Bash .*\\bsbatch\\s", "step": "each:\\bsinfo\\b",
-            "projects": "*", "rules": "~/work/petase-path/RULES.md#Jobs"}]
-```
-
-- `prompt` and `command`: case-insensitive regular expressions.
-- `paths`: globs matched against the basename or full path of any file a tool reads or writes.
-- `rules`: path to the rules file, optionally followed by `#` and the title of the section containing the `Required rules` heading.
-- `operation` (`操作` in `scenes.tsv`): `[n,…:]REGEX`, matched against a single-line summary of each tool call: `<tool name> <target>` (such as a shell command, file paths, query or URL, `Agent <type> <description>`, or `Skill <name>`). Optional leading numbers select which rules appear in the short form on repeat calls (all rules if omitted). Multiple entries may share the same task name and rules file to cover different operation groups.
-- `step` (`手順`): `[stop:][each:|context:]REGEX`, matched against the same tool-call line to define a prerequisite step (counted by `labmemo eval --scenes`). With `context` (the default), the step must appear earlier in the context; with `each:`, before every matching operation. The value `hold` names no prerequisite: the first call in each context that the task rules apply to is refused once with the rules, and the next one goes through. With `stop:`, the hook refuses any operation missing its step, returning the required step and task rules as the reason. Starting a new context or compacting resets satisfied steps—except in Claude Code, where a skill step remains satisfied after compaction if the client re-attaches that skill in full (5,000 tokens per skill, 25,000 tokens total, newest first). Invoking a skill from a prompt (`/write …`) counts as `Skill write`.
-- `projects`: `*`, a comma-separated list of project names, or `domain=<name>`. Project-scoped rules apply only when a listed project is named in the prompt, was shown earlier in the session, or owns the files being touched.
-
-In Claude Code, a failure notification clears the mark for that step. If a `Bash` step checked a file, the hook also clears that step when an editing tool such as `Edit` or `Write` targets that file. This check matches the file's basename in the `Bash` command. Codex and agy provide no failure notification to the labmemo hook.
-
-Domain-wide shared rules come from `"domain_rules": {"<domain>": "<file>"}` (the existing workspace's `RESEARCH.md` for its research domain), and always-on rules from `"core_rules": "<file>"` (the existing workspace's `AGENTS.md`).
-
-### Context for worker agents
-
-To give a worker agent project context, pipe its task prompt to `labmemo brief <dir> -` and prepend the output to the prompt. The output provides the project's constraints, decision lookup instructions, and applicable task rules.
-
-## Command line
-
-<img src="figures/agent-commands.svg" alt="Commands run by the agent: labmemo search and recall look up records; labmemo record decide, incident and done write decisions with the user's words, the agent's own choices, incidents and finished to-dos into the project's files; labmemo reconcile lists records to check against the files; and labmemo note rule proposes a shared rule, which the user approves with labmemo review." width="830">
-
-Seven commands are primarily for you: `init`, `add`, `setup`, and `check` for setup and diagnostics; `review` and `judge approve` for approving proposals; and `nightly` for daily maintenance. The agent runs the rest through its skill—mainly `recall`, `search`, `read`, `precheck`, and `record`—though you can run any command directly.
-
-### Setup and projects
-
-| Command | Description |
-|---|---|
-| `init [--store DIR] [--harness DIR] [--language en\|ja] [--force]` | Creates a config file, optionally setting the directory for shared records, the language, and a source for an existing workspace. `--force` overwrites an existing config while preserving `sources`, `exclude_paths`, and `sessions`, and lists the keys it kept. |
-| `add [DIR] [--name NAME] [--alias A]… [--domain D]…` | Registers a directory (default: working directory) as a project, adding one entry to `sources` while leaving the rest of the config file intact. Creates any missing `AGENTS.md` (which supplies project state for `recall`), `DECISIONS.md`, and `LOG.md` files. Re-adding an already registered directory leaves its config entry unchanged; specifying a name already used by another project makes no changes. |
-| `setup claude\|codex\|agy [--apply] [--config PATH]` | Previews user-level hook and skill changes and prints the command to apply them. Pass `--apply` to install. |
-| `check [--records] [--json]` | Reports counts of projects and records, and problems, exiting with status 1 if any issue is found (including a missing config or no registered projects). Flags projects where `AGENTS.md` coexists with one or more of `CLAUDE.md`, `.claude/CLAUDE.md`, and `CLAUDE.local.md` and none of those files imports `@AGENTS.md`, and project status files exceeding Claude Code's 200-line guideline or Codex's `project_doc_max_bytes` in `~/.codex/config.toml` (default 32 KiB across the full instruction-file chain). Also shows the hook's last recorded call and flags a recorded failure or a last success 14+ days old. With `--records`, additionally flags `LOG.md` line-number references, incidents from the past 14 days missing `Affects:`, `DECISIONS.md` files over 16 KB lacking both topics and an index, broken references, and references to replaced decisions. |
-
-### Search and lookup
-
-| Command | Description |
-|---|---|
-| `recall PROJECT [--task TEXT] [--command CMD] [--path FILE] [--json]` | Prints the project's state, task rules matching `--command` or `--path`, and one-line references for records named in or matching the task: up to eight from the project itself, including decisions and incidents; all skills whose name or purpose fits (scoring at least one-third of the top match); all shared rules and knowledge entries matching at least two task words and one-fifth of total task words; and up to four records from other projects (skills and shared rules have no fixed cap). `--json` returns matching records with their text. |
-| `search QUERY [-p PROJECT] [-k KIND] [-s STATUS] [-n LIMIT] [--json]` | Searches by Japanese or English terms, record IDs (e.g., `petase-path:D12`), titles, or configured keywords. Omit `-p` to search across all projects, shared rules, skills, and papers; pass an empty query with `-p` or `-k` to list matching records in order (decisions by number). Without `-s`, zero-result queries are logged (up to 300 characters each, 1 MiB total) to `<state_dir>/search-misses.jsonl` with credential redaction matching saved messages; disable via `"search": {"log_misses": false}`. |
-| `read ID… [--history] [--json]` | Re-reads each record from its source file and prints its current text and revision. `--history` includes records it replaced and any records that replaced it. |
-| `refs TARGET`, `refs --check`, `refs --cites FILE [--edges]`, `refs --used-in PAPER [--edges]`, `map [words]`, `decisions PROJECT [--offset N]` | Displays cross-references, map rows, or a project's active decisions. |
-| `dependents PROJECT D<n>…` | Lists active decisions across all projects that rest on or cite the specified decisions, ordering premise dependencies first. |
-| `conflicts PROJECT [--limit N] [--json]` | Lists open objections, decisions that rest on another person's changed decision, and pairs of decisions by two people on one subject (see [Several people](records.md#several-people)). |
-| `history PROJECT D<n>`, `related DIR` | `history` shows the chain of replacements, corrections, and retractions around a decision. `related` reads text from stdin and lists active decisions on the same topic from other projects (matching what `record` shows after recording a decision). |
-| `papers words…`, `papers --update`, `sessions [-q TEXT] [--codex]`, `shelf catalog`, `shelf check INBOX` | Searches paper full text, extracts PDF text, searches past sessions, writes the shelf's `CATALOG.tsv`, or checks new PDFs in `INBOX` against the shelf. |
-| `precheck FILE… [--json]` | For each file, prints rules targeting it or a parent directory, recorded attempts, and incidents naming it (each group sorted newest first). Exits with an error if the index or source logs are unreadable. |
-
-Search tokenizes kanji and katakana runs into overlapping two-character bigrams, preserves single-character runs, and matches whole ASCII words. Single-character tokens are queried only when the query contains nothing longer, so 「層」 finds matches without letting single characters dominate multi-word queries. Longer words and record IDs are case-insensitive. For 1–4 letter ASCII words, an all-lowercase query excludes all-uppercase forms (`scp` matches `Scp` but not `SCP`, whereas `His` and `HIS` match `his`, `His`, and `HIS`). Scores for `note` records (such as entries in dated directories) are multiplied by 0.7 to offset their volume and length. Superseded, retracted, and retired records appear only when explicitly requested with `-s`.
-
-### Recording and review
-
-| Command | Description |
-|---|---|
-| `note KIND TITLE [--project P] [--body TEXT\|-] [--conditions TEXT] [--source ID\|PATH] [--supersedes ID] [--key KEY]` | Writes a `knowhow`, `rule`, or `note` entry to shared records and returns up to three related records from other projects. Retrying with the same `--key` and input returns what the first call wrote. |
-| `record decide PROJECT "decision" ("words" [--by user] \| --by agent) [--topic T] [--title T] [--keywords "a, b"] [--rests-on "D<n>, …"] [--evidence PATH] [--reopen-when "condition"] [--replaces D<n> \| --corrects D<n>]`<br>`record premises PROJECT D<n> "D<n>, …"\|none`<br>`record challenge PROJECT D<n> "reason" [--evidence PATH]`<br>`record resolve PROJECT D<n> "user words"`<br>`record keywords ID "a, b"`<br>`record reject PROJECT "proposal" "reason" [--reopen-when "condition"]`<br>`record retract PROJECT D<n> "reason"`<br>`record done PROJECT N`<br>`record log PROJECT "title" "line"…`<br>`record incident PROJECT "title" "line"… --rule "rule" --on PATH… [--error "excerpt"] --affects "search: result"`<br>`record rule PROJECT ID --rule "rule" --on PATH… [--error "excerpt"]`<br>`record incident --minor PROJECT "title"`<br>`record attempt PROJECT FILE "what was tried" failed\|partial\|worked`<br>`record index PROJECT [--dry-run] [--move-replaced]`<br>`rotate [--month YYYY-MM] [--min-age SECONDS] LOG.md…` | Writes directly to project files by default (see [Project file updates](records.md#project-file-updates)). `--by agent` records an agent's choice without requiring a user quote. `record premises` sets or clears the premises an existing decision rests on; `record keywords ID "a, b"` adds search terms to hard-to-find records; and `record rule` attaches rule lines to an already recorded incident. `--if-revision "D<n>=<revision>, …"` on `decide`, `premises`, `challenge`, `resolve` or `retract` writes only if those decisions are unchanged since you read them. |
-| `review ID STATE` | Sets the review status of a shared record, such as a proposed rule (see [Rule approval](records.md#rule-approval)). |
-
-### Maintenance, hooks and evaluation
-
-| Command | Description |
-|---|---|
-| `nightly [--apply] [--no-rotate] [--no-catalog] [--out FILE]` | Runs daily maintenance and writes the report to `<state_dir>/nightly.txt` (or `--out FILE`). Leaves records unchanged by default. `--apply` rotates earlier months out of each `LOG.md`, moves the oldest status lines from status files over 8 KB into `LOG.md`, writes each shelf's `CATALOG.tsv`, archives saved message files and session caches older than `ledger.keep_days`, and prunes search misses older than 30 days.<br>**Audit:** Reports `DECISIONS.md` entries replaced or corrected by later decision text; broken references and references to replaced decisions; decisions with open challenges; active decisions with changed premises or citing decisions changed in the past 7 days; searches from the past 30 days that still match nothing; record formatting issues; incident-review due dates (use a title containing `incident review` with `labmemo record log PROJECT "incident review" …`); approved rules the hook no longer shows at a target (rule edited/removed or target missing); decisions and incident rules on files deleted or modified by 3+ commits since recording; and the default `labmemo reconcile` worklist count.<br>**Synthesis:** Uses word overlap to surface groups of similar incidents, and cross-project decisions or constraints suited for shared rules. When a judging model is set, also adds rule drafts and shared-cause incident groups with proposed rule updates. |
-| `judge rules [-p PROJECT] [--limit N]`, `judge groups`, `judge approve N [--rule R] [--on PATH]…`, `judge cases`, `judge stale` | Uses the judging model to generate numbered rule proposals: `rules` drafts rules for rule-less incidents naming existing paths (requiring a sentence copied from the incident and an existing target), and `groups` drafts rules for incidents sharing a cause. `approve` writes proposal `N` (with optional `--rule` and `--on` edits) into its incidents and saves it as an approved case. `cases` lists approved rules the hook no longer shows at a target; `stale` lists records on files deleted or changed by 3+ commits since recording. |
-| `reconcile [PROJECT] [--limit N] [--json]` | Read-only check of current records against their sources across `PROJECT` or all configured projects. Current records include active decisions, constraints, and status and to-do items from `AGENTS.md` (historical logs, dated notes, and replaced decisions are excluded). Flags records naming missing paths, records naming files (under a configured project or the home directory) modified after the record's date, and active decisions over 180 days old. Lists up to 20 entries by default—missing paths first, then modified files, then old decisions, breaking ties oldest first—with ID, date, reasons, and source line (for status items without an archive ID, the ID opens the enclosing section). `--json` returns the same fields as objects. |
-| `statements [--older-than DAYS] [--archive] [--delete]` | Reports file count, total bytes, oldest and newest modification dates, and how many saved message files are older than `DAYS` (default 30; `--older-than 0` selects all). Pass at most one action: `--archive` moves selected files to `<state_dir>/archive/hook/`, and `--delete` removes them. |
-| `visualize [-p PROJECT] [-o FILE] [--open]` | Writes a standalone offline HTML file (default `<state_dir>/visualize.html`) with three views: all projects, a project timeline, and a cross-reference map of projects and referenced files. `-p` restricts the page to a single project and opens directly at its timeline. |
-| `hook claude\|codex\|agy`, `brief DIR [-]` | Runs client hooks (`hook`), or prints project context to prepend to a worker agent's request (`brief`). |
-| `hook claude\|codex\|agy --dry-run --prompt TEXT [--cwd DIR] [--tool-command CMD]` | Simulates a fresh session without reading or writing saved state, showing injected output, character counts, matches, and entries omitted for length. |
-| `eval cases.json`, `eval --scenes [FILE…] [--days N] [--codex] [--json] [--examples K]` | Evaluates search matches and false positives against `cases.json`, or measures how often operations covered by task rules followed their prerequisite step in recorded sessions. |
-
-## Evaluation
-
-**Search cases.** `labmemo eval cases.json` runs a JSON list of search cases such as `[{"query": "IRC", "projects": ["petase-path"], "expect": ["petase-path:D12"]}]`. A case passes when any expected ID appears in the top results (default 5; override with `-k`). Cases with an empty `expect` list should return nothing; any result counts as a false positive.
-
-**Task rule compliance.** `labmemo eval --scenes` replays recorded sessions and reports, for each task rule definition defining both `operation` and `step`, how often operations were preceded by their step. It reads the specified `FILE`s or, by default, transcripts from the last `N` days (default 7) in configured `sessions` directories: Claude Code sessions and subagents, or Codex rollouts with `--codex`. Tool calls are parsed identically to the hook; each transcript forms one context, and each compaction starts a new one. Output shows each entry's task name, operation pattern, total operations, compliant operations, compliance share, and transcript count, plus up to `K` non-compliant examples (default 3) as `file:line` and the operation (`--json` outputs objects).
-
-## Development
+## 1. Global options
 
 ```bash
-PYTHONPATH=src:tests python -m unittest discover -s tests
+labmemo [--version | -V] [--config PATH] [--space NAME] <COMMAND> ...
 ```
 
-Tests use a fictional two-project layout in `tests/fixtures/` and temporary directories.
+- `--config PATH`: path to personal configuration file (default: `~/.config/labmemo/config.json` or `$LABMEMO_CONFIG`).
+- `--space NAME`: target vault (`personal`, a mounted vault name such as `chem-lab`, or `all` for searches across personal and non-isolated shared vaults). When omitted, `labmemo` selects the vault containing the current working directory (`personal` by default).
+
+## 2. Primary commands (10 commands)
+
+### `labmemo init`
+Initialize a personal configuration (`0600`) or a shared/NDA vault (`02775` directories, `03775` sticky `inbox/`, `0664` config).
+
+```bash
+labmemo init [--shared DIR] [--isolated] [--language {en,ja}] [--user NAME] [--json]
+```
+
+### `labmemo join`
+One-command onboarding for lab and team members: create personal configuration if missing and mount a shared or isolated NDA vault directory (NFS mount or local Git clone).
+
+```bash
+labmemo join <DIRECTORY> [--name NAME] [--isolated] [--language {en,ja}] [--user NAME] [--dry-run] [--json]
+```
+
+### `labmemo setup`
+Preview, apply, or uninstall passive three-event hooks, `skills/labmemo/SKILL.md`, and custom `skills/` links for coding agent clients. Dry-run by default; creates `.bak` backups when `--apply` modifies existing client files.
+
+```bash
+labmemo setup {claude,codex,agy,all} [--apply] [--uninstall] [--json]
+```
+
+| Client | Hook configuration target | Skill synchronization target |
+|---|---|---|
+| `claude` | `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json` (`SessionStart`, `UserPromptSubmit`, `PreToolUse` + `claude-md-and-agents-md`) | `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/<name>` |
+| `codex` | `${CODEX_HOME:-~/.codex}/hooks.json` + `config.toml` (`[features] codex_hooks = true`) | `~/.agents/skills/<name>` |
+| `agy` | `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks.json` (`"labmemo"` group: `SessionStart`, `PreInvocation`, `PreToolUse`) | `${GEMINI_CONFIG_DIR:-~/.gemini/config}/skills.json` + `skills/labmemo/SKILL.md` |
+
+### `labmemo project`
+Register project directories, list configured vaults and sources, or mount shared and NDA vaults.
+
+```bash
+labmemo project add [DIRECTORY] [--name NAME] [--alias ALIAS ...] [--domain DOMAIN] [--json]
+labmemo project list [--json]
+labmemo project space [list] [--json]
+labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
+```
+
+### `labmemo search`
+BM25 full-text search across decisions, rejections, constraints, statuses, open work, logs, incidents, notes, know-how, rules, and five-category bookshelves within clearance-visible vaults.
+
+```bash
+labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status STATUS] [-n|--limit N] [--json]
+```
+
+- `--kind`: `decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf` (all five bookshelf types), `paper`, `thesis`, `slides`, `report`, `admin`.
+- `--status`: `active` (default), `superseded`, `retracted`, `all`.
+
+### `labmemo show`
+Inspect one or more record IDs (`solubility-qsar:D3`, `chem-lab/mol-prep:D-20261220-bob-4c1e`), a project name/directory, or a file path's applicable past-failure rules. Defaults to the current directory's project when no target is given.
+
+```bash
+labmemo show [TARGET ...] [--history] [--refs] [--task TEXT] [--command CMD] [--brief] [--json]
+```
+
+- `--history`: print chronological `replaces` / `corrects` lineage for a decision.
+- `--refs`: print outgoing edges, incoming citations, and recursive active dependents (up to 3 hops across visible vaults).
+- `--task TEXT` / `--command CMD`: on a project target, append task-matched records and matching `scenes.tsv` task rules.
+- `--brief`: omit long status prose for compact subagent handoffs.
+
+### `labmemo record`
+Atomically update Markdown records under an `fcntl.lockf` lock and incrementally refresh the target vault's SQLite index. Shared vaults default to collision-free distributed IDs (`D-YYYYMMDD-user-hash`); personal projects default to sequential `D<n>`.
+
+```bash
+labmemo record decide <PROJECT> <SUMMARY> [QUOTE] [--by {user,agent}] [--by-agent] [--title TITLE] [--topic TOPIC] \
+  [--replaces IDS] [--corrects IDS] [--depends|--rests-on IDS] [--evidence TEXT] [--reopen-when TEXT] \
+  [--keywords WORDS] [--git-id] [--sequential-id] [--json]
+labmemo record reject <PROJECT> <PROPOSAL> <REASON> [--reopen-when TEXT] [--json]
+labmemo record retract <PROJECT> <DECISION_ID> <REASON> [--json]
+labmemo record done <PROJECT> <NUMBER> [--json]
+labmemo record log <PROJECT> <TITLE> <LINE> [LINE ...] [--json]
+labmemo record incident [--minor] <PROJECT> <TITLE> [LINE ...] [--rule TEXT] [--on PATH ...] [--affects TEXT] [--json]
+labmemo record note {knowhow,rule,note} <TITLE> [--body TEXT|-] [--project PROJECT] [--on PATH] [--json]
+labmemo record shelf <FILE> [--type {paper,thesis,slides,report,admin}] [--title TITLE] [--slug SLUG] \
+  [--summary TEXT] [--external-only] [--json]
+```
+
+### `labmemo promote`
+Sanitize and promote a personal record (`solubility-qsar:D3`, `doc:knowhow-...`, `slides:slides/...`) or an entire personal project into a mounted shared vault. Stages a proposal bundle in `<shared>/inbox/` by default, accepts an `inbox/` proposal with `--accept`, or writes immediately with `--direct`. Dry-run unless `--apply` is passed.
+
+```bash
+labmemo promote <TARGET> --to <SHARED_SPACE> [--project SHARED_PROJECT] [--direct] [--apply] [--json]
+labmemo promote --to <SHARED_SPACE> --list [--json]
+labmemo promote --to <SHARED_SPACE> --accept <PROPOSAL> [--apply] [--json]
+```
+
+### `labmemo check`
+Refresh visible per-vault SQLite indexes and verify workspace directories, shared-config safety, pending `inbox/` proposals, stale premises (`depends` on inactive/missing decisions), superseded citations, and rule target paths.
+
+```bash
+labmemo check [--tidy] [--json]
+```
+
+- `--tidy`: rotate prior-month `LOG.md` entries to `log/YYYY-MM.md`, archive oldest unreferenced `State` bullets when `AGENTS.md` exceeds 8192 bytes, extract searchable text into `.pages/*.txt` for bookshelf documents (`.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, and `.pdf` when `pypdf` is installed), and prune stale local SQLite files (>7 days) and session files (>30 days).
+
+### `labmemo hook`
+Client hook adapter reading hook event JSON on `stdin`, plus `--dry-run` preview mode. Fails open with exit code `0` on unexpected errors so a coding session is never interrupted.
+
+```bash
+labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path FILE] [--command CMD]
+```
+
+## 3. Configuration schema
+
+### Personal `~/.config/labmemo/config.json`
+
+| Key | Type | Description |
+|---|---|---|
+| `user` | `string` | Recorder identifier written to `- by:` (default: `$LABMEMO_USER` or OS login name) |
+| `language` | `"en" \| "ja"` | Language for newly scaffolded headings (`parse` always accepts both languages) |
+| `projects` | `object \| string` | Map `{name: path \| {path, aliases, domains}}` or path to a `projects.tsv` registry |
+| `spaces` | `object` | Mounted vaults `{name: "/shared/chem-lab" \| {"path": "/nda/x", "isolated": true}}` |
+| `isolated` | `boolean` | Optional clearance isolation flag when a standalone config acts as an NDA vault |
+| `skills` | `string[]` | Personal custom skill directories (`skills/<name>/SKILL.md`) synced by `labmemo setup` |
+| `bookshelves` | `string[]` | Bookshelf directories containing `<type>/<slug>/SUMMARY.md` (`ABSTRACT.md` or `CATALOG.tsv`) |
+| `knowledge` | `string[]` | Cross-project Markdown note directories (`~/.labmemo/knowledge` by default) |
+| `rules` | `string[]` | Always-indexed global or domain rule Markdown files |
+| `excludes` | `string[]` | Directories excluded from indexing across all vaults (personal exclusions always win) |
+| `max_chars` | `integer` | Maximum characters emitted by a single hook invocation (default: `2400`) |
+
+Advanced optional keys for multi-project lab harnesses: `scenes` (`scenes.tsv` paths), `keywords` (`keywords.tsv` paths), `core_rules`, `domain_rules` (`{domain: path}`), `restricted_lists` (paths hidden when `LABMEMO_WORKER=1`), `keep_prompts` (`bool`, default `true`), `state_dir`, and `path_aliases`.
+
+### Shared `<shared_dir>/.labmemo/config.json`
+
+Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes` (and legacy `sources`). All paths inside a shared configuration must be relative to `<shared_dir>` and resolve inside it; personal or execution keys (`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`) are stripped with a warning.
+
+### Environment variables and host-local SQLite storage
+
+- `LABMEMO_CONFIG`: override path to personal `config.json`.
+- `LABMEMO_USER`: override recorder name.
+- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`: override host-local directory holding per-vault SQLite files (`vault-<space>-<hash>-v2.sqlite`, `0700` dir / `0600` DB in OS local temp directory; network mounts such as NFS, Lustre, GPFS, and SMB are skipped automatically so SQLite WAL never runs over a network filesystem).
+- `LABMEMO_WORKER`: when non-empty (`1`), hides paths listed in `restricted_lists` from worker subagents.
+
+## 4. Per-vault SQLite graph & FTS5 model
+
+Each vault's local SQLite file is disposable and rebuilt automatically from Markdown on `mtime_ns` / `size` change (`files`, `records`, `records_fts`, `edges`, `rules`, `names`, `keywords`, `scenes`). Typed edges in `edges(src_id, rel, dst_id)`:
+
+- `replaces`, `corrects`: marks the target decision `superseded`.
+- `depends`: marks the source decision `stale_premise = 1` whenever its target (within the same vault or a mounted shared vault) is missing, `superseded`, or `retracted`.
+- `mentions`: explicit record references (`mol-prep:D2`, `D3`), filtering out chemical and grade tokens (`DFT-D3`, `D3(BJ)`, `vitamin D3`).
+- `cites_doi`: extracted DOIs (`10.xxxx/...`) and `arxiv:...` identifiers.
+- `rule_on`: links an incident or rule record to its project-relative `On:` file or directory.

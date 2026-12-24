@@ -1,3 +1,0 @@
-場面	prompt の語	command	path	project	正本
-ジョブ	ジョブ|\bqsub\b	(^|\s)qsub\b	*.pbs	*	skills/jobs/SKILL.md
-研究のジョブ		(^|\s)qsub\b	*.pbs	分野=研究	RESEARCH.md#ジョブと計算機

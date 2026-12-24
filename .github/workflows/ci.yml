@@ -18,12 +18,12 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Run the tests
-        run: PYTHONPATH=src:tests python -m unittest discover -s tests
-      - name: Run the tests with the PDF backend
+      - name: Run unit tests and doc/CLI verification
+        run: python scripts/verify.py
+      - name: Run unit tests with the optional PDF backend
         run: |
           python -m pip install pypdf
-          PYTHONPATH=src:tests python -m unittest discover -s tests
+          PYTHONPATH=src python -m unittest discover -s tests
 
   wheel:
     runs-on: ubuntu-latest
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
-      - name: Install the wheel and set a project up with it
+      - name: Build and verify the wheel in a clean environment
         run: |
           python -m pip install build
           python -m build --wheel
@@ -40,7 +40,7 @@ jobs:
           labmemo --version
           labmemo init
           mkdir -p "$HOME/work/demo"
-          labmemo add "$HOME/work/demo"
+          labmemo project add "$HOME/work/demo"
           labmemo check
-          labmemo setup claude          # the plan only: without --apply it changes nothing
+          labmemo setup all
           test ! -e "$HOME/.claude/settings.json"

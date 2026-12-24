@@ -1,545 +1,813 @@
-"""The labmemo command line: what an agent calls from its shell, the hook's entry, and the owner's `review`."""
+"""Command-line interface for labmemo v0.2 (10 commands + fast hook dispatch)."""
+
+from __future__ import annotations
 
 import argparse
-import collections
 import json
 import os
 import sys
+from typing import Any
 
-from .i18n import set_language, tx
-from . import CONSOLE_SCRIPT, __version__
-from .words import load_words
-from .core import DEFAULT_CONFIG, Memory, MemoryError_, expand, load_config
-from .store import REVIEW_STATES, StoreError, sha
+from . import __version__
+from .config import ConfigError, Workspace, expand, load_workspace
+from .db import MemoDB
+from .hook import build_project_brief, run_hook_cli
+from .setup import (
+    check_workspace,
+    init_workspace,
+    join_shared_vault,
+    mount_shared_space,
+    register_project_in_config,
+    setup_client,
+)
+from .shelf import SHELF_TYPES
+from .writer import WriteError, Writer
 
+# The 10 documented primary CLI commands of labmemo v0.2
+PRIMARY_COMMANDS = ("init", "join", "setup", "project", "search", "show", "record", "promote", "check", "hook")
 
-def _print(obj, as_json, words):
-    from . import premises
-    if as_json:
-        print(json.dumps(obj, ensure_ascii=False, indent=1))
-        return
-    for r in obj.get("results", obj.get("records", [])):
-        print("%s  [%s/%s]%s %s" % (r["id"], r["kind"], r["status"], words.choice_tag(r.get("by")) + premises.tag(words, r.get("check"), r.get("challenge")),
-                                    r["title"]))
-        print("    %s" % r.get("snippet", r.get("text", "")[:300]).replace("\n", " "))
-        print("    %s%s" % (r["source"], ("  (" + r["why"] + ")") if r.get("why") else ""))
-    for k in ("total", "next_cursor", "note", "searched_before", "missing", "truncated"):
-        if k in obj:
-            print(tx("%s: %s") % (tx(k), obj[k]))
-
-
-def _new_config(store="~/.labmemo", language="en"):
-    return {"store": store, "keywords": os.path.join(store, "keywords.tsv"),
-            "language": language, "sources": []}
-
-
-def cmd_init(a):
-    path = expand(a.config or os.environ.get("LABMEMO_CONFIG") or DEFAULT_CONFIG)
-    cfg = _new_config(a.store, a.language)
-    kept = []
-    if os.path.exists(path):
-        if not a.force:
-            print(tx("labmemo: %s exists (use --force to overwrite)") % path, file=sys.stderr)
-            return 2
-        try:
-            previous, _ = load_config(path)
-        except (OSError, ValueError):
-            previous = {}  # --force also replaces an unreadable or invalid config
-        for key in ("sources", "exclude_paths", "sessions"):
-            if key in previous:
-                cfg[key] = previous[key]
-                kept.append(key)
-    if a.harness:
-        source = {"type": "harness", "home": a.harness}
-        if not isinstance(cfg["sources"], list):
-            cfg["sources"] = []
-            kept.remove("sources")
-        if source not in cfg["sources"]:
-            cfg["sources"].append(source)
-    set_language(a.language)                  # from here on, the language of the config being written
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    store = expand(a.store, os.path.dirname(path))
-    os.makedirs(store, exist_ok=True)
-    print(tx("labmemo: wrote %s (store %s)") % (path, store))
-    if kept:
-        print(tx("labmemo: kept config keys %s") % ", ".join(kept))
-    return 0
+_LEGACY_REWRITES = {
+    "read": "show",
+    "add": ("project", "add"),
+    "map": ("project", "list"),
+    "space": ("project", "space"),
+}
 
 
-def _sources_end(text):
-    """The offset of the "]" that closes the config's "sources" list, or None."""
-    depth, key, inside, i = 0, None, False, 0
-    try:
-        while i < len(text):
-            c = text[i]
-            if c == '"':
-                j = i + 1
-                while text[j] != '"':
-                    j += 2 if text[j] == "\\" else 1
-                if depth == 1 and text[j + 1:].lstrip().startswith(":"):
-                    key = json.loads(text[i:j + 1])
-                i = j
-            elif c in "[{":
-                depth += 1
-                inside = inside or (depth == 2 and c == "[" and key == "sources")
-            elif c in "]}":
-                if inside and depth == 2:
-                    return i
-                depth -= 1
-            i += 1
-    except (IndexError, ValueError):
-        pass
+def _fast_hook(argv: list[str]) -> int | None:
+    """Bypass full argparse construction on standard client hook invocations (`<25 ms` startup)."""
+    cfg: str | None = None
+    sp: str | None = None
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--config" and i + 1 < len(argv):
+            cfg = argv[i + 1]
+            i += 2
+        elif argv[i] == "--space" and i + 1 < len(argv):
+            sp = argv[i + 1]
+            i += 2
+        else:
+            break
+    rest = argv[i:]
+    if len(rest) == 2 and rest[0] == "hook" and rest[1] in ("claude", "codex", "agy"):
+        return run_hook_cli(rest[1], config_path=cfg, space=sp)
     return None
 
 
-def _with_source(text, cfg, entry):
-    """The config's text with ``entry`` as the last line of "sources".  The rest stays as its owner wrote it;
-    a config whose list cannot be found is written anew."""
-    want = dict(cfg, sources=list(cfg.get("sources") or []) + [entry])
-    end = _sources_end(text) if text else None
-    if end is not None:
-        head = text[:end].rstrip()
-        indent = head[head.rfind("\n") + 1:]
-        indent = indent[:len(indent) - len(indent.lstrip())]
-        line = json.dumps(entry, ensure_ascii=False)
-        if head.endswith("["):
-            new = "%s\n%s  %s\n%s%s" % (head, indent, line, indent, text[end:])
+def _rewrite_legacy_argv(argv: list[str]) -> list[str]:
+    prefix: list[str] = []
+    i = 0
+    while i < len(argv):
+        if argv[i] in ("--config", "--space") and i + 1 < len(argv):
+            prefix.extend(argv[i : i + 2])
+            i += 2
+        elif argv[i] in ("-V", "--version", "-h", "--help"):
+            return argv
         else:
-            new = "%s,\n%s%s%s" % (head, indent, line, text[len(head):])
-        try:
-            if json.loads(new) == want:
-                return new
-        except ValueError:
-            pass
-    return json.dumps(want, ensure_ascii=False, indent=2) + "\n"
+            break
+    if i >= len(argv):
+        return argv
+    cmd = argv[i]
+    tail = argv[i + 1 :]
+    if cmd in _LEGACY_REWRITES:
+        repl = _LEGACY_REWRITES[cmd]
+        mapped = [repl] if isinstance(repl, str) else list(repl)
+        return [*prefix, *mapped, *tail]
+    if cmd == "decisions":
+        proj = tail[0] if tail and not tail[0].startswith("-") else ""
+        extra = tail[1:] if proj else tail
+        clean_extra = []
+        skip = False
+        for tok in extra:
+            if skip:
+                skip = False
+                continue
+            if tok == "--offset":
+                skip = True
+                continue
+            clean_extra.append(tok)
+        return [*prefix, "search", *(["-p", proj] if proj else []), "-k", "decision", "-n", "200", *clean_extra]
+    if cmd == "history":
+        if len(tail) >= 2 and not tail[0].startswith("-"):
+            return [*prefix, "show", f"{tail[0]}:{tail[1]}", "--history", *tail[2:]]
+        return [*prefix, "show", *tail, "--history"]
+    if cmd == "dependents":
+        if len(tail) >= 2 and not tail[0].startswith("-"):
+            return [*prefix, "show", f"{tail[0]}:{tail[1]}", "--refs", *tail[2:]]
+        return [*prefix, "show", *tail, "--refs"]
+    if cmd == "recall":
+        return [*prefix, "show", *tail]
+    if cmd == "brief":
+        return [*prefix, "show", *tail, "--brief"]
+    if cmd == "precheck":
+        return [*prefix, "show", *tail]
+    if cmd == "refs":
+        if "--check" in tail:
+            return [*prefix, "check"]
+        clean = [x for x in tail if x not in ("--cites", "--used-in", "--edges")]
+        return [*prefix, "show", *clean, "--refs"]
+    if cmd == "papers":
+        if "--update" in tail:
+            return [*prefix, "check", "--tidy"]
+        return [*prefix, "search", "-k", "shelf", *tail]
+    if cmd == "note":
+        return [*prefix, "record", "note", *tail]
+    return argv
 
 
-def cmd_add(a):
-    """Register a project and create any missing AGENTS.md, DECISIONS.md and LOG.md files."""
-    import re
-    try:
-        cfg, path = load_config(a.config)
-        text = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
-        if not text:                                     # no config yet: start from what `init` writes
-            cfg = _new_config()
-        m = Memory(cfg, path)
-        known = m._projects()
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-        print(tx("labmemo: %s") % e, file=sys.stderr)
-        return 2
-    root = expand(a.dir)
-    if not os.path.isdir(root):
-        print(tx("labmemo: %s is not a directory") % root, file=sys.stderr)
-        return 2
-    name = a.name or os.path.basename(os.path.realpath(root))
-    if not re.fullmatch(r"[\w.-]+", name):
-        print(tx("labmemo: the name %r has characters other than letters, digits, '.', '_' and '-'; give one with --name") % name,
-              file=sys.stderr)
-        return 2
-    same = next((n for n, p in known.items() if os.path.realpath(p["root"]) == os.path.realpath(root)), None)
-    if same:
-        name = same
-        print(tx("labmemo: %s is already registered as %s") % (root, name))
-    else:
-        taken = next((n for n, p in known.items() if name == n or name in p["aliases"]), None)
-        if taken:
-            print(tx("labmemo: the name %s is taken by %s; give another with --name") % (name, known[taken]["root"]), file=sys.stderr)
-            return 2
-        entry = {"type": "project", "name": name, "root": root}
-        if a.aliases:
-            entry["aliases"] = a.aliases
-        if a.domains:
-            entry["domains"] = a.domains
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = "%s.tmp.%d" % (path, os.getpid())
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(_with_source(text, cfg, entry))
-        os.replace(tmp, path)
-        os.makedirs(m.store.root, exist_ok=True)
-        print(tx("labmemo: registered %s as %s in %s") % (root, name, path))
-    v = m.words
-    rd = os.path.join(expand(cfg["records_dir"], m.base), name) if cfg.get("records_dir") else root
-    os.makedirs(rd, exist_ok=True)
-    for fname, body in (("DECISIONS.md", "# %s — %s\n\n## %s\n" % (name, v.decision_heading, v.decision_heading)),
-                        ("LOG.md", "# %s — %s\n" % (name, v.log_title))):
-        f = os.path.join(rd, fname)
-        if os.path.lexists(f):
-            print(tx("labmemo: kept %s") % f)
-            continue
-        with open(f, "x", encoding="utf-8") as w:
-            w.write(body)
-        print(tx("labmemo: wrote %s") % f)
-    track = os.path.join(root, "AGENTS.md")
-    try:
-        with open(track, "x", encoding="utf-8") as w:
-            w.write("# %s\n" % name)
-            for heading, placeholder in (
-                (v.track_purpose, tx("Describe the project's goal and conclusions.")),
-                (v.track_state, tx("Summarize the current state of the project.")),
-                (v.track_todo, tx("List the next steps.")),
-                (v.track_constraints, tx("List project-specific constraints using S1, S2, and so on.")),
-            ):
-                w.write("\n## %s\n\n%s\n" % (heading, placeholder))
-    except FileExistsError:
-        pass
-    else:
-        print(tx("labmemo: wrote %s") % track)
-    return 0
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="labmemo",
+        description="Portable Markdown memory infrastructure for researchers, university labs, and R&D teams.",
+    )
+    p.add_argument("--version", "-V", action="version", version=f"labmemo {__version__}")
+    p.add_argument("--config", help="Path to personal config.json (default: ~/.config/labmemo/config.json)")
+    p.add_argument("--space", help="Target vault ('personal', mounted vault name, or 'all' for searches)")
+    sub = p.add_subparsers(dest="command", metavar="COMMAND")
+
+    # 1. init
+    s_init = sub.add_parser("init", help="Initialize personal config or a shared laboratory / NDA vault")
+    s_init.add_argument("--shared", metavar="DIR", help="Initialize a shared vault directory (<DIR>/.labmemo/)")
+    s_init.add_argument("--isolated", action="store_true", help="Mark a shared vault as clearance-isolated (NDA)")
+    s_init.add_argument("--language", choices=("en", "ja"), default="en", help="Default language for new headings")
+    s_init.add_argument("--user", default="", help="Recorder username stored in personal config")
+    s_init.add_argument("--json", action="store_true", help="Output JSON")
+
+    # 2. join
+    s_join = sub.add_parser("join", help="Initialize personal config if needed and mount a shared lab/team vault")
+    s_join.add_argument("directory", help="Path to the shared vault directory (NFS mount or local Git clone)")
+    s_join.add_argument("--name", default="", help="Short vault name (default: directory basename)")
+    s_join.add_argument("--isolated", action="store_true", help="Mount as clearance-isolated (NDA) vault")
+    s_join.add_argument("--language", choices=("en", "ja"), default="en", help="Default language if creating personal config")
+    s_join.add_argument("--user", default="", help="Recorder username if creating personal config")
+    s_join.add_argument("--dry-run", action="store_true", help="Preview without editing config.json")
+    s_join.add_argument("--json", action="store_true", help="Output JSON")
+
+    # 3. setup
+    s_setup = sub.add_parser("setup", help="Preview, install, or uninstall client hooks & shared skills (claude, codex, agy, all)")
+    s_setup.add_argument("client", choices=("claude", "codex", "agy", "all"), help="Target coding agent client (or 'all')")
+    s_setup.add_argument("--apply", action="store_true", help="Write changes (default is dry-run preview)")
+    s_setup.add_argument("--uninstall", action="store_true", help="Remove labmemo hooks and managed skill links without touching records")
+    s_setup.add_argument("--json", action="store_true", help="Output JSON")
+
+    # 4. project
+    s_proj = sub.add_parser("project", help="Manage registered projects and mounted shared/NDA vaults")
+    p_sub = s_proj.add_subparsers(dest="proj_action", metavar="ACTION")
+
+    pa_add = p_sub.add_parser("add", help="Register a project directory and scaffold missing Markdown files")
+    pa_add.add_argument("directory", nargs="?", default=".", help="Project directory (default: current directory)")
+    pa_add.add_argument("--name", default="", help="Project short name (default: directory basename)")
+    pa_add.add_argument("--alias", action="append", default=[], help="Additional lookup alias (repeatable)")
+    pa_add.add_argument("--domain", default="", help="Optional domain tag (e.g. 'cheminfo')")
+    pa_add.add_argument("--json", action="store_true", help="Output JSON")
+
+    pa_list = p_sub.add_parser("list", help="List configured vaults, projects, skills, bookshelves, and knowledge dirs")
+    pa_list.add_argument("--json", action="store_true", help="Output JSON")
+
+    pa_sp = p_sub.add_parser("space", help="List or mount shared / NDA vaults")
+    pa_sp.add_argument("space_op", nargs="?", choices=("list", "add"), default="list")
+    pa_sp.add_argument("name", nargs="?", default="", help="Short name for the vault (e.g. 'chem-lab')")
+    pa_sp.add_argument("directory", nargs="?", default="", help="Shared vault root directory")
+    pa_sp.add_argument("--isolated", action="store_true", help="Mount as clearance-isolated (NDA) vault")
+    pa_sp.add_argument("--dry-run", action="store_true", help="Preview without editing config.json")
+    pa_sp.add_argument("--json", action="store_true", help="Output JSON")
+
+    # 5. search
+    s_search = sub.add_parser("search", help="Full-text BM25 search across decisions, logs, notes, rules, and 5-type bookshelves")
+    s_search.add_argument("query", nargs="*", help="Search words, chemical terms, DOIs, or record IDs")
+    s_search.add_argument("-p", "--project", default="", help="Filter by project")
+    s_search.add_argument(
+        "-k",
+        "--kind",
+        default="",
+        choices=(
+            "",
+            "decision",
+            "rejection",
+            "constraint",
+            "status",
+            "todo",
+            "log",
+            "incident",
+            "note",
+            "knowhow",
+            "rule",
+            "shelf",
+            *SHELF_TYPES,
+        ),
+        help="Filter by record kind (`shelf` matches all 5 bookshelf types: paper, thesis, slides, report, admin)",
+    )
+    s_search.add_argument(
+        "-s",
+        "--status",
+        default="active",
+        choices=("active", "superseded", "retracted", "all"),
+        help="Record status filter (default: active)",
+    )
+    s_search.add_argument("-n", "--limit", type=int, default=15, help="Maximum results (default: 15)")
+    s_search.add_argument("--json", action="store_true", help="Output JSON")
+
+    # 6. show
+    s_show = sub.add_parser("show", help="Inspect record IDs, project status/recall, or rules for a file path")
+    s_show.add_argument("targets", nargs="*", help="Record ID(s), project name, or file/directory path")
+    s_show.add_argument("--history", action="store_true", help="Show decision replacement/correction lineage")
+    s_show.add_argument("--refs", action="store_true", help="Show outgoing edges, incoming citations, and active impact")
+    s_show.add_argument("--task", default="", help="Task description to match relevant decisions and task rules")
+    s_show.add_argument("--command", dest="cmd_match", default="", help="Command string to match applicable task rules")
+    s_show.add_argument("--brief", action="store_true", help="Output concise worker preamble for subagents")
+    s_show.add_argument("--json", action="store_true", help="Output JSON")
+
+    # 7. record
+    s_rec = sub.add_parser("record", help="Atomically record decisions, rejections, logs, incidents, notes, or bookshelf docs")
+    r_sub = s_rec.add_subparsers(dest="rec_action", metavar="ACTION", required=True)
+
+    rd = r_sub.add_parser("decide", help="Record a project decision in DECISIONS.md")
+    rd.add_argument("project", help="Project name or path")
+    rd.add_argument("summary", help="Concise statement of what was decided")
+    rd.add_argument("quote", nargs="?", default="", help="User's exact words authorizing the decision")
+    rd.add_argument("--by", dest="by_who", choices=("user", "agent"), default="user", help="Mark `--by agent` for autonomous choices")
+    rd.add_argument("--by-agent", action="store_true", help="Alias for `--by agent`")
+    rd.add_argument("--title", default="", help="Short noun-phrase label (~20 chars)")
+    rd.add_argument("--topic", default="", help="Section heading in DECISIONS.md")
+    rd.add_argument("--replaces", default="", help="Comma-separated decision IDs superseded by this decision")
+    rd.add_argument("--corrects", default="", help="Comma-separated decision IDs corrected by this decision")
+    rd.add_argument("--depends", "--rests-on", dest="depends", default="", help="Comma-separated premise IDs (including shared vault IDs)")
+    rd.add_argument("--evidence", default="", help="Supporting file/table/citation (parentheses and semicolons allowed)")
+    rd.add_argument("--reopen-when", default="", help="Condition under which to reconsider this decision")
+    rd.add_argument("--keywords", default="", help="Optional comma-separated lookup keywords")
+    rd.add_argument("--git-id", action="store_true", default=None, help="Force collision-free distributed ID (default in shared vaults)")
+    rd.add_argument("--sequential-id", action="store_true", help="Force sequential D<n> ID even in a shared vault")
+    rd.add_argument("--json", action="store_true", help="Output JSON")
+
+    rr = r_sub.add_parser("reject", help="Record a rejected alternative in DECISIONS.md")
+    rr.add_argument("project", help="Project name or path")
+    rr.add_argument("proposal", help="Option that was rejected")
+    rr.add_argument("reason", help="Why it was rejected")
+    rr.add_argument("--reopen-when", default="", help="Condition under which the option could become viable")
+    rr.add_argument("--json", action="store_true", help="Output JSON")
+
+    rt = r_sub.add_parser("retract", help="Retract an active decision")
+    rt.add_argument("project", help="Project name or path")
+    rt.add_argument("decision_id", help="Decision ID (e.g. D3)")
+    rt.add_argument("reason", help="Reason for retraction")
+    rt.add_argument("--json", action="store_true", help="Output JSON")
+
+    rdone = r_sub.add_parser("done", help="Move a numbered open-work item from AGENTS.md to LOG.md")
+    rdone.add_argument("project", help="Project name or path")
+    rdone.add_argument("number", type=int, help="Item number under Open work / 今後の作業")
+    rdone.add_argument("--json", action="store_true", help="Output JSON")
+
+    rlog = r_sub.add_parser("log", help="Prepend a dated entry to LOG.md")
+    rlog.add_argument("project", help="Project name or path")
+    rlog.add_argument("title", help="Entry heading")
+    rlog.add_argument("lines", nargs="+", help="One or more bullet lines")
+    rlog.add_argument("--json", action="store_true", help="Output JSON")
+
+    rinc = r_sub.add_parser("incident", help="Record an incident and its project-relative prevention rule in LOG.md")
+    rinc.add_argument("--minor", action="store_true", help="Record a one-line self-corrected minor incident")
+    rinc.add_argument("project", help="Project name or path")
+    rinc.add_argument("title", help="Incident heading")
+    rinc.add_argument("lines", nargs="*", help="Problem / Impact / Cause / Fix lines")
+    rinc.add_argument("--rule", default="", help="One-sentence rule surfaced before editing `--on` targets")
+    rinc.add_argument("--on", action="append", default=[], help="Target project-relative path(s), or `none`")
+    rinc.add_argument("--affects", default="", help="Optional search scope & affected file summary")
+    rinc.add_argument("extra_reason", nargs="?", default="", help="Optional reason when `--affects none`")
+    rinc.add_argument("--json", action="store_true", help="Output JSON")
+
+    rnote = r_sub.add_parser("note", help="Create a cross-project knowhow, rule, or note Markdown file")
+    rnote.add_argument("kind", choices=("knowhow", "rule", "note"), help="Cross-project note kind")
+    rnote.add_argument("title", help="Note heading")
+    rnote.add_argument("--body", default="", help="Markdown body (pass `-` to read from stdin)")
+    rnote.add_argument("--project", default="", help="Optional origin project tag")
+    rnote.add_argument("--on", default="", help="Optional path trigger for a rule note")
+    rnote.add_argument("--json", action="store_true", help="Output JSON")
+
+    rshelf = r_sub.add_parser("shelf", help="File a paper, thesis, slide deck, report, or admin/SOP doc on the bookshelf")
+    rshelf.add_argument("file", help="Path to document (.pdf, .pptx, .docx, .xlsx, .html, .md)")
+    rshelf.add_argument("--type", dest="doc_type", choices=SHELF_TYPES, default="paper", help="Document category (default: paper)")
+    rshelf.add_argument("--title", default="", help="Document title (default: filename stem)")
+    rshelf.add_argument("--slug", default="", help="Shelf folder slug (default: normalized filename stem)")
+    rshelf.add_argument("--summary", default="", help="Summary / DOI / notes stored in SUMMARY.md")
+    rshelf.add_argument("--external-only", action="store_true", help="Keep heavy binary external; commit only SUMMARY.md + extracted .pages/*.txt")
+    rshelf.add_argument("--json", action="store_true", help="Output JSON")
+
+    # 8. promote
+    s_prom = sub.add_parser("promote", help="Sanitize & propose (`inbox/`), accept (`--accept`), or directly promote (`--direct`) to a shared vault")
+    s_prom.add_argument("target", nargs="?", default="", help="Personal record ID or project name (omit with --list or --accept)")
+    s_prom.add_argument("--to", required=True, dest="to_space", help="Target mounted shared vault name")
+    s_prom.add_argument("--project", default="", help="Target project name inside the shared vault")
+    s_prom.add_argument("--direct", action="store_true", help="Write directly to canonical shared files instead of staging in inbox/")
+    s_prom.add_argument("--list", dest="list_inbox", action="store_true", help="List pending promotion proposals in <shared>/inbox/")
+    s_prom.add_argument("--accept", metavar="PROPOSAL", default="", help="Accept a pending proposal ID or file from <shared>/inbox/")
+    s_prom.add_argument("--apply", action="store_true", help="Execute write (default is safe dry-run preview)")
+    s_prom.add_argument("--json", action="store_true", help="Output JSON")
+
+    # 9. check
+    s_chk = sub.add_parser("check", help="Validate configuration, per-vault DB integrity, clearance, and optionally tidy archives")
+    s_chk.add_argument("--tidy", action="store_true", help="Rotate prior-month logs, trim >8KB AGENTS.md, extract shelf docs, prune stale DBs")
+    s_chk.add_argument("--json", action="store_true", help="Output JSON")
+
+    # 10. hook
+    s_hk = sub.add_parser("hook", help="Internal client hook adapter (claude, codex, agy) and dry-run tester")
+    s_hk.add_argument("client", choices=("claude", "codex", "agy"), help="Client protocol")
+    s_hk.add_argument("--dry-run", action="store_true", help="Preview hook output without reading client JSON from stdin")
+    s_hk.add_argument("--prompt", default="", help="Sample user prompt for --dry-run")
+    s_hk.add_argument("--cwd", default="", help="Working directory for --dry-run")
+    s_hk.add_argument("--path", default="", help="Target file path for --dry-run")
+    s_hk.add_argument("--command", dest="cmd_match", default="", help="Shell command for --dry-run")
+
+    return p
 
 
-def cmd_check(m, a):
-    from . import checks
-
-    m.refresh()
-    by = collections.Counter((r["project"] or r["scope"], r["kind"]) for r in m.records.values())
-    problems = checks.project_layout(m) + checks.hook_state(m)
-    for rid, r in m.records.items():
-        for key in ("replaced_by", "supersedes"):
-            target = r.get("links", {}).get(key)
-            if target and target not in m.records:
-                problems.append(tx("%s: %s %s is not a known record") % (rid, key, target))
-        if r["status"] == "needs-review":
-            problems.append(tx("%s: changed since the owner's review; review it again") % rid)
-    problems += m.problems
-    if getattr(a, "records", False):
-        from . import refs
-        problems += checks.records(m) + refs.check(m) + refs.obsolete(m)
-    for rid in m.store.reviews():
-        if rid not in m.records:
-            problems.append(tx("reviews.md: %s is not a known record") % rid)
-    if m.config_path and not os.path.isfile(m.config_path):
-        problems.insert(0, tx("missing config file %s: create it with `labmemo init`") % m.config_path)
-    elif not m.projects:
-        problems.insert(0, tx("no project configured: register one with `labmemo add DIR`"))
-    out = {"config": m.config_path, "projects": len(m.projects), "records": len(m.records),
-           "by_project_and_kind": {"%s/%s" % k: v for k, v in sorted(by.items())}, "problems": problems}
-    if a.json:
-        print(json.dumps(out, ensure_ascii=False, indent=1))
-    else:
-        print(tx("config %s: %d projects, %d records") % (out["config"], out["projects"], out["records"]))
-        print(checks.hook_line(m))
-        for line in problems:
-            print(tx("problem: ") + line)
-        if not problems:
-            print(tx("no problems"))
-    return 1 if problems else 0
+def _split_csv(val: str) -> list[str]:
+    return [x.strip() for x in val.split(",") if x.strip()] if val else []
 
 
-def cmd_review(m, a):
-    m.refresh()
-    r = m.records.get(a.id)
-    if r is None or not r.get("store"):
-        print(tx("labmemo: %s is not a record of the store (only store records are reviewed)") % a.id, file=sys.stderr)
-        return 2
-    scope = a.scope or ("project" if r["project"] else "global")
-    if scope.startswith("project:"):
-        try:
-            scope = "project:" + m.resolve(scope[8:])
-        except MemoryError_ as e:
-            print(tx("labmemo: %s") % e, file=sys.stderr)
-            return 2
-    elif scope.startswith("domain:"):
-        known = sorted({d for p in m.projects.values() for d in p["domains"]})
-        if scope[7:] not in known:
-            print(tx("labmemo: unknown domain %r (known: %s)") % (scope[7:], ", ".join(known)), file=sys.stderr)
-            return 2
-    try:
-        line = m.store.review(a.id, a.state, scope, sha(r["title"] + "\n" + r["text"]), a.note)
-    except StoreError as e:
-        print(tx("labmemo: %s") % e, file=sys.stderr)
-        return 2
-    print(line)
-    return 0
+def _emit(data: Any, *, as_json: bool, formatter: Any = None) -> None:
+    if as_json:
+        sys.stdout.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    elif formatter:
+        out = formatter(data)
+        if out:
+            sys.stdout.write(out.rstrip() + "\n")
 
 
-def cmd_precheck(m, a):
-    """Each path's recorded attempts and the incidents that name it, and the rules of the incidents for it (or a
-    directory above it), newest first (a path with none says so)."""
-    import sqlite3
-    from . import hook, selector
-    from .index import RefIndex
-    ix = RefIndex(m)
-    try:
-        m._load_hidden()
-        m.projects = m._projects(strict=True)
-        if ix.refresh() is None:
-            raise MemoryError_(m.words.precheck_unavailable % ix.path)
-        # An unchanged log can still have become unreadable since the last refresh.
-        for (path,) in ix.db.execute("SELECT path FROM src WHERE label LIKE 'fails:%'"):
-            with open(path, "rb") as log:
-                log.read(1)
-    except (OSError, sqlite3.Error, UnicodeError) as e:
-        raise MemoryError_(m.words.precheck_unavailable % e) from e
-    v, out, rules = m.words, {}, {}
-    stop = selector.shared_dirs(hook.Hook(m, "claude"))
-    for path in a.paths:
-        full = os.path.abspath(os.path.expanduser(path))
-        out[full] = [{"project": p, "kind": k, "outcome": o, "date": d, "what": w, "id": i, "source": "%s:%d" % (f, n)}
-                     for p, k, o, d, w, i, f, n in ix.failures(full)]
-        rules[full] = [{"project": p, "kind": "rule", "date": d, "rule": r, "on": t, "id": i, "source": "%s:%d" % (f, n)}
-                       for r, t, i, p, d, f, n in ix.rules_at([full], stop)]
-    if a.json:
-        print(json.dumps({k: rules[k] + out[k] for k in out}, ensure_ascii=False, indent=1))
+def main(argv: list[str] | None = None) -> int:
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    fast_rc = _fast_hook(raw_args)
+    if fast_rc is not None:
+        return fast_rc
+
+    norm_args = _rewrite_legacy_argv(raw_args)
+    parser = build_parser()
+    args = parser.parse_args(norm_args)
+    if not args.command:
+        parser.print_help()
         return 0
-    for full, rows in out.items():
-        if not rows and not rules[full]:
-            print(v.precheck_none % full)
-            continue
-        print(full)
-        for r in rules[full]:
-            print(v.precheck_rule % (r["date"], r["rule"], r["id"]))
-        for r in rows:
-            what = v.attempt_outcomes[r["outcome"]] if r["kind"] == "attempt" else "incident"
-            print(v.precheck_line % (r["date"], what, r["what"], r["id"]))
-    return 0
 
-
-def cmd_eval_scenes(m, a):
-    """Per scene row with an operation and a step: the operations in the replayed transcripts, how many came after the
-    step, and examples of those that did not (comply.py). A report: the exit code is 0."""
-    from . import comply
-    rows, read, problems = comply.evaluate(m, a.scenes or None, a.codex, a.days, a.examples)
-    for e in problems:
-        print(tx("labmemo: %s") % e, file=sys.stderr)
-    if a.json:
-        print(json.dumps(rows, ensure_ascii=False, indent=1))
-    else:
-        print("\n".join(comply.lines(rows, read, m.words)))
-    return 0
-
-
-def cmd_eval(m, a):
-    """Cases: [{"query", "projects"?, "expect": [ids]}]. An empty expect list is a negative case (nothing should
-    match among the first k). Prints hits@k for positive cases and false alarms for negative ones."""
-    if a.scenes is not None:
-        return cmd_eval_scenes(m, a)
-    with open(a.cases, encoding="utf-8") as f:
-        cases = json.load(f)
-    pos = neg = hit = alarm = 0
-    rows = []
-    for c in cases:
-        res = m.search(c["query"], c.get("projects"), c.get("kinds"), c.get("statuses"), limit=a.k)
-        got = [r["id"] for r in res["results"]]
-        if c.get("expect"):
-            pos += 1
-            ok = any(e in got for e in c["expect"])
-            hit += ok
-            rows.append(("HIT " if ok else "MISS", c["query"], got[:3]))
-        else:
-            neg += 1
-            bad = bool(got) if not c.get("allow") else any(g not in c["allow"] for g in got)
-            alarm += bad
-            rows.append(("ALARM" if bad else "QUIET", c["query"], got[:3]))
-    out = {"k": a.k, "positive": pos, "hits": hit, "negative": neg, "false_alarms": alarm}
-    if a.json:
-        out["cases"] = rows
-        print(json.dumps(out, ensure_ascii=False, indent=1))
-    else:
-        for mark, q, got in rows:
-            print("%-5s %s -> %s" % (mark, q, ", ".join(got) or "(nothing)"))
-        print(tx("hits@%d %d/%d, false alarms %d/%d") % (a.k, hit, pos, alarm, neg))
-    return 0
-
-
-def _modules():
-    """The modules that add subcommands of their own (each has COMMANDS, register(subparsers) and run(memory, args))."""
-    from . import fulltext, hook, judge, nightly, refs, users, visualize, writer
-    return [writer, hook, refs, fulltext, nightly, judge, visualize, users]
-
-
-def _language(argv):
-    """The configured language, read before the parser is built so that the help and argparse's messages are in it."""
-    config_arg = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
-    config_arg.add_argument("--config")
     try:
-        cfg, _ = load_config(config_arg.parse_known_args(argv)[0].config)
-        return load_words(cfg).language
-    except (OSError, ValueError, argparse.ArgumentError):
-        return "en"
-
-
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    language = _language(argv)
-    set_language(language)
-    p = argparse.ArgumentParser(prog=CONSOLE_SCRIPT, description=tx("Decisions, rules and know-how across projects, for coding agents."))
-    p.add_argument("--config", help=tx("config file (default $LABMEMO_CONFIG or %s)") % DEFAULT_CONFIG)
-    p.add_argument("--version", action="version", version="labmemo " + __version__)
-    sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("init", help=tx("write a config file"))
-    s.add_argument("--store", default="~/.labmemo", help=tx("where new records go (default ~/.labmemo)"))
-    s.add_argument("--harness", help=tx("read an existing harness (its desk/projects.tsv, tracks, decisions, logs)"))
-    s.add_argument("--language", choices=("en", "ja"), default="en", help=tx("the language of the records, the output and the help (default en)"))
-    s.add_argument("--force", action="store_true",
-                   help=tx("overwrite the config and keep sources, exclude_paths and sessions"))
-    s = sub.add_parser("search", help=tx("search records"))
-    s.add_argument("query")
-    s.add_argument("-p", "--project", action="append", dest="projects")
-    s.add_argument("-k", "--kind", action="append", dest="kinds")
-    s.add_argument("-s", "--status", action="append", dest="statuses")
-    s.add_argument("-n", "--limit", type=int, default=10)
-    s.add_argument("--json", action="store_true")
-    s = sub.add_parser("recall", help=tx("what applies to the work at hand in a project"))
-    s.add_argument("project")
-    s.add_argument("--task", default="")
-    s.add_argument("--command", default="")
-    s.add_argument("--path")
-    s.add_argument("--json", action="store_true", help=tx("the same as JSON"))
-    s = sub.add_parser("note", help=tx("write know-how, a rule proposal or a note into the store"))
-    s.add_argument("kind", choices=("knowhow", "rule", "note"))
-    s.add_argument("title")
-    s.add_argument("--project", default="")
-    s.add_argument("--body", default="", help=tx("the text; '-' reads it from standard input"))
-    s.add_argument("--conditions", default="", help=tx("when it applies, and when not"))
-    s.add_argument("--source", action="append", dest="sources", help=tx("an id or a path this record rests on"))
-    s.add_argument("--supersedes", default="", help=tx("the id of a store record this one corrects"))
-    s.add_argument("--key", default="", help=tx("a retry with the same key returns what the first call wrote"))
-    s = sub.add_parser("read", help=tx("read records by id"))
-    s.add_argument("ids", nargs="+")
-    s.add_argument("--history", action="store_true")
-    s.add_argument("--json", action="store_true")
-    s = sub.add_parser("review", help=tx("(owner) set the stage of a store record: %s") % ", ".join(REVIEW_STATES))
-    s.add_argument("id")
-    s.add_argument("state", choices=REVIEW_STATES)
-    s.add_argument("--scope", help=tx("project, domain:<name> or global (default: the record's own)"))
-    s.add_argument("--note", default="")
-    s = sub.add_parser("check", help=tx("counts and problems (missing roots, broken links, records to review again)"))
-    s.add_argument("--json", action="store_true")
-    s.add_argument("--records", action="store_true", help=load_words({"language": language}).check_records_help)
-    s = sub.add_parser("statements", help=tx("list, archive or delete the hook's saved statements"))
-    s.add_argument("--older-than", type=int, metavar="DAYS", default=30, help=tx("file age in days (default 30; 0 selects all)"))
-    action = s.add_mutually_exclusive_group()
-    action.add_argument("--archive", action="store_true", help=tx("archive the selected statement files"))
-    action.add_argument("--delete", action="store_true", help=tx("remove the selected statement files"))
-    s = sub.add_parser("reconcile", help=tx("list project records to check against their sources"))
-    s.add_argument("project", nargs="?", help=tx("project to check (default: all configured projects)"))
-    s.add_argument("--limit", type=int, help=tx("maximum records to list"))
-    s.add_argument("--json", action="store_true")
-    modules = _modules()
-    for mod in modules:
-        mod.register(sub)
-    from . import setup
-    setup.register(sub)
-    s = sub.add_parser("add", help=tx("register a directory as a project (a config entry, DECISIONS.md and LOG.md)"))
-    s.add_argument("dir", nargs="?", default=".", help=tx("the project's directory (default: the working directory)"))
-    s.add_argument("--name", help=tx("the project's name (default: the directory's name)"))
-    s.add_argument("--alias", action="append", dest="aliases", metavar="ALIAS", help=tx("another name the project goes by (repeatable)"))
-    s.add_argument("--domain", action="append", dest="domains", metavar="DOMAIN", help=tx("a domain whose shared rules apply (repeatable)"))
-    s = sub.add_parser("precheck", help=tx("the failed, partial and worked attempts and the incidents recorded on files"))
-    s.add_argument("paths", nargs="+")
-    s.add_argument("--json", action="store_true")
-    s = sub.add_parser("eval", help=tx("hits@k and false alarms of a JSON list of search cases; with --scenes, how often the step of each scene came before its operation"))
-    s.add_argument("cases", nargs="?")
-    s.add_argument("-k", type=int, default=5)
-    s.add_argument("--json", action="store_true")
-    s.add_argument("--scenes", nargs="*", metavar="FILE", help=tx("replay these transcripts (default: those of the last --days days) and count, per scene row, the operations that came after its step"))
-    s.add_argument("--days", type=int, default=7, help=tx("with --scenes: the days of transcripts to read (default 7)"))
-    s.add_argument("--codex", action="store_true", help=tx("with --scenes: read the Codex rollouts instead of the Claude Code transcripts"))
-    s.add_argument("--examples", type=int, default=3, help=tx("with --scenes: operations without the step to list per row (default 3)"))
-    a = p.parse_args(argv)
-    if a.cmd == "eval" and (a.cases is None) == (a.scenes is None):
-        p.error(tx("eval needs a cases file or --scenes, not both"))
-    if a.cmd == "eval" and (a.days <= 0 or a.examples <= 0):
-        p.error(tx("eval --days and --examples must be positive"))
-    if a.cmd == "statements" and a.older_than < 0:
-        p.error(tx("--older-than must be non-negative"))
-    if a.cmd == "reconcile" and a.limit is not None and a.limit < 0:
-        p.error(tx("reconcile --limit must be non-negative"))
-    if a.cmd == "init":
-        return cmd_init(a)
-    if a.cmd == "add":
-        return cmd_add(a)
-    if a.cmd == "setup":
-        return setup.run(a)
-    if a.cmd in ("hook", "brief"):                       # fail-open: never stop the client over a bad config
-        from . import hook
-        if a.cmd == "hook":
-            if a.dry_run and a.prompt is None:
-                p.error(tx("hook --dry-run requires --prompt"))
-            if not a.dry_run and any(x is not None for x in (a.prompt, a.cwd, a.tool_command)):
-                p.error(tx("hook --prompt, --cwd and --tool-command require --dry-run"))
-        return hook.run(a.config, a)
-    try:
-        cfg, path = load_config(a.config)
-        m = Memory(cfg, path)
-    except (OSError, ValueError) as e:
-        print(tx("labmemo: %s") % e, file=sys.stderr)
+        return _dispatch(args)
+    except (ConfigError, WriteError) as exc:
+        sys.stderr.write(f"labmemo: {exc}\n")
         return 2
-    try:
-        return _run(m, a, modules)
-    finally:
-        from .index import close_opened
-        close_opened()
 
 
-def _run(m, a, modules):
-    """The commands that read the records, with the memory they share."""
-    for mod in modules:
-        if a.cmd in mod.COMMANDS:
-            return mod.run(m, a)
-    try:
-        if a.cmd == "search":
-            found = m.search(a.query, a.projects, a.kinds, a.statuses, a.limit)
-            if not found["total"] and a.query.strip() and not a.statuses:
-                from . import checks, misses
-                again = misses.note(m, a.query, [m.resolve(p) for p in a.projects or []], a.kinds, checks.local_today(m))
-                if again:
-                    found["searched_before"] = again
-            _print(found, a.json, m.words)
-        elif a.cmd == "recall":                          # the text and the JSON hold the same records
-            from . import hook, selector
-            hk = hook.Hook(m, "claude")
-            selector.index(hk).refresh()
-            if a.json:
-                print(json.dumps(selector.recall_data(hk, a.project, a.task, a.command, a.path or ""),
-                                 ensure_ascii=False, indent=1))
-            else:
-                print(selector.recall(hk, a.project, a.task, a.command, a.path or ""))
-        elif a.cmd == "note":
-            body = sys.stdin.read() if a.body == "-" else a.body
-            print(json.dumps(m.record_from(dict(vars(a), body=body)), ensure_ascii=False, indent=1))
-        elif a.cmd == "read":
-            from . import premises
-            out = m.read(a.ids, a.history, full=True)
-            if a.json:
-                print(json.dumps(out, ensure_ascii=False, indent=1))
-            else:
-                for r in out["records"]:
-                    tag = m.words.choice_tag(r.get("by")) + premises.tag(m.words, r.get("check"), r.get("challenge"))
-                    print(tx("%s  [%s/%s]%s %s\n%s\n%s  revision %s\n") % (r["id"], r["kind"], r["status"], tag, r["title"],
-                                                                       r["text"], r["source"], r["revision"]))
-                for k in ("note", "truncated"):
-                    if k in out:
-                        print(tx("%s: %s") % (tx(k), out[k]))
-        elif a.cmd == "review":
-            return cmd_review(m, a)
-        elif a.cmd == "check":
-            return cmd_check(m, a)
-        elif a.cmd == "statements":
-            from . import ledger
-            return ledger.manage(m, a.older_than, a.delete, archive=a.archive)
-        elif a.cmd == "reconcile":
-            from . import checks
-            limit = checks.RECONCILE_LIMIT if a.limit is None else a.limit
+def _dispatch(args: argparse.Namespace) -> int:
+    cmd = args.command
+
+    if cmd == "init":
+        res = init_workspace(
+            config_path=args.config,
+            shared_dir=args.shared,
+            language=args.language,
+            user=args.user,
+            isolated=args.isolated,
+        )
+        _emit(
+            res,
+            as_json=args.json,
+            formatter=lambda r: f"Initialized {'isolated vault' if r.get('isolated') else ('shared vault' if r['shared'] else 'config')}: {r['config_path']}",
+        )
+        return 0
+
+    if cmd == "join":
+        res = join_shared_vault(
+            args.directory,
+            config_path=args.config,
+            name=args.name,
+            isolated=args.isolated,
+            language=args.language,
+            user=args.user,
+            apply=not args.dry_run,
+        )
+        _emit(
+            res,
+            as_json=args.json,
+            formatter=lambda r: (
+                f"{'Joined' if r['applied'] else 'Preview join'} {'isolated ' if r['isolated'] else ''}vault "
+                f"'{r['space']}' -> {r['root']}\nNext: `{r['next_step']}`"
+            ),
+        )
+        return 0
+
+    if cmd == "setup":
+        ws_opt = None
+        try:
+            ws_opt = load_workspace(args.config, space=args.space)
+        except ConfigError:
+            pass
+        res = setup_client(args.client, ws=ws_opt, apply=args.apply, uninstall=args.uninstall)
+        _emit(
+            res,
+            as_json=args.json,
+            formatter=lambda r: "\n".join(
+                [
+                    f"[{r['client']}] {'Applied' if r['applied'] else 'Preview (pass --apply to write)'}"
+                    f"{' (uninstall)' if r.get('uninstalled') else ''}:",
+                    *[f"  - {a}" for a in r["actions"]],
+                ]
+            ),
+        )
+        return 0
+
+    if cmd == "hook":
+        return run_hook_cli(
+            args.client,
+            config_path=args.config,
+            space=args.space,
+            dry_run=args.dry_run,
+            prompt=args.prompt,
+            cwd=args.cwd or None,
+            target_path=args.path,
+            command=args.cmd_match,
+        )
+
+    ws = load_workspace(args.config, space=args.space)
+
+    if cmd == "project":
+        act = args.proj_action or "list"
+        if act == "add":
+            sp_name = args.space or ws.active_space
+            if sp_name not in ws.spaces:
+                raise ConfigError(f"Unknown space: {sp_name!r}")
+            sp = ws.spaces[sp_name]
+            pdir = expand(args.directory)
+            pname = args.name.strip() or os.path.basename(pdir.rstrip(os.sep))
+            res = register_project_in_config(sp, pname, pdir, aliases=args.alias, domain=args.domain)
+            _emit(
+                res,
+                as_json=args.json,
+                formatter=lambda r: f"Registered project {r['project']} -> {r['root']} ({r['config_path']})",
+            )
+            return 0
+
+        if act == "space":
+            if args.space_op == "add":
+                if not args.name or not args.directory:
+                    raise ConfigError("Usage: labmemo project space add <NAME> <DIR>")
+                res = mount_shared_space(ws, args.name, args.directory, isolated=args.isolated, apply=not args.dry_run)
+                _emit(
+                    res,
+                    as_json=args.json,
+                    formatter=lambda r: f"{'Mounted' if r['applied'] else 'Preview mount'} vault '{r['space']}' -> {r['root']}",
+                )
+                return 0
+            rows = [
+                {
+                    "name": sp.name,
+                    "shared": sp.shared,
+                    "isolated": sp.isolated,
+                    "active": sp.name == ws.active_space,
+                    "root": sp.root,
+                    "projects": len(sp.projects),
+                }
+                for sp in ws.all_indexed_spaces()
+            ]
+            _emit(
+                rows,
+                as_json=args.json,
+                formatter=lambda rs: "\n".join(
+                    f"{'*' if r['active'] else ' '} {r['name']}\t"
+                    f"{'isolated' if r['isolated'] else ('shared' if r['shared'] else 'personal')}\t"
+                    f"projects={r['projects']}\t{r['root']}"
+                    for r in rs
+                ),
+            )
+            return 0
+
+        listing = {
+            "active_space": ws.active_space,
+            "spaces": {
+                sp.name: {
+                    "shared": sp.shared,
+                    "isolated": sp.isolated,
+                    "root": sp.root,
+                    "db_path": ws.space_db_path(sp.name),
+                    "projects": {k: p.root for k, p in sp.projects.items()},
+                    "skills": sp.skills_dirs,
+                    "bookshelves": sp.bookshelves,
+                    "knowledge": sp.knowledge,
+                }
+                for sp in ws.all_indexed_spaces()
+            },
+        }
+        _emit(
+            listing,
+            as_json=args.json,
+            formatter=lambda d: "\n".join(
+                f"[{sname} ({'isolated' if s['isolated'] else ('shared' if s['shared'] else 'personal')})] root={s['root']}\n"
+                + "\n".join(f"  project   {pk}\t{pv}" for pk, pv in s["projects"].items())
+                + ("\n" + "\n".join(f"  skills    {sk}" for sk in s["skills"]) if s["skills"] else "")
+                + ("\n" + "\n".join(f"  bookshelf {b}" for b in s["bookshelves"]) if s["bookshelves"] else "")
+                + ("\n" + "\n".join(f"  knowledge {k}" for k in s["knowledge"]) if s["knowledge"] else "")
+                for sname, s in d["spaces"].items()
+            ),
+        )
+        return 0
+
+    if cmd == "search":
+        q = " ".join(args.query or ()).strip()
+        with MemoDB(ws) as db:
+            db.refresh(space=args.space)
+            hits = db.search(
+                q,
+                project=args.project or None,
+                kind=args.kind or None,
+                status=args.status,
+                space=args.space,
+                limit=args.limit,
+            )
+        _emit(
+            hits,
+            as_json=args.json,
+            formatter=lambda hs: f"0 results for {q!r}"
+            if not hs
+            else "\n".join(
+                f"{h['id']}\t{h['date'] or '-'}\t{h['kind']}\t{h['status']}"
+                f"{' [check-premise]' if h.get('stale_premise') else ''}\t{h['title']} · {h['snippet']}\t"
+                f"{h['display_path']}:{h['line']}"
+                for h in hs
+            ),
+        )
+        return 0
+
+    if cmd == "show":
+        return _cmd_show(ws, args)
+
+    if cmd == "record":
+        return _cmd_record(ws, args)
+
+    if cmd == "promote":
+        with MemoDB(ws) as db:
+            w = Writer(ws, db)
+            if args.list_inbox:
+                props = w.list_proposals(args.to_space)
+                _emit(
+                    props,
+                    as_json=args.json,
+                    formatter=lambda ps: f"0 pending proposals in {args.to_space}"
+                    if not ps
+                    else "\n".join(
+                        f"{p['proposal_id']}\t{p['date']}\t{p['mode']}\tby={p['by']}\t{p['title']}\t({p['path']})"
+                        for p in ps
+                    ),
+                )
+                return 0
+            if args.accept:
+                res = w.accept_proposal(args.to_space, args.accept, apply=args.apply)
+                _emit(
+                    res,
+                    as_json=args.json,
+                    formatter=lambda r: (
+                        f"{'Accepted' if r['applied'] else 'Preview accept (pass --apply to write)'} [{r['mode']}]: "
+                        f"{r.get('promoted_id') or r.get('target_project') or r.get('title')}\n{r.get('preview', '')}"
+                    ),
+                )
+                return 0
+            res = w.promote(
+                args.target,
+                args.to_space,
+                to_project=args.project,
+                direct=args.direct,
+                apply=args.apply,
+            )
+        _emit(
+            res,
+            as_json=args.json,
+            formatter=lambda r: (
+                f"{'Promoted' if (r['applied'] and r['delivery'] == 'direct') else ('Proposed in inbox' if r['applied'] else 'Preview (pass --apply to write)')} "
+                f"[{r['mode']} · {r['delivery']}]: {r.get('source_id') or r.get('source_project')} -> {r['target_space']}"
+                + (f"\nProposal: {r['proposal_path']}" if r.get("proposal_path") else "")
+                + f"\n{r.get('preview', '')}"
+            ),
+        )
+        return 0
+
+    if cmd == "check":
+        res = check_workspace(ws, tidy=args.tidy, space=args.space)
+        _emit(
+            res,
+            as_json=args.json,
+            formatter=lambda r: "\n".join(
+                [
+                    f"labmemo check: {'OK' if r['ok'] else 'FAILED'} "
+                    f"(records={r['records']}, edges={r['edges']}, vaults={len(r['vault_dbs'])})",
+                    *(
+                        [f"Pending inbox proposals: {', '.join(f'{k}={v}' for k, v in r['pending_proposals'].items())}"]
+                        if r.get("pending_proposals")
+                        else []
+                    ),
+                    *[f"ERROR: {e}" for e in r["errors"]],
+                    *[f"WARN:  {w}" for w in r["warnings"][:25]],
+                    *(
+                        [f"  ... and {len(r['warnings']) - 25} more warnings"]
+                        if len(r["warnings"]) > 25
+                        else []
+                    ),
+                ]
+            ),
+        )
+        return 0 if res["ok"] else 1
+
+    return 0
+
+
+def _cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
+    targets = list(args.targets or ())
+    with MemoDB(ws) as db:
+        db.refresh(space=args.space)
+        if not targets:
+            proj = ws.project_for_cwd()
+            if proj is None:
+                raise ConfigError("Specify a record ID, project name, or file path to show")
+            targets = [proj.qualified]
+
+        results: list[dict[str, Any]] = []
+        text_blocks: list[str] = []
+
+        for tgt in targets:
+            rec = db.get_record(tgt, space=args.space)
+            if rec is not None:
+                item: dict[str, Any] = {"type": "record", "record": rec}
+                lines = [
+                    f"{rec['id']} [{rec['kind']} · {rec['status']}{' · check-premise' if rec['stale_premise'] else ''}] "
+                    f"{rec['date']} ({rec['display_path']}:{rec['line']})",
+                    f"Title: {rec['title']}",
+                    rec["body"],
+                ]
+                if rec.get("evidence"):
+                    lines.append(f"Evidence: {rec['evidence']}")
+                if rec.get("reopen_when"):
+                    lines.append(f"Reconsider when: {rec['reopen_when']}")
+                if rec.get("author"):
+                    lines.append(f"Recorded by: {rec['author']}")
+                if args.history:
+                    hist = db.history_chain(rec["id"], space=args.space)
+                    item["history"] = hist
+                    lines.append("\nHistory:")
+                    for h in hist:
+                        lines.append(f"  {h['id']} ({h['date']} · {h['status']}): {h['title']} — {h['body'][:160]}")
+                if args.refs:
+                    refs = db.refs_of(rec["id"], space=args.space)
+                    item["refs"] = refs
+                    if refs["outgoing"]:
+                        lines.append("\nOutgoing references:")
+                        for o in refs["outgoing"]:
+                            lines.append(f"  {o['rel']} -> {o['dst_id']} ({o.get('dst_status') or 'external'})")
+                    if refs["incoming"]:
+                        lines.append("\nCited / depended on by:")
+                        for inc in refs["incoming"][:20]:
+                            lines.append(f"  {inc['id']} [{inc['rel']} · {inc['status']}]: {inc['title']}")
+                results.append(item)
+                text_blocks.append("\n".join(lines))
+                continue
+
+            proj_match = None
             try:
-                rows = checks.reconcile(m, a.project, limit)
-            except OSError as e:
-                print(tx("labmemo reconcile: %s") % e, file=sys.stderr)
-                return 2
-            if a.json:
-                print(json.dumps(rows, ensure_ascii=False, indent=1))
-            else:
-                for row in rows:
-                    print("%s\t%s\t%s\t%s" % (row["id"], row["date"] or m.words.date_unrecorded,
-                                                m.words.list_separator.join(row["reasons"]), row["source"]))
-        elif a.cmd == "eval":
-            return cmd_eval(m, a)
-        elif a.cmd == "precheck":
-            return cmd_precheck(m, a)
-    except MemoryError_ as e:
-        print(tx("labmemo: %s") % e, file=sys.stderr)
-        return 1
+                proj_match = ws.resolve_project(tgt, space=args.space if args.space != "all" else None)
+            except ConfigError:
+                pass
+
+            if proj_match is not None and (not os.path.isfile(expand(tgt)) or os.path.isdir(expand(tgt))):
+                brief = build_project_brief(ws, db, proj_match, include_body=not args.brief)
+                t_lines = [brief]
+                item_p: dict[str, Any] = {"type": "project", "project": proj_match.qualified, "brief": brief}
+                if args.task:
+                    hits = db.search(args.task, project=proj_match.qualified, limit=6)
+                    item_p["task_matches"] = hits
+                    if hits:
+                        t_lines.append("\nRelevant project records:")
+                        for h in hits:
+                            t_lines.append(f"- {h['id']} ({h['kind']}): {h['title']} · {h['snippet']}")
+                if args.task or args.cmd_match:
+                    scenes = db.match_scenes(prompt=args.task, command=args.cmd_match, active_project=proj_match)
+                    if scenes:
+                        t_lines.append("\nMatching task rules:")
+                        for sc in scenes:
+                            t_lines.append(f"- {sc['name']}: {sc['display_source']}")
+                results.append(item_p)
+                text_blocks.append("\n".join(t_lines))
+                continue
+
+            abs_p = expand(tgt)
+            rules = db.rules_for_paths([abs_p], space=args.space)
+            mentions = db.search(os.path.basename(abs_p), space=args.space, limit=5) if os.path.basename(abs_p) else []
+            if rules or os.path.exists(abs_p):
+                item_f = {"type": "path", "path": abs_p, "rules": rules, "mentions": mentions}
+                flines = [f"Path check: {ws.display_path(abs_p)}"]
+                if rules:
+                    flines.append("Applicable past-failure rules:")
+                    for r in rules:
+                        flines.append(f"- {r['rule_text']} ({r['rec_id']} · {r['display_source']}:{r['source_line']})")
+                else:
+                    flines.append("No past-failure rules recorded for this path.")
+                results.append(item_f)
+                text_blocks.append("\n".join(flines))
+                continue
+
+            raise ConfigError(f"Target not found as record ID, project, or file path: {tgt!r}")
+
+    _emit(results, as_json=args.json, formatter=lambda _: "\n\n".join(text_blocks))
+    return 0
+
+
+def _cmd_record(ws: Workspace, args: argparse.Namespace) -> int:
+    act = args.rec_action
+    with MemoDB(ws) as db:
+        w = Writer(ws, db)
+        if act == "decide":
+            by_ag = bool(args.by_agent or args.by_who == "agent")
+            res = w.decide(
+                args.project,
+                args.summary,
+                args.quote,
+                by_agent=by_ag,
+                title=args.title,
+                topic=args.topic,
+                replaces=_split_csv(args.replaces),
+                corrects=_split_csv(args.corrects),
+                depends=_split_csv(args.depends),
+                evidence=args.evidence,
+                reopen_when=args.reopen_when,
+                keywords=_split_csv(args.keywords),
+                git_id=args.git_id,
+                sequential_id=args.sequential_id,
+                space=args.space,
+            )
+
+            def fmt_dec(r: dict[str, Any]) -> str:
+                out = [f"Recorded {r['id']} in {r['path']}:\n{r['entry']}"]
+                if r["impacted"]:
+                    out.append("Active dependents to verify:")
+                    for imp in r["impacted"][:10]:
+                        out.append(f"  - {imp['id']}: {imp['title']}")
+                if r["related"]:
+                    out.append("Related active decisions:")
+                    for rel in r["related"]:
+                        out.append(f"  - {rel['id']}: {rel['title']}")
+                return "\n".join(out)
+
+            _emit(res, as_json=args.json, formatter=fmt_dec)
+            return 0
+
+        if act == "reject":
+            res = w.reject(args.project, args.proposal, args.reason, reopen_when=args.reopen_when, space=args.space)
+            _emit(res, as_json=args.json, formatter=lambda r: f"Recorded rejection in {r['path']}:\n{r['entry']}")
+            return 0
+
+        if act == "retract":
+            res = w.retract(args.project, args.decision_id, args.reason, space=args.space)
+            _emit(res, as_json=args.json, formatter=lambda r: f"Retracted {r['id']} -> {r['path']}")
+            return 0
+
+        if act == "done":
+            res = w.done(args.project, args.number, space=args.space)
+            _emit(res, as_json=args.json, formatter=lambda r: f"Moved open-work #{args.number} to {r['log']}")
+            return 0
+
+        if act == "log":
+            res = w.log(args.project, args.title, args.lines, space=args.space)
+            _emit(res, as_json=args.json, formatter=lambda r: f"Recorded log in {r['path']}:\n{r['entry']}")
+            return 0
+
+        if act == "incident":
+            lines = list(args.lines or ())
+            if args.affects:
+                aff = f"{args.affects} ({args.extra_reason})" if args.extra_reason else args.affects
+                lines.append(f"Affects: {aff}")
+            res = w.incident(
+                args.project,
+                args.title,
+                lines,
+                rule=args.rule,
+                on=args.on,
+                minor=args.minor,
+                space=args.space,
+            )
+            _emit(res, as_json=args.json, formatter=lambda r: f"Recorded incident in {r['path']}:\n{r['entry']}")
+            return 0
+
+        if act == "note":
+            body = sys.stdin.read() if args.body == "-" else args.body
+            res = w.note(args.kind, args.title, body, project=args.project, on=args.on, space=args.space)
+            _emit(res, as_json=args.json, formatter=lambda r: f"Created {r['id']} -> {r['path']}")
+            return 0
+
+        if act == "shelf":
+            res = w.record_shelf(
+                args.file,
+                doc_type=args.doc_type,
+                title=args.title,
+                slug=args.slug,
+                summary=args.summary,
+                external_only=args.external_only,
+                space=args.space,
+            )
+            _emit(
+                res,
+                as_json=args.json,
+                formatter=lambda r: f"Filed [{r['type']}] {r['id']} -> {r['summary_path']}",
+            )
+            return 0
+
     return 0

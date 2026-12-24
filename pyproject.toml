@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "labmemo"
-version = "0.1.2"
-description = "Shared memory for AI agents across research projects"
+version = "0.2.0"
+description = "Portable Markdown memory for researchers, laboratories, and R&D teams"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -18,14 +18,14 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-pdf = ["pypdf>=4.0"]                     # the page text of papers (`labmemo papers --update`)
+pdf = ["pypdf>=4.0"]                     # page text extraction for bookshelves (`labmemo check --tidy`)
 
 [project.urls]
 Repository = "https://github.com/t-0hmura/labmemo"
 Issues = "https://github.com/t-0hmura/labmemo/issues"
 
 [project.scripts]
-labmemo = "labmemo.cli:main"
+labmemo = "labmemo.__main__:_fast_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,23 +1,20 @@
-# search-api — rules
+# Cheminformatics workflow rules (`examples/RULES.md`)
 
-The scenes of [config.example.json](config.example.json) point at the sections of a file like this one. The hook reads the lines under a `## Required rules` heading and gives the agent what follows the arrow, with the path to the whole section. A rule reads as "what went wrong → what to do": the part before the arrow keeps the reason in the file, and the part after it is what the agent receives. Keep prose out of that heading's section, or it is read as a rule.
+An optional `scenes.tsv` file maps user prompts, shell commands, or target file globs to a `## Required` (or `## 必須`) section inside a rules or `SKILL.md` file:
 
-With `"language": "ja"` the heading is `必須` instead; `docs/records.md` has the table of the words.
+```tsv
+scene	prompt_re	cmd_re	path_globs	scope	source
+dataset-split	\b(split|scaffold|fold)\b	python.*split	*split*.py	domain=cheminfo	RULES.md#Dataset splitting
+virtual-screen	\b(dock|screen|hit[- ]list)\b	python.*screen	*screen*.py	*	RULES.md#Virtual screening
+```
 
-## Migrations
+## Dataset splitting
 
-### Required rules
+## Required
+- Random splits place analogs sharing a Bemis-Murcko scaffold in both train and test folds → evaluate generalization on a Bemis-Murcko scaffold split (`mol-prep` canonicalized SMILES) and fit feature scalers on the training fold only.
+- Tautomer duplicates across salt forms inflate apparent test recall → desalt and canonicalize tautomers before grouping scaffolds.
 
-- A migration ran without a database file and rebuilt the index from nothing → name the database file in the migration command before running it.
-- Two migrations with the same parent left the history forked → rebase the new migration onto the current head before committing it.
+## Virtual screening
 
-## Releases
-
-### Required rules
-
-- A tag is public as soon as it is pushed → run the tests before tagging.
-- The version in two files disagreed → write it in `pyproject.toml` only, and let the build read it from there.
-
-## Notes
-
-The `release` scene of the example config makes the first release rule binding: `"step": "stop:each:\\bpytest\\b"` refuses `git tag`, `twine upload` and `npm publish` until `pytest` has run in the same context.
+## Required
+- Reactive PAINS and aggregator hits dominate top-scoring docking ranks → run structural alert filtering and record excluded counts in the dated run `README.md` before nominating purchase candidates.

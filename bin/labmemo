@@ -11,14 +11,7 @@ for python in ${LABMEMO_PYTHON:+"$LABMEMO_PYTHON"} python3 python3.15 python3.14
         export PYTHONPATH="$plugin_root/src"
 
         if [ "${1-}" = hook ]; then
-            "$python" -B -P -c '
-import os
-from labmemo.core import DEFAULT_CONFIG, expand
-
-if os.path.isfile(expand(os.environ.get("LABMEMO_CONFIG") or DEFAULT_CONFIG)):
-    from labmemo.cli import main
-    raise SystemExit(main())
-' "$@" 2>/dev/null
+            "$python" -S -B -P -c 'from labmemo.__main__ import _fast_main; raise SystemExit(_fast_main())' "$@" 2>/dev/null
             exit 0
         fi
 

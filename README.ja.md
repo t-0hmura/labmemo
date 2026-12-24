@@ -1,81 +1,86 @@
-# labmemo — AIエージェントのための、研究プロジェクトをまたぐ共有メモリ
+# labmemo — 個人・大学研究室・研究チームをまたぐMarkdown共有記憶基盤
 
 [![License](https://img.shields.io/github/license/t-0hmura/labmemo)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest)
 
-[English](README.md) | 日本語
+[English](README.md) | 日本語 · [ガイド](docs/guide.ja.md) | [参照資料](docs/reference.ja.md)
 
-**AIエージェント**が、プロジェクトごとの**決定・規則・ノウハウ**を記録し、**研究プロジェクトをまたいで**想起するためのツールです。あるプロジェクトで作業するエージェントが、ほかのプロジェクトで以前に決めたこと、試したこと、読んだ論文を調べられます。
+**labmemo** は、手元の Markdown ファイル（`AGENTS.md`・`DECISIONS.md`・`LOG.md`）を唯一の正本としたまま、AI エージェント（**Claude Code**・**Codex CLI**・**Antigravity `agy`**）がプロジェクトをまたいで決定・再発防止の指示・資料・知見を想起・記録できるようにする共有記憶基盤です。個人の研究者、大学の研究室、企業の研究チーム（10 人規模まで）を想定しています。LLM の契約やクライアント環境は個人ごとに分離したまま、**`labmemo`** と **独自 `skills/` ＋ 共用 Markdown 記録** の 2 つを Git や共用ディスク（NFS 等）で共有できます。
 
-研究プロジェクトの自律実行に向けた機能として、次を備えます。
+研究プロジェクトの自律実行に向けた機能として、次の仕組みを備えています。
 
-- プロジェクトの記録：現状・今後の作業・制約（`AGENTS.md`）、決定とユーザーの言葉（`DECISIONS.md`）、作業の経緯と失敗（`LOG.md`）をMarkdownのまま索引化
-- 共通の規則とskill：全体・分野別の規則と作業の手順のうち、道具の呼び出しに当たる分だけをhookが提示。選んだ操作は、規則を読むまで1回止める
-- 失敗からの指示：過去のincidentに付けた指示を、対象のファイルに書き込む・実行する前に1回止めて提示。ディレクトリへの指示は呼び出しと一緒に、エラーへの指示は失敗の直後に提示
-- bookshelf：論文や文献、資料のファイルを、要約とプロジェクトにかかわるメモと一緒に保存
-- 知識：プロジェクトをまたぐ知見とメモ
-- 想起：作業の開始時と圧縮の後に、プロジェクトの状態とユーザーの発言の原文をhookがセッションに追加
+- プロジェクトごとの現状・今後の作業・制約（`AGENTS.md`）、ユーザーの言葉と前提・根拠を残す決定（`DECISIONS.md`）、作業経緯と対象をプロジェクト相対パスで示す再発防止の指示（`LOG.md`）をプレーンテキストで保持
+- 個人・共用チーム・完全隔離 NDA（`isolated`）の 3 段クリアランスに応じて物理分離された空間別ローカル SQLite 索引（FTS5 全文検索＋参照グラフ `edges` 表）により、英語・化学識別子・日本語熟語を高速検索
+- セッション開始・圧縮後の現状と直前発言の復元、別プロジェクトや資料への言及時の 1 行参照（`file:line`）、編集・実行前の再発防止規則の提示を担う 3 つの受動 hook
+- 論文や文献、資料のファイルを要約とプロジェクトにかかわるメモと一緒に保存した bookshelf（論文 `paper`・学位論文 `thesis`・ゼミのスライド `slides`・レポート `report`・事務資料/SOP `admin` の 5 区分と、標準ライブラリによる `.pptx` / `.docx` / `.xlsx` / `.html` / `.md` 本文抽出に対応）
+- 新メンバーが 2 コマンドで参加できる `labmemo join` ＋ `labmemo setup`（3 クライアントへの独自 `skills/` 一括同期）と、POSIX/Git 権限に合わせて記録を共用 Vault へ反映する 2 モードの `labmemo promote`（既定の `inbox/` 提案＋管理者 `--accept`、および権限者向け `--direct`）
 
-Claude Code・Codex・agyのhook、コマンド、skillからなり、LinuxとmacOSのPython 3.11以降があれば標準ライブラリのみで動作します。
+Linux と macOS の Python 3.11 以降で、標準ライブラリのみで動作します（任意の `pip install "labmemo[pdf]"` で PDF ページ抽出に対応）。
 
-<img src="docs/figures/overview.ja.svg" alt="ユーザーがエージェントに指示し、エージェントはユーザーに質問する。エージェントは labmemo record で project の決定・却下・経緯・incident を、labmemo note で共通の記録にノウハウと規則の案を記録する。索引は各 project のファイルと、共通の規則・skill・本棚（論文と資料）・知識から作られる。hook は作業開始時に project の現状を、記録への言及時に 1 行の参照を、道具の呼び出し時に作業別の規則を、会話の圧縮後に project の現状・規則・保存した発言を追加する。ほかの記録はエージェントが recall、search、read で調べる。" width="830">
-
+<img src="docs/figures/overview.ja.svg" alt="左：各自の環境でClaude Code・Codex・agyを動かし、labmemo joinとsetupでAGENTS.mdと独自skillを接続する。中央：3段クリアランスに従って空間別のローカルSQLite索引から3つの受動hookへ抜粋を渡し、search・showが横断検索の結果を返し、record・promoteがMarkdownを更新する。右：個人Vaultと共用・NDA Vault（skills/・共用project・5種bookshelf/）のファイルが唯一の正本となる。" width="820">
 
 ## 使用例
 
-プロンプトに別のプロジェクトや論文の名前が含まれると、hookがその記録を指す1行の参照をエージェントに渡します。
+プロンプトで別プロジェクトや共用本棚の資料に言及すると、hook が全文を詰め込まずに `file:line` 付きの 1 行参照だけを渡します。
 
-> プロトン化状態は petase-md に合わせて。MACE の論文（arXiv 2206.07697）は参考になる？
-
-```text
-labmemo：参照（使用前に path を参照）
-- project petase-md · PET の断片が結合した PETase の MD を流す · 発言に名前が出た別の project。現状の file ~/work/petase-md/AGENTS.md · 2026-11-22
-- 本棚の資料 Batatia_et_al_2022_mace · MACE: Higher Order Equivariant Message Passing Neural Networks for Fas · ~/papers/mlip/Batatia_et_al_2022_mace/ABSTRACT.md · 2026-11-22
-```
-
----
-
-デフォルトでは、エージェントは決定をユーザーの言葉とともに`DECISIONS.md`に記録します。その際、labmemoは同じ話題に関する現在の決定と、別プロジェクトにおける同じ主題の決定を提示します。
-
-> 障壁は ωB97M-V/def2-TZVPD の一点計算で出して。
+> 塩除去の前処理は `mol-prep` に揃えて。環外二重結合の扱いは Bemis-Murcko の論文（`10.1021/jm9602928`）にある？
 
 ```text
-同じ話題（## 経路）の今の決定 2 件（置き換えるなら --replaces D<n>）：
-  D2 2026-11-24 · 障壁を報告する前に、TS を毎回 IRC で確認する · 「TS は毎回 IRC で確認して」
-  D1 2026-11-20 · 経路は petase-md の snapshot から始める · 「MD から始めて」
-DECISIONS.md に足した行（~/work/petase-path/DECISIONS.md）：
-D3 2026-11-28 · 障壁は ωB97M-V/def2-TZVPD の一点計算で出す · 「障壁は ωB97M-V/def2-TZVPD の一点計算で出して。」
-ほかの project の同じ主題の決定（有効な行。語の一致で選んだ候補）：
-mlip-bench D1 ~/work/mlip-bench/DECISIONS.md:4 参照の計算の水準は ωB97M-V/def2-TZVPD にする · 「学習データと同じ水準で」
+labmemo · Relevant references:
+- [project] chem-lab/mol-prep · Standardized SMILES desalting and tautomer canonicalization (/shared/chem-lab/mol-prep/AGENTS.md:1)
+- [paper] chem-lab/paper:paper/bemis-murcko-1996 · The Properties of Known Drugs. 1. Molecular Frameworks (/shared/chem-lab/bookshelf/paper/bemis-murcko-1996/SUMMARY.md:1)
 ```
 
-決定には、根拠と見直す条件も付けられます。決定に反する証拠が出たときは、`record challenge`で異議を付けます。その後の参照には異議があることが表示され、ユーザーが判断するまで、ほかの決定の前提にはできません。
-
-## インストール方法
+評価方針や計算条件を決めた際は、エージェントが `DECISIONS.md` にユーザーの言葉・前提決定・根拠をアトミックに追記し、他プロジェクトの関連決定も同時に提示します。
 
 ```bash
-uv tool install labmemo        # pipx install labmemo、pip install labmemo でも入る
-labmemo init --language ja
+labmemo record decide solubility-qsar \
+  "テスト評価にはランダム分割でなく Bemis-Murcko 骨格分割を使う" \
+  "評価は Bemis-Murcko の骨格分割で統一して" \
+  --title "骨格分割での評価" \
+  --depends "chem-lab/mol-prep:D-20261220-bob-4c1e" \
+  --evidence "runs/split-check/README.md 表1（random RMSE 0.48 vs scaffold RMSE 0.61 logS）"
 ```
 
-続いて、hookとskillをクライアントに接続します。6ステップの導入ガイドは[docs/quickstart.ja.md](docs/quickstart.ja.md)、プラグインや手動での設定手順は[docs/setup.ja.md](docs/setup.ja.md)を参照してください。また、AIエージェントに「https://github.com/t-0hmura/labmemo をインストールして」と指示して導入することもできます。
+```text
+Recorded solubility-qsar:D3 in ~/work/solubility-qsar/DECISIONS.md:
+D3 2026-12-25 · [骨格分割での評価] テスト評価にはランダム分割でなく Bemis-Murcko 骨格分割を使う · "評価は Bemis-Murcko の骨格分割で統一して"
+  - depends: chem-lab/mol-prep:D-20261220-bob-4c1e
+  - evidence: runs/split-check/README.md 表1（random RMSE 0.48 vs scaffold RMSE 0.61 logS）
+  - by: alice
+Related active decisions:
+  - chem-lab/virtual-screen:D-20261218-carol-8a2b: 既知活性化合物と同じ Murcko 骨格を検証セットへ分離する
+```
 
-プロジェクトを登録したら`labmemo check`を実行してください。`"write_project_files": false`に設定すると、新しい決定とincidentは共通の記録に保存されます。
+## クイックスタート
 
-この手順はlabmemo 0.1.2向けです。インストール済みのバージョンは`labmemo --version`で確認できます。
+### 個人の導入手順
 
+```bash
+uv tool install labmemo                 # pipx install labmemo / pip install labmemo も可
+labmemo init --language ja
+labmemo project add ~/work/solubility-qsar
+labmemo setup all --apply               # 個別指定も可: claude | codex | agy
+labmemo check
+```
 
-## 使い方
+### 研究室・研究チームでの共有手順
 
-クライアントを再起動し、プロンプトにプロジェクト名を入れて、いつもどおり作業してください。hookが作業開始時にproject の現状を、ツールの呼び出しに当たる作業別の規則を、会話の圧縮後にユーザーの発言を渡します。
+1. 管理者が共用 Vault（Git リポジトリまたは NFS 共用領域）を 1 回初期化します。`.labmemo/config.json`・`skills/`・`bookshelf/`・`knowledge/` と、sticky 権限 `03775` の提案箱 `inbox/` が作成されます。
 
-サンプルプロジェクトで試す手順は[docs/quickstart.ja.md](docs/quickstart.ja.md)、既存プロジェクトの移行は[docs/migrate.ja.md](docs/migrate.ja.md)、hookとコマンドの一覧は[docs/reference.ja.md](docs/reference.ja.md)を参照してください。
+```bash
+labmemo init --shared /shared/chem-lab --language ja
+labmemo --space chem-lab project add /shared/chem-lab/mol-prep
+```
 
+2. 各メンバーは `join` と `setup` の 2 コマンドで参加し、自分のクライアントに 3 つの受動 hook を登録して共用 `skills/` を一括同期します。
+
+```bash
+labmemo join /shared/chem-lab --language ja
+labmemo setup all --apply
+```
+
+統一 Vault と 3 段クリアランスの設計・記録の 2 モード昇格・5 区分本棚・安全な解除手順は [docs/guide.ja.md](docs/guide.ja.md) を参照してください。全 10 コマンドと設定キーの仕様は [docs/reference.ja.md](docs/reference.ja.md) にまとめています。
 
 ## ライセンス
 
-labmemoはApache License 2.0の下で配布されています。[projectmem](https://github.com/riponcm/projectmem)（MIT License）を基にしたコードを含みます。詳細は[LICENSE](LICENSE)と[NOTICE](NOTICE)を参照してください。
-
-
-## ヘルプ
-
-質問、問題の報告、機能の要望は[Issues](https://github.com/t-0hmura/labmemo/issues)へお寄せください。
+Apache License 2.0 で配布しています。[projectmem](https://github.com/riponcm/projectmem)（MIT License）に着想を得た設計を含みます。詳細は [LICENSE](LICENSE) と [NOTICE](NOTICE) を参照してください。

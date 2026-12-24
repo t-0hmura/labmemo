@@ -1,26 +1,37 @@
 {
-  "store": "~/.labmemo",
+  "user": "alice",
   "language": "en",
-  "keywords": "~/.labmemo/keywords.tsv",
-  "sources": [
-    {"type": "project", "name": "search-api", "root": "~/work/search-api", "aliases": ["the search service"], "domains": ["service"]},
-    {"type": "project", "name": "docs-site", "root": "~/work/docs-site", "domains": ["service"]},
-    {"type": "project", "name": "data-pipeline", "root": "~/work/data-pipeline", "domains": ["service"]},
-    {"type": "markdown", "name": "notes", "root": "~/notes", "scope": "global"},
-    {"type": "bookshelf", "root": "~/papers"}
+  "projects": {
+    "solubility-qsar": {
+      "path": "~/work/solubility-qsar",
+      "aliases": ["qsar"],
+      "domains": ["cheminfo"]
+    }
+  },
+  "spaces": {
+    "chem-lab": "/shared/chem-lab",
+    "nda-partner": {
+      "path": "/nda/partner-series",
+      "isolated": true
+    }
+  },
+  "skills": [
+    "~/work/custom-skills"
   ],
-  "exclude_paths": ["~/work/data-pipeline/private"],
-  "core_rules": "~/notes/always.md",
-  "domain_rules": {"service": "~/notes/service-rules.md"},
+  "bookshelves": [
+    "~/.labmemo/bookshelf"
+  ],
+  "knowledge": [
+    "~/.labmemo/knowledge"
+  ],
+  "rules": [
+    "~/work/RULES.md"
+  ],
   "scenes": [
-    {"name": "migration", "prompt": "migrat(e|ion)", "command": "alembic|migrate",
-     "paths": ["migrations/*.py", "*.sql"], "operation": "^(Bash|Edit|Write) .*(alembic|migrations/)",
-     "projects": "*", "rules": "~/work/search-api/RULES.md#Migrations"},
-    {"name": "release", "prompt": "release|publish", "command": "git tag|twine|npm publish",
-     "operation": "^Bash .*(git tag|twine upload|npm publish)", "step": "stop:each:\\bpytest\\b",
-     "projects": "domain=service", "rules": "~/work/search-api/RULES.md#Releases"}
+    "~/work/scenes.tsv"
   ],
-  "judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120},
-  "hook": {"layers": {"keyword_hits": {"skill": 1, "project": 1, "*": 2}}},
-  "ledger": {"keep_days": 90}
+  "excludes": [
+    "~/work/solubility-qsar/proprietary-series"
+  ],
+  "max_chars": 2400
 }

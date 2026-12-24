@@ -1,4 +1,4 @@
-"""labmemo: decisions, rules and know-how across projects, for AI coding agents."""
+"""labmemo — portable Markdown research memory with a single local SQLite index."""
 
-__version__ = "0.1.2"
+__version__ = "0.2.0"
 CONSOLE_SCRIPT = "labmemo"

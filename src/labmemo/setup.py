@@ -1,262 +1,674 @@
-"""Plan or install the user-level client integrations."""
+"""Vault initialization, 1-command `join`, project registration, 3-client hook/skill sync, and `check`."""
 
-import argparse
+from __future__ import annotations
+
 import json
 import os
-from pathlib import Path
 import re
-import stat
-import sys
-import tempfile
-import tomllib
+import shutil
+from typing import Any
 
-from .i18n import tx
-from .core import expand
+from .config import (
+    DEFAULT_CONFIG,
+    SHARED_CONFIG_REL,
+    ConfigError,
+    ProjectSpec,
+    Space,
+    Workspace,
+    atomic_write,
+    default_user,
+    expand,
+    is_within,
+    load_workspace,
+    locked_dir,
+    makedirs_for,
+)
+from .db import MemoDB
+from .writer import scaffold_project_files, tidy_workspace
 
-NAME = "labmemo"
-WHEEL_SKILL = "share/labmemo/skill/labmemo/SKILL.md"
-SESSION_MATCHER = "startup|clear|compact|resume"
-CLAUDE_TOOLS = "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit|Agent|Skill|WebSearch|WebFetch"
-# tokens: Codex replaces a hook's context over about 2,500 tokens with a preview unless the handler raises the limit
-CODEX_CONTEXT_LIMIT, CODEX_CONTEXT_EVENTS = 8000, ("SessionStart", "UserPromptSubmit")
-
-
-def _skill_source():
-    source = Path(__file__).resolve().parents[2] / "skills" / NAME
-    if (source / "SKILL.md").is_file():
-        return source
-    from importlib import metadata
-
-    dist = metadata.distribution(NAME)
-    for entry in dist.files or []:
-        if entry.as_posix().endswith(WHEEL_SKILL):
-            return Path(dist.locate_file(entry)).parent
-    raise ValueError(tx("the labmemo installation is missing its skill"))
-
-
-def _read(path):
-    try:
-        return path.read_bytes()
-    except FileNotFoundError:
-        return None
+AGY_WRITE_TOOL_MATCHER = (
+    "write_file|write_to_file|create_file|edit_file|replace_file_content|"
+    "multi_replace_file_content|str_replace_editor|run_command"
+)
+MANAGED_SKILLS_MANIFEST = ".labmemo-managed.json"
 
 
-def _replace(path, data):
-    path = path.resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        tmp = Path(f.name)
-        try:
-            f.write(data)
-            os.fchmod(f.fileno(), mode)
-            f.close()
-            tmp.replace(path)
-        finally:
-            tmp.unlink(missing_ok=True)
+def _skill_source_path() -> str:
+    here = os.path.dirname(os.path.abspath(__file__))
+    repo_cand = os.path.abspath(os.path.join(here, "..", "..", "skills", "labmemo", "SKILL.md"))
+    if os.path.isfile(repo_cand):
+        return repo_cand
+    import sys as _sys
+
+    return os.path.join(_sys.prefix, "share", "labmemo", "skill", "labmemo", "SKILL.md")
 
 
-def _backup(path, original):
-    if original is None:
-        return
-    backup = path.with_name(path.name + ".bak")
-    try:
-        fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        return
-    with os.fdopen(fd, "wb") as f:
-        f.write(original)
+def init_workspace(
+    *,
+    config_path: str | None = None,
+    shared_dir: str | None = None,
+    language: str = "en",
+    user: str = "",
+    isolated: bool = False,
+) -> dict[str, Any]:
+    """Initialize a personal configuration (`0600`) or a shared/team/NDA Vault (`--shared`, `02775` + `03775` `inbox/`)."""
+    lang = "ja" if language.lower().startswith("ja") else "en"
+    if shared_dir:
+        root = expand(shared_dir)
+        cfg_file = os.path.join(root, SHARED_CONFIG_REL)
+        makedirs_for(os.path.dirname(cfg_file), shared=True)
+        makedirs_for(os.path.join(root, "skills"), shared=True)
+        makedirs_for(os.path.join(root, "bookshelf"), shared=True)
+        makedirs_for(os.path.join(root, "knowledge"), shared=True)
+        makedirs_for(os.path.join(root, "inbox"), shared=True, sticky=True)
+        if not os.path.isfile(cfg_file):
+            data: dict[str, Any] = {
+                "language": lang,
+                "projects": {},
+                "skills": ["skills"],
+                "bookshelves": ["bookshelf"],
+                "knowledge": ["knowledge"],
+            }
+            if isolated:
+                data["isolated"] = True
+            with locked_dir(os.path.dirname(cfg_file), lock_name=".config.lock", shared=True):
+                atomic_write(cfg_file, json.dumps(data, ensure_ascii=False, indent=2) + "\n", shared=True)
+        return {"shared": True, "isolated": isolated, "root": root, "config_path": cfg_file}
 
-
-def _json_object(raw, path):
-    data = json.loads(raw) if raw is not None else {}
-    if not isinstance(data, dict):
-        raise ValueError(tx("%s must contain a JSON object") % path)
-    return data
-
-
-def _hooks(path, original, client, command):
-    """The hook entries of a client: the session's start, each prompt, the tool calls (with the question and web tools
-    for Claude Code, whose answers are also kept), a failed tool call (Claude Code), the compaction and the stop. An entry of an earlier setup with
-    another matcher is updated in place. Codex handlers that add context get additionalContextLimit."""
-    data = _json_object(original, path)
-    hooks = data.setdefault("hooks", {})
-    if not isinstance(hooks, dict):
-        raise ValueError(tx("%s: hooks must be an object") % path)
-    events = {"SessionStart": SESSION_MATCHER, "UserPromptSubmit": "",
-              "PreToolUse": "Bash|exec_command|apply_patch" if client == "codex" else CLAUDE_TOOLS}
-    if client == "claude":
-        events.update(PostToolUse="AskUserQuestion", PostToolUseFailure=CLAUDE_TOOLS, PreCompact="", Stop="")
-    changed = False
-    for event, matcher in events.items():
-        groups = hooks.setdefault(event, [])
-        if not isinstance(groups, list):
-            raise ValueError(tx("%s: hooks.%s must be an array") % (path, event))
-        ours = [g for g in groups if isinstance(g, dict) and
-                any(h.get("type") == "command" and h.get("command") == command for h in g.get("hooks", []))]
-        if not ours:
-            entry = {"hooks": [{"type": "command", "command": command}]}
-            if matcher:
-                entry["matcher"] = matcher
-            groups.append(entry)
-            ours, changed = [entry], True
-        elif not any(g.get("matcher", "") == matcher for g in ours):
-            ours[0]["matcher"] = matcher
-            changed = True
-        if client == "codex" and event in CODEX_CONTEXT_EVENTS:     # a limit the user set is kept
-            for handler in (h for g in ours for h in g["hooks"] if h.get("command") == command):
-                if "additionalContextLimit" not in handler:
-                    handler["additionalContextLimit"] = CODEX_CONTEXT_LIMIT
-                    changed = True
-    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode() if changed else original
-
-
-def _agy_hooks(path, original, command):
-    """The named hook labmemo in agy's hooks.json: the session's start, each model call (the prompt, and the context
-    kept since the previous call), the tool calls, the answers of a question and the stop. An entry of an earlier setup
-    is replaced; its "enabled" is kept."""
-    from .agy import MATCHER
-    data = _json_object(original, path)
-    handler = lambda: [{"type": "command", "command": command}]
-    spec = {"SessionStart": handler(), "PreInvocation": handler(),
-            "PreToolUse": [{"matcher": MATCHER, "hooks": handler()}],
-            "PostToolUse": [{"matcher": "ask_question", "hooks": handler()}], "Stop": handler()}
-    old = data.get(NAME)
-    if isinstance(old, dict) and "enabled" in old:
-        spec = {"enabled": old["enabled"], **spec}
-    if old == spec:
-        return original
-    data[NAME] = spec
-    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
-
-
-def plugin_hooks(client):
-    """Generate the bundled hooks with the same handlers as user-level setup."""
-    root = "PLUGIN_ROOT" if client == "codex" else "CLAUDE_PLUGIN_ROOT"
-    command = f'"${{{root}}}/bin/{NAME}" hook {client}'
-    return _hooks("plugin hooks", None, client, command)
-
-
-def _append_table(text, table):
-    if text and not text.endswith("\n\n"):
-        text += "\n" if text.endswith("\n") else "\n\n"
-    return text + table
-
-
-def _toml_matches(text, expected):
-    try:
-        return tomllib.loads(text) == expected
-    except tomllib.TOMLDecodeError:
-        return False
-
-
-def _enable_hooks(text, path):
-    data = tomllib.loads(text)
-    features = data.setdefault("features", {})
-    if not isinstance(features, dict):
-        raise ValueError(tx("%s: features must be a table") % path)
-    if features.get("hooks", features.get("codex_hooks")) is True:
-        return text
-    if "hooks" not in features and "codex_hooks" not in features:
-        features["hooks"] = True
-        candidates = [_append_table(text, "[features]\nhooks = true\n"), "features.hooks = true\n" + text]
-        for match in re.finditer(r"""(?m)^[ \t]*\[\s*(?:features|"features"|'features')\s*\][^\n]*(?:\r?\n|$)""", text):
-            i = match.end()
-            candidates.append(text[:i] + ("" if text[:i].endswith("\n") else "\n") + "hooks = true\n" + text[i:])
-        for match in re.finditer(r"""(?m)^[ \t]*(?:features|"features"|'features')\s*=\s*\{[ \t]*""", text):
-            i = match.end()
-            candidates.append(text[:i] + ("hooks = true" if text[i:i + 1] == "}" else "hooks = true, ") + text[i:])
+    cfg_file = expand(config_path or os.environ.get("LABMEMO_CONFIG") or DEFAULT_CONFIG)
+    parent = os.path.dirname(cfg_file)
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    is_default_cfg = os.path.realpath(cfg_file) == os.path.realpath(expand(DEFAULT_CONFIG))
+    if is_default_cfg:
+        def_bs = "~/.labmemo/bookshelf"
+        def_kn = "~/.labmemo/knowledge"
+        os.makedirs(expand(def_bs), mode=0o700, exist_ok=True)
+        os.makedirs(expand(def_kn), mode=0o700, exist_ok=True)
     else:
-        key = "hooks" if "hooks" in features else "codex_hooks"
-        features[key] = True
-        candidates = [text[:match.start(1)] + "true" + text[match.end(1):]
-                      for match in re.finditer(r'\b' + key + r"""["']?[ \t]*=[ \t]*(false)\b""", text)]
-    for candidate in candidates:
-        if _toml_matches(candidate, data):
-            return candidate
-    raise ValueError(tx("%s: could not enable the hooks feature while preserving the existing TOML") % path)
+        def_bs = os.path.join(parent, "bookshelf")
+        def_kn = os.path.join(parent, "knowledge")
+        os.makedirs(def_bs, mode=0o700, exist_ok=True)
+        os.makedirs(def_kn, mode=0o700, exist_ok=True)
+    if not os.path.isfile(cfg_file):
+        data = {
+            "user": user.strip() or default_user(),
+            "language": lang,
+            "projects": {},
+            "spaces": {},
+            "skills": [],
+            "bookshelves": [def_bs],
+            "knowledge": [def_kn],
+        }
+        with locked_dir(parent, lock_name=".config.lock", shared=False):
+            atomic_write(cfg_file, json.dumps(data, ensure_ascii=False, indent=2) + "\n", private=True)
+    return {"shared": False, "config_path": cfg_file}
 
 
-def _codex_config(path, original):
-    text = original.decode() if original is not None else ""
-    if NAME in (tomllib.loads(text).get("mcp_servers") or {}):
-        print(tx("labmemo no longer has an MCP server: remove [mcp_servers.labmemo] from %s") % path)
-    return _enable_hooks(text, path).encode()
+def register_project_in_config(
+    sp: Space,
+    name: str,
+    raw_dir: str,
+    *,
+    aliases: list[str] | None = None,
+    domain: str = "",
+) -> dict[str, Any]:
+    """Locked atomic update of ``config.json`` to add a project (uses relative paths in shared vaults)."""
+    cfg_file = sp.config_path
+    cfg_dir = os.path.dirname(cfg_file)
+    makedirs_for(cfg_dir, shared=sp.shared)
 
-
-def _claude_registration(config_dir):
-    path = config_dir / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"
-    try:
-        servers = _json_object(_read(path), path).get("mcpServers", {})
-    except ValueError:
-        return
-    if isinstance(servers, dict) and NAME in servers:
-        print(tx("labmemo no longer has an MCP server: run `claude mcp remove --scope user labmemo`"))
-
-
-def setup(client, apply=False, config=None):
-    import shlex
-
-    config = config or os.environ.get("LABMEMO_CONFIG")
-    prefix = ["--config", expand(config)] if config else []
-    exe = sys.executable                      # the Python that runs setup has labmemo; clients may not have its PATH
-    command = shlex.join([exe, "-m", "labmemo", *prefix, "hook", client])
-    source = _skill_source()
-    changes = []
-    if client == "codex":
-        config_dir = Path(expand(os.environ.get("CODEX_HOME") or "~/.codex"))
-        path = config_dir / "config.toml"
-        original = _read(path)
-        changes.append((path, original, _codex_config(path, original), tx("hook feature")))
-        hooks_path = config_dir / "hooks.json"
-    elif client == "agy":
-        config_dir = Path(expand("~/.gemini/config"))       # agy's global customization root
-        hooks_path = config_dir / "hooks.json"
+    abs_proj = expand(raw_dir, sp.root if sp.shared else None)
+    if sp.shared:
+        if not is_within(abs_proj, sp.root):
+            raise ConfigError(f"Shared project '{abs_proj}' must reside inside shared vault root '{sp.root}'")
+        stored_path = os.path.relpath(abs_proj, sp.root).replace(os.sep, "/")
     else:
-        config_dir = Path(expand(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"))
-        _claude_registration(config_dir)
-        hooks_path = config_dir / "settings.json"
-    original = _read(hooks_path)
-    updated = _agy_hooks(hooks_path, original, command) if client == "agy" else _hooks(hooks_path, original, client, command)
-    changes.append((hooks_path, original, updated, tx("hook entries")))
-    skill_dir = config_dir / "skills" / NAME
-    skill_changes = []
-    for file in sorted(source.rglob("*")):
-        if file.is_file():
-            dest = skill_dir / file.relative_to(source)
-            data = file.read_bytes()
-            if _read(dest) != data:
-                skill_changes.append((dest, data))
-    print(tx("%s the labmemo skill in %s") % (tx("Install") if skill_changes else tx("Keep"), skill_dir))
-    for path, original, updated, what in changes:
-        print(tx("%s %s in %s") % (tx("Keep") if original == updated else tx("Set up"), what, path))
+        stored_path = abs_proj
+
+    with locked_dir(cfg_dir, lock_name=".config.lock", shared=sp.shared):
+        cur: dict[str, Any] = {}
+        if os.path.isfile(cfg_file):
+            with open(cfg_file, encoding="utf-8") as fh:
+                cur = json.load(fh)
+        if not isinstance(cur.get("projects"), dict):
+            cur["projects"] = {}
+        clean_aliases = [a.strip() for a in (aliases or ()) if a.strip()]
+        if clean_aliases or domain:
+            entry: dict[str, Any] = {"path": stored_path}
+            if clean_aliases:
+                entry["aliases"] = clean_aliases
+            if domain:
+                entry["domain"] = domain.strip()
+            cur["projects"][name] = entry
+        else:
+            cur["projects"][name] = stored_path
+        atomic_write(
+            cfg_file,
+            json.dumps(cur, ensure_ascii=False, indent=2) + "\n",
+            shared=sp.shared,
+            private=not sp.shared,
+        )
+
+    pspec = ProjectSpec(name=name, space=sp.name, root=abs_proj, aliases=tuple(clean_aliases))
+    created = scaffold_project_files(pspec, language=sp.language, shared=sp.shared)
+    return {"project": pspec.qualified, "root": abs_proj, "config_path": cfg_file, "created_files": created}
+
+
+def mount_shared_space(
+    ws: Workspace,
+    space_name: str,
+    space_dir: str,
+    *,
+    isolated: bool = False,
+    apply: bool = True,
+) -> dict[str, Any]:
+    """Mount a shared laboratory or isolated NDA Vault in personal ``config.json``."""
+    sname = space_name.strip()
+    if not sname or sname in ("personal", "all") or "/" in sname:
+        raise ConfigError(f"Invalid shared vault name: {space_name!r}")
+    root = expand(space_dir)
+    shared_cfg = os.path.join(root, SHARED_CONFIG_REL)
+    plan = {
+        "space": sname,
+        "root": root,
+        "isolated": isolated,
+        "personal_config": ws.config_path,
+        "shared_config": shared_cfg,
+        "applied": apply,
+    }
     if not apply:
-        apply_command = shlex.join([NAME, "setup", client, "--apply", *prefix])
-        print(tx("No changes applied. To apply them, run %s") % apply_command)
+        return plan
+
+    # Only initialize shared directory metadata if missing AND directory is writable by caller
+    if not os.path.isfile(shared_cfg) and (not os.path.exists(root) or os.access(root, os.W_OK)):
+        init_workspace(shared_dir=root, language=ws.language, isolated=isolated)
+
+    cfg_dir = os.path.dirname(ws.config_path)
+    os.makedirs(cfg_dir, mode=0o700, exist_ok=True)
+    with locked_dir(cfg_dir, lock_name=".config.lock", shared=False):
+        cur: dict[str, Any] = {}
+        if os.path.isfile(ws.config_path):
+            with open(ws.config_path, encoding="utf-8") as fh:
+                cur = json.load(fh)
+        if not isinstance(cur.get("spaces"), dict):
+            cur["spaces"] = {}
+        cur["spaces"][sname] = {"path": root, "isolated": True} if isolated else root
+        atomic_write(ws.config_path, json.dumps(cur, ensure_ascii=False, indent=2) + "\n", private=True)
+    return plan
+
+
+def join_shared_vault(
+    space_dir: str,
+    *,
+    config_path: str | None = None,
+    name: str = "",
+    isolated: bool = False,
+    language: str = "en",
+    user: str = "",
+    apply: bool = True,
+) -> dict[str, Any]:
+    """1-command onboarding for lab & team members: ensure personal config exists and mount ``space_dir``."""
+    root = expand(space_dir)
+    if not os.path.isdir(root):
+        raise ConfigError(f"Shared vault directory does not exist: {root}")
+    raw_name = name.strip() or os.path.basename(root.rstrip(os.sep))
+    sname = re.sub(r"[^A-Za-z0-9_-]+", "-", raw_name).strip("-") or "lab"
+    if apply:
+        init_workspace(config_path=config_path, language=language, user=user)
+    ws = load_workspace(config_path)
+    mounted = mount_shared_space(ws, sname, root, isolated=isolated, apply=apply)
+    return {
+        **mounted,
+        "next_step": "labmemo setup all --apply",
+    }
+
+
+# --- Client hook & custom skill synchronization (`claude`, `codex`, `agy`, `all`) -------------------
+def _discover_custom_skills(skills_dirs: list[str]) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    seen_names: set[str] = {"labmemo"}
+    for root in skills_dirs:
+        if not os.path.isdir(root):
+            continue
+        try:
+            entries = sorted(os.listdir(root))
+        except OSError:
+            continue
+        for name in entries:
+            if name.startswith(".") or name in seen_names:
+                continue
+            sdir = os.path.join(root, name)
+            if os.path.isdir(sdir) and os.path.isfile(os.path.join(sdir, "SKILL.md")):
+                seen_names.add(name)
+                found.append((name, os.path.abspath(sdir)))
+    return found
+
+
+def setup_client(
+    client: str,
+    *,
+    ws: Workspace | None = None,
+    apply: bool = False,
+    uninstall: bool = False,
+    home_dir: str | None = None,
+) -> dict[str, Any]:
+    if client == "all":
+        sub_results = [
+            setup_client(c, ws=ws, apply=apply, uninstall=uninstall, home_dir=home_dir)
+            for c in ("claude", "codex", "agy")
+        ]
+        return {
+            "client": "all",
+            "applied": apply,
+            "uninstalled": uninstall,
+            "actions": [f"[{r['client']}] {a}" for r in sub_results for a in r["actions"]],
+            "backups": [b for r in sub_results for b in r["backups"]],
+            "clients": sub_results,
+        }
+
+    if client not in ("claude", "codex", "agy"):
+        raise ConfigError(f"Unsupported client: {client!r} (expected claude, codex, agy, or all)")
+
+    home = os.path.abspath(home_dir or os.path.expanduser("~"))
+    use_env_dirs = home_dir is None
+    skills_dirs = ws.all_skills_dirs() if ws is not None else []
+    custom_skills = _discover_custom_skills(skills_dirs)
+
+    cmd_str = f"labmemo hook {client}"
+    actions: list[str] = []
+    backups: list[str] = []
+
+    if client == "claude":
+        claude_dir = (
+            expand(os.environ["CLAUDE_CONFIG_DIR"])
+            if (use_env_dirs and os.environ.get("CLAUDE_CONFIG_DIR"))
+            else os.path.join(home, ".claude")
+        )
+        settings_p = os.path.join(claude_dir, "settings.json")
+        skills_root = os.path.join(claude_dir, "skills")
+        if uninstall:
+            actions.append(f"Remove labmemo hooks from {settings_p}")
+            actions.append(f"Remove labmemo skill and managed skill symlinks from {skills_root}")
+            if apply:
+                _merge_hooks_json(settings_p, {}, backups, ensure_claude_agents_md=False)
+                _unsync_client_skills_dir(skills_root)
+        else:
+            hook_spec = {
+                "SessionStart": [
+                    {"matcher": "startup|clear|compact|resume", "hooks": [{"type": "command", "command": cmd_str}]}
+                ],
+                "UserPromptSubmit": [{"hooks": [{"type": "command", "command": cmd_str}]}],
+                "PreToolUse": [
+                    {
+                        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+                        "hooks": [{"type": "command", "command": cmd_str}],
+                    }
+                ],
+            }
+            actions.append(f"Configure 3 passive hook events + AGENTS.md loading in {settings_p}")
+            actions.extend(_plan_or_sync_skills_dir(skills_root, custom_skills, skills_dirs, apply=apply))
+            if apply:
+                _merge_hooks_json(settings_p, hook_spec, backups, ensure_claude_agents_md=True)
+
+    elif client == "codex":
+        codex_dir = (
+            expand(os.environ["CODEX_HOME"])
+            if (use_env_dirs and os.environ.get("CODEX_HOME"))
+            else os.path.join(home, ".codex")
+        )
+        hooks_p = os.path.join(codex_dir, "hooks.json")
+        toml_p = os.path.join(codex_dir, "config.toml")
+        skills_root = os.path.join(home, ".agents", "skills")
+        if uninstall:
+            actions.append(f"Remove labmemo hooks from {hooks_p}")
+            actions.append(f"Remove labmemo skill and managed skill symlinks from {skills_root}")
+            if apply:
+                _merge_hooks_json(hooks_p, {}, backups, ensure_claude_agents_md=False)
+                _unsync_client_skills_dir(skills_root)
+        else:
+            hook_spec = {
+                "SessionStart": [
+                    {
+                        "matcher": "startup|clear|compact|resume",
+                        "hooks": [{"type": "command", "command": cmd_str, "additionalContextLimit": 4000}],
+                    }
+                ],
+                "UserPromptSubmit": [
+                    {"hooks": [{"type": "command", "command": cmd_str, "additionalContextLimit": 4000}]}
+                ],
+                "PreToolUse": [
+                    {"matcher": "Bash|exec_command|apply_patch", "hooks": [{"type": "command", "command": cmd_str}]}
+                ],
+            }
+            actions.append(f"Configure 3 passive hook events in {hooks_p}")
+            actions.append(f"Ensure `[features] codex_hooks = true` in {toml_p}")
+            actions.extend(_plan_or_sync_skills_dir(skills_root, custom_skills, skills_dirs, apply=apply))
+            if apply:
+                _merge_hooks_json(hooks_p, hook_spec, backups, ensure_claude_agents_md=False)
+                _ensure_codex_toml_hooks(toml_p, backups)
+
+    elif client == "agy":
+        agy_cfg_dir = (
+            expand(os.environ["GEMINI_CONFIG_DIR"])
+            if (use_env_dirs and os.environ.get("GEMINI_CONFIG_DIR"))
+            else os.path.join(home, ".gemini", "config")
+        )
+        hooks_p = os.path.join(agy_cfg_dir, "hooks.json")
+        skills_json_p = os.path.join(agy_cfg_dir, "skills.json")
+        skill_dst = os.path.join(agy_cfg_dir, "skills", "labmemo", "SKILL.md")
+        if uninstall:
+            actions.append(f"Remove 'labmemo' hook group from {hooks_p}")
+            actions.append(f"Remove {skill_dst} and labmemo-registered skill dirs from {skills_json_p}")
+            if apply:
+                _merge_agy_hooks_json(hooks_p, None, backups)
+                _sync_agy_skills_json(skills_json_p, [], backups, uninstall=True, target_dirs=skills_dirs)
+                if os.path.isfile(skill_dst):
+                    os.unlink(skill_dst)
+        else:
+            agy_group = {
+                "SessionStart": [{"type": "command", "command": cmd_str, "timeout": 10}],
+                "PreInvocation": [{"type": "command", "command": cmd_str, "timeout": 10}],
+                "PreToolUse": [
+                    {
+                        "matcher": AGY_WRITE_TOOL_MATCHER,
+                        "hooks": [{"type": "command", "command": cmd_str, "timeout": 10}],
+                    }
+                ],
+            }
+            actions.append(f"Configure 'labmemo' hook group (SessionStart, PreInvocation, PreToolUse) in {hooks_p}")
+            actions.append(f"Install labmemo skill to {skill_dst}")
+            if skills_dirs:
+                actions.append(f"Register {len(skills_dirs)} custom skill dir(s) in {skills_json_p}")
+            if apply:
+                _merge_agy_hooks_json(hooks_p, agy_group, backups)
+                _copy_skill(skill_dst)
+                if skills_dirs:
+                    _sync_agy_skills_json(skills_json_p, skills_dirs, backups, uninstall=False)
+
+    return {
+        "client": client,
+        "applied": apply,
+        "uninstalled": uninstall,
+        "actions": actions,
+        "backups": backups,
+    }
+
+
+def _plan_or_sync_skills_dir(
+    skills_root: str,
+    custom_skills: list[tuple[str, str]],
+    skills_dirs: list[str],
+    *,
+    apply: bool,
+) -> list[str]:
+    notes: list[str] = []
+    if os.path.islink(skills_root):
+        real_target = os.path.realpath(skills_root)
+        if any(os.path.realpath(d) == real_target for d in skills_dirs):
+            notes.append(f"Skills directory {skills_root} already links to {real_target} (kept intact)")
+            return notes
+
+    labmemo_dst = os.path.join(skills_root, "labmemo", "SKILL.md")
+    notes.append(f"Install labmemo skill to {labmemo_dst}")
+    if apply and not os.path.islink(os.path.join(skills_root, "labmemo")):
+        _copy_skill(labmemo_dst)
+
+    if not custom_skills:
+        return notes
+
+    manifest_p = os.path.join(skills_root, MANAGED_SKILLS_MANIFEST)
+    managed: set[str] = set()
+    if os.path.isfile(manifest_p):
+        try:
+            with open(manifest_p, encoding="utf-8") as fh:
+                managed = set(json.load(fh).get("managed_symlinks", ()))
+        except (OSError, ValueError):
+            pass
+
+    allowed_roots = [os.path.realpath(d) for d in skills_dirs]
+    linked_count = 0
+    skipped_count = 0
+
+    for sname, ssrc in custom_skills:
+        dst = os.path.join(skills_root, sname)
+        if os.path.islink(dst):
+            cur_target = os.path.realpath(dst)
+            if cur_target == os.path.realpath(ssrc):
+                managed.add(sname)
+                linked_count += 1
+                continue
+            if sname in managed or any(is_within(cur_target, ar) for ar in allowed_roots):
+                linked_count += 1
+                managed.add(sname)
+                if apply:
+                    os.unlink(dst)
+                    os.symlink(ssrc, dst)
+            else:
+                skipped_count += 1
+        elif os.path.exists(dst):
+            skipped_count += 1
+        else:
+            linked_count += 1
+            managed.add(sname)
+            if apply:
+                os.makedirs(skills_root, mode=0o755, exist_ok=True)
+                os.symlink(ssrc, dst)
+
+    if apply and managed:
+        os.makedirs(skills_root, mode=0o755, exist_ok=True)
+        atomic_write(manifest_p, json.dumps({"managed_symlinks": sorted(managed)}, indent=2) + "\n")
+
+    msg = f"Sync {linked_count} custom skill symlink(s) into {skills_root}"
+    if skipped_count:
+        msg += f" ({skipped_count} existing user skill(s) left untouched)"
+    notes.append(msg)
+    return notes
+
+
+def _unsync_client_skills_dir(skills_root: str) -> None:
+    if os.path.islink(skills_root) or not os.path.isdir(skills_root):
         return
-    for path, original, updated, _ in changes:
-        if original != updated:
-            if _read(path) != original:
-                raise ValueError(tx("%s changed during setup; rerun setup") % path)
-            _backup(path, original)
-            _replace(path, updated)
-    for dest, data in skill_changes:
-        _replace(dest, data)
+    labmemo_dir = os.path.join(skills_root, "labmemo")
+    if os.path.isdir(labmemo_dir) and not os.path.islink(labmemo_dir):
+        shutil.rmtree(labmemo_dir, ignore_errors=True)
+    manifest_p = os.path.join(skills_root, MANAGED_SKILLS_MANIFEST)
+    if os.path.isfile(manifest_p):
+        try:
+            with open(manifest_p, encoding="utf-8") as fh:
+                names = json.load(fh).get("managed_symlinks", ())
+        except (OSError, ValueError):
+            names = ()
+        for sname in names:
+            p = os.path.join(skills_root, str(sname))
+            if os.path.islink(p):
+                os.unlink(p)
+        os.unlink(manifest_p)
 
 
-def register(sub):
-    s = sub.add_parser("setup", help=tx("install the hooks and the skill for a client"))
-    s.add_argument("client", choices=["claude", "codex", "agy"])
-    s.add_argument("--apply", action="store_true", help=tx("apply the planned changes"))
-    s.add_argument("--config", default=argparse.SUPPRESS, help=tx("labmemo config file to pass to the hooks"))
+def _merge_hooks_json(
+    path: str,
+    new_hooks: dict[str, list[dict[str, Any]]],
+    backups: list[str],
+    *,
+    ensure_claude_agents_md: bool = False,
+) -> None:
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    data: dict[str, Any] = {}
+    if os.path.isfile(path):
+        bak = path + ".bak"
+        shutil.copy2(path, bak)
+        backups.append(bak)
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    hooks_obj = data.setdefault("hooks", {})
+    for ev_key in list(hooks_obj.keys()):
+        entries = hooks_obj.get(ev_key)
+        if not isinstance(entries, list):
+            continue
+        kept = []
+        for ent in entries:
+            inner = ent.get("hooks") if isinstance(ent, dict) else []
+            if any("labmemo" in str(h.get("command", "")) and "hook" in str(h.get("command", "")) for h in (inner or [])):
+                continue
+            kept.append(ent)
+        if kept:
+            hooks_obj[ev_key] = kept
+        else:
+            del hooks_obj[ev_key]
+
+    for ev_key, ev_entries in new_hooks.items():
+        hooks_obj.setdefault(ev_key, []).extend(ev_entries)
+    if not hooks_obj:
+        data.pop("hooks", None)
+
+    if ensure_claude_agents_md:
+        data.setdefault("pluginConfigs", {}).setdefault("agents-md@builtin", {}).setdefault("options", {})[
+            "instructionFiles"
+        ] = "claude-md-and-agents-md"
+
+    atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
-def run(a):
-    import subprocess
+def _merge_agy_hooks_json(path: str, agy_group: dict[str, Any] | None, backups: list[str]) -> None:
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    data: dict[str, Any] = {}
+    if os.path.isfile(path):
+        bak = path + ".bak"
+        shutil.copy2(path, bak)
+        backups.append(bak)
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read().strip()
+            if raw:
+                data = json.loads(raw)
+    if agy_group is None:
+        data.pop("labmemo", None)
+    else:
+        prev = data.get("labmemo")
+        merged = dict(agy_group)
+        if isinstance(prev, dict) and "enabled" in prev:
+            merged = {"enabled": prev["enabled"], **merged}
+        data["labmemo"] = merged
+    atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
-    try:
-        setup(a.client, a.apply, a.config)
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError) as e:
-        print(tx("labmemo setup: %s") % e, file=sys.stderr)
-        return 2
-    return 0
+
+def _sync_agy_skills_json(
+    path: str,
+    skills_dirs: list[str],
+    backups: list[str],
+    *,
+    uninstall: bool = False,
+    target_dirs: list[str] | None = None,
+) -> None:
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    data: dict[str, Any] = {}
+    if os.path.isfile(path):
+        bak = path + ".bak"
+        shutil.copy2(path, bak)
+        backups.append(bak)
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read().strip()
+            if raw:
+                data = json.loads(raw)
+    entries = list(data.get("entries") or [])
+    if uninstall:
+        rm_set = {os.path.realpath(d) for d in (target_dirs or ())}
+        entries = [
+            e
+            for e in entries
+            if not (isinstance(e, dict) and isinstance(e.get("path"), str) and os.path.realpath(expand(e["path"])) in rm_set)
+        ]
+    else:
+        existing_real = {
+            os.path.realpath(expand(e["path"]))
+            for e in entries
+            if isinstance(e, dict) and isinstance(e.get("path"), str)
+        }
+        for sdir in skills_dirs:
+            rp = os.path.realpath(sdir)
+            if rp not in existing_real:
+                entries.append({"path": os.path.abspath(sdir)})
+                existing_real.add(rp)
+    data["entries"] = entries
+    atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+def _ensure_codex_toml_hooks(toml_path: str, backups: list[str]) -> None:
+    os.makedirs(os.path.dirname(toml_path), mode=0o755, exist_ok=True)
+    cur = ""
+    if os.path.isfile(toml_path):
+        bak = toml_path + ".bak"
+        shutil.copy2(toml_path, bak)
+        backups.append(bak)
+        with open(toml_path, encoding="utf-8") as fh:
+            cur = fh.read()
+    if "codex_hooks" in cur:
+        return
+    addition = "\n[features]\ncodex_hooks = true\n" if "[features]" not in cur else ""
+    if addition:
+        atomic_write(toml_path, cur.rstrip() + addition)
+    else:
+        updated = cur.replace("[features]", "[features]\ncodex_hooks = true", 1)
+        atomic_write(toml_path, updated)
+
+
+def _copy_skill(dst: str) -> None:
+    src = _skill_source_path()
+    if not os.path.isfile(src):
+        return
+    os.makedirs(os.path.dirname(dst), mode=0o755, exist_ok=True)
+    shutil.copy2(src, dst)
+
+
+# --- Diagnostics & integrity verification (`labmemo check`) -----------------------------------------
+def check_workspace(
+    ws: Workspace,
+    *,
+    tidy: bool = False,
+    space: str | None = None,
+) -> dict[str, Any]:
+    errors: list[str] = []
+    warnings: list[str] = list(ws.warnings)
+    tidy_report: dict[str, Any] = {}
+    pending_inbox: dict[str, int] = {}
+
+    if not os.path.isfile(ws.config_path) and not ws.personal.projects and not ws.shared_spaces:
+        errors.append(f"Configuration file not found: {ws.config_path} (run `labmemo init` or `labmemo join <DIR>`)")
+
+    vis_spaces = ws.visible_spaces(space)
+    for sp in vis_spaces:
+        if sp.shared and not os.path.isdir(sp.root):
+            errors.append(f"Shared vault '{sp.name}' root directory is missing: {sp.root}")
+        if sp.shared and os.path.isdir(sp.inbox_dir):
+            cnt = sum(1 for fn in os.listdir(sp.inbox_dir) if fn.endswith(".md"))
+            if cnt > 0:
+                pending_inbox[sp.name] = cnt
+        for proj in sp.projects.values():
+            if not os.path.isdir(proj.root):
+                errors.append(f"Project '{proj.qualified}' root directory is missing: {proj.root}")
+            elif not os.path.isfile(proj.status_path):
+                warnings.append(f"Project '{proj.qualified}' has no status file: {proj.status_path}")
+
+    with MemoDB(ws) as db:
+        sync_stats = db.refresh(space=space)
+        if tidy:
+            tidy_report = tidy_workspace(ws, db)
+        graph = db.integrity_check(space=space)
+        rec_count, edge_count = db.total_counts(space=space)
+
+    warnings.extend(graph["stale_premises"])
+    warnings.extend(graph["superseded_citations"])
+    warnings.extend(graph["broken_rule_paths"])
+
+    vault_dbs = {sp.name: ws.space_db_path(sp.name) for sp in vis_spaces}
+    return {
+        "ok": len(errors) == 0,
+        "index_path": ws.index_db_path(),
+        "vault_dbs": vault_dbs,
+        "records": rec_count,
+        "edges": edge_count,
+        "pending_proposals": pending_inbox,
+        "sync": sync_stats,
+        "errors": errors,
+        "warnings": warnings,
+        "tidy": tidy_report,
+    }

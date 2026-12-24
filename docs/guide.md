@@ -1,0 +1,140 @@
+# User, Laboratory & Team Guide
+
+English | [日本語](guide.ja.md) · [README](../README.md) · [Reference](reference.md)
+
+`labmemo` keeps project decisions, constraints, failure rules, five-category bookshelves, and cross-project know-how in plain Markdown files while indexing each vault in its own host-local SQLite database. It supports individual researchers, university laboratories, and industrial R&D teams (up to ~10 people) working across **Claude Code**, **Codex CLI**, and **Antigravity (`agy`)**.
+
+## 1. Personal setup in four commands
+
+Install `labmemo`, create your personal configuration (`~/.config/labmemo/config.json`), register a project directory, and wire your coding client(s):
+
+```bash
+uv tool install labmemo
+labmemo init
+labmemo project add ~/work/solubility-qsar --alias qsar --domain cheminfo
+labmemo setup all --apply
+```
+
+- `labmemo project add` creates `AGENTS.md`, `DECISIONS.md`, and `LOG.md` when missing without overwriting existing files.
+- `labmemo setup <claude|codex|agy|all>` previews planned edits by default; adding `--apply` writes hook settings (saving `.bak` backups) and links custom skills.
+- `labmemo check` incrementally refreshes per-vault SQLite indexes and checks configuration and reference integrity.
+
+## 2. Unified Vault architecture for labs and R&D teams
+
+Members of a research group often use different coding agents, personal LLM accounts, and personal laptops alongside shared HPC clusters or Git repositories. Everything shared across a group lives in **two portable items**: `labmemo` itself and a self-contained **Unified Vault** directory using strictly relative paths:
+
+```text
+/shared/chem-lab/               # works identically on an NFS mount or a Git clone
+├── .labmemo/config.json        # relative paths only (zero personal paths or secrets)
+├── RULES.md                    # optional shared domain or team rules
+├── skills/                     # custom workflows synced across Claude, Codex, and agy
+│   ├── qsar-split/SKILL.md
+│   └── mol-standardize/SKILL.md
+├── bookshelf/                  # 5-category shelf (paper, thesis, slides, report, admin)
+├── knowledge/                  # shared cross-project notes and know-how (*.md)
+├── inbox/                      # sticky (03775) staging folder for promotion proposals
+├── mol-prep/                   # shared project (AGENTS.md, DECISIONS.md, LOG.md)
+└── virtual-screen/             # shared project (AGENTS.md, DECISIONS.md, LOG.md)
+```
+
+| Layer | Shared across team? | Contents |
+|---|---|---|
+| Memory & wiring CLI | Yes (PyPI / Git) | `labmemo` (3 passive hooks, per-vault SQLite FTS5 + graph index, atomic writer) |
+| Custom skills & Vault records | Yes (Git or NFS) | `skills/*/SKILL.md`, `RULES.md`, `bookshelf/`, `knowledge/`, `inbox/`, shared projects |
+| LLM clients & accounts | Personal only | Claude Code / Codex / `agy` logins, API keys, model quotas, subagent wrappers |
+| Drafts & local SQLite files | Personal only | Personal projects (`~/work/*`), `~/.config/labmemo/config.json`, host-local `vault-*.sqlite` |
+
+### Initializing and joining a shared vault
+
+A PI or team lead initializes the shared vault once (pass `--isolated` for a confidential NDA project vault):
+
+```bash
+labmemo init --shared /shared/chem-lab
+labmemo --space chem-lab project add /shared/chem-lab/mol-prep
+labmemo --space chem-lab project add /shared/chem-lab/virtual-screen
+```
+
+Each member joins in 60 seconds with two commands (whether `/shared/chem-lab` is an NFS path or a local `git clone`):
+
+```bash
+labmemo join /shared/chem-lab
+labmemo setup all --apply
+```
+
+Claude Code (`~/.claude/skills/`), Codex CLI (`~/.agents/skills/`), and Antigravity (`~/.gemini/config/skills.json`) all read the same `skills/<name>/SKILL.md` format. `labmemo setup` links every custom skill from personal and non-isolated shared vaults without touching hand-authored user skills. Multiple personal client profiles are respected via `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `GEMINI_CONFIG_DIR`.
+
+## 3. Three-tier clearance, permissions, and two-mode promotion
+
+### Per-vault SQLite isolation and clearance rules
+
+Each vault is indexed into a separate `0600` local SQLite file (`vault-<space>-<hash>-v2.sqlite`) so clearance boundaries hold structurally:
+
+1. Personal session (`~/work/...`): reads and searches `personal` plus non-isolated shared vaults (`chem-lab`), allowing `--depends "chem-lab/mol-prep:D-..."`. Isolated NDA vaults are never opened.
+2. Shared lab/team session (`/shared/chem-lab/...` or `--space chem-lab`): searches and writes only inside `chem-lab` so private personal drafts never mix into shared work. Shared decisions default to branch-safe distributed IDs (`D-20261225-alice-9f1a`) so concurrent Git branches merge without numbering conflicts.
+3. Isolated NDA vault (`labmemo init --shared /nda/client-x --isolated` or `labmemo join /nda/client-x --isolated`): strictly isolated in both directions; neither `personal` nor `--space all` queries cross into or out of an `isolated` vault, and promotion out of it is blocked.
+
+### POSIX / Git permissions and two-mode `labmemo promote`
+
+`labmemo` delegates access control to OS POSIX permissions (`0700` personal, `02775`/`0664` group-writable shared projects, or `02755` maintainer-writable canonical directories with a `03775` sticky `inbox/`) and Git branch protection, eliminating custom user-rank files.
+
+When promoting a personal decision, note, bookshelf item, or project to a shared vault, `promote` strips project-internal absolute paths to relative paths and blocks credentials, private home paths, and cross-clearance references:
+
+```bash
+# Mode 1 (Default): stage a sanitized proposal bundle in <shared>/inbox/ (works on NFS and Git PRs)
+labmemo promote solubility-qsar:D3 --to chem-lab --project virtual-screen
+labmemo promote solubility-qsar:D3 --to chem-lab --project virtual-screen --apply
+
+# Maintainer reviews pending inbox proposals and accepts one into canonical shared files
+labmemo promote --to chem-lab --list
+labmemo promote --to chem-lab --accept 20261225_alice_Scaffold-split_4f2a --apply
+
+# Mode 2 (--direct): write immediately when you hold direct write permission
+labmemo promote solubility-qsar --to chem-lab --direct --apply
+```
+
+## 4. Authoritative Markdown files and five-category bookshelf
+
+### `AGENTS.md`, `DECISIONS.md`, and `LOG.md`
+
+Every project uses three readable Markdown files (English and Japanese headings are parsed interchangeably):
+
+```markdown
+# solubility-qsar — Decisions
+
+## Evaluation protocol
+D3 2026-12-25 · [Scaffold split] Use Bemis-Murcko scaffold split for evaluation · "Use scaffold split"
+  - replaces: D1
+  - depends: chem-lab/mol-prep:D-20261220-bob-4c1e
+  - evidence: runs/split-check/README.md Table 1 (random RMSE 0.48 vs scaffold RMSE 0.61 logS; 10.1021/jm9602928)
+  - reopen_when: evaluating strictly within a single congeneric series
+  - by: alice
+```
+
+Indented attributes allow chemical formulas (`DFT-D3(BJ)`), parentheses, and semicolons without escaping. Replaced decisions move verbatim to `log/decisions_replaced.md`, and dependent active decisions automatically display `[check-premise]`. Incident rules in `LOG.md` store project-relative `On:` paths (`On: scripts/featurize.py`) so every clone receives the warning before editing that file.
+
+### Five-category `bookshelf` (`paper`, `thesis`, `slides`, `report`, `admin`)
+
+File papers, doctoral/master's theses, group-meeting slides, reports, and lab administrative manuals/SOPs with `labmemo record shelf`:
+
+```bash
+labmemo record shelf ~/talks/qsar-seminar.pptx --type slides --title "QSAR Split Seminar" --summary "Slide 4 covers scaffold leakage"
+labmemo --space chem-lab record shelf /nas/theses/smith-phd-2026.pdf --type thesis --title "Smith PhD Thesis" --external-only
+labmemo search "scaffold leakage" -k shelf
+```
+
+`record shelf` writes `bookshelf/<type>/<slug>/SUMMARY.md` and extracts searchable text into `.pages/<stem>.txt` using Python's standard library (`.pptx` slide numbers and speaker notes, `.docx` paragraphs, `.xlsx` sheet names and cells, `.html` headings/text, `.md`) plus optional `pypdf` for `.pdf`. Passing `--external-only` leaves large `.pdf`/`.pptx` binaries on NAS/shared storage while keeping `SUMMARY.md` and `.pages/*.txt` small enough to commit to Git.
+
+### Task rules (`scenes.tsv`)
+
+An optional six-column `scenes.tsv` (`scene`, `prompt_re`, `cmd_re`, `path_globs`, `scope`, `source.md#Section`) injects a `## Required` (or `## 必須`) checklist when matching prompts, commands, or file globs appear; see [../examples/RULES.md](../examples/RULES.md) and [../examples/config.example.json](../examples/config.example.json).
+
+## 5. Upkeep and safe uninstallation
+
+Run `labmemo check --tidy` periodically to rotate prior-month `LOG.md` entries into `log/YYYY-MM.md`, archive oldest unreferenced `State` bullets when `AGENTS.md` exceeds 8 KB, extract text from newly added bookshelf files, and prune stale local SQLite caches.
+
+To remove client hooks and managed skill links without deleting any personal or shared Markdown records:
+
+```bash
+labmemo setup all --uninstall --apply
+uv tool uninstall labmemo
+```
