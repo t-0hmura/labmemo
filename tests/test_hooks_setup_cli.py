@@ -243,10 +243,10 @@ class HooksSetupAndCLITests(unittest.TestCase):
         self.assertEqual(rc, 0)
         did = json.loads(out)["id"]
 
-        # `record shelf` for an admin SOP Markdown file
+        # `record shelf` for a form/SOP Markdown file
         sop_md = os.path.join(self.base, "cluster_sop.md")
         atomic_write(sop_md, "# Cluster Queue SOP\nAlways request local scratch for SQLite indexes.\n")
-        rc, out = run_cli("record", "shelf", sop_md, "--type", "admin", "--title", "Cluster SOP", "--json")
+        rc, out = run_cli("record", "shelf", sop_md, "--type", "form", "--title", "Cluster SOP", "--json")
         self.assertEqual(rc, 0)
         sop_id = json.loads(out)["id"]
 

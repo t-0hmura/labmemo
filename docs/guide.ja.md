@@ -30,7 +30,7 @@ labmemo setup all --apply
 ├── skills/                     # Claude / Codex / agy の 3 種へ一括同期する独自 skill 群
 │   ├── qsar-split/SKILL.md
 │   └── mol-standardize/SKILL.md
-├── bookshelf/                  # 本棚（paper / thesis / slides / poster / document / admin ＋ 任意区分）
+├── bookshelf/                  # 本棚（paper / thesis / slides / poster / document / form ＋ 任意区分）
 ├── knowledge/                  # プロジェクト横断の知見・ノート（*.md）
 ├── inbox/                      # 昇格提案の受付フォルダ（sticky 権限 03775）
 ├── mol-prep/                   # 共用プロジェクト（AGENTS.md, DECISIONS.md, LOG.md）
@@ -123,7 +123,7 @@ D3 2026-12-25 · [骨格分割での評価] テスト評価には Bemis-Murcko �
 | `slides` | 学会発表・講演・進捗報告のスライド |
 | `poster` | 学会ポスター（A0 `.pptx`・`.pdf` 等） |
 | `document` | レポート・ゼミ資料・短めの報告書 |
-| `admin` | 事務資料・実験 SOP・機器マニュアル・奨学金や研究費（科研費等）の申請書 |
+| `form` | 事務資料・各種申請書・奨学金や研究費（科研費・学振等）の申請書・実験 SOP・機器マニュアル |
 | `<任意の区分>` | `--type grant`・`--type protocol`・`--type patent` など任意の区分名（`config.json` の `"shelf_types"` への記載も可） |
 
 ```bash

@@ -57,7 +57,7 @@ labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
 labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status STATUS] [-n|--limit N] [--json]
 ```
 
-- `--kind`：`decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf`（カスタム区分を含む本棚資料すべて）, `paper`, `thesis`, `slides`, `poster`, `document`, `admin`, または任意のカスタム本棚区分（`grant` 等）。
+- `--kind`：`decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf`（カスタム区分を含む本棚資料すべて）, `paper`, `thesis`, `slides`, `poster`, `document`, `form`, または任意のカスタム本棚区分（`grant` 等）。
 - `--status`：`active`（既定）, `superseded`, `retracted`, `all`。
 
 ### `labmemo show`
@@ -127,7 +127,7 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 | `isolated` | `boolean` | NDA Vault 用の完全隔離フラグ（個人単独利用では設定不要） |
 | `skills` | `string[]` | `labmemo setup` で同期する個人の独自 skill ディレクトリ（`skills/<name>/SKILL.md`） |
 | `bookshelves` | `string[]` | `<type>/<slug>/SUMMARY.md`（`ABSTRACT.md`・`CATALOG.tsv` も対応）を格納する本棚ディレクトリ |
-| `shelf_types` | `string[]` | 既定 6 区分（`paper`, `thesis`, `slides`, `poster`, `document`, `admin`）に追加する任意のカスタム本棚区分一覧（省略時も `--type <区分>` で随時追加可） |
+| `shelf_types` | `string[]` | 既定 6 区分（`paper`, `thesis`, `slides`, `poster`, `document`, `form`）に追加する任意のカスタム本棚区分一覧（省略時も `--type <区分>` で随時追加可） |
 | `knowledge` | `string[]` | プロジェクト横断の Markdown 知見ディレクトリ（既定：`~/.labmemo/knowledge`） |
 | `rules` | `string[]` | 常時索引化する全体・分野別の規則 Markdown ファイル |
 | `excludes` | `string[]` | 全 Vault を通して索引から除外するディレクトリ（個人の除外設定が常に最優先） |

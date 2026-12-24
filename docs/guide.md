@@ -30,7 +30,7 @@ Members of a research group often use different coding agents, personal LLM acco
 ├── skills/                     # custom workflows synced across Claude, Codex, and agy
 │   ├── qsar-split/SKILL.md
 │   └── mol-standardize/SKILL.md
-├── bookshelf/                  # extensible shelf (paper, thesis, slides, poster, document, admin, + custom)
+├── bookshelf/                  # extensible shelf (paper, thesis, slides, poster, document, form, + custom)
 ├── knowledge/                  # shared cross-project notes and know-how (*.md)
 ├── inbox/                      # sticky (03775) staging folder for promotion proposals
 ├── mol-prep/                   # shared project (AGENTS.md, DECISIONS.md, LOG.md)
@@ -123,7 +123,7 @@ Indented attributes allow chemical formulas (`DFT-D3(BJ)`), parentheses, and sem
 | `slides` | Talk, conference, and progress-report slide decks |
 | `poster` | Conference posters (A0 `.pptx` or `.pdf`) |
 | `document` | Reports, group-meeting / seminar handouts, short technical memos |
-| `admin` | Administrative forms, lab SOPs, manuals, fellowship and research-grant applications |
+| `form` | Administrative documents, applications, fellowship and research-grant proposals, lab SOPs, manuals |
 | `<custom>` | Any user- or lab-defined slug (`--type grant`, `--type protocol`, `--type patent`, or `"shelf_types"` in `config.json`) |
 
 ```bash

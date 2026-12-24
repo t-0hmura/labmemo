@@ -214,7 +214,7 @@ class WriterAndPromoteTests(unittest.TestCase):
                 title="PhD Thesis on Solubility",
                 external_only=True,
             )
-            r_ad = w.record_shelf(xlsx_p, doc_type="admin", title="DMSO Assay SOP", space="chem-lab")
+            r_fm = w.record_shelf(xlsx_p, doc_type="form", title="DMSO Assay SOP", space="chem-lab")
             r_doc = w.record_shelf(html_p, doc_type="document", title="Q4 Screening Short Report")
             # User-defined arbitrary custom category (e.g. `grant` for KAKENHI / fellowship application)
             grant_md = os.path.join(docs_dir, "kakenhi_dc2.md")
@@ -229,7 +229,7 @@ class WriterAndPromoteTests(unittest.TestCase):
             self.assertTrue(any(h["id"] == r_sl["id"] for h in db.search("counterion stripping", kind="slides")))
             self.assertTrue(any(h["id"] == r_po["id"] for h in db.search("ICBBS", kind="poster")))
             self.assertTrue(any(h["id"] == r_th["id"] for h in db.search("Doctoral Thesis Chapter", kind="thesis")))
-            self.assertTrue(any(h["id"] == r_ad["id"] for h in db.search("ReagentSOP DMSO", kind="admin")))
+            self.assertTrue(any(h["id"] == r_fm["id"] for h in db.search("ReagentSOP DMSO", kind="form")))
             self.assertTrue(any(h["id"] == r_doc["id"] for h in db.search("enrichment 24.5x", kind="document")))
             self.assertTrue(any(h["id"] == r_gr["id"] for h in db.search("JSPS DC2", kind="grant")))
             self.assertTrue(any(h["id"] == r_gr["id"] for h in db.search("JSPS DC2", kind="shelf")))

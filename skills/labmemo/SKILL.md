@@ -30,7 +30,7 @@ labmemo record incident solubility-qsar "Test featurization overwrote training s
 labmemo record log solubility-qsar "Evaluated D-MPNN baseline" "Test RMSE 0.61 logS on scaffold-seed0.csv"
 labmemo record done solubility-qsar 2
 labmemo record note knowhow "Fit feature scalers on training fold only" --body "Apply saved mean/std to val and test."
-labmemo record shelf ~/talks/qsar-seminar.pptx --type slides --title "QSAR Seminar" --summary "Scaffold split comparison"  # types: paper, thesis, slides, poster, document, admin, or any custom slug
+labmemo record shelf ~/talks/qsar-seminar.pptx --type slides --title "QSAR Seminar" --summary "Scaffold split comparison"  # types: paper, thesis, slides, poster, document, form, or any custom slug
 labmemo promote solubility-qsar:D3 --to chem-lab --project virtual-screen   # dry-run; add --apply for inbox/ proposal (or --direct --apply)
 ```
 Record user decisions with their exact words (use `--by agent` for autonomous choices; shared vaults use collision-free distributed IDs automatically). Never hand-edit `DECISIONS.md` or `LOG.md` to bypass `labmemo record` validation.

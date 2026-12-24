@@ -271,7 +271,7 @@ def build_parser() -> argparse.ArgumentParser:
     rnote.add_argument("--on", default="", help="Optional path trigger for a rule note")
     rnote.add_argument("--json", action="store_true", help="Output JSON")
 
-    rshelf = r_sub.add_parser("shelf", help="File a paper, thesis, slide deck, poster, document, admin/grant doc, or custom type on the bookshelf")
+    rshelf = r_sub.add_parser("shelf", help="File a paper, thesis, slide deck, poster, document, form/SOP/application, or custom type on the bookshelf")
     rshelf.add_argument("file", help="Path to document (.pdf, .pptx, .docx, .xlsx, .html, .md)")
     rshelf.add_argument(
         "--type",

@@ -57,7 +57,7 @@ BM25 full-text search across decisions, rejections, constraints, statuses, open 
 labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status STATUS] [-n|--limit N] [--json]
 ```
 
-- `--kind`: `decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf` (all bookshelf items, including custom categories), `paper`, `thesis`, `slides`, `poster`, `document`, `admin`, or any custom bookshelf category slug (such as `grant`).
+- `--kind`: `decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf` (all bookshelf items, including custom categories), `paper`, `thesis`, `slides`, `poster`, `document`, `form`, or any custom bookshelf category slug (such as `grant`).
 - `--status`: `active` (default), `superseded`, `retracted`, `all`.
 
 ### `labmemo show`
@@ -127,7 +127,7 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 | `isolated` | `boolean` | Optional clearance isolation flag for NDA vaults (unneeded in personal setups) |
 | `skills` | `string[]` | Personal custom skill directories (`skills/<name>/SKILL.md`) synced by `labmemo setup` |
 | `bookshelves` | `string[]` | Bookshelf directories containing `<type>/<slug>/SUMMARY.md` (`ABSTRACT.md` or `CATALOG.tsv`) |
-| `shelf_types` | `string[]` | Optional custom bookshelf category slugs added alongside the 6 built-in categories (`paper`, `thesis`, `slides`, `poster`, `document`, `admin`) |
+| `shelf_types` | `string[]` | Optional custom bookshelf category slugs added alongside the 6 built-in categories (`paper`, `thesis`, `slides`, `poster`, `document`, `form`) |
 | `knowledge` | `string[]` | Cross-project Markdown note directories (`~/.labmemo/knowledge` by default) |
 | `rules` | `string[]` | Always-indexed global or domain rule Markdown files |
 | `excludes` | `string[]` | Directories excluded from indexing across all vaults (personal exclusions always win) |

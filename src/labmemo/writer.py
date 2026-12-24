@@ -515,7 +515,7 @@ class Writer:
         """Register a document on the bookshelf (6 standard categories + any user-defined custom category slug).
 
         Standard categories: ``paper``, ``thesis`` (PhD/master/bachelor), ``slides``, ``poster``,
-        ``document`` (reports, seminar handouts, short memos), and ``admin`` (SOPs, office docs, fellowship/grant applications).
+        ``document`` (reports, seminar handouts, short memos), and ``form`` (administrative docs, applications, fellowship/grant proposals, SOPs).
         Custom categories (e.g. ``--type grant``, ``--type protocol``) are accepted automatically.
         """
         norm_type = normalize_shelf_type(doc_type)

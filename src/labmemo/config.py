@@ -356,7 +356,7 @@ class Space:
         self.projects: dict[str, ProjectSpec] = {}
         self.skills_dirs: list[str] = []
         self.bookshelves: list[str] = []
-        self.shelf_types: list[str] = ["paper", "thesis", "slides", "poster", "document", "admin"]
+        self.shelf_types: list[str] = ["paper", "thesis", "slides", "poster", "document", "form"]
         self.knowledge: list[str] = []
         self.rules_files: list[str] = []
         self.scenes_files: list[str] = []

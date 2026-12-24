@@ -6,7 +6,7 @@ Standard categories (`SHELF_TYPES`):
 - ``slides``   : presentation and talk slide decks
 - ``poster``   : conference posters (A0 `.pptx` / `.pdf`)
 - ``document`` : reports, group-meeting / seminar handouts, short technical memos
-- ``admin``    : administrative documents, lab SOPs, equipment manuals, fellowship & grant applications
+- ``form``     : administrative documents, applications, fellowship & research-grant proposals, lab SOPs & manuals
 
 Users and labs can also pass any custom category slug (e.g. ``--type grant``, ``--type protocol``, ``--type patent``)
 or list custom categories under ``"shelf_types"`` in ``config.json``.
@@ -19,7 +19,7 @@ import re
 
 from .config import ConfigError, atomic_write, expand, makedirs_for
 
-SHELF_TYPES = ("paper", "thesis", "slides", "poster", "document", "admin")
+SHELF_TYPES = ("paper", "thesis", "slides", "poster", "document", "form")
 SHELF_META_NAMES = ("SUMMARY.md", "ABSTRACT.md")
 EXTRACTABLE_EXTS = (".pptx", ".docx", ".xlsx", ".html", ".htm", ".pdf")
 CUSTOM_SHELF_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -55,18 +55,8 @@ _FOLDER_TYPE_MAP = {
     "handouts": "document",
     "seminar": "document",
     "seminars": "document",
-    "admin": "admin",
-    "sop": "admin",
-    "sops": "admin",
-    "manual": "admin",
-    "manuals": "admin",
-    "office": "admin",
-    "application": "admin",
-    "applications": "admin",
-    "grant": "admin",
-    "grants": "admin",
-    "fellowship": "admin",
-    "fellowships": "admin",
+    "form": "form",
+    "forms": "form",
 }
 
 
