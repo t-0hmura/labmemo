@@ -370,6 +370,17 @@ class Hook:
         self.hold = False                                   # the call waits once: a rule given now is read first
         self.in_run = False                                 # run() drives the event (else a host calls load, on_tool, save)
 
+    def total_budget(self):
+        cap = self.opts.get("total_max")
+        return min(TOTAL[self.tool], int(cap)) if isinstance(cap, int) and cap > 0 else TOTAL[self.tool]
+
+    def tool_budget(self):
+        cap = self.opts.get("total_max")
+        return min(TOOL_MAX[self.tool], int(cap)) if isinstance(cap, int) and cap > 0 else TOOL_MAX[self.tool]
+
+    def prompt_word_rules(self):
+        return bool(self.opts.get("prompt_word_rules", True))
+
     def trace_cut(self, label):
         if self.trace is not None:
             self.trace["Cut for size"].add(label)
@@ -644,7 +655,7 @@ class Hook:
             tracks = set(st.get("shown", {})) | set(touched(h.get("transcript_path") or "", self.table)) | set(self.here(h.get("cwd")))
         finally:
             self.save(st, path, write=False)
-        budget = TOTAL[self.tool]
+        budget = self.total_budget()
         return "\n\n".join(([instructions] if instructions else []) + self.plans(tracks, max(0, budget - len(instructions) - 2)))
 
     def event(self, ev, h, st):
@@ -683,7 +694,7 @@ class Hook:
             sys.stderr.write(tx("labmemo hook: layered tool hook ignored: %r\n") % (e,))
             st.clear()                                      # a rule it had marked as shown was not shown
             st.update(before)
-        texts = self.scene_texts(h, st, TOOL_MAX[self.tool])
+        texts = self.scene_texts(h, st, self.tool_budget())
         if not texts:
             return ""
         return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n\n".join(texts)}},
@@ -707,9 +718,10 @@ class Hook:
         ops_text = operation_texts(name, h.get("tool_input"), cwd)   # Codex's apply_patch input is the patch string itself
         by_cmd = lambda s: bool(cmd and s["_cmd"] and s["_cmd"].search(cmd))
         by_path = lambda s: any(fnmatch.fnmatch(os.path.basename(p), g) or fnmatch.fnmatch(p, g) for p in paths for g in s["paths"])
-        due = [] if h.get("agent_id") else st.get("due") or []   # the prompt's scenes, the main context's
+        use_words = self.prompt_word_rules()
+        due = [] if (h.get("agent_id") or not use_words) else st.get("due") or []   # the prompt's scenes, the main context's
         said = self.request_text(h)
-        by_said = lambda s: bool(said and s["_words"] and s["_words"].search(said))
+        by_said = lambda s: bool(use_words and said and s["_words"] and s["_words"].search(said))
         ops = {}                                            # scene name: the rule numbers its matching operation rows select
         for s in self.scenes:
             if s["_op"] and all(s["_op"].search(x) for x in ops_text):
@@ -1475,7 +1487,7 @@ def dry_run(tool, config_path, prompt, cwd, tool_command=None):
                 hk.trace_cut("scene rule: " + rid)
     print(tx("Hook output: %d characters total") % sum(len(text) for _, text in events))
     for event, text in events:
-        limit = TOTAL[tool] if event == "UserPromptSubmit" else TOOL_MAX[tool]
+        limit = hk.total_budget() if event == "UserPromptSubmit" else hk.tool_budget()
         print(tx("\n## %s (%d characters, limit %d)") % (event, len(text), limit))
         if text:
             print(text)

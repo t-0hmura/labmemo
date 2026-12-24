@@ -124,6 +124,8 @@ _VALUES = {
 
     # Record and log rotation messages and formats.
     'related_head': ('Active decisions of other projects on the same subject (matched by words):', 'ほかの project の同じ主題の決定（有効な行。語の一致で選んだ候補）：'),
+    'same_project_related_head': ('Active decisions in other sections of this project on the same subject (matched by words; use --replaces D<n> to replace one):',
+                                  '同じ project のほかの節にある同じ主題の決定（語の一致で選んだ候補。置き換えるなら --replaces D<n>）：'),
     'rotate_note': ('Earlier months are in ', '前の月の記録は '),
     'incident_usage': ('Usage: record incident <project> "title" "line" ["line" ...] --rule "what an agent must always do there" --on PATH [--on PATH ...] [--error "part of the error output"] --affects "search method: result" (the rule is one sentence an agent opening the file or directory must follow, shown also after a failed tool call whose error has the --error text (8 characters or more); use --on none when no file or directory is concerned, and --affects none "reason" when there is nothing to search)',
         '使い方: record incident <project> "題" "行" ["行" ...] --rule "指示" --on PATH [--on PATH ...] [--error "エラー文の一部"] --affects "検索の方法：結果"（指示は、対象の file・dir を開く agent が必ず守ることを 1 文で書く。--error の文（8 字以上）を含むエラーで道具が失敗した直後にも出す。対象は誤りを繰り返しうる file・dir の path で、無い場合は --on none。影響先は agent が rg などで範囲を選んで検索し、方法と結果を「：」でつないで記載。例 "rg \'古い宛先\' を各 project の track と skill で検索：3 file、すべて修正"。検索先が無い場合のみ --affects none "理由"）'),
@@ -236,8 +238,8 @@ _VALUES = {
                     '--check：`%s` の終了値は検査の成否を表しません。パイプ・";"・"||"・"&" を使わず、1 つのコマンドか "&&" でつないだ形で指定'),
     'check_no_file': ('--check: %s is not a file, so the last change cannot be compared with the run of the check',
                       '--check：%s は file ではないため、最後の変更と検査の実行の前後を比べられません'),
-    'check_no_log': ('--check: no log of this session with exit statuses was found (Claude Code keeps one). Record the attempt without --check',
-                     '--check：終了値の残る session の記録が見つかりません（Claude Code で使用可能）。--check なしで記録'),
+    'check_no_log': ('--check: no log of this session with exit statuses was found (Claude Code, Codex and agy keep one). Record the attempt without --check',
+                     '--check：終了値の残る session の記録が見つかりません（Claude Code・Codex・agy で使用可能）。--check なしで記録'),
     'check_not_run': ('--check: `%s` has not finished in this session. Run it in a call of its own, then record the attempt',
                       '--check：`%s` は、この session で終わった記録がありません。単独の呼び出しで実行してから記録'),
     'check_failed': ('--check: the last run of `%s` did not succeed. Record the attempt as failed or partial, or fix the file and run the check again',
@@ -674,6 +676,32 @@ _VALUES = {
 }
 
 
+# Only vocabulary keys that affect how source files are parsed or indexed belong in cache_key.
+# Display messages, CLI usage strings and report templates can change without invalidating parsed caches or SQLite indexes.
+CACHE_KEYS = (
+    "abstract_author", "abstract_venue", "agent_choice_marker", "alias_label",
+    "archive_change", "archive_mark", "archive_replaced_pattern", "archive_retracted_pattern",
+    "archived_decisions", "attempt_checked", "attempt_outcomes", "attempt_reported",
+    "attempt_title", "catalog_author", "catalog_medium", "catalog_name",
+    "catalog_path", "catalog_title", "catalog_year", "challenge_mark",
+    "change_reference_pattern", "correct_action", "correct_reference", "decision_body_format",
+    "decision_heading", "decision_title_pattern", "detail_evidence", "detail_form",
+    "detail_reopen", "detail_separator", "detail_user", "details_mark",
+    "heading_suffix_pattern", "history_replaced_pattern", "hold_marker", "inactive_pattern",
+    "incident_body_pattern", "incident_error_line", "incident_minor_marker", "incident_minor_prefix",
+    "incident_name_pattern", "incident_on_line", "incident_on_none", "incident_on_sep",
+    "incident_prefix", "incident_prefix_pattern", "incident_review_heading", "incident_rule_line",
+    "index_check_marker", "index_end_prefix", "index_start_prefix", "knowledge_title",
+    "list_separator", "log_title", "map_aliases", "map_domain",
+    "marks_unclear", "metadata_unknown", "moved_project_pattern", "moved_rules_heading",
+    "must_heading", "none_label", "none_period", "premise_mark",
+    "quote_close", "quote_open", "rejected_heading", "replace_action",
+    "research_domain", "shared_number_pattern", "track_constraints", "track_constraints_prefix",
+    "track_purpose", "track_purpose_prefix", "track_references", "track_state",
+    "track_todo", "user_line",
+)
+
+
 @dataclass(frozen=True)
 class Words:
     language: str
@@ -683,7 +711,9 @@ class Words:
     def __init__(self, language, values):
         object.__setattr__(self, "language", language)
         object.__setattr__(self, "_values", MappingProxyType(values))
-        object.__setattr__(self, "cache_key", hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest())
+        parse_values = {k: values[k] for k in CACHE_KEYS if k in values}
+        object.__setattr__(self, "cache_key",
+                           hashlib.sha256(json.dumps([language, parse_values], sort_keys=True).encode()).hexdigest())
 
     def __getattr__(self, key):
         try:

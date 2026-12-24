@@ -1080,7 +1080,13 @@ class Writer:
                 res["messages"].append(v.keywords_written % (table, "%s\t%s" % (res["id"], ", ".join(added))))
         if repl:
             self._dependents(name, repl, res, skip=(res["id"],))
-        res["related"], res["related_lines"] = self._related(name, d, out.get("wrote", ""))
+        shown_ids = {"%s:D%s" % (name, m.group(2)) for l in res.get("shown", ()) if (m := DLINE.match(l.strip()))}
+        skip_same = {res["id"], *("%s:%s" % (name, r) for r in repl), *shown_ids}
+        same_briefs, same_lines = self._same_project_related(name, out.get("wrote", ""), skip_same)
+        other_briefs, other_lines = self._related(name, d, out.get("wrote", ""))
+        res["same_project_related"] = same_briefs
+        res["related"] = other_briefs
+        res["related_lines"] = same_lines + other_lines
         return res
 
     def _detail(self, value):
@@ -1744,7 +1750,22 @@ class Writer:
                 out.append(v.todo_too_long % (number, size))
         return out
 
-    # --- related decisions of other projects (bin/kg related) -------------------------------------------
+    # --- related decisions (same project across sections, and other projects) ------------------------------
+    def _same_project_related(self, name, text, skip_ids):
+        """Up to 3 active decisions in other sections of the same project on the same subject as the line just written."""
+        if not self.related or not text:
+            return [], []
+        try:
+            from . import refs
+            self.m.refresh()
+            lines, ids = refs.same_project_related(
+                self.m, name, text, self.v.same_project_related_head, skip_ids=skip_ids, top=RELATED_TOP, limit=RELATED_MAX
+            )
+            briefs = [self.m.brief(r) for rid in ids if (r := self.m.records.get(rid)) is not None]
+            return briefs, lines
+        except Exception:
+            return [], []
+
     def _related(self, name, d, text):
         """Up to 3 active decisions of other projects on the same subject as the line just written, within 450
         characters with the heading: ([briefs], [printed lines]). Nothing on no hit or on any error (the write is done)."""

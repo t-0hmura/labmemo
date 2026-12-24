@@ -68,7 +68,7 @@ These instructions apply to labmemo 0.1.2. Check your version with `labmemo --ve
 
 Restart your client, name the project in a prompt, and work as usual. Hooks automatically give the agent the project status when work starts, the task rules that apply to a tool call, and your earlier prompts after compaction.
 
-See [docs/quickstart.md](https://github.com/t-0hmura/labmemo/blob/main/docs/quickstart.md) for a sample project walkthrough, [docs/migrate.md](https://github.com/t-0hmura/labmemo/blob/main/docs/migrate.md) for migrating existing projects, and [docs/reference.md](https://github.com/t-0hmura/labmemo/blob/main/docs/reference.md) for all hooks and commands.
+See [docs/quickstart.md](https://github.com/t-0hmura/labmemo/blob/main/docs/quickstart.md) for a sample project walkthrough, [docs/migrate.md](https://github.com/t-0hmura/labmemo/blob/main/docs/migrate.md) for migrating existing projects, and [docs/reference.md](https://github.com/t-0hmura/labmemo/blob/main/docs/reference.md) for all hooks and commands. Design principles, architecture, and trust boundaries are documented in [docs/PRODUCT.md](https://github.com/t-0hmura/labmemo/blob/main/docs/PRODUCT.md), [docs/DESIGN.md](https://github.com/t-0hmura/labmemo/blob/main/docs/DESIGN.md), and [docs/SECURITY.md](https://github.com/t-0hmura/labmemo/blob/main/docs/SECURITY.md).
 
 
 ## License

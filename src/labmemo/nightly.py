@@ -105,7 +105,8 @@ def nightly(m, rotate=True, catalog=True, today=None, apply=False):
                                            for s in fulltext.shelves(m, writable_only=True)
                                            if os.path.isdir(s["root"]) and fulltext.catalog_differs(m, s["root"])])
     if apply:                                       # the statements of past sessions, by ledger.keep_days
-        from . import ledger
+        from . import index as ref_index, ledger
+        ref_index.prune_old_indexes(m)
         step("statements", lambda: [m.words.statements_archived % n for n in [ledger.archive_expired(m)] if n])
     from . import judge
     step("approved cases", lambda: judge.approved_cases(m))
@@ -193,8 +194,39 @@ def _decision_label(r, v):
     return "%s%s (%s)" % (r["id"], v.choice_tag(r.get("by")), _location(r))
 
 
-def _candidate_row(v, labels, shared, index, action):
-    words = sorted(shared, key=lambda u: (-index.weights[u], u))
+def _readable_shared(shared, texts, weights):
+    """Merge overlapping CJK 2-grams into the full shared words that appear across all ``texts`` so human reports
+    show ``ファイル`` or ``トークン`` instead of ``ァイ、イル、ファ``."""
+    ordered = sorted(shared, key=lambda u: (-weights[u], u))
+    if not texts:
+        return ordered
+    normed = [t.lower() for t in texts]
+    cjk_grams = {u for u in shared if not u.isascii() and len(u) == 2}
+    if len(cjk_grams) < 2:
+        return ordered
+    merged, covered = {}, set()
+    first = normed[0]
+    for i in range(len(first) - 1):
+        if first[i:i + 2] not in cjk_grams:
+            continue
+        j = i + 2
+        while j < len(first) and first[j - 1:j + 1] in cjk_grams:
+            j += 1
+        span = first[i:j]
+        if len(span) > 2 and all(span in t for t in normed[1:]):
+            grams_in = {span[k:k + 2] for k in range(len(span) - 1)}
+            w = max(weights.get(g, 0.0) for g in grams_in)
+            if span not in merged or w > merged[span]:
+                merged[span] = w
+            covered |= grams_in
+    # Keep only maximal merged spans (drop a substring of another merged span)
+    maximal = {s: w for s, w in merged.items() if not any(s != other and s in other for other in merged)}
+    kept = [(u, weights[u]) for u in shared if u not in covered] + list(maximal.items())
+    return [u for u, _ in sorted(kept, key=lambda uw: (-uw[1], uw[0]))]
+
+
+def _candidate_row(v, labels, shared, index, action, texts=None):
+    words = _readable_shared(shared, texts, index.weights)
     return v.nightly_candidate % (v.list_separator.join(labels), v.list_separator.join(words), action)
 
 
@@ -232,17 +264,19 @@ def _incident_groups(m):
     for r in sorted(m.records.values(), key=lambda r: r["id"]):
         if r["project"] not in m.projects or r["kind"] not in ("incident", "log"):
             continue
+        if v.incident_minor_marker in r["title"]:
+            continue  # minor slips fixed inside the session need no new shared rule proposal
         if prefix.match(r["title"]) and not r["title"].startswith(v.incident_review_heading):
             records.append(r)
             texts.append("\n".join([prefix.sub("", r["title"]), *cause.findall(r["text"])]))
     index = _Overlap(texts)
     for group, shared in itertools.islice(_groups(index, INCIDENT_MIN), CANDIDATE_LIMIT):
-        yield [records[i] for i in group], shared, index
+        yield [records[i] for i in group], shared, index, [texts[i] for i in group]
 
 
 def incident_record_groups(m):
     """The groups of similar incidents (the candidates of similar_incidents), as lists of records."""
-    return [group for group, _, _ in _incident_groups(m)]
+    return [group for group, _, _, _ in _incident_groups(m)]
 
 
 def disagreements(m):
@@ -256,9 +290,9 @@ def disagreements(m):
 
 def similar_incidents(m):
     v = m.words
-    for group, shared, index in _incident_groups(m):
+    for group, shared, index, group_texts in _incident_groups(m):
         labels = ["%s %s (%s)" % (r["date"], r["title"], _location(r)) for r in group]
-        yield _candidate_row(v, labels, shared, index, v.nightly_incident_action)
+        yield _candidate_row(v, labels, shared, index, v.nightly_incident_action, group_texts)
 
 
 def shared_across_projects(m):
@@ -267,14 +301,16 @@ def shared_across_projects(m):
                    and r["project"] in m.projects]
     settled = [r for r in _active_decisions(m) if not premises.Marks(r["text"], v).open()]
     records = sorted(settled + constraints, key=lambda r: r["id"])
-    index = _Overlap(_content(r, v) for r in records)
+    raw_texts = [_content(r, v) for r in records]
+    index = _Overlap(raw_texts)
     rules = [_words(r["title"] + "\n" + r["text"]) for r in m.records.values()
              if r["kind"] == "rule" and r["scope"] == "global" and r["status"] == "active"]
     groups = _groups(index, SHARED_MIN, [r["project"] for r in records])
     uncovered = ((group, shared) for group, shared in groups
                  if not any(all(index.covers(i, rule) for i in group) for rule in rules))
     for group, shared in itertools.islice(uncovered, CANDIDATE_LIMIT):
-        yield _candidate_row(v, [_decision_label(records[i], v) for i in group], shared, index, v.nightly_shared_action)
+        yield _candidate_row(v, [_decision_label(records[i], v) for i in group], shared, index,
+                             v.nightly_shared_action, [raw_texts[i] for i in group])
 
 
 def replaced(m):

@@ -31,7 +31,7 @@ hook は、エージェントが tool を呼ばなくても会話に context を
 ### 設定
 
 - **開始時の project の現状**：作業ディレクトリを含むプロジェクトの状態は、開始時には出力しません。client がそのプロジェクトの `AGENTS.md` を自身で読み込むためです（Claude Code の v2.1.277 以降は、作業ディレクトリとその上位に `CLAUDE.md` がなければ直接読み込み、あれば `@AGENTS.md` の行から読み込みます）。開始時にも出力する場合は、設定に `"hook": {"startup_track": true}` を指定します。
-- **上限**：`"hook": {"layers": {…}}` で、各出力の上限（`state_max`、`state_entries`、`compact_state_max`、`rule_max`、`op_max`、`ref_lines`、`ref_max`、`ledger_max`）と引き継ぎの基準（`clear_ratio`、`clear_calls`、`clear_events`）を変更できます。
+- **上限**：`"hook": {"layers": {…}}` で、各出力の上限（`state_max`、`state_entries`、`compact_state_max`、`rule_max`、`op_max`、`ref_lines`、`ref_max`、`ledger_max`）と引き継ぎの基準（`clear_ratio`、`clear_calls`、`clear_events`）を変更できます。`"hook": {"total_max": N}` で 1 回の hook 出力全体の文字数上限を指定でき、`"hook": {"prompt_word_rules": false}` を設定すると発言内の語による規則予約を止め、実際のコマンド・パス・操作に一致したときだけ作業別の規則を出します。
 - **キャッシュの置き場**：`"cache_dir"`（環境変数 `LABMEMO_CACHE_DIR` が優先、既定は `state_dir`）で、解析済みの記録と語数キャッシュの保存先を指定します。hook の状態、保存した発言、報告は `state_dir` に残ります。
 - **判定のモデル**：`"judge": {"command": ["claude", "-p", "--model", "haiku"], "timeout": 120}` で、prompt を標準入力から読み取り JSON を 1 つ出力するコマンドを指定します。`labmemo judge` と `nightly` が、指示の下書き作成と記録の判定にこのモデルを使います。hook はこのモデルを呼びません。指定がないときは、これらの手順を省きます。
 - **既存の作業環境**：種類が `"harness"` の source を使うときは、既存の作業環境と labmemo のいずれか一方の hook を有効にします。
@@ -114,7 +114,7 @@ Claude Code で手順の失敗が通知されると、完了扱いが取り消�
 
 | コマンド | 説明 |
 |---|---|
-| `nightly [--apply] [--no-rotate] [--no-catalog] [--out FILE]` | 毎日の点検を一括で実行する。`--apply` を付けない限り記録は変更しない。`--apply` を付けると、各 `LOG.md` から前月以前の項目を移し、8 KB を超えた `AGENTS.md` の現状行も古い順にその `LOG.md` へ移す。あわせて、各本棚の `CATALOG.tsv` の書き出し、保存した発言と session のキャッシュのうち `ledger.keep_days` より古いファイルのアーカイブへの移動、30 日より古い検索語記録の削除を行う。点検は `--apply` の有無にかかわらず実行し、後の決定が本文で置き換え・訂正したのに `DECISIONS.md` に残っている決定の行、置き換え済みの決定への参照、異議への判断が残っている決定、前提が変わった有効な決定、直近 7 日間に変わった決定を引用する有効な決定、直近 30 日間の検索のうち今も該当する記録がないもの、壊れた参照、記録の形式の問題、incident の総ざらいの期限を報告する。また、承認済みの指示のうち、指示の変更・削除や対象の消失で hook がその対象に対して出力しなくなったものや、消えたファイル・記録日より後に 3 回以上の commit で変わったファイルを挙げている決定および incident の指示も報告する。さらに語の重なりから、似た incident のまとまり、複数のプロジェクトに共通する決定・制約（共通の規則の候補）と、`labmemo reconcile` を既定の引数で実行した場合の候補件数も示す。判定のモデルを指定している場合は、指示の下書き、原因が共通する incident の束とその指示行の差分も加える。報告は `<state_dir>/nightly.txt`（`--out` 指定時はそのファイル）にも書き出す。なお、題に `incident の総ざらい` を含む LOG 項目（`labmemo record log PROJECT "incident の総ざらい" …`）が総ざらいの記録となる。 |
+| `nightly [--apply] [--no-rotate] [--no-catalog] [--out FILE]` | 毎日の点検を一括で実行する。`--apply` を付けない限り記録は変更しない。`--apply` を付けると、各 `LOG.md` から前月以前の項目を移し、8 KB を超えた `AGENTS.md` の現状行も古い順にその `LOG.md` へ移す。あわせて、各本棚の `CATALOG.tsv` の書き出し、保存した発言と session のキャッシュのうち `ledger.keep_days` より古いファイルのアーカイブへの移動、30 日より古い検索語記録の削除、旧形式または 7 日を超えて未使用の SQLite 参照索引の削除を行う。点検は `--apply` の有無にかかわらず実行し、後の決定が本文で置き換え・訂正したのに `DECISIONS.md` に残っている決定の行、置き換え済みの決定への参照、異議への判断が残っている決定、前提が変わった有効な決定、直近 7 日間に変わった決定を引用する有効な決定、直近 30 日間の検索のうち今も該当する記録がないもの、壊れた参照、記録の形式の問題、incident の総ざらいの期限を報告する。また、承認済みの指示のうち、指示の変更・削除や対象の消失で hook がその対象に対して出力しなくなったものや、消えたファイル・記録日より後に 3 回以上の commit で変わったファイルを挙げている決定および incident の指示も報告する。さらに語の重なりから、似た incident のまとまり、複数のプロジェクトに共通する決定・制約（共通の規則の候補）と、`labmemo reconcile` を既定の引数で実行した場合の候補件数も示す。判定のモデルを指定している場合は、指示の下書き、原因が共通する incident の束とその指示行の差分も加える。報告は `<state_dir>/nightly.txt`（`--out` 指定時はそのファイル）にも書き出す。なお、題に `incident の総ざらい` を含む LOG 項目（`labmemo record log PROJECT "incident の総ざらい" …`）が総ざらいの記録となる。 |
 | `judge rules [-p PROJECT] [--limit N]`、`judge groups`、`judge approve N [--rule R] [--on PATH]…`、`judge cases`、`judge stale` | 実在するパスを挙げているが指示のない incident について、判定のモデルで指示を下書きする（下書きには、incident から写した文と実在する対象が必要）。原因が共通する incident の束についても指示を下書きし、番号を付ける。`approve` は提案された指示を（`--rule`・`--on` で修正した場合はその形で）incident に書き込み、承認済みの例として控える。`cases` は、指示の変更・削除や対象の消失により hook がその対象に対して出力しなくなった承認済みの指示を、`stale` は、記録後に消えたファイルか、記録後に 3 回以上の commit で変わったファイルを挙げている記録を一覧表示する。 |
 | `reconcile [PROJECT] [--limit N] [--json]` | 有効な記録のうち、元のファイルと照合すべき候補を、記録を変更せずに一覧表示する。`PROJECT` を省略すると設定済みの全プロジェクトを対象とする。対象は有効な決定、制約、`AGENTS.md` の現状と今後の作業の項目で、LOG、日付ディレクトリの記録、置き換え済みの決定は経緯として除外する。存在しないパスを指す記録、指しているファイル（設定済みのプロジェクトまたはホーム内）が記録日より後に更新された記録、記録日から 180 日を超えた有効な決定を、この優先順（同条件なら日付の古い順）で既定 20 件まで表示する。各行には ID・日付・理由・記録のファイルと行番号を示す。原文に番号がない現状・今後の作業も、表示された ID で該当する節を開ける。`--json` では同じ項目を持つオブジェクトの一覧を返す。 |
 | `statements [--older-than DAYS] [--archive] [--delete]` | 保存した発言の件数、合計バイト数、最古・最新の更新日、`DAYS` 日（既定は 30 日）より古いファイルの件数を表示する。`--archive` は該当ファイルを `<state_dir>/archive/hook/` に移し、`--delete` は削除する（いずれか一方のみ指定可能）。`--older-than 0` は保存した発言をすべて対象とする。 |
@@ -132,6 +132,7 @@ Claude Code で手順の失敗が通知されると、完了扱いが取り消�
 ## 開発
 
 ```bash
+python scripts/verify.py
 PYTHONPATH=src:tests python -m unittest discover -s tests
 ```
 

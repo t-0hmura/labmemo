@@ -1155,6 +1155,38 @@ def related(m, d, text, head, top=RELATED_TOP, limit=RELATED_MAX):
     return ([head] + rows if rows else []), ids
 
 
+def same_project_related(m, project, text, head, skip_ids=(), top=RELATED_TOP, limit=RELATED_MAX):
+    """Up to ``top`` active decisions of ``project`` (excluding ``skip_ids``) on the subject of ``text``,
+    so recording a decision surfaces overlapping or conflicting decisions in other sections of the same project."""
+    from . import premises
+    skip = set(skip_ids)
+    docs = [x for x in line_records(m, ("D",)) if x[0] == project and ("%s:%s" % (x[0], x[2])) not in skip]
+    hits = [h for h in _nearest(docs, text) if h[0] >= RELATED_MIN]
+    hits = [h for h in hits if os.path.isfile(h[1][4])][:top]
+    if not hits:
+        return [], []
+    room = max(40, (limit - len(head) - 1) // len(hits) - 1)
+    rows, ids = [], []
+    for _, (pj, kind, ident, date, path, line, t), g, w in hits:
+        rid = "%s:%s" % (pj, ident)
+        row = "%s %s:%d" % (ident, path, line)
+        if not _hidden(m, path):
+            row += m.words.choice_tag(m.records.get(rid, {}).get("by"))
+            challenge = premises.Marks(t, m.words).open()
+            over = len(row + premises.tag(m.words, [], challenge)) - room
+            if challenge and over > 0:
+                challenge = challenge[:max(0, len(challenge) - over - 1)] + "…"
+            row += premises.tag(m.words, [], challenge)
+            if room - len(row) - 3 >= 20:
+                row += " " + cut(DPREFIX.sub("", t), sorted(g, key=lambda u: -w[u]), room - len(row) - 3)
+        rows.append(row)
+        ids.append(rid)
+    while rows and len("\n".join([head] + rows)) > limit:
+        rows.pop()
+        ids.pop()
+    return ([head] + rows if rows else []), ids
+
+
 def _replaced_heads(m, p):
     """Map each pair of old and new decision IDs to the date in the archive heading."""
     out, cur = {}, None

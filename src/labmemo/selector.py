@@ -663,6 +663,8 @@ def hand_back(hk, h, st):
     rules this context has not had and the request does not carry, the call is handed back once with the rules in short
     form, for the agent to write what applies into the request. (A hook cannot add them itself: a call whose input a hook rewrote is not reviewed in auto mode.)"""
     from . import hook as H
+    if not hk.prompt_word_rules():
+        return ""
     lex, text = hk.lex, hk.request_text(h)
     req = hk.request(h)
     if not req:
@@ -683,7 +685,7 @@ def hand_back(hk, h, st):
         if s["name"] in carried:                            # the agent wrote them into the request itself
             shown[s["name"]] = {"sig": H.fsig(s["file"]), "when": stamp}
             hk.dirty = True
-    room = min(H.TOOL_MAX[hk.tool], cfg(hk, "rule_max")) - len(lex.layer_request) - 2
+    room = min(hk.tool_budget(), cfg(hk, "rule_max")) - len(lex.layer_request) - 2
     texts, given, missed = hk.pack([(s, "request") for s in new if s["name"] not in carried], room)
     if not texts:
         return ""
@@ -774,7 +776,8 @@ def on_event(hk, ev, h, st):
     refs = st.setdefault("refs", {})
     resumed = src == "resume" and not recover_work          # the client brings the context back as it was
     recap = bool(ev == "SessionStart" or src) and not resumed
-    budget = H.TOTAL[tool] - 200 - (len(hk.lead) + 2 if hk.lead else 0)
+    total_cap = hk.total_budget()
+    budget = total_cap - 200 - (len(hk.lead) + 2 if hk.lead else 0)
     states, tail, task, named, said = [], [], "", [], ""
     hk.dirty = True
     if ev == "SessionStart" and not resumed:
@@ -843,7 +846,7 @@ def on_event(hk, ev, h, st):
             if ids:
                 ss[k]["instructions"] = sorted(set(ss[k].get("instructions", ())) | set(ids))
         task = prompt.split(H.CTX_END, 1)[1] if worker and H.CTX_END in prompt else prompt
-        if task and not worker:                             # a prompt in a scene's words: its rules are due with the next tool call
+        if task and not worker and hk.prompt_word_rules():  # a prompt in a scene's words: its rules are due with the next tool call
             due = st.setdefault("due", [])
             due += [s["name"] for s in hk.uniq([x for x in hk.scenes if x["_words"] and x["_words"].search(task)])
                     if s["name"] not in due]
@@ -907,7 +910,7 @@ def on_event(hk, ev, h, st):
         block = pack_refs(hk, refs, items, lex.layer_refs_head, cfg(hk, "ref_lines"), min(cfg(hk, "ref_max"), max(0, room)))
         if block:
             blocks.append(block)
-    while blocks and len("\n\n".join(lead_ + blocks)) > H.TOTAL[tool]:
+    while blocks and len("\n\n".join(lead_ + blocks)) > total_cap:
         blocks.pop()
     sent_plans = blocks[plan_start:plan_start + len(plans)]
     if sent_plans:
@@ -1115,10 +1118,10 @@ def on_tool(hk, h, st):
     project_cmd = project_command(t.get("command", t.get("cmd")))
     writes = write_paths(h, name, t, cmd)
     hk.hold = False                                         # set when a rule given now must be read before the call runs
-    texts = hk.scene_texts(h, st, min(H.TOOL_MAX[hk.tool], cfg(hk, "rule_max")), project_cmd, writes)
+    texts = hk.scene_texts(h, st, min(hk.tool_budget(), cfg(hk, "rule_max")), project_cmd, writes)
     if name not in FETCH_TOOLS and name != "Agent":     # past incidents' rules and failures of the files of this call
         for make, cap in ((rule_block, "rule_max"), (fail_block, "ref_max")):
-            room = H.TOTAL[hk.tool] - 200 - sum(len(x) + 2 for x in texts)
+            room = hk.total_budget() - 200 - sum(len(x) + 2 for x in texts)
             block = make(hk, h, st, name, t, cmd, min(cfg(hk, cap), max(0, room)))
             if block:
                 texts.append(block)
@@ -1149,7 +1152,7 @@ def on_tool(hk, h, st):
                     work[p["track"]] = stamp
                     hk.dirty = True
                     if not shown.get(p["track"]) and os.path.realpath(fp) != os.path.realpath(p["track"].split("#")[0]):
-                        room = H.TOTAL[hk.tool] - 200 - sum(len(x) + 2 for x in texts)   # with the rules, within the total
+                        room = hk.total_budget() - 200 - sum(len(x) + 2 for x in texts)   # with the rules, within the total
                         s = hook_state(hk, p["track"], min(cfg(hk, "state_max"), room),
                                        compact=p["track"] in st.get("others", ())) if room >= 600 else ""
                         if s:
@@ -1173,7 +1176,7 @@ def on_tool(hk, h, st):
         sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
         found = name_refs(hk, text, ("paper", "knowledge")) if name in FETCH_TOOLS else name_refs(hk, text, ("paper",), True)
         items = [("fetch:" + k, line, path) for k, line, path in found]  # said again at the fetch itself
-        room = H.TOTAL[hk.tool] - 200 - sum(len(x) + 2 for x in texts)
+        room = hk.total_budget() - 200 - sum(len(x) + 2 for x in texts)
         block = pack_refs(hk, sub.setdefault("refs", {}), items, lex.layer_fetch, cfg(hk, "ref_lines"),
                           min(cfg(hk, "ref_max"), max(0, room)))
         if block:
@@ -1181,7 +1184,7 @@ def on_tool(hk, h, st):
     said = hk.request_text(h)
     if said:
         sub = st.setdefault("agents", {}).setdefault(str(h["agent_id"]), {}) if h.get("agent_id") else st
-        room = H.TOTAL[hk.tool] - 200 - sum(len(x) + 2 for x in texts)
+        room = hk.total_budget() - 200 - sum(len(x) + 2 for x in texts)
         block = pack_refs(hk, sub.setdefault("refs", {}), keyword_refs(hk, said, st.get("work") or {}), lex.layer_refs_head,
                           cfg(hk, "ref_lines"), min(cfg(hk, "ref_max"), max(0, room)))
         if block:

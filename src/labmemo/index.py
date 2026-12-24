@@ -115,6 +115,49 @@ def index_path(m):
     return os.path.join(d, "index-%s-v%d.sqlite" % (tag, VERSION))
 
 
+STALE_INDEX_DAYS = 7
+INDEX_NAME = re.compile(r"^index-[0-9a-f]{6}-v(\d+)\.sqlite$")
+
+
+def prune_old_indexes(m, keep_days=STALE_INDEX_DAYS, now=None):
+    """Remove superseded or unused SQLite reference index files from the index directory."""
+    active = os.path.realpath(index_path(m))
+    d = os.path.dirname(active)
+    if not os.path.isdir(d):
+        return 0
+    now = time.time() if now is None else float(now)
+    cutoff = now - keep_days * 86400
+    removed = 0
+    try:
+        names = list(os.listdir(d))
+    except OSError:
+        return 0
+    for name in names:
+        mm = INDEX_NAME.match(name)
+        if not mm:
+            continue
+        full = os.path.realpath(os.path.join(d, name))
+        if full == active:
+            continue
+        ver = int(mm.group(1))
+        try:
+            mtime = os.stat(full).st_mtime
+        except OSError:
+            continue
+        if ver != VERSION or mtime < cutoff:
+            unlinked = False
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.unlink(full + suffix)
+                    if not suffix:
+                        unlinked = True
+                except OSError:
+                    pass
+            if unlinked:
+                removed += 1
+    return removed
+
+
 def _sig(path):
     try:
         s = os.stat(path)

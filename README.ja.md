@@ -68,7 +68,7 @@ labmemo init --language ja
 
 クライアントを再起動し、プロンプトにプロジェクト名を入れて、いつもどおり作業してください。hookが作業開始時にproject の現状を、ツールの呼び出しに当たる作業別の規則を、会話の圧縮後にユーザーの発言を渡します。
 
-サンプルプロジェクトで試す手順は[docs/quickstart.ja.md](https://github.com/t-0hmura/labmemo/blob/main/docs/quickstart.ja.md)、既存プロジェクトの移行は[docs/migrate.ja.md](https://github.com/t-0hmura/labmemo/blob/main/docs/migrate.ja.md)、hookとコマンドの一覧は[docs/reference.ja.md](https://github.com/t-0hmura/labmemo/blob/main/docs/reference.ja.md)を参照してください。
+サンプルプロジェクトで試す手順は[docs/quickstart.ja.md](https://github.com/t-0hmura/labmemo/blob/main/docs/quickstart.ja.md)、既存プロジェクトの移行は[docs/migrate.ja.md](https://github.com/t-0hmura/labmemo/blob/main/docs/migrate.ja.md)、hookとコマンドの一覧は[docs/reference.ja.md](https://github.com/t-0hmura/labmemo/blob/main/docs/reference.ja.md)を参照してください。基本原則、内部構成、信頼境界は[docs/PRODUCT.ja.md](https://github.com/t-0hmura/labmemo/blob/main/docs/PRODUCT.ja.md)、[docs/DESIGN.ja.md](https://github.com/t-0hmura/labmemo/blob/main/docs/DESIGN.ja.md)、[docs/SECURITY.ja.md](https://github.com/t-0hmura/labmemo/blob/main/docs/SECURITY.ja.md)にまとめています。
 
 
 ## ライセンス

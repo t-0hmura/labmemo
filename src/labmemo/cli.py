@@ -1,6 +1,5 @@
 """The labmemo command line: what an agent calls from its shell, the hook's entry, and the owner's `review`."""
 
-import argparse
 import collections
 import json
 import os
@@ -371,6 +370,7 @@ def _modules():
 
 def _language(argv):
     """The configured language, read before the parser is built so that the help and argparse's messages are in it."""
+    import argparse
     config_arg = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
     config_arg.add_argument("--config")
     config_arg.add_argument("--space")
@@ -382,8 +382,31 @@ def _language(argv):
         return "en"
 
 
+def _fast_hook(argv):
+    """Fast path for client hook calls (`[--config PATH] hook claude|codex|agy`), skipping unrelated CLI imports and
+    full parser construction on every prompt and tool event."""
+    cfg, i, n = None, 0, len(argv)
+    while i < n:
+        arg = argv[i]
+        if arg == "--config" and i + 1 < n:
+            cfg, i = argv[i + 1], i + 2
+        elif arg.startswith("--config="):
+            cfg, i = arg[9:], i + 1
+        else:
+            break
+    if i + 2 == n and argv[i] == "hook" and argv[i + 1] in ("claude", "codex", "agy"):
+        from . import hook
+        return hook.main(argv[i + 1], cfg)
+    return None
+
+
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
+    argv = sys.argv[1:] if argv is None else list(argv)
+    fast = _fast_hook(argv)
+    if fast is not None:
+        return fast
+    import argparse
+    from .store import REVIEW_STATES
     language = _language(argv)
     set_language(language)
     p = argparse.ArgumentParser(prog=CONSOLE_SCRIPT, description=tx("Decisions, rules and know-how across projects, for coding agents."))
