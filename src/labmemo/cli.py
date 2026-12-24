@@ -388,11 +388,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0
 
     if cmd == "setup":
-        ws_opt = None
-        try:
-            ws_opt = load_workspace(args.config, space=args.space)
-        except ConfigError:
-            pass
+        ws_opt = None if args.uninstall else load_workspace(args.config, space=args.space)
         res = setup_client(args.client, ws=ws_opt, apply=args.apply, uninstall=args.uninstall)
         _emit(
             res,
@@ -430,7 +426,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             sp = ws.spaces[sp_name]
             pdir = expand(args.directory)
             pname = args.name.strip() or os.path.basename(pdir.rstrip(os.sep))
-            res = register_project_in_config(sp, pname, pdir, aliases=args.alias, domain=args.domain)
+            res = register_project_in_config(sp, pname, pdir, aliases=args.alias, domain=args.domain, ws=ws)
             _emit(
                 res,
                 as_json=args.json,

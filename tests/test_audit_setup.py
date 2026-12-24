@@ -1,0 +1,729 @@
+"""Regression tests for `init`, `join`, `project add`, `setup` (3 clients) and the `check` inventory."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from typing import Any, Iterator
+from unittest import mock
+
+import labmemo.setup as setup_mod
+from labmemo.cli import main
+from labmemo.config import ConfigError, load_workspace
+from labmemo.setup import (
+    check_workspace,
+    init_workspace,
+    join_shared_vault,
+    mount_shared_space,
+    register_project_in_config,
+    setup_client,
+)
+
+SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(setup_mod.__file__)))
+OWN_COMMAND = "labmemo hook claude"
+GUARD_COMMAND = "/opt/guard/block-rm.sh"
+
+
+def read_json(path: str) -> Any:
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def read_text(path: str) -> str:
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def write(path: str, content: Any) -> str:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(content if isinstance(content, str) else json.dumps(content))
+    return path
+
+
+def mode_of(path: str) -> int:
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def tree(root: str) -> dict[str, str]:
+    """Every path below ``root`` with its link target or content."""
+    out: dict[str, str] = {}
+    for base, dirs, files in os.walk(root):
+        for name in dirs + files:
+            p = os.path.join(base, name)
+            rel = os.path.relpath(p, root)
+            out[rel] = os.readlink(p) if os.path.islink(p) else ("<dir>" if os.path.isdir(p) else read_text(p))
+    return out
+
+
+class AuditSetupBase(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = os.path.realpath(tmp.name)
+        self.home = os.path.join(self.base, "home")
+        os.makedirs(self.home, mode=0o700)
+        self.claude_dir = os.path.join(self.home, ".claude")
+        self.codex_dir = os.path.join(self.home, ".codex")
+        self.agy_dir = os.path.join(self.home, ".gemini", "config")
+        env = {
+            "HOME": self.home,
+            "CLAUDE_CONFIG_DIR": self.claude_dir,
+            "CODEX_HOME": self.codex_dir,
+            "GEMINI_CONFIG_DIR": self.agy_dir,
+            "XDG_STATE_HOME": os.path.join(self.home, "state"),
+            "LABMEMO_CACHE_DIR": os.path.join(self.base, "cache"),
+            "PATH": os.path.join(self.base, "bin") + os.pathsep + os.environ.get("PATH", os.defpath),
+        }
+        self.exe = write(os.path.join(self.base, "bin", "labmemo"), "#!/bin/sh\n")
+        os.chmod(self.exe, 0o755)
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for var in ("LABMEMO_CONFIG", "LABMEMO_USER", "LABMEMO_WORKER", "HARNESS_SUBAGENT", "SHIELD_WORKER"):
+            os.environ.pop(var, None)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.home)
+        self.cfg = os.path.join(self.home, ".config", "labmemo", "config.json")
+        self.settings = os.path.join(self.claude_dir, "settings.json")
+
+    def run_cli(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            rc = main(list(args))
+        return rc, out.getvalue(), err.getvalue()
+
+    def lab_with_skill(self, name: str = "chem-lab", skill: str = "scaffold-split") -> str:
+        root = os.path.join(self.base, name)
+        init_workspace(shared_dir=root)
+        write(os.path.join(root, "skills", skill, "SKILL.md"), f"---\nname: {skill}\n---\n# {skill}\n")
+        return root
+
+
+class HookFileTests(AuditSetupBase):
+    def test_own_command_is_removed_and_sibling_hooks_stay(self) -> None:
+        init_workspace()
+        before = {
+            "hooks": {
+                "PreToolUse": [
+                    {
+                        "matcher": "Bash",
+                        "hooks": [
+                            {"type": "command", "command": GUARD_COMMAND},
+                            {"type": "command", "command": OWN_COMMAND},
+                        ],
+                    },
+                    {"hooks": [{"type": "command", "command": "~/bin/labmemo-hook-stats.sh"}]},
+                    {"hooks": [{"type": "command", "command": "labmemo hook claude | tee /tmp/x"}]},
+                ],
+                "Stop": [{"hooks": [{"type": "command", "command": "/env/bin/python -m labmemo --config /c.json hook claude"}]}],
+            }
+        }
+        write(self.settings, before)
+        for uninstall in (False, True):
+            setup_client("claude", ws=load_workspace(), apply=True, uninstall=uninstall)
+            data = read_json(self.settings)
+            commands = [h["command"] for g in data["hooks"]["PreToolUse"] for h in g["hooks"]]
+            self.assertIn(GUARD_COMMAND, commands)
+            self.assertIn("~/bin/labmemo-hook-stats.sh", commands)
+            self.assertIn("labmemo hook claude | tee /tmp/x", commands)
+            self.assertNotIn(OWN_COMMAND, commands)
+            self.assertEqual(commands.count(f"{self.exe} hook claude"), 0 if uninstall else 1)
+            self.assertNotIn("Stop", data["hooks"])
+        guard_group = next(g for g in data["hooks"]["PreToolUse"] if g["hooks"][0]["command"] == GUARD_COMMAND)
+        self.assertEqual(guard_group["matcher"], "Bash")
+
+    def test_agy_group_keeps_foreign_handlers_and_enabled_flag(self) -> None:
+        init_workspace()
+        hooks_p = write(
+            os.path.join(self.agy_dir, "hooks.json"),
+            {"labmemo": {"enabled": False, "PreInvocation": [{"type": "command", "command": GUARD_COMMAND}]}},
+        )
+        setup_client("agy", ws=load_workspace(), apply=True)
+        group = read_json(hooks_p)["labmemo"]
+        self.assertIs(group["enabled"], False)
+        self.assertEqual([h["command"] for h in group["PreInvocation"]], [GUARD_COMMAND, f"{self.exe} hook agy"])
+        setup_client("agy", apply=True, uninstall=True)
+        self.assertEqual(
+            read_json(hooks_p)["labmemo"],
+            {"enabled": False, "PreInvocation": [{"type": "command", "command": GUARD_COMMAND}]},
+        )
+
+    def test_first_backup_survives_later_runs(self) -> None:
+        init_workspace()
+        write(self.settings, {"model": "opus"})
+        first = setup_client("claude", ws=load_workspace(), apply=True)
+        self.assertEqual(first["backups"], [self.settings + ".bak"])
+        data = read_json(self.settings)
+        data["model"] = "sonnet"
+        write(self.settings, data)
+        setup_client("claude", apply=True, uninstall=True)
+        setup_client("claude", ws=load_workspace(), apply=True)
+        self.assertEqual(read_json(self.settings + ".bak"), {"model": "opus"})
+
+    def test_backup_never_holds_a_file_that_setup_created(self) -> None:
+        init_workspace()
+        join_shared_vault(self.lab_with_skill())
+        setup_client("all", ws=load_workspace(), apply=True)
+        setup_client("all", apply=True, uninstall=True)
+        self.assertEqual([p for p in tree(self.home) if p.endswith(".bak")], [])
+        write(self.settings, {"model": "opus"})
+        setup_client("claude", ws=load_workspace(), apply=True)
+        self.assertEqual(read_json(self.settings + ".bak"), {"model": "opus"})
+
+    def test_repeated_apply_changes_nothing(self) -> None:
+        init_workspace()
+        join_shared_vault(self.lab_with_skill())
+        setup_client("all", ws=load_workspace(), apply=True)
+        before = tree(self.home)
+        res = setup_client("all", ws=load_workspace(), apply=True)
+        self.assertEqual(tree(self.home), before)
+        self.assertEqual(res["backups"], [])
+
+    def test_uninstall_with_nothing_installed_changes_nothing(self) -> None:
+        setup_client("all", apply=True, uninstall=True)
+        self.assertEqual(tree(self.home), {})
+        write(self.settings, '{"hooks": {},   "model": "opus"}')
+        write(os.path.join(self.codex_dir, "hooks.json"), '{"hooks": {"Stop": []}}')
+        write(os.path.join(self.agy_dir, "skills.json"), '{"entries": [{"path": "/opt/skills"}]}')
+        write(os.path.join(self.agy_dir, "hooks.json"), '{"labmemo": {"enabled": false}}')
+        write(os.path.join(self.claude_dir, "skills", "labmemo", "SKILL.md"), "# my own labmemo notes\n")
+        write(os.path.join(self.home, ".agents", "skills", "labmemo", "extra.md"), "mine\n")
+        before = tree(self.home)
+        setup_client("all", apply=True, uninstall=True)
+        self.assertEqual(tree(self.home), before)
+
+    def test_agents_md_option_is_restored_on_uninstall(self) -> None:
+        init_workspace()
+        for previous in (None, "claude-md"):
+            original: dict[str, Any] = {"model": "opus"}
+            if previous:
+                original["pluginConfigs"] = {"agents-md@builtin": {"options": {"instructionFiles": previous}}}
+            write(self.settings, original)
+            setup_client("claude", ws=load_workspace(), apply=True)
+            setup_client("claude", ws=load_workspace(), apply=True)
+            opts = read_json(self.settings)["pluginConfigs"]["agents-md@builtin"]["options"]
+            self.assertEqual(opts["instructionFiles"], "claude-md-and-agents-md")
+            setup_client("claude", apply=True, uninstall=True)
+            self.assertEqual(read_json(self.settings), original)
+
+    def test_agents_md_option_set_by_the_user_stays(self) -> None:
+        init_workspace()
+        own = {"pluginConfigs": {"agents-md@builtin": {"options": {"instructionFiles": "claude-md-and-agents-md"}}}}
+        write(self.settings, own)
+        setup_client("claude", ws=load_workspace(), apply=True)
+        setup_client("claude", apply=True, uninstall=True)
+        self.assertEqual(read_json(self.settings), own)
+
+    def test_invalid_client_json_is_reported_and_kept(self) -> None:
+        init_workspace()
+        write(self.settings, "{ broken")
+        rc, _, err = self.run_cli("setup", "claude", "--apply")
+        self.assertEqual(rc, 2)
+        self.assertIn("settings.json", err)
+        self.assertEqual(read_text(self.settings), "{ broken")
+
+    def test_new_client_files_are_private_and_existing_modes_stay(self) -> None:
+        init_workspace()
+        join_shared_vault(self.lab_with_skill())
+        write(self.settings, {"model": "opus"})
+        os.chmod(self.settings, 0o640)
+        setup_client("all", ws=load_workspace(), apply=True)
+        self.assertEqual(mode_of(self.settings), 0o640)
+        for path in (
+            os.path.join(self.codex_dir, "hooks.json"),
+            os.path.join(self.agy_dir, "hooks.json"),
+            os.path.join(self.agy_dir, "skills.json"),
+        ):
+            self.assertEqual(mode_of(path), 0o600, path)
+
+
+class SkillFileTests(AuditSetupBase):
+    def skill_paths(self) -> dict[str, str]:
+        return {
+            "claude": os.path.join(self.claude_dir, "skills", "labmemo", "SKILL.md"),
+            "codex": os.path.join(self.home, ".agents", "skills", "labmemo", "SKILL.md"),
+            "agy": os.path.join(self.agy_dir, "skills", "labmemo", "SKILL.md"),
+        }
+
+    def test_existing_user_skill_is_neither_overwritten_nor_deleted(self) -> None:
+        init_workspace()
+        for client, path in self.skill_paths().items():
+            write(path, "# hand-written\n")
+            write(os.path.join(os.path.dirname(path), "notes.md"), "mine\n")
+            for apply in (False, True):
+                res = setup_client(client, ws=load_workspace(), apply=apply)
+                self.assertTrue(any(a.startswith("WARNING") and path in a for a in res["actions"]), res["actions"])
+            self.assertEqual(read_text(path), "# hand-written\n")
+            setup_client(client, apply=True, uninstall=True)
+            self.assertEqual(read_text(path), "# hand-written\n")
+            self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(path), "notes.md")))
+
+    def test_uninstall_removes_only_the_installed_skill_file(self) -> None:
+        init_workspace()
+        for client, path in self.skill_paths().items():
+            setup_client(client, ws=load_workspace(), apply=True)
+            self.assertTrue(os.path.isfile(path))
+            neighbor = write(os.path.join(os.path.dirname(path), "notes.md"), "mine\n")
+            setup_client(client, apply=True, uninstall=True)
+            self.assertFalse(os.path.exists(path))
+            self.assertTrue(os.path.isfile(neighbor))
+            os.unlink(neighbor)
+            setup_client(client, ws=load_workspace(), apply=True)
+            setup_client(client, apply=True, uninstall=True)
+            self.assertFalse(os.path.exists(os.path.dirname(path)))
+
+    def test_skill_edited_after_install_is_kept(self) -> None:
+        init_workspace()
+        path = self.skill_paths()["claude"]
+        setup_client("claude", ws=load_workspace(), apply=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("\n- lab addition\n")
+        edited = read_text(path)
+        setup_client("claude", ws=load_workspace(), apply=True)
+        self.assertEqual(read_text(path), edited)
+        setup_client("claude", apply=True, uninstall=True)
+        self.assertEqual(read_text(path), edited)
+
+    def test_skill_of_an_earlier_release_is_updated(self) -> None:
+        init_workspace()
+        path = write(self.skill_paths()["claude"], "# earlier release\n")
+        import hashlib
+
+        released = hashlib.sha256(b"# earlier release\n").hexdigest()
+        with mock.patch.object(setup_mod, "RELEASED_SKILL_SHA256", (released,)):
+            setup_client("claude", ws=load_workspace(), apply=True)
+        self.assertIn("name: labmemo", read_text(path))
+
+    def test_manual_symlink_is_not_adopted(self) -> None:
+        init_workspace()
+        lab = self.lab_with_skill()
+        join_shared_vault(lab)
+        target = os.path.join(lab, "skills", "scaffold-split")
+        link = os.path.join(self.claude_dir, "skills", "scaffold-split")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(target, link)
+        setup_client("claude", ws=load_workspace(), apply=True)
+        setup_client("claude", apply=True, uninstall=True)
+        self.assertEqual(os.readlink(link), target)
+
+    def test_managed_link_retargeted_by_the_user_is_kept(self) -> None:
+        init_workspace()
+        join_shared_vault(self.lab_with_skill())
+        setup_client("claude", ws=load_workspace(), apply=True)
+        link = os.path.join(self.claude_dir, "skills", "scaffold-split")
+        mine = os.path.join(self.base, "my-split")
+        os.makedirs(mine)
+        os.unlink(link)
+        os.symlink(mine, link)
+        setup_client("claude", ws=load_workspace(), apply=True)
+        self.assertEqual(os.readlink(link), mine)
+        setup_client("claude", apply=True, uninstall=True)
+        self.assertEqual(os.readlink(link), mine)
+
+    def test_links_of_an_unmounted_or_isolated_vault_are_removed(self) -> None:
+        init_workspace()
+        lab = self.lab_with_skill()
+        join_shared_vault(lab)
+        links = [os.path.join(d, "skills", "scaffold-split") for d in (self.claude_dir, os.path.join(self.home, ".agents"))]
+        agy_skills = os.path.join(self.agy_dir, "skills.json")
+        lab_entry = {"path": os.path.join(lab, "skills")}
+
+        def installed() -> list[bool]:
+            return [*(os.path.lexists(p) for p in links), lab_entry in read_json(agy_skills)["entries"]]
+
+        write(agy_skills, {"entries": [{"path": "/opt/own-skills"}]})
+        setup_client("all", ws=load_workspace(), apply=True)
+        self.assertEqual(installed(), [True, True, True])
+
+        shared_cfg = os.path.join(lab, ".labmemo", "config.json")
+        raw = read_json(shared_cfg)
+        write(shared_cfg, {**raw, "isolated": True})
+        setup_client("all", ws=load_workspace(), apply=False)
+        self.assertEqual(installed(), [True, True, True])
+        setup_client("all", ws=load_workspace(), apply=True)
+        self.assertEqual(installed(), [False, False, False])
+
+        write(shared_cfg, raw)
+        setup_client("all", ws=load_workspace(), apply=True)
+        self.assertEqual(installed(), [True, True, True])
+        personal = read_json(self.cfg)
+        write(self.cfg, {**personal, "spaces": {}})
+        setup_client("all", ws=load_workspace(), apply=True)
+        self.assertEqual(installed(), [False, False, False])
+        self.assertEqual(read_json(agy_skills)["entries"], [{"path": "/opt/own-skills"}])
+
+    def test_agy_entry_written_by_the_user_survives_uninstall(self) -> None:
+        init_workspace()
+        lab = self.lab_with_skill()
+        join_shared_vault(lab)
+        own = {"entries": [{"path": os.path.join(lab, "skills")}]}
+        agy_skills = write(os.path.join(self.agy_dir, "skills.json"), own)
+        setup_client("agy", ws=load_workspace(), apply=True)
+        setup_client("agy", ws=load_workspace(), apply=True, uninstall=True)
+        self.assertEqual(read_json(agy_skills), own)
+
+
+class InstalledSkillSourceTests(AuditSetupBase):
+    def install_layout(self, *, with_skill: bool) -> tuple[str, str]:
+        """A user-site style layout: site-packages with RECORD, data files under a different prefix."""
+        site = os.path.join(self.base, "userbase", "lib", "python", "site-packages")
+        shutil.copytree(
+            os.path.join(SRC_DIR, "labmemo"),
+            os.path.join(site, "labmemo"),
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        rel = "../../../share/labmemo/skill/labmemo/SKILL.md"
+        info = os.path.join(site, "labmemo-0.2.0.dist-info")
+        write(os.path.join(info, "METADATA"), "Metadata-Version: 2.1\nName: labmemo\nVersion: 0.2.0\n")
+        write(os.path.join(info, "RECORD"), f"{rel},,\nlabmemo/setup.py,,\n")
+        if with_skill:
+            write(os.path.normpath(os.path.join(site, rel)), "# skill of this installation\n")
+        old_prefix = os.path.join(self.base, "old-prefix")
+        write(os.path.join(old_prefix, "share", "labmemo", "skill", "labmemo", "SKILL.md"), "# older skill\n")
+        return site, old_prefix
+
+    def run_setup(self, site: str, prefix: str) -> subprocess.CompletedProcess[str]:
+        code = f"import sys; sys.prefix = {prefix!r}; from labmemo.cli import main; raise SystemExit(main(sys.argv[1:]))"
+        return subprocess.run(
+            [sys.executable, "-B", "-c", code, "setup", "claude", "--apply"],
+            env=dict(os.environ, PYTHONPATH=site),
+            cwd=self.home,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_skill_comes_from_the_installed_distribution(self) -> None:
+        proc = self.run_setup(*self.install_layout(with_skill=True))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            read_text(os.path.join(self.claude_dir, "skills", "labmemo", "SKILL.md")), "# skill of this installation\n"
+        )
+
+    def test_missing_skill_fails_clearly(self) -> None:
+        proc = self.run_setup(*self.install_layout(with_skill=False))
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertIn("SKILL.md", proc.stderr)
+        self.assertFalse(os.path.exists(self.settings))
+
+
+class CodexAndConfigBindingTests(AuditSetupBase):
+    def test_codex_toml_is_parsed_and_never_rewritten(self) -> None:
+        init_workspace()
+        toml_p = os.path.join(self.codex_dir, "config.toml")
+        cases = {
+            "# codex_hooks = false is the old name\nmodel = 'x'\n": False,
+            "features = { web_search = true }\n": False,
+            "[features]\nhooks = true\n": False,
+            "# Reference: see [features] in the docs\nmodel = 'x'\n": False,
+            "[features]\ncodex_hooks = false\n": True,
+            "[features]\nhooks = false\n": True,
+            "features = { hooks = false }\n": True,
+        }
+        for content, disabled in cases.items():
+            write(toml_p, content)
+            res = setup_client("codex", ws=load_workspace(), apply=True)
+            warned = [a for a in res["actions"] if a.startswith("WARNING") and toml_p in a]
+            self.assertEqual(bool(warned), disabled, (content, res["actions"]))
+            self.assertEqual(read_text(toml_p), content)
+        os.unlink(toml_p)
+        res = setup_client("codex", ws=load_workspace(), apply=True)
+        self.assertFalse(os.path.exists(toml_p))
+        self.assertTrue(any("/hooks" in a for a in res["actions"]))
+
+    def test_invalid_codex_toml_is_reported(self) -> None:
+        init_workspace()
+        write(os.path.join(self.codex_dir, "config.toml"), "[features\n")
+        rc, _, err = self.run_cli("setup", "codex", "--apply")
+        self.assertEqual(rc, 2)
+        self.assertIn("config.toml", err)
+        self.assertFalse(os.path.exists(os.path.join(self.codex_dir, "hooks.json")))
+
+    def test_chosen_config_is_bound_into_the_hook_command(self) -> None:
+        chosen = os.path.join(self.base, "my profile", "config.json")
+        init_workspace(config_path=chosen)
+        expected = f"{self.exe} --config '{chosen}' hook claude"
+
+        def commands() -> set[str]:
+            hooks = read_json(self.settings)["hooks"]
+            return {h["command"] for groups in hooks.values() for g in groups for h in g["hooks"]}
+
+        self.assertEqual(self.run_cli("--config", chosen, "setup", "claude", "--apply")[0], 0)
+        self.assertEqual(commands(), {expected})
+        with mock.patch.dict(os.environ, {"LABMEMO_CONFIG": chosen}):
+            self.assertEqual(self.run_cli("setup", "claude", "--apply")[0], 0)
+        self.assertEqual(commands(), {expected})
+        init_workspace()
+        self.assertEqual(self.run_cli("setup", "claude", "--apply")[0], 0)
+        self.assertEqual(commands(), {f"{self.exe} hook claude"})
+
+    def test_hook_command_runs_without_the_install_directory_on_path(self) -> None:
+        init_workspace()
+        pdir = os.path.join(self.home, "work", "mol-prep")
+        register_project_in_config(load_workspace().personal, "mol-prep", pdir)
+        write(os.path.join(pdir, "json.py"), "raise RuntimeError('project file imported by the hook')\n")
+        client_env = dict(os.environ, PATH="/usr/bin:/bin", PYTHONPATH=SRC_DIR)
+        event = json.dumps({"hook_event_name": "SessionStart", "session_id": "s", "cwd": pdir, "source": "startup"})
+
+        def installed_command() -> str:
+            setup_client("claude", ws=load_workspace(), apply=True)
+            groups = read_json(self.settings)["hooks"]["SessionStart"]
+            self.assertEqual(len(groups), 1)
+            return groups[0]["hooks"][0]["command"]
+
+        def run_hook(command: str) -> str:
+            proc = subprocess.run(
+                command, shell=True, env=client_env, cwd=pdir, input=event, capture_output=True, text=True
+            )
+            return proc.stdout
+
+        write(self.exe, f'#!/bin/sh\nexec "{sys.executable}" -P -m labmemo "$@"\n')
+        self.assertEqual(installed_command(), f"{self.exe} hook claude")
+        self.assertIn("mol-prep", run_hook(installed_command()))
+
+        with mock.patch.dict(os.environ, {"PATH": os.path.join(self.base, "empty")}):
+            command = installed_command()
+            self.assertEqual(command, installed_command())
+        self.assertIn(sys.executable, command)
+        self.assertIn("mol-prep", run_hook(command))
+        setup_client("claude", apply=True, uninstall=True)
+        self.assertNotIn("hooks", read_json(self.settings))
+
+    def test_running_console_script_is_bound_before_another_one_on_path(self) -> None:
+        init_workspace()
+        running = write(os.path.join(self.base, "venv", "bin", "labmemo"), "#!/bin/sh\n")
+        os.chmod(running, 0o755)
+        with mock.patch.object(sys, "argv", [running, "setup", "claude"]):
+            setup_client("claude", ws=load_workspace(), apply=True)
+        command = read_json(self.settings)["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        self.assertEqual(command, f"{running} hook claude")
+
+    def test_configuration_errors_are_not_swallowed(self) -> None:
+        write(self.cfg, "{ broken")
+        rc, _, err = self.run_cli("setup", "claude", "--apply")
+        self.assertEqual(rc, 2)
+        self.assertIn("config.json", err)
+        self.assertFalse(os.path.exists(self.settings))
+        self.assertEqual(self.run_cli("setup", "claude", "--uninstall", "--apply")[0], 0)
+        rc, _, err = self.run_cli("--config", os.path.join(self.base, "missing.json"), "setup", "claude", "--apply")
+        self.assertEqual(rc, 2)
+        self.assertIn("missing.json", err)
+
+
+class RegistrationTests(AuditSetupBase):
+    def test_same_name_with_another_path_is_refused(self) -> None:
+        init_workspace()
+        first, second = (os.path.join(self.home, d, "virtual-screen") for d in ("a", "b"))
+        self.assertEqual(self.run_cli("project", "add", first)[0], 0)
+        rc, _, err = self.run_cli("project", "add", second)
+        self.assertEqual(rc, 2)
+        self.assertIn("--name", err)
+        self.assertEqual(read_json(self.cfg)["projects"], {"virtual-screen": first})
+        self.assertFalse(os.path.exists(second))
+        self.assertEqual(self.run_cli("project", "add", second, "--name", "virtual-screen-2")[0], 0)
+
+    def test_registering_again_keeps_aliases_and_domains(self) -> None:
+        init_workspace()
+        pdir = os.path.join(self.home, "work", "mol-prep")
+        self.run_cli("project", "add", pdir, "--alias", "desalt", "--domain", "cheminformatics")
+        self.assertEqual(self.run_cli("project", "add", pdir)[0], 0)
+        self.assertEqual(self.run_cli("project", "add", pdir, "--alias", "salts", "--domain", "curation")[0], 0)
+        spec = load_workspace().personal.projects["mol-prep"]
+        self.assertEqual(spec.aliases, ("desalt", "salts"))
+        self.assertEqual(spec.domains, ("cheminformatics", "curation"))
+
+    def test_table_registry_is_not_replaced(self) -> None:
+        init_workspace()
+        known = os.path.join(self.home, "work", "mol-prep")
+        os.makedirs(known)
+        write(os.path.join(os.path.dirname(self.cfg), "projects.tsv"), f"project\tpath\nmol-prep\t{known}\n")
+        raw = {**read_json(self.cfg), "projects": "projects.tsv"}
+        write(self.cfg, raw)
+        new = os.path.join(self.home, "work", "virtual-screen")
+        rc, _, err = self.run_cli("project", "add", new)
+        self.assertEqual(rc, 2)
+        self.assertIn("projects.tsv", err)
+        self.assertEqual(read_json(self.cfg), raw)
+        self.assertFalse(os.path.exists(new))
+
+    def test_join_refuses_a_mounted_name_with_another_path(self) -> None:
+        first = self.lab_with_skill(os.path.join("a", "chem-lab"))
+        second = self.lab_with_skill(os.path.join("b", "chem-lab"))
+        join_shared_vault(first)
+        for apply in (False, True):
+            with self.assertRaisesRegex(ConfigError, "--name"):
+                join_shared_vault(second, apply=apply)
+        self.assertEqual(read_json(self.cfg)["spaces"], {"chem-lab": first})
+        join_shared_vault(first)
+        join_shared_vault(second, name="chem-lab-b")
+        self.assertEqual(set(load_workspace().shared_spaces), {"chem-lab", "chem-lab-b"})
+
+    def test_join_keeps_list_form_spaces(self) -> None:
+        init_workspace()
+        first, second = self.lab_with_skill("chem-lab"), self.lab_with_skill("screen-team")
+        write(self.cfg, {**read_json(self.cfg), "spaces": [{"name": "chem-lab", "path": first}]})
+        join_shared_vault(second)
+        self.assertEqual(set(load_workspace().shared_spaces), {"chem-lab", "screen-team"})
+
+    def test_project_is_scaffolded_before_it_is_registered(self) -> None:
+        init_workspace()
+        pdir = os.path.join(self.home, "work", "mol-prep")
+        with mock.patch.object(setup_mod, "scaffold_project_files", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                register_project_in_config(load_workspace().personal, "mol-prep", pdir)
+        self.assertEqual(read_json(self.cfg)["projects"], {})
+
+    def test_init_keeps_a_config_written_while_waiting_for_the_lock(self) -> None:
+        real_lock = setup_mod.locked_dir
+        shared_root = os.path.join(self.base, "chem-lab")
+        shared_cfg = os.path.join(shared_root, ".labmemo", "config.json")
+        for path, kwargs in ((self.cfg, {}), (shared_cfg, {"shared_dir": shared_root})):
+            other = {"projects": {"mol-prep": "mol-prep"}}
+
+            @contextlib.contextmanager
+            def lock_after_other_process(*args: Any, **kw: Any) -> Iterator[str]:
+                with real_lock(*args, **kw) as held:
+                    write(path, other)
+                    yield held
+
+            with mock.patch.object(setup_mod, "locked_dir", lock_after_other_process):
+                init_workspace(**kwargs)
+            self.assertEqual(read_json(path), other)
+
+
+class IsolationTests(AuditSetupBase):
+    def nda(self, *, joined: bool = True) -> str:
+        root = os.path.join(self.base, "client-x")
+        init_workspace(shared_dir=root, isolated=True)
+        if joined:
+            join_shared_vault(root)
+        return root
+
+    def test_personal_or_team_project_inside_isolated_vault_is_refused(self) -> None:
+        lab = self.lab_with_skill()
+        root = os.path.join(lab, "client-x")
+        init_workspace(shared_dir=root, isolated=True)
+        join_shared_vault(lab)
+        join_shared_vault(root)
+        before = read_json(self.cfg)
+        pdir = os.path.join(root, "virtual-screen")
+        link = os.path.join(self.home, "link")
+        os.makedirs(pdir)
+        os.symlink(pdir, link)
+        for argv in (["project", "add", pdir], ["project", "add", link], ["--space", "chem-lab", "project", "add", pdir]):
+            rc, _, err = self.run_cli(*argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("client-x", err)
+        self.assertEqual(read_json(self.cfg), before)
+        self.assertEqual(self.run_cli("--space", "client-x", "project", "add", pdir)[0], 0)
+
+    def test_join_pins_isolation_and_never_clears_it(self) -> None:
+        root = self.nda()
+        pinned = {"path": root, "isolated": True}
+        self.assertEqual(read_json(self.cfg)["spaces"], {"client-x": pinned})
+        self.assertTrue(join_shared_vault(root)["isolated"])
+
+        plain = self.lab_with_skill("partner")
+        join_shared_vault(plain, isolated=True)
+        res = join_shared_vault(plain)
+        self.assertTrue(res["isolated"])
+        self.assertEqual(read_json(self.cfg)["spaces"]["partner"], {"path": plain, "isolated": True})
+        join_shared_vault(plain, name="partner-again")
+        self.assertTrue(load_workspace().shared_spaces["partner-again"].isolated)
+        mount_shared_space(load_workspace(), "partner", plain)
+        self.assertTrue(load_workspace().shared_spaces["partner"].isolated)
+
+    def test_init_isolated_on_an_ordinary_vault_is_refused(self) -> None:
+        lab = self.lab_with_skill()
+        rc, out, err = self.run_cli("init", "--shared", lab, "--isolated")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("isolated", err)
+        self.assertNotIn("isolated", read_json(os.path.join(lab, ".labmemo", "config.json")))
+        root = self.nda(joined=False)
+        self.assertTrue(init_workspace(shared_dir=root)["isolated"])
+        self.assertTrue(init_workspace(shared_dir=root, isolated=True)["isolated"])
+
+    def test_isolated_vault_is_closed_to_others(self) -> None:
+        old = os.umask(0o022)
+        self.addCleanup(os.umask, old)
+        root, lab = self.nda(joined=False), self.lab_with_skill()
+        for sub in ("", ".labmemo", "skills", "bookshelf", "knowledge"):
+            self.assertEqual(mode_of(os.path.join(root, sub)), 0o2770, sub)
+            self.assertEqual(mode_of(os.path.join(lab, sub)), 0o2775, sub)
+        self.assertEqual(mode_of(os.path.join(root, "inbox")), 0o3770)
+        self.assertEqual(mode_of(os.path.join(lab, "inbox")), 0o3775)
+        self.assertEqual(mode_of(os.path.join(root, ".labmemo", "config.json")), 0o660)
+        existing = os.path.join(self.base, "existing")
+        os.makedirs(existing)
+        os.chmod(existing, 0o750)
+        init_workspace(shared_dir=existing, isolated=True)
+        self.assertEqual(mode_of(existing), 0o750)
+        self.assertEqual(mode_of(os.path.join(existing, "knowledge")), 0o2770)
+
+    def test_lock_files_are_ignored_by_git(self) -> None:
+        lab = self.lab_with_skill()
+        ignored = read_text(os.path.join(lab, ".gitignore")).splitlines()
+        for name in (".record.lock", ".config.lock", ".inbox.lock", ".keywords.lock"):
+            self.assertIn(name, ignored)
+        write(os.path.join(lab, ".gitignore"), "*.sdf\n")
+        init_workspace(shared_dir=lab)
+        self.assertEqual(read_text(os.path.join(lab, ".gitignore")), "*.sdf\n")
+
+
+class CheckInventoryTests(AuditSetupBase):
+    def test_check_names_only_visible_vaults(self) -> None:
+        lab = self.lab_with_skill()
+        nda = os.path.join(self.base, "client-x")
+        init_workspace(shared_dir=nda, isolated=True)
+        write(os.path.join(nda, ".labmemo", "config.json"), {"isolated": True, "user": "x", "projects": {"series-z": "series-z"}})
+        join_shared_vault(lab)
+        join_shared_vault(nda)
+        write(self.cfg, {**read_json(self.cfg), "projects": {"solubility-qsar": "/nonexistent/solubility-qsar"}, "colour": 1})
+
+        personal = json.dumps(check_workspace(load_workspace()))
+        self.assertIn("solubility-qsar", personal)
+        self.assertNotIn("client-x", personal)
+        self.assertNotIn("series-z", personal)
+        inside = json.dumps(check_workspace(load_workspace(cwd=nda)))
+        self.assertIn("series-z", inside)
+        self.assertIn("stripped forbidden key", inside)
+        self.assertNotIn("solubility-qsar", inside)
+        self.assertNotIn("colour", inside)
+        self.assertNotIn("chem-lab", inside)
+
+    def test_check_leaves_out_projects_hidden_from_a_worker(self) -> None:
+        init_workspace()
+        names = {"private-screen": "missing.csv", "mol-prep": "absent.csv"}
+        for name, target in names.items():
+            pdir = os.path.join(self.home, "work", name)
+            register_project_in_config(load_workspace().personal, name, pdir)
+            write(
+                os.path.join(pdir, "DECISIONS.md"),
+                f"# {name}\n\n## Decisions\nD1 2026-12-25 · [Split] Scaffold split.\n  - depends: {name}:D9\n",
+            )
+            write(
+                os.path.join(pdir, "LOG.md"),
+                f"# {name}\n\n## 2026-12-25 incident: overwrite\n- Rule: keep the raw file\n- On: `{target}`\n",
+            )
+        os.unlink(os.path.join(self.home, "work", "private-screen", "AGENTS.md"))
+        listing = write(os.path.join(self.home, "restricted.txt"), os.path.join(self.home, "work", "private-screen") + "\n")
+        write(self.cfg, {**read_json(self.cfg), "restricted_lists": [listing]})
+        full = json.dumps(check_workspace(load_workspace())["warnings"])
+        self.assertGreaterEqual(full.count("private-screen:"), 3, full)
+        self.assertIn("no status file", full)
+        with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
+            seen = json.dumps(check_workspace(load_workspace())["warnings"])
+        self.assertNotIn("private-screen", seen)
+        self.assertIn("mol-prep:", seen)
+
+
+if __name__ == "__main__":
+    unittest.main()
