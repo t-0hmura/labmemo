@@ -1229,3 +1229,8 @@ def _prepend_log_entry(cur_text: str, section_lines: list[str], *, default_heade
     rest = "\n".join(lines[first_h2:]).strip()
     body = "\n".join(section_lines)
     return f"{head}\n\n{body}\n\n{rest}\n" if rest else f"{head}\n\n{body}\n"
+
+
+def with_index(lines: list[str], force: bool = False) -> list[str]:
+    """Legacy no-op compatibility helper for DECISIONS.md fixtures."""
+    return list(lines)
