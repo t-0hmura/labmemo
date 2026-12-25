@@ -14,7 +14,7 @@ labmemo [--version | -V] [--config PATH] [--space NAME] <COMMAND> ...
 ## 2. Primary commands (10 commands)
 
 ### `labmemo init`
-Initialize a personal configuration (`0600`) or, with `--shared`, a team vault (`02775` directories, a sticky `03775` `inbox/`, and a `0664` config). `--isolated` requires `--shared` and creates an NDA vault closed to users outside its group (`02770`, `03770`). A vault without a `.gitignore` gets one that lists the lock files of `labmemo`. Afterwards `labmemo` keeps the mode of every existing file and directory; a new one follows the umask, becomes group-writable inside a setgid group-writable directory, and is never more open than its parent directory.
+Initialize a personal configuration (`0600`) or, with `--shared`, a team vault (`02775` directories, a sticky `03775` `inbox/`, and a `0664` config). `--isolated` requires `--shared` and creates an NDA vault closed to users outside its group (`02770`, `03770`). A vault without a `.gitignore` gets one that lists the lock files of `labmemo`. `init`, `join`, and `check` warn when the root or `inbox/` of an isolated vault is open to users outside its group; they change no mode. Afterwards `labmemo` keeps the mode of every existing file and directory; a new one follows the umask, becomes group-writable inside a setgid group-writable directory, and is never more open than its parent directory.
 
 ```bash
 labmemo init [--shared DIR] [--isolated] [--language {en,ja}] [--user NAME] [--json]
@@ -28,7 +28,7 @@ labmemo join <DIRECTORY> [--name NAME] [--isolated] [--language {en,ja}] [--user
 ```
 
 ### `labmemo setup`
-Preview, apply, or uninstall passive three-event hooks, `skills/labmemo/SKILL.md`, and custom `skills/` links for coding agent clients. Dry-run by default. `--apply` keeps a `.bak` copy of a client file from before its first change. The hooks call `labmemo` by absolute path, so run `labmemo setup all --apply` again after reinstalling `labmemo` in another location (Codex then asks to trust the changed hooks in `/hooks`). A configuration chosen with `--config` or `LABMEMO_CONFIG` is written into the hook command. `--uninstall` removes only the hooks, skill file, and links that `setup` installed, and restores the earlier value of the Claude Code option for loading `AGENTS.md`.
+Preview, apply, or uninstall passive three-event hooks, `skills/labmemo/SKILL.md`, and custom `skills/` links for coding agent clients. Dry-run by default. `--apply` keeps a `.bak` copy of a client file from before its first change. The hooks start the `labmemo` that ran `setup`, by absolute path, so run `labmemo setup all --apply` again after reinstalling `labmemo` in another location (Codex then asks to trust the changed hooks in `/hooks`). A configuration chosen with `--config` or `LABMEMO_CONFIG` is written into the hook command. `--uninstall` removes only the hooks, skill file, and links that `setup` installed, and restores the earlier value of the Claude Code option for loading `AGENTS.md`. A skill of a shared vault that resolves outside the vault is not linked; for `agy`, which reads the whole registered directory, `setup` prints a note instead.
 
 ```bash
 labmemo setup {claude,codex,agy,all} [--apply] [--uninstall] [--json]

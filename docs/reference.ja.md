@@ -14,7 +14,7 @@ labmemo [--version | -V] [--config PATH] [--space NAME] <COMMAND> ...
 ## 2. コマンド一覧（全10コマンド）
 
 ### `labmemo init`
-個人設定（`0600`）を初期化します。`--shared` を付けると共用 Vault（ディレクトリ `02775`、sticky `03775` の `inbox/`、設定 `0664`）を初期化します。`--isolated` は `--shared` と併せて指定し、グループ外のユーザーから読めない NDA Vault（`02770`、`03770`）を作ります。Vault に `.gitignore` が無い場合は、`labmemo` の lock ファイルを除外する `.gitignore` を作成します。初期化の後、`labmemo` は既存のファイルとディレクトリの権限を変更しません。新規のファイルとディレクトリは umask に従い、setgid かつグループ書き込み可のディレクトリの中ではグループ書き込み可になり、親ディレクトリより広い権限にはなりません。
+個人設定（`0600`）を初期化します。`--shared` を付けると共用 Vault（ディレクトリ `02775`、sticky `03775` の `inbox/`、設定 `0664`）を初期化します。`--isolated` は `--shared` と併せて指定し、グループ外のユーザーから読めない NDA Vault（`02770`、`03770`）を作ります。Vault に `.gitignore` が無い場合は、`labmemo` の lock ファイルを除外する `.gitignore` を作成します。隔離 Vault のルートまたは `inbox/` がグループ外のユーザーに開いている場合、`init`・`join`・`check` は警告を出し、権限は変更しません。初期化の後、`labmemo` は既存のファイルとディレクトリの権限を変更しません。新規のファイルとディレクトリは umask に従い、setgid かつグループ書き込み可のディレクトリの中ではグループ書き込み可になり、親ディレクトリより広い権限にはなりません。
 
 ```bash
 labmemo init [--shared DIR] [--isolated] [--language {en,ja}] [--user NAME] [--json]
@@ -28,7 +28,7 @@ labmemo join <DIRECTORY> [--name NAME] [--isolated] [--language {en,ja}] [--user
 ```
 
 ### `labmemo setup`
-各クライアントへの 3 受動 hook、`skills/labmemo/SKILL.md`、および共用・個人の独自 `skills/` の登録内容を確認・適用・解除します。既定は dry-run です。`--apply` は、クライアントの設定ファイルを初めて変更する前の内容を `.bak` に残します。hook は `labmemo` を絶対パスで呼び出すため、`labmemo` を別の場所に入れ直した後は `labmemo setup all --apply` を再実行します（Codex では `/hooks` で変更後の hook を信頼し直します）。`--config` または `LABMEMO_CONFIG` で選んだ設定ファイルは、hook のコマンドにも書き込まれます。`--uninstall` は、`setup` が登録した hook・skill ファイル・リンクだけを削除し、Claude Code の `AGENTS.md` 読み込みオプションを元の値に戻します。
+各クライアントへの 3 受動 hook、`skills/labmemo/SKILL.md`、および共用・個人の独自 `skills/` の登録内容を確認・適用・解除します。既定は dry-run です。`--apply` は、クライアントの設定ファイルを初めて変更する前の内容を `.bak` に残します。hook は、`setup` を実行した `labmemo` を絶対パスで起動するため、`labmemo` を別の場所に入れ直した後は `labmemo setup all --apply` を再実行します（Codex では `/hooks` で変更後の hook を信頼し直します）。`--config` または `LABMEMO_CONFIG` で選んだ設定ファイルは、hook のコマンドにも書き込まれます。`--uninstall` は、`setup` が登録した hook・skill ファイル・リンクだけを削除し、Claude Code の `AGENTS.md` 読み込みオプションを元の値に戻します。共用 Vault の skill のうち Vault の外へ解決されるものはリンクしません。登録したディレクトリ全体を読む `agy` では、注意だけを表示します。
 
 ```bash
 labmemo setup {claude,codex,agy,all} [--apply] [--uninstall] [--json]
