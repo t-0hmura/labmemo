@@ -198,6 +198,21 @@ class ModeTests(Base):
             self.assertFalse(free(lock_path))
         self.assertTrue(free(lock_path))
 
+    def test_index_directory_that_cannot_be_written_is_skipped(self) -> None:
+        named = self.mkdir("named-index", 0o700)
+        fallback = self.mkdir("tmp", 0o700)
+        os.environ["LABMEMO_CACHE_DIR"] = named
+        real_access = os.access
+
+        def no_write_to_named(path, mode, **kw):  # as inside a sandbox that mounts the directory read-only
+            if os.path.realpath(path) == named and mode & os.W_OK:
+                return False
+            return real_access(path, mode, **kw)
+
+        with mock.patch.dict(os.environ, {"TMPDIR": fallback}), mock.patch.object(os, "access", no_write_to_named):
+            self.assertEqual(cfg.local_index_dir(), os.path.join(fallback, f"labmemo-{os.getuid()}"))
+            self.assertEqual(cfg.local_index_dir(need_write=False), named)
+
     def test_index_directory_is_never_an_unchecked_fallback(self) -> None:
         with mock.patch.object(cfg, "is_network_fs", return_value=True):
             with self.assertRaises(ConfigError):

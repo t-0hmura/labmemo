@@ -349,8 +349,11 @@ def is_network_fs(path: str) -> bool:
     return False
 
 
-def local_index_dir(explicit: str | None = None) -> str:
+def local_index_dir(explicit: str | None = None, *, need_write: bool = True) -> str:
     """Return a private host-local directory for per-vault SQLite WAL files, never on NFS.
+
+    A candidate that cannot be written (a read-only sandbox) is skipped. With ``need_write`` false, the first
+    existing candidate that can be read is returned instead, for opening an index read-only.
 
     A directory labmemo creates, and its own ``labmemo-<uid>`` under the temporary directory, are `0700`. An existing
     directory named by the configuration or the environment keeps its mode and is used only when nobody else can
@@ -373,6 +376,11 @@ def local_index_dir(explicit: str | None = None) -> str:
             continue
         try:
             existed = os.path.isdir(cand)
+            if not need_write:
+                st = os.lstat(cand)
+                if stat.S_ISDIR(st.st_mode) and st.st_uid == uid and os.access(cand, os.R_OK | os.X_OK):
+                    return cand
+                continue
             os.makedirs(cand, mode=0o700, exist_ok=True)
             st = os.lstat(cand)
             if not (stat.S_ISDIR(st.st_mode) and st.st_uid == uid):
@@ -382,6 +390,8 @@ def local_index_dir(explicit: str | None = None) -> str:
                     continue  # others can write there: not a place for a private index
             else:
                 os.chmod(cand, 0o700)
+            if not os.access(cand, os.W_OK | os.X_OK):
+                continue  # a read-only mount or sandbox: the index cannot be built here
             return cand
         except OSError:
             continue
@@ -723,8 +733,10 @@ class Workspace:
         h = short_hash(f"{os.path.realpath(self.config_path)}|{sp.db_signature()}", 10)
         return os.path.join(self.local_index_dir(), f"vault-{safe}-{h}-v2.sqlite")
 
-    def local_index_dir(self) -> str:
+    def local_index_dir(self, *, need_write: bool = True) -> str:
         """The host-local index directory, honoring the ``index_dir`` / ``cache_dir`` configuration keys."""
+        if not need_write:
+            return local_index_dir(self.index_dir or None, need_write=False)
         chosen = local_index_dir(self.index_dir or None)
         wanted = self.index_dir or os.environ.get("LABMEMO_CACHE_DIR") or os.environ.get("LABMEMO_INDEX_DIR")
         if wanted and os.path.realpath(expand(wanted)) != os.path.realpath(chosen):
