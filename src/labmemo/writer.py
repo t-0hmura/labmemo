@@ -38,8 +38,13 @@ from .parse import (
     REJECT_HEAD_RE,
     RESTS_INLINE_RE,
     STATE_HEAD_RE,
+    STATUS_END_RE,
+    STATUS_FIELD_RE,
+    STATUS_WORDS,
     TODO_HEAD_RE,
+    _own_text,
     _parse_front_matter,
+    _take_legacy_relations,
     normalize_rule_target,
 )
 from .shelf import (
@@ -105,6 +110,41 @@ def _after_commit(result: dict[str, Any], step: str) -> Iterator[None]:
         yield
     except (OSError, ValueError, sqlite3.Error) as exc:
         result.setdefault("write_warnings", []).append(f"The record is saved, but {step} failed: {exc}")
+
+
+def _require_own(ws: Workspace, sp: Space, *paths: str, home: str = "") -> None:
+    """Refuse record paths that lead out of vault ``sp``, before any of them is read or written.
+
+    A personal path must not resolve inside a mounted vault, unless that vault is open and also holds ``home``, the
+    root of the project. In a shared vault a linked file must sit in the link's own directory, as `atomic_write` asks.
+    """
+    for path in paths:
+        own = ws.may_index(sp, path)
+        if own and not sp.shared:
+            own = not any(
+                is_within(path, v.root) and not (home and is_within(home, v.root)) for v in ws.shared_spaces.values()
+            )
+        if not own:
+            raise WriteError(f"{path} leads out of vault '{sp.name}'; nothing was changed")
+        if sp.shared and os.path.islink(path) and not os.path.isdir(path):
+            if os.path.dirname(os.path.realpath(path)) != os.path.realpath(os.path.dirname(path)):
+                raise WriteError(f"{path} is a link to another directory of vault '{sp.name}'; nothing was changed")
+
+
+@contextlib.contextmanager
+def _project_lock(ws: Workspace, sp: Space, proj: ProjectSpec, *paths: str) -> Iterator[None]:
+    """Hold the record lock of ``proj``, entered only if its root and ``paths`` belong to its own vault."""
+    _require_own(ws, sp, proj.root, home=proj.root)
+    with _record_lock(proj.root, shared=sp.shared):
+        _require_own(ws, sp, *paths, home=proj.root)
+        yield
+
+
+def _entry_status(text: str) -> str:
+    """Status that the decision parser reads from ``text``, the part of a decision line after its date."""
+    own, _, _ = _take_legacy_relations(_own_text(text))
+    mark = STATUS_END_RE.search(text) or STATUS_FIELD_RE.search(own)
+    return STATUS_WORDS.get(next(g for g in mark.groups() if g).lower(), "superseded") if mark else "active"
 
 
 def _ensure_log_dir(proj_root: str, *, shared: bool) -> str:
@@ -191,11 +231,11 @@ def scaffold_project_files(proj: ProjectSpec, *, language: str = "en", shared: b
         ),
         os.path.join(proj.root, "LOG.md"): f"# {proj.name} — {L['log_title']}\n",
     }
-    if all(os.path.exists(fpath) for fpath in templates):
+    if all(os.path.lexists(fpath) for fpath in templates):
         return created
     with _record_lock(proj.root, shared=shared):
         for fpath, content in templates.items():
-            if not os.path.exists(fpath):
+            if not os.path.lexists(fpath):
                 atomic_write(fpath, content, shared=shared)
                 created.append(fpath)
     return created
@@ -281,11 +321,21 @@ class Writer:
         if sec := detect_secret(origin):
             raise WriteError(f"Refusing write containing {sec}")
 
+        attr_tail = "(agent)" if by_agent and not quote_1 else f'"{quote_1}"'
+        entry_text = f"{_title_prefix(title_1)}{summary_1} · {attr_tail}"
+        if (rep_ids or cor_ids) and (status := _entry_status(entry_text)) != "active":
+            raise WriteError(
+                f"The new entry reads as {status}, so it cannot take the place of {', '.join([*rep_ids, *cor_ids])}: "
+                f"record it without `--replaces` / `--corrects`, and replace the old decision when the new one is decided"
+            )
+        if kw_list:
+            self._keyword_table(sp)
+
         dec_path = os.path.join(proj.root, "DECISIONS.md")
         arch_path = os.path.join(proj.root, "log", "decisions_replaced.md")
         dt = self.today()
 
-        with _record_lock(proj.root, shared=sp.shared):
+        with _project_lock(self.ws, sp, proj, dec_path, os.path.dirname(arch_path), arch_path):
             cur_text = _read_for_update(dec_path)
             arch_text = _read_for_update(arch_path)
             if not cur_text:
@@ -314,8 +364,7 @@ class Writer:
                 moved_blocks.append("\n".join(lines[s_i:e_i]))
                 del lines[s_i:e_i]
 
-            attr_tail = "(agent)" if by_agent and not quote_1 else f'"{quote_1}"'
-            entry_lines = [f"{local_did} {dt} · {_title_prefix(title_1)}{summary_1} · {attr_tail}"]
+            entry_lines = [f"{local_did} {dt} · {entry_text}"]
             if rep_ids:
                 entry_lines.append(f"  - replaces: {', '.join(rep_ids)}")
             if cor_ids:
@@ -386,7 +435,7 @@ class Writer:
         if self.ws.user:
             block.append(f"  - by: {self.ws.user}")
 
-        with _record_lock(proj.root, shared=sp.shared):
+        with _project_lock(self.ws, sp, proj, dec_path):
             cur_text = _read_for_update(dec_path) or f"# {proj.name} — {L['decisions_title']}\n"
             lines = _insert_under_rejected(cur_text.splitlines(), block, rejected_heading=L["rejected"])
             atomic_write(dec_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
@@ -408,7 +457,7 @@ class Writer:
         arch_path = os.path.join(proj.root, "log", "decisions_replaced.md")
         dt = self.today()
 
-        with _record_lock(proj.root, shared=sp.shared):
+        with _project_lock(self.ws, sp, proj, dec_path, os.path.dirname(arch_path), arch_path):
             lines = _read_for_update(dec_path).splitlines()
             arch_text = _read_for_update(arch_path) or f"# {proj.name} — Replaced\n"
             span = _extract_entry_span(lines, short_did)
@@ -451,7 +500,7 @@ class Writer:
         dt = self.today()
         section_lines = [f"## {dt} {t1}", *[f"- {x}" for x in cleaned]]
 
-        with _record_lock(proj.root, shared=sp.shared):
+        with _project_lock(self.ws, sp, proj, log_path):
             cur = _read_for_update(log_path)
             updated = _prepend_log_entry(cur, section_lines, default_header=f"# {proj.name} — {L['log_title']}")
             atomic_write(log_path, updated, shared=sp.shared)
@@ -514,7 +563,7 @@ class Writer:
         log_path = os.path.join(proj.root, "LOG.md")
         dt = self.today()
 
-        with _record_lock(proj.root, shared=sp.shared):
+        with _project_lock(self.ws, sp, proj, track_path, log_path):
             raw = _read_for_update(track_path)
             if not raw:
                 raise WriteError(f"Project status file does not exist: {track_path}")
@@ -589,6 +638,7 @@ class Writer:
         self.ws.check_shared_write(sp, "\n".join([t1, b_clean, tag, target, self.ws.user]))
 
         kdir = sp.default_knowledge_dir
+        _require_own(self.ws, sp, kdir)
         makedirs_for(kdir, shared=sp.shared)
         dt = self.today()
         with _record_lock(kdir, shared=sp.shared):
@@ -597,6 +647,7 @@ class Writer:
                 digest = short_hash("\0".join([dt, t1, b_clean, tag, target, self.ws.user, str(attempt)]), 6)
                 stem = f"{kind}-{dt.replace('-', '')}-{digest}"
                 fpath = os.path.join(kdir, f"{stem}.md")
+                _require_own(self.ws, sp, fpath)
                 local_id = f"doc:{stem}"
                 fm = [
                     "---",
@@ -1392,11 +1443,17 @@ class Writer:
             "target_path": path,
         }
 
+    def _keyword_table(self, sp: Space) -> str:
+        """Path of the table that ``--keywords`` extends; a table that leads out of the vault is refused."""
+        path = sp.keyword_files[0] if sp.keyword_files else os.path.join(sp.default_knowledge_dir, "keywords.tsv")
+        _require_own(self.ws, sp, os.path.dirname(path), path)
+        return path
+
     def _append_keywords(self, sp: Space, rec_id: str, kws: list[str]) -> None:
         cleaned = [_one_line(k) for k in kws if _one_line(k)]
         if not cleaned:
             return
-        kw_path = sp.keyword_files[0] if sp.keyword_files else os.path.join(sp.default_knowledge_dir, "keywords.tsv")
+        kw_path = self._keyword_table(sp)
         parent = os.path.dirname(kw_path)
         makedirs_for(parent, shared=sp.shared)
         local_id = rec_id[len(sp.name) + 1 :] if sp.shared and rec_id.startswith(f"{sp.name}/") else rec_id
@@ -1732,12 +1789,11 @@ def tidy_workspace(
         for proj in sp.projects.values():
             if not os.path.isdir(proj.root) or ws.is_excluded(proj.root) or ws.is_hidden_for_caller(proj.root):
                 continue
+            log_p, tr_p = os.path.join(proj.root, "LOG.md"), proj.status_path
             try:
-                with _record_lock(proj.root, shared=sp.shared):
-                    log_p = os.path.join(proj.root, "LOG.md")
+                with _project_lock(ws, sp, proj, log_p, os.path.join(proj.root, "log"), tr_p):
                     if os.path.isfile(log_p):
-                        rotated_logs.extend(_rotate_project_log(proj.root, log_p, dt[:7], shared=sp.shared))
-                    tr_p = proj.status_path
+                        rotated_logs.extend(_rotate_project_log(ws, sp, proj, log_p, dt[:7]))
                     if os.path.isfile(tr_p) and os.path.getsize(tr_p) > 8192:
                         if _trim_track_to_8kb(proj, tr_p, log_p, dt, shared=sp.shared):
                             trimmed_tracks.append(tr_p)
@@ -1769,7 +1825,7 @@ def tidy_workspace(
     }
 
 
-def _rotate_project_log(proj_root: str, log_path: str, cur_month: str, *, shared: bool) -> list[str]:
+def _rotate_project_log(ws: Workspace, sp: Space, proj: ProjectSpec, log_path: str, cur_month: str) -> list[str]:
     lines = _read_for_update(log_path).splitlines()
     header: list[str] = []
     entries: list[tuple[str, list[str]]] = []
@@ -1800,9 +1856,10 @@ def _rotate_project_log(proj_root: str, log_path: str, cur_month: str, *, shared
     if not by_month:
         return []
 
-    log_dir = _ensure_log_dir(proj_root, shared=shared)
-    month_files = {ym: os.path.join(log_dir, f"{ym}.md") for ym in sorted(by_month)}
+    month_files = {ym: os.path.join(proj.root, "log", f"{ym}.md") for ym in sorted(by_month)}
+    _require_own(ws, sp, *month_files.values(), home=proj.root)
     month_texts = {ym: _read_for_update(mp).strip() for ym, mp in month_files.items()}
+    _ensure_log_dir(proj.root, shared=sp.shared)
     written: list[str] = []
     for ym, mp in month_files.items():
         existing = month_texts[ym]
@@ -1810,13 +1867,13 @@ def _rotate_project_log(proj_root: str, log_path: str, cur_month: str, *, shared
         chunks = ["\n".join(b).rstrip() for b in by_month[ym]]
         chunks = [c for c in chunks if not _contains_lines(existing, c.splitlines())]
         if chunks:
-            atomic_write(mp, "\n\n".join([existing or f"# {ym}", *chunks]) + "\n", shared=shared)
+            atomic_write(mp, "\n\n".join([existing or f"# {ym}", *chunks]) + "\n", shared=sp.shared)
         written.append(mp)
 
     head_str = "\n".join(header).rstrip() or "# Log"
     rem_str = "\n\n".join("\n".join(b).rstrip() for b in keep)
     new_log = (head_str + ("\n\n" + rem_str if rem_str else "")).rstrip() + "\n"
-    atomic_write(log_path, new_log, shared=shared)
+    atomic_write(log_path, new_log, shared=sp.shared)
     return written
 
 

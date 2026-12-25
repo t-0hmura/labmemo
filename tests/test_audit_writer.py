@@ -463,6 +463,215 @@ class CommitReportTests(WriterTestBase):
         self.assertIn("Use a random split", _read(dec))
 
 
+class ForeignLinkTests(WriterTestBase):
+    """Record paths that are links into another vault: nothing is read from there, written there, or moved."""
+
+    OLD_LOG = "# Log\n\n## 2026-10-12 Plate layout\n- Shifted rows\n\n## 2026-11-10 Salt stripping\n- 1204 salts\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.lead = os.path.join(self.nda, "lead-opt")
+        register_project_in_config(self.ws.shared_spaces["nda-vault"], "lead-opt", self.lead)
+        atomic_write(os.path.join(self.lead, "LOG.md"), "# Log\n\n## 2026-10-02 Confidential series\n- Series Z9\n")
+        atomic_write(os.path.join(self.lead, "DECISIONS.md"), "D1 2026-10-02 · Keep series Z9 · \"keep\"\n")
+        os.makedirs(os.path.join(self.nda, "knowledge"), exist_ok=True)
+        self.ws = load_workspace(self.cfg)
+        self.w = Writer(self.ws, self.db, today=TODAY)
+
+    @staticmethod
+    def tree(root: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for d, dirs, files in os.walk(root):
+            out.update({os.path.join(d, x): "dir" for x in dirs})
+            out.update({os.path.join(d, x): _read(os.path.join(d, x)) for x in files if not os.path.islink(os.path.join(d, x))})
+        return out
+
+    def link(self, path: str, target: str) -> None:
+        if os.path.islink(path) or os.path.isfile(path):
+            os.unlink(path)
+        elif os.path.isdir(path):
+            os.rename(path, f"{path}-before")
+        os.symlink(target, path)
+
+    @contextlib.contextmanager
+    def unchanged(self, *roots: str):
+        """The trees below ``roots`` are the same after the block, apart from the project's own lock file."""
+        before = [self.tree(r) for r in roots]
+        yield
+        for root, old in zip(roots, before):
+            new = {k: v for k, v in self.tree(root).items() if k in old or os.path.basename(k) != ".record.lock" or root == self.nda}
+            self.assertEqual(new, old)
+
+    def assert_skipped(self, project: str) -> None:
+        res = tidy_workspace(self.ws, self.db, today=TODAY)
+        self.assertEqual([s for s in res["skipped"] if f"'{project}'" in s], res["skipped"])
+        self.assertEqual(len(res["skipped"]), 1)
+        self.assertEqual((res["rotated_logs"], res["trimmed_tracks"]), ([], []))
+
+    def test_tidy_does_not_copy_a_foreign_log(self) -> None:
+        self.link(os.path.join(self.prep, "LOG.md"), os.path.join(self.lead, "LOG.md"))
+        with self.unchanged(self.nda, self.prep):
+            self.assert_skipped("chem-lab/mol-prep")
+            with self.assertRaisesRegex(WriteError, "LOG.md"):
+                self.w.log("chem-lab/mol-prep", "Salt stripping", ["done"])
+            with self.assertRaisesRegex(WriteError, "LOG.md"):
+                self.w.done("chem-lab/mol-prep", 1)
+
+    def test_log_directory_in_another_vault_receives_nothing(self) -> None:
+        self.w.decide("chem-lab/mol-prep", "Strip salts", "strip", sequential_id=True)
+        atomic_write(os.path.join(self.prep, "LOG.md"), self.OLD_LOG)
+        for target in (os.path.join(self.nda, "knowledge"), os.path.join(self.nda, "not-yet-there")):
+            with self.subTest(target=target):
+                self.link(os.path.join(self.prep, "log"), target)
+                with self.unchanged(self.nda, self.prep):
+                    self.assert_skipped("chem-lab/mol-prep")
+                    with self.assertRaisesRegex(WriteError, "log"):
+                        self.w.decide("chem-lab/mol-prep", "Keep salts", "keep", replaces=["D1"])
+                    with self.assertRaisesRegex(WriteError, "log"):
+                        self.w.retract("chem-lab/mol-prep", "D1", "No")
+
+    def test_personal_records_do_not_reach_a_mounted_vault(self) -> None:
+        w, name = self.w, "solubility-qsar"
+        for vault_proj in (self.lead, self.prep):
+            for fn, calls in (
+                ("DECISIONS.md", (
+                    lambda: w.decide(name, "Use a random split", "random"),
+                    lambda: w.reject(name, "Leave-one-out", "Too slow"),
+                    lambda: w.retract(name, "D1", "No"),
+                )),
+                ("LOG.md", (lambda: w.log(name, "Salt stripping", ["done"]), lambda: w.done(name, 1))),
+                ("AGENTS.md", (lambda: w.done(name, 1),)),
+            ):
+                path = os.path.join(self.qsar, fn)
+                own = _read(path)
+                self.link(path, os.path.join(vault_proj, fn))
+                for call in calls:
+                    with self.subTest(file=fn, vault=vault_proj), self.unchanged(self.nda, self.lab, self.qsar):
+                        with self.assertRaisesRegex(WriteError, fn):
+                            call()
+                os.unlink(path)
+                atomic_write(path, own)
+
+    def test_one_foreign_file_stops_every_step_of_tidy(self) -> None:
+        atomic_write(os.path.join(self.qsar, "LOG.md"), self.OLD_LOG)
+        self.link(os.path.join(self.qsar, "AGENTS.md"), os.path.join(self.lead, "AGENTS.md"))
+        with self.unchanged(self.nda, self.qsar):
+            self.assert_skipped("solubility-qsar")
+
+    def test_one_foreign_month_file_stops_the_rotation(self) -> None:
+        atomic_write(os.path.join(self.prep, "LOG.md"), self.OLD_LOG)
+        os.makedirs(os.path.join(self.prep, "log"))
+        self.link(os.path.join(self.prep, "log", "2026-11.md"), os.path.join(self.lead, "LOG.md"))
+        with self.unchanged(self.nda, self.prep):
+            self.assert_skipped("chem-lab/mol-prep")
+
+    def test_link_between_directories_of_a_shared_vault_is_refused_before_archiving(self) -> None:
+        other = os.path.join(self.lab, "assay-log.md")
+        atomic_write(other, self.OLD_LOG)
+        self.link(os.path.join(self.prep, "LOG.md"), other)
+        with self.unchanged(self.lab):
+            self.assert_skipped("chem-lab/mol-prep")
+
+    def test_project_directory_in_another_vault_gets_no_lock_file(self) -> None:
+        self.link(self.prep, self.lead)
+        with self.unchanged(self.nda):
+            self.assert_skipped("chem-lab/mol-prep")
+            with self.assertRaises(WriteError):
+                self.w.decide("chem-lab/mol-prep", "Strip salts", "strip")
+
+    def test_note_directory_in_another_vault_receives_nothing(self) -> None:
+        kdir = os.path.join(self.lab, "knowledge")
+        for target in (os.path.join(self.nda, "knowledge"), os.path.join(self.nda, "not-yet-there")):
+            with self.subTest(target=target):
+                self.link(kdir, target)
+                self.ws = load_workspace(self.cfg)
+                w = Writer(self.ws, self.db, today=TODAY)
+                with self.unchanged(self.nda, self.prep):
+                    with self.assertRaisesRegex(WriteError, "knowledge"):
+                        w.note("knowhow", "Salt stripping", "Strip first.", space="chem-lab")
+                    with self.assertRaisesRegex(WriteError, "knowledge"):
+                        w.decide("chem-lab/mol-prep", "Strip salts", "strip", keywords=["salt", "counterion"])
+
+    def test_note_file_in_another_vault_is_not_read_or_written(self) -> None:
+        note = self.w.note("knowhow", "Salt stripping", "Strip first.", space="chem-lab")["path"]
+        self.link(note, os.path.join(self.nda, "knowledge", "note.md"))
+        with self.unchanged(self.nda), self.assertRaisesRegex(WriteError, "knowledge"):
+            self.w.note("knowhow", "Salt stripping", "Strip first.", space="chem-lab")
+
+    def test_new_project_leaves_a_dangling_link_alone(self) -> None:
+        target = os.path.join(self.lead, "LOG-new.md")
+        self.link(os.path.join(self.qsar, "LOG.md"), target)
+        with self.unchanged(self.nda):
+            scaffold_project_files(self.ws.personal.projects["solubility-qsar"])
+
+    def test_links_inside_the_personal_area_still_work(self) -> None:
+        notes = os.path.join(self.base, "notes")
+        os.makedirs(notes)
+        for fn in ("DECISIONS.md", "LOG.md"):
+            self.link(os.path.join(self.qsar, fn), os.path.join(notes, fn))
+        os.symlink(notes, os.path.join(self.qsar, "log"))
+        self.w.decide("solubility-qsar", "Use a random split", "random")
+        self.w.decide("solubility-qsar", "Use a scaffold split", "scaffold", replaces=["D1"])
+        self.w.log("solubility-qsar", "Salt stripping", ["done"])
+        self.assertIn("scaffold split", _read(os.path.join(notes, "DECISIONS.md")))
+        self.assertIn("random split", _read(os.path.join(notes, "decisions_replaced.md")))
+        self.assertIn("Salt stripping", _read(os.path.join(notes, "LOG.md")))
+
+    def test_personal_project_kept_inside_a_shared_vault_still_records(self) -> None:
+        root = os.path.join(self.lab, "alice", "virtual-screen-2")
+        register_project_in_config(self.ws.personal, "virtual-screen-2", root)
+        w = Writer(load_workspace(self.cfg), self.db, today=TODAY)
+        w.decide("virtual-screen-2", "Dock with rigid receptors", "rigid", space="personal")
+        self.assertIn("rigid receptors", self.decisions(root))
+
+
+class HeldEntryTests(WriterTestBase):
+    HELD = (
+        {"title": "Pending"},
+        {"title": "On hold"},
+        {"title": "pending 2026-12-25 waiting for assay data"},
+        {"summary": "[Pending] Use a scaffold split"},
+        {"summary": "〔保留〕Use a scaffold split"},
+        {"summary": "【保留】Use a scaffold split"},
+        {"summary": "Use a scaffold split · [on hold]"},
+        {"summary": "replaces D9: [Pending] Use a scaffold split"},
+        {"title": "Retracted"},
+    )
+
+    def test_a_held_entry_replaces_and_corrects_nothing(self) -> None:
+        self.w.decide("solubility-qsar", "Use a random split", "random")
+        before = self.decisions(self.qsar)
+        for held in self.HELD:
+            for field in ("replaces", "corrects"):
+                with self.subTest(held=held, field=field), self.assertRaisesRegex(WriteError, "without `--replaces`"):
+                    self.w.decide(
+                        "solubility-qsar", held.get("summary", "Use a scaffold split"), "scaffold",
+                        title=held.get("title", ""), **{field: ["D1"]},
+                    )
+        self.assertEqual(self.decisions(self.qsar), before)
+        self.assertEqual(self.archive(self.qsar), "")
+        self.assertEqual(self.db.get_record("solubility-qsar:D1")["status"], "active")
+
+    def test_the_writer_and_the_parser_agree_on_the_status(self) -> None:
+        cases = [
+            *self.HELD,
+            {"title": "Pending assays"},
+            {"title": "保留"},
+            {"summary": "Keep pending compounds in the pool"},
+            {"summary": "Use the split [Pending] in the plan"},
+            {"summary": "Drop [2+2] products"},
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                summary, title = case.get("summary", "Use a scaffold split"), case.get("title", "")
+                for quote in ("the user said 〔保留〕", "[Pending]"):
+                    res = self.w.decide("solubility-qsar", summary, quote, title=title)
+                    status = self.db.get_record(res["id"])["status"]
+                    text = res["entry"].splitlines()[0].split(" · ", 1)[1]
+                    self.assertEqual(writer_mod._entry_status(text), status)
+                    self.assertEqual(status == "active", case not in self.HELD)
+
+
 class TidyTests(WriterTestBase):
     OLD_LOG = "# Log\n\n## 2026-11-10 Salt stripping\n- Stripped 1204 salts\n"
 
