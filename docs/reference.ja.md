@@ -10,6 +10,7 @@ labmemo [--version | -V] [--config PATH] [--space NAME] <COMMAND> ...
 
 - `--config PATH`：個人設定ファイルのパス（既定：`~/.config/labmemo/config.json` または `$LABMEMO_CONFIG`）。
 - `--space NAME`：対象 Vault（`personal`、マウントした共用 Vault 名 `chem-lab` 等、または `personal` と非隔離の共用 Vault を横断検索する `all`。共用 Vault の中では、`all` はその Vault だけを指します）。省略時は現在の作業ディレクトリを含む Vault（該当なしは `personal`）が選ばれます。別の Vault のプロジェクトに記録するときは、`--space NAME` を付けるか、`<vault>/<project>` の形またはプロジェクトのディレクトリのパスで指定します。プロジェクト名は alias より優先され、どのプロジェクトにも一致しない名前はエラーになります。
+- オプション名は省略せずに書きます。`--conf` のような短縮形はエラーになります。
 
 ## 2. コマンド一覧（全10コマンド）
 
@@ -80,6 +81,7 @@ labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status 
 
 - `--kind`：`decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf`（カスタム区分を含む本棚資料すべて）, `paper`, `thesis`, `slides`, `poster`, `document`, `form`, または任意のカスタム本棚区分（`grant` 等）。
 - `--status`：`active`（既定）, `pending`（保留の決定：`〔保留〕`・`[Pending]`・`- status: pending`）, `superseded`, `retracted`, `all`。
+- `-p`・`-k`・`-s` に指定できる値はそれぞれ 1 つです。同じ絞り込みの重複と、存在しない種類はエラーになります。
 
 ### `labmemo show`
 記録 ID（`solubility-qsar:D3`、`chem-lab/mol-prep:D-20261220-bob-4c1e`）、プロジェクト名またはプロジェクトのルートディレクトリ、あるいはファイルやサブディレクトリに紐づく再発防止の指示を表示します。対象省略時は作業ディレクトリのプロジェクトを表示します。記録 ID は大文字と小文字を区別せずに照合します。
@@ -90,7 +92,7 @@ labmemo show [TARGET ...] [--history] [--refs] [--task TEXT] [--command CMD] [--
 
 - `--history`：決定の `replaces` / `corrects` による置き換え・訂正系譜を時系列で表示します。
 - `--refs`：対象から出る参照、対象を引用または前提とする記録、および対象に間接的に依存する有効な決定（`depends` を最大 3 ホップ、可視 Vault を横断してたどる）を表示します。
-- `--task TEXT` / `--command CMD`：プロジェクト表示時に、作業内容に合う記録と `scenes.tsv` の作業規則を併記します。
+- `--task TEXT` / `--command CMD`：プロジェクト表示時に、作業内容に合う記録と、`scenes.tsv` の該当する作業規則の本文を併記します（`max_chars` まで。`--json` では全文）。
 - `--brief`：サブエージェント引き継ぎ向けに、目的と現状を省いた要約を出力します。付けない場合、`show PROJECT` はすべての制約を表示します。
 
 ### `labmemo record`
@@ -187,8 +189,8 @@ labmemo 0.1 が書いた設定はそのまま読み込みます。`store` と `e
 
 - `LABMEMO_CONFIG`：個人設定 `config.json` のパスを上書きします。
 - `LABMEMO_USER`：記録者名を上書きします。
-- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`：空間別ローカル SQLite ファイル（`vault-<space>-<hash>-v2.sqlite`、OS ローカル一時領域にディレクトリ `0700`・DB `0600` で作成）の保存先を上書きします。NFS・Lustre・GPFS・SMB 等のネットワークマウント（Linux で判定）は自動回避されます。ここで指定した既存のディレクトリは権限を変更せず、他のユーザーが書き込めない場合にだけ使います。指定したディレクトリを使わなかった場合は、`check` が警告します。自分専用のローカルディレクトリを確保できない場合、コマンドはこの変数を示すエラーで停止します。
-- `LABMEMO_WORKER`：非空（`1`）のとき、`restricted_lists` に含まれるプロジェクト・ファイルをサブエージェントの検索結果や表示内容に出さないようにします。
+- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`：空間別ローカル SQLite ファイル（`vault-<space>-<hash>-v2.sqlite`、OS ローカル一時領域にディレクトリ `0700`・DB `0600` で作成）の保存先を上書きします。NFS・Lustre・GPFS・SMB 等のネットワークマウント（Linux で判定）は自動回避されます。ここで指定した既存のディレクトリは権限を変更せず、他のユーザーが書き込めない場合にだけ使います。指定したディレクトリを使わなかった場合は、`check` が警告します。書き込めないディレクトリは使いません。書き込める自分専用のローカルディレクトリが無い場合、`search`・`show`・hook は既存の索引を読み、結果が古い可能性を stderr に示します。ほかのコマンドと、索引が無いときのこの 3 つは、この変数を示すエラーで停止します。
+- `LABMEMO_WORKER`：非空（`1`）のとき、`restricted_lists` に含まれるプロジェクト・ファイルをサブエージェントの検索結果や表示内容に出さないようにします。本棚資料の原本かディレクトリが一覧にあれば、その資料の要約・抽出本文・参照をまとめて隠します。
 
 ## 4. 空間別 SQLite 索引と参照グラフ
 

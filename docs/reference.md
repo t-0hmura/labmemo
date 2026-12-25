@@ -10,6 +10,7 @@ labmemo [--version | -V] [--config PATH] [--space NAME] <COMMAND> ...
 
 - `--config PATH`: path to personal configuration file (default: `~/.config/labmemo/config.json` or `$LABMEMO_CONFIG`).
 - `--space NAME`: target vault (`personal`, a mounted vault name such as `chem-lab`, or `all` for searches across personal and non-isolated shared vaults; inside a shared vault, `all` is that vault alone). When omitted, `labmemo` selects the vault containing the current working directory (`personal` by default). A project in another vault is written only with `--space NAME`, as `<vault>/<project>`, or by the path of its directory. A project name takes precedence over an alias, and a name that matches no project is an error.
+- Option names are written in full: an abbreviation such as `--conf` is an error.
 
 ## 2. Primary commands (10 commands)
 
@@ -80,6 +81,7 @@ labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status 
 
 - `--kind`: `decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf` (all bookshelf items, including custom categories), `paper`, `thesis`, `slides`, `poster`, `document`, `form`, or any custom bookshelf category slug (such as `grant`).
 - `--status`: `active` (default), `pending` (a held decision: `[Pending]`, `〔保留〕`, or `- status: pending`), `superseded`, `retracted`, `all`.
+- `-p`, `-k`, and `-s` take one value each: a repeated filter or an unknown kind is an error.
 
 ### `labmemo show`
 Inspect one or more record IDs (`solubility-qsar:D3`, `chem-lab/mol-prep:D-20261220-bob-4c1e`), a project name or root directory, or the past-failure rules of a file or subdirectory. Defaults to the current directory's project when no target is given. Record IDs match without regard to letter case.
@@ -90,7 +92,7 @@ labmemo show [TARGET ...] [--history] [--refs] [--task TEXT] [--command CMD] [--
 
 - `--history`: print chronological `replaces` / `corrects` lineage for a decision.
 - `--refs`: print outgoing references, records that cite or depend on the target, and active decisions that depend on it indirectly (through `depends`, up to 3 hops across visible vaults).
-- `--task TEXT` / `--command CMD`: on a project target, append task-matched records and matching `scenes.tsv` task rules.
+- `--task TEXT` / `--command CMD`: on a project target, append task-matched records and the text of matching `scenes.tsv` task rules (within `max_chars`; complete with `--json`).
 - `--brief`: omit purpose and state for compact subagent handoffs. Without it, `show PROJECT` prints every constraint.
 
 ### `labmemo record`
@@ -187,8 +189,8 @@ Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `sh
 
 - `LABMEMO_CONFIG`: override path to personal `config.json`.
 - `LABMEMO_USER`: override recorder name.
-- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`: override host-local directory holding per-vault SQLite files (`vault-<space>-<hash>-v2.sqlite`, `0700` dir / `0600` DB in OS local temp directory; network mounts such as NFS, Lustre, GPFS, and SMB, which are recognized on Linux, are skipped automatically so SQLite WAL never runs over a network filesystem). An existing directory named here keeps its mode and is used only when no other user can write to it; `check` warns when the named directory is not used. When no private local directory is available, commands stop with an error that names this variable.
-- `LABMEMO_WORKER`: when non-empty (`1`), hides paths listed in `restricted_lists` from worker subagents.
+- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`: override host-local directory holding per-vault SQLite files (`vault-<space>-<hash>-v2.sqlite`, `0700` dir / `0600` DB in OS local temp directory; network mounts such as NFS, Lustre, GPFS, and SMB, which are recognized on Linux, are skipped automatically so SQLite WAL never runs over a network filesystem). An existing directory named here keeps its mode and is used only when no other user can write to it; `check` warns when the named directory is not used. A directory that cannot be written is skipped. When no private local directory can be written, `search`, `show`, and the hook read an existing index and say on stderr that the results may be out of date; other commands, and these three when no index exists, stop with an error that names this variable.
+- `LABMEMO_WORKER`: when non-empty (`1`), hides paths listed in `restricted_lists` from worker subagents. A bookshelf item is hidden as a whole (summary, extracted pages, and pointers) when its original or its directory is listed.
 
 ## 4. Per-vault SQLite graph & FTS5 model
 
