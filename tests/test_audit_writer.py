@@ -267,6 +267,78 @@ class EncodingTests(WriterTestBase):
         self.assertTrue(any("solubility-qsar" in s and "UTF-8" in s for s in res["skipped"]))
 
 
+class LineEndTests(WriterTestBase):
+    """Only a newline ends a line of a record file, and CRLF files keep their line ends."""
+
+    SEPARATORS = "\u2028\u2029\x85\x0b\x0c\x1c"
+
+    def put(self, fn: str, text: str, eol: str = "\n") -> str:
+        path = os.path.join(self.qsar, fn)
+        _write_bytes(path, text.replace("\n", eol).encode())
+        return path
+
+    def assert_only_added(self, path: str, before: bytes, added: str, eol: str = "\n") -> None:
+        block = f"{added}\n".replace("\n", eol).encode()
+        after = _read_bytes(path)
+        self.assertEqual(after.count(block), 1, after)
+        self.assertEqual(after.replace(block, b"", 1), before)
+
+    def test_rewrites_change_only_the_intended_lines(self) -> None:
+        w, name = self.w, "solubility-qsar"
+        for eol in ("\n", "\r\n"):
+            for sep in self.SEPARATORS:
+                with self.subTest(eol=eol, sep=sep):
+                    kept = f'D1 2026-12-01 · Report RMSE{sep}and MAE · "both{sep}please"\n  - evidence: Table{sep}1'
+                    moved = f'D2 2026-12-02 · Split{sep}at random · "random"\n  - by: alice'
+                    head = "# solubility-qsar\n\n## Decisions\n"
+                    dec = self.put("DECISIONS.md", f"{head}{kept}\n{moved}\n\n## Rejected\n", eol)
+                    arch = self.put("log/decisions_replaced.md", f"# Replaced\n\nD0 2026-11-01 · Old{sep}plan · \"x\"\n", eol)
+                    before, arch_before = _read_bytes(dec), _read_bytes(arch)
+                    self.assert_only_added(dec, before, w.decide(name, "Use ECFP4", "ecfp4")["entry"], eol)
+                    _write_bytes(dec, before)
+                    self.assert_only_added(dec, before, w.reject(name, "Leave-one-out", "Too slow")["entry"], eol)
+                    _write_bytes(dec, before)
+
+                    res = w.decide(name, "Use a scaffold split", "scaffold", replaces=["D2"])
+                    without = before.replace(f"{moved}\n".replace("\n", eol).encode(), b"")
+                    self.assert_only_added(dec, without, res["entry"], eol)
+                    self.assert_only_added(arch, arch_before, f"\n{moved}", eol)
+                    w.retract(name, "D1", "Not needed")
+                    text = kept.replace('please"', 'please" [retracted 2026-12-25: Not needed]')
+                    self.assertIn(f"{text}\n  - status: retracted\n".replace("\n", eol).encode(), _read_bytes(arch))
+
+    def test_logs_status_files_and_keywords_keep_their_lines(self) -> None:
+        w, name = self.w, "solubility-qsar"
+        for eol in ("\n", "\r\n"):
+            for sep in self.SEPARATORS:
+                with self.subTest(eol=eol, sep=sep):
+                    new = f"## 2026-12-01 Salt{sep}list\n- 1204{sep}salts\n"
+                    old = f"## 2026-11-10 Plate{sep}map\n- shifted{sep}rows\n"
+                    log = self.put("LOG.md", f"# Log\n\n{new}\n{old}", eol)
+                    month = self.put("log/2026-11.md", f"# 2026-11\n\n## 2026-11-02 Pool{sep}size\n- 96\n", eol)
+                    track = self.put("AGENTS.md", f"# Q\n\n## State\n- ok{sep}so far\n\n## Open work\n1. Dock\n2. Plot{sep}it\n", eol)
+                    before, month_before, track_before = _read_bytes(log), _read_bytes(month), _read_bytes(track)
+                    self.assert_only_added(log, before, w.log(name, "Docking", ["done"])["entry"] + "\n", eol)
+                    w.done(name, 1)
+                    self.assertEqual(_read_bytes(track), track_before.replace(f"1. Dock{eol}".encode(), b""))
+                    _write_bytes(log, before)
+                    tidy_workspace(self.ws, self.db, today=TODAY)
+                    self.assertEqual(_read_bytes(log), f"# Log\n\n{new}".replace("\n", eol).encode())
+                    self.assertEqual(_read_bytes(month), month_before + f"\n{old}".replace("\n", eol).encode())
+        table = os.path.join(self.ws.personal.default_knowledge_dir, "keywords.tsv")
+        _write_bytes(table, "solubility-qsar:D9\tsalt\u2028list\r\n".encode())
+        w.decide(name, "Use ECFP4", "ecfp4", keywords=["ecfp4"])
+        self.assertTrue(_read_bytes(table).startswith("solubility-qsar:D9\tsalt\u2028list\r\n".encode()))
+
+    def test_mixed_line_ends_stay_as_they_are(self) -> None:
+        dec = self.put("DECISIONS.md", "")
+        before = b'# Q\r\n\n## Decisions\r\nD1 2026-12-01 \xc2\xb7 Split \xc2\xb7 "a"\r\n  - by: alice\n\n## Rejected\r\n'
+        _write_bytes(dec, before)
+        entry = self.w.decide("solubility-qsar", "Use ECFP4", "ecfp4")["entry"]
+        self.assertIn(b"D2 2026-12-25", _read_bytes(dec))
+        self.assertEqual(_read_bytes(dec).replace(f"{entry}\n".encode(), b"").rstrip(), before.rstrip())
+
+
 class DistributedIdTests(WriterTestBase):
     def test_colliding_suffixes_get_distinct_ids(self) -> None:
         with mock.patch.object(writer_mod.time, "time_ns", return_value=1):
@@ -351,6 +423,20 @@ class NoteTests(WriterTestBase):
             with self.assertRaises(ConfigError):
                 w.note("knowhow", "Lead series", "Confidential.", space="personal")
             self.assertEqual(sorted(os.listdir(kdir)) if os.path.isdir(kdir) else [], before)
+
+    def test_incident_keeps_the_slash_of_a_planned_directory(self) -> None:
+        os.makedirs(os.path.join(self.lab, "assay"))
+        for project, root in (("solubility-qsar", self.qsar), ("chem-lab/mol-prep", self.prep)):
+            targets = ["raw/", os.path.join(root, "plates") + "/", "scripts/train.py"]
+            if root == self.prep:
+                targets.append("../assay/")
+            inc = self.w.incident(project, "Raw data edited", ["Problem: rows lost"], rule="Never write there.", on=targets)
+            stored = "raw/, plates/, scripts/train.py" + (", ../assay/" if root == self.prep else "")
+            self.assertIn(f"- On: {stored}\n", inc["entry"] + "\n")
+            for below in ("raw/new_file.csv", "plates/p1/a.csv"):
+                with self.subTest(project=project, below=below):
+                    hits = self.db.rules_for_paths([os.path.join(root, below)], space="all")
+                    self.assertEqual([h["rule_text"] for h in hits], ["Never write there."])
 
     def test_incident_target_in_another_project_of_the_vault_round_trips(self) -> None:
         target = os.path.join(self.lab, "assay", "plates.csv")

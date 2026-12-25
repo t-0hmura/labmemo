@@ -83,15 +83,40 @@ def _read_text(path: str) -> str:
         return fh.read()
 
 
+def _is_crlf(raw: str) -> bool:
+    return "\r\n" in raw and raw.count("\n") == raw.count("\r\n")
+
+
 def _read_for_update(path: str) -> str:
-    """Return the text of a file about to be rewritten, or "" if it is missing; a file that is not UTF-8 is refused."""
+    """Return the text of a file about to be rewritten, or "" if it is missing; a file that is not UTF-8 is refused.
+
+    The line ends of a CRLF file are returned as newlines, and :func:`_write_record` restores them.
+    """
     if not os.path.isfile(path):
         return ""
     try:
-        with open(path, encoding="utf-8") as fh:
-            return fh.read()
+        with open(path, encoding="utf-8", newline="") as fh:
+            raw = fh.read()
     except UnicodeDecodeError as exc:
         raise WriteError(f"{path} is not valid UTF-8 and was left unchanged: convert it to UTF-8 first") from exc
+    if _is_crlf(raw):
+        return raw.replace("\r\n", "\n")
+    return raw if "\n" in raw else raw.replace("\r", "\n")
+
+
+def _write_record(path: str, text: str, *, shared: bool) -> None:
+    """Write a record file; an existing CRLF file keeps its line ends."""
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8", newline="") as fh:
+            if _is_crlf(fh.read()):
+                text = re.sub(r"\r?\n", "\r\n", text)
+    atomic_write(path, text, shared=shared)
+
+
+def _split_lines(text: str) -> list[str]:
+    """Lines of a record file. Only a newline ends a line: U+2028, form feeds and the like stay inside it."""
+    lines = text.split("\n")
+    return lines if lines[-1] else lines[:-1]
 
 
 _THREAD_LOCKS: dict[tuple[str, str], threading.RLock] = {}
@@ -166,7 +191,7 @@ def _archive_entry(arch_text: str, original: list[str], archived: list[str]) -> 
     ``original`` is the entry as it stands in ``DECISIONS.md``. A copy of it that an interrupted move left in the
     archive is replaced.
     """
-    lines = arch_text.splitlines()
+    lines = _split_lines(arch_text)
     plain = [ln.rstrip() for ln in lines]
     head, attrs = original[0].rstrip(), [ln.rstrip() for ln in original[1:]]
     for i, ln in enumerate(plain):
@@ -193,7 +218,7 @@ def _title_prefix(title: str) -> str:
 def _next_sequential_d(*texts: str) -> int:
     best = 0
     for txt in texts:
-        for line in txt.splitlines():
+        for line in _split_lines(txt):
             m = re.match(r"^(?:-\s+)?D(\d+)\b", line.strip())
             if m:
                 best = max(best, int(m.group(1)))
@@ -357,7 +382,7 @@ class Writer:
                 num = _next_sequential_d(cur_text, arch_text)
                 local_did = f"D{num}"
 
-            lines = cur_text.splitlines()
+            lines = _split_lines(cur_text)
             moved_blocks: list[str] = []
             arch_out = arch_text if arch_text.strip() else f"# {proj.name} — Replaced\n"
             for ids in (rep_ids, cor_ids):
@@ -390,8 +415,8 @@ class Writer:
             # The archive is written first: a failure in between leaves the old decision active, never lost
             if moved_blocks:
                 _ensure_log_dir(proj.root, shared=sp.shared)
-                atomic_write(arch_path, arch_out, shared=sp.shared)
-            atomic_write(dec_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
+                _write_record(arch_path, arch_out, shared=sp.shared)
+            _write_record(dec_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
 
         full_id = f"{proj.qualified}:{local_did}"
         impacted: list[dict[str, Any]] = []
@@ -443,8 +468,8 @@ class Writer:
 
         with _project_lock(self.ws, sp, proj, dec_path):
             cur_text = _read_for_update(dec_path) or f"# {proj.name} — {L['decisions_title']}\n"
-            lines = _insert_under_rejected(cur_text.splitlines(), block, rejected_heading=L["rejected"])
-            atomic_write(dec_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
+            lines = _insert_under_rejected(_split_lines(cur_text), block, rejected_heading=L["rejected"])
+            _write_record(dec_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
 
         res = {"project": proj.qualified, "path": dec_path, "entry": "\n".join(block)}
         with _after_commit(res, "the index refresh"):
@@ -464,7 +489,7 @@ class Writer:
         dt = self.today()
 
         with _project_lock(self.ws, sp, proj, dec_path, os.path.dirname(arch_path), arch_path):
-            lines = _read_for_update(dec_path).splitlines()
+            lines = _split_lines(_read_for_update(dec_path))
             arch_text = _read_for_update(arch_path) or f"# {proj.name} — Replaced\n"
             span = _extract_entry_span(lines, short_did)
             if span is None:
@@ -474,8 +499,8 @@ class Writer:
             entry = [f"{original[0].rstrip()} [retracted {dt}: {reas_1}]", *original[1:], "  - status: retracted"]
             del lines[s_i:e_i]
             _ensure_log_dir(proj.root, shared=sp.shared)
-            atomic_write(arch_path, _archive_entry(arch_text, original, entry), shared=sp.shared)
-            atomic_write(dec_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
+            _write_record(arch_path, _archive_entry(arch_text, original, entry), shared=sp.shared)
+            _write_record(dec_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
 
         full_id = f"{proj.qualified}:{short_did}"
         res: dict[str, Any] = {"id": full_id, "path": arch_path, "retracted": "\n".join(entry), "impacted": []}
@@ -509,7 +534,7 @@ class Writer:
         with _project_lock(self.ws, sp, proj, log_path):
             cur = _read_for_update(log_path)
             updated = _prepend_log_entry(cur, section_lines, default_header=f"# {proj.name} — {L['log_title']}")
-            atomic_write(log_path, updated, shared=sp.shared)
+            _write_record(log_path, updated, shared=sp.shared)
 
         res = {"project": proj.qualified, "path": log_path, "entry": "\n".join(section_lines)}
         with _after_commit(res, "the index refresh"):
@@ -549,12 +574,14 @@ class Writer:
             else:
                 rel_p, abs_p, _ = normalize_rule_target(rt, proj.root, sp.root)
                 if is_within(abs_p, proj.root):
-                    rel_targets.append(rel_p or ".")
+                    stored = rel_p or "."
                 elif is_within(abs_p, sp.root):
                     # `On:` targets are read relative to the project root
-                    rel_targets.append(os.path.relpath(abs_p, os.path.realpath(proj.root)).replace(os.sep, "/"))
+                    stored = os.path.relpath(abs_p, os.path.realpath(proj.root)).replace(os.sep, "/")
                 else:
-                    rel_targets.append(rt)
+                    stored = rt
+                # The slash marks a directory that may not exist yet
+                rel_targets.append(f"{stored}/" if rt.endswith("/") and stored != "." and stored[-1] != "/" else stored)
 
         lines_out = [_one_line(x) for x in body_lines if _one_line(x)]
         lines_out.append(f"{L['rule']}: {rule_1}")
@@ -573,7 +600,7 @@ class Writer:
             raw = _read_for_update(track_path)
             if not raw:
                 raise WriteError(f"Project status file does not exist: {track_path}")
-            lines = raw.splitlines()
+            lines = _split_lines(raw)
             sections = _all_h2_bounds(lines, TODO_HEAD_RE)
             if not sections:
                 raise WriteError(f"Open-work section not found in {track_path}")
@@ -596,12 +623,12 @@ class Writer:
             log_cur = _read_for_update(log_path)
             log_sec = [f"## {dt} {L['done_prefix']}#{item_number}", *[f"- {m}" for m in moved]]
             if not _contains_lines(log_cur, log_sec):
-                atomic_write(
+                _write_record(
                     log_path,
                     _prepend_log_entry(log_cur, log_sec, default_header=f"# {proj.name} — {L['log_title']}"),
                     shared=sp.shared,
                 )
-            atomic_write(track_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
+            _write_record(track_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
 
         res = {"project": proj.qualified, "track": track_path, "log": log_path, "moved": moved}
         with _after_commit(res, "the index refresh"):
@@ -1496,7 +1523,7 @@ class Writer:
         local_id = rec_id[len(sp.name) + 1 :] if sp.shared and rec_id.startswith(f"{sp.name}/") else rec_id
         with _record_lock(parent, lock_name=".keywords.lock", shared=sp.shared):
             cur = _read_for_update(kw_path)
-            lines = cur.splitlines()
+            lines = _split_lines(cur)
             updated = False
             for idx, ln in enumerate(lines):
                 if ln.startswith(f"{local_id}\t"):
@@ -1508,7 +1535,7 @@ class Writer:
                     break
             if not updated:
                 lines.append(f"{local_id}\t{', '.join(cleaned)}")
-            atomic_write(kw_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
+            _write_record(kw_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
 
 
 # --- Bookshelf and promotion helpers ----------------------------------------------------------------
@@ -2021,7 +2048,7 @@ def tidy_workspace(
 
 
 def _rotate_project_log(ws: Workspace, sp: Space, proj: ProjectSpec, log_path: str, cur_month: str) -> list[str]:
-    lines = _read_for_update(log_path).splitlines()
+    lines = _split_lines(_read_for_update(log_path))
     header: list[str] = []
     entries: list[tuple[str, list[str]]] = []
     cur_m = ""
@@ -2060,15 +2087,15 @@ def _rotate_project_log(ws: Workspace, sp: Space, proj: ProjectSpec, log_path: s
         existing = month_texts[ym]
         # An entry that an interrupted rotation already copied is not added again
         chunks = ["\n".join(b).rstrip() for b in by_month[ym]]
-        chunks = [c for c in chunks if not _contains_lines(existing, c.splitlines())]
+        chunks = [c for c in chunks if not _contains_lines(existing, _split_lines(c))]
         if chunks:
-            atomic_write(mp, "\n\n".join([existing or f"# {ym}", *chunks]) + "\n", shared=sp.shared)
+            _write_record(mp, "\n\n".join([existing or f"# {ym}", *chunks]) + "\n", shared=sp.shared)
         written.append(mp)
 
     head_str = "\n".join(header).rstrip() or "# Log"
     rem_str = "\n\n".join("\n".join(b).rstrip() for b in keep)
     new_log = (head_str + ("\n\n" + rem_str if rem_str else "")).rstrip() + "\n"
-    atomic_write(log_path, new_log, shared=sp.shared)
+    _write_record(log_path, new_log, shared=sp.shared)
     return written
 
 
@@ -2101,7 +2128,7 @@ def _archive_order(texts: list[str]) -> list[int]:
 
 def _trim_track_to_8kb(proj: ProjectSpec, track_path: str, log_path: str, dt: str, *, shared: bool) -> bool:
     raw = _read_for_update(track_path)
-    lines = raw.splitlines()
+    lines = _split_lines(raw)
     s_start, s_end = _find_h2_bounds(lines, STATE_HEAD_RE)
     if s_start < 0:
         return False
@@ -2139,12 +2166,12 @@ def _trim_track_to_8kb(proj: ProjectSpec, track_path: str, log_path: str, dt: st
     for s_i, e_i, _ in reversed(to_remove):
         del lines[s_i:e_i]
     log_cur = _read_for_update(log_path)
-    moved_lines = "\n".join(f"- {b[2:].strip()}" for _, _, b in to_remove).splitlines()
+    moved_lines = _split_lines("\n".join(f"- {b[2:].strip()}" for _, _, b in to_remove))
     log_sec = [f"## {dt} Archived state from AGENTS.md", *moved_lines]
     if not _contains_lines(log_cur, log_sec):
         new_log = _prepend_log_entry(log_cur, log_sec, default_header=f"# {proj.name} — Log")
-        atomic_write(log_path, new_log, shared=shared)
-    atomic_write(track_path, "\n".join(lines).rstrip() + "\n", shared=shared)
+        _write_record(log_path, new_log, shared=shared)
+    _write_record(track_path, "\n".join(lines).rstrip() + "\n", shared=shared)
     return True
 
 
@@ -2264,14 +2291,14 @@ def _insert_under_rejected(lines: list[str], block: list[str], *, rejected_headi
 
 def _contains_lines(text: str, block: list[str]) -> bool:
     """Whether ``block`` occurs in ``text`` as consecutive whole lines (trailing spaces ignored)."""
-    lines, wanted = ([x.rstrip() for x in seq] for seq in (text.splitlines(), block))
+    lines, wanted = ([x.rstrip() for x in seq] for seq in (_split_lines(text), block))
     return any(lines[i : i + len(wanted)] == wanted for i in range(len(lines) - len(wanted) + 1))
 
 
 def _prepend_log_entry(cur_text: str, section_lines: list[str], *, default_header: str) -> str:
     if not cur_text.strip():
         return f"{default_header}\n\n" + "\n".join(section_lines) + "\n"
-    lines = cur_text.splitlines()
+    lines = _split_lines(cur_text)
     first_h2 = next((i for i, l in enumerate(lines) if LOG_H2_RE.match(l) or H2_RE.match(l)), len(lines))
     head = "\n".join(lines[:first_h2]).rstrip() or default_header
     rest = "\n".join(lines[first_h2:]).strip()
