@@ -46,6 +46,8 @@ _REL_EN = rf"(?P<en>(?i:replaces|corrects))\s+(?P<en_ids>{_DIDS})"
 _REL_JA = rf"(?P<ja_ids>{_DIDS})\s*を(?P<ja>置き換え|訂正)"
 LEGACY_LEAD_RE = re.compile(rf"(?:{_REL_EN}|{_REL_JA})\s*(?:[:：。]\s*|(?=·)|$)")
 LEGACY_CLAUSE_RE = re.compile(rf"·\s*{_REL_EN}\s*(?=·|$)|(?<=[·。（(】])\s*{_REL_JA}\s*(?=[:：。）)·]|$)")
+# "D1 の一部", "D1 の (2)", "part of D1": the relation names a part of the decision, which stays in force
+PART_OF_RE = re.compile(rf"{_DID}\s*の|一部|(?<![\w-])(?i:part|parts|partly|partial|partially)(?![\w:/-])")
 REF_TOKEN_RE = re.compile(rf"(?:[^\s:]+:)?(?:{_DID}|S\d+)")
 RESTS_INLINE_RE = re.compile(r"[（(]\s*(?:rests\s+on|depends\s+on|前提)\s*[:：]?\s*([^)）]+)[)）]", re.I)
 DETAILS_INLINE_RE = re.compile(
@@ -421,6 +423,18 @@ def _split_id_list(raw: str) -> list[str]:
     return [tok.strip() for tok in re.split(r"[,、・;；&\s]+", raw) if tok.strip()]
 
 
+def _split_relation(raw: str) -> tuple[list[str], list[str]]:
+    """``(decisions named whole, decisions named in part)`` of a ``replaces`` / ``corrects`` attribute."""
+    whole: list[str] = []
+    in_part: list[str] = []
+    for item in re.split(r"[,、・;；&]+", raw):
+        if PART_OF_RE.search(item):
+            in_part.extend(re.findall(rf"(?:[^\s:]+:)?{_DID}", item))
+        else:
+            whole.extend(_split_id_list(item))
+    return whole, in_part
+
+
 def _own_text(rest: str) -> str:
     """The recorder's part of a decision line, without the quoted user's words."""
     m = QUOTE_FIELD_RE.search(rest)
@@ -444,6 +458,13 @@ def _take_legacy_relations(own: str) -> tuple[str, list[str], list[str]]:
     for m in LEGACY_CLAUSE_RE.finditer(own):
         add(m)
     return own, replaced, corrected
+
+
+def entry_status(text: str) -> str:
+    """The status a decision line gives itself (``text``: the line after its date): ``active`` without a mark."""
+    own, _, _ = _take_legacy_relations(_own_text(text))
+    mark = STATUS_END_RE.search(text) or STATUS_FIELD_RE.search(own)
+    return STATUS_WORDS.get(next(g for g in mark.groups() if g).lower(), "superseded") if mark else "active"
 
 
 def parse_decisions_file(
@@ -529,14 +550,10 @@ def parse_decisions_file(
             local_did, dt, rest = md.group(1), md.group(2), md.group(3).strip()
             rid = _qualify_id(space, project, local_did)
 
-            status = "superseded" if archived_file else "active"
+            status = entry_status(rest)
             own = _own_text(rest)
             words = rest[len(own) :]
             own, replaces_targets, corrects_targets = _take_legacy_relations(own)
-            mark = STATUS_END_RE.search(rest) or STATUS_FIELD_RE.search(own)
-            if mark:
-                marked = STATUS_WORDS.get(next(g for g in mark.groups() if g).lower(), "superseded")
-                status = status if archived_file and marked == "pending" else marked
             # A leading mark is no title
             if lead := STATUS_FIELD_RE.match(own):
                 own, more_replaced, more_corrected = _take_legacy_relations(own[lead.end() :].lstrip())
@@ -544,6 +561,7 @@ def parse_decisions_file(
                 corrects_targets += more_corrected
 
             depends_targets: list[str] = []
+            partial_targets: list[str] = []
             author = ""
             evidence = ""
             reopen_when = ""
@@ -591,10 +609,12 @@ def parse_decisions_file(
                 if ma:
                     akey = ma.group(1).strip().lower().replace(" ", "_")
                     aval = ma.group(2).strip()
-                    if akey in ("replaces", "置き換え"):
-                        replaces_targets.extend(_split_id_list(aval))
-                    elif akey in ("corrects", "訂正"):
-                        corrects_targets.extend(_split_id_list(aval))
+                    if akey in ("replaces", "置き換え", "corrects", "訂正"):
+                        whole, in_part = _split_relation(aval)
+                        (replaces_targets if akey in ("replaces", "置き換え") else corrects_targets).extend(whole)
+                        if in_part:
+                            partial_targets.extend(in_part)
+                            extra_lines.append(nxt.strip())
                     elif akey in ("depends", "depends_on", "rests_on", "前提"):
                         depends_targets.extend(_split_id_list(aval))
                     elif akey in ("evidence", "根拠"):
@@ -604,8 +624,7 @@ def parse_decisions_file(
                     elif akey in ("by", "author", "recorded_by", "記録者"):
                         author = aval
                     elif akey in ("status", "状態") and aval.lower() in STATUS_WORDS:
-                        marked = STATUS_WORDS[aval.lower()]
-                        status = status if archived_file and marked == "pending" else marked
+                        status = STATUS_WORDS[aval.lower()]
                     elif akey not in ("promoted_from", "昇格元"):
                         # The origin of a promoted decision names a personal record and is no reference
                         extra_lines.append(nxt.strip())
@@ -617,6 +636,8 @@ def parse_decisions_file(
                     break
 
             i = j
+            if archived_file and status in ("active", "pending"):
+                status = "superseded"
             if not pf.claim_id(seen, rid, status, start_line):
                 continue
             full_body = body_main if not extra_lines else (body_main + "\n" + "\n".join(extra_lines))
@@ -649,9 +670,12 @@ def parse_decisions_file(
                 pf.edges.append(EdgeRow(rid, "corrects", _resolve_ref_target(t, space, project, decisions_project)))
             for t in depends_targets:
                 pf.edges.append(EdgeRow(rid, "depends", _resolve_ref_target(t, space, project, decisions_project)))
-            pf.edges.extend(
-                extract_text_edges(rid, f"{full_body} {evidence}", space, project, decisions_project)
-            )
+            mentions = extract_text_edges(rid, f"{full_body} {evidence}", space, project, decisions_project)
+            for t in partial_targets:
+                edge = EdgeRow(rid, "mentions", _resolve_ref_target(t, space, project, decisions_project))
+                if edge not in mentions:
+                    mentions.append(edge)
+            pf.edges.extend(mentions)
             continue
 
         i += 1

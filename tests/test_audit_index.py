@@ -117,6 +117,48 @@ class RelationParsingTests(IndexCase):
         self.assertEqual(self.edges("D7 2026-12-20 · 使う（前提：D1、mol-prep:D2） · 「はい」"), {("depends", "D1"), ("depends", "D2")})
         self.assertEqual(self.edges('D7 2026-12-20 · Use scaffolds · "ok"\n  - replaces: D1\n  - depends: D2'), {("replaces", "D1"), ("depends", "D2")})
 
+    def test_partial_replacement_keeps_the_decision_active(self) -> None:
+        texts = (
+            "D2 の一部を置き換え：塩だけ除く · 「はい」",
+            "塩だけ除く（D2 の (2) を置き換え） · 「はい」",
+            "塩だけ除く。D2 の溶媒の指定を置き換える。 · 「はい」",
+            'Strip salts only · replaces part of D2 · "ok"',
+            'partly replaces D2: strip salts only · "ok"',
+            "塩だけ除く · 「はい」\n  - replaces: D2 の一部",
+            "塩だけ除く · 「はい」\n  - 訂正: D2 の (2)",
+            'Strip salts only · "ok"\n  - replaces: part of D2',
+            'Strip salts only · "ok"\n  - corrects: D2 (partially)',
+        )
+        for text in texts:
+            self.write("work", "solubility-qsar", "DECISIONS.md", text=f'# d\n\n## P\nD2 2026-12-01 · Keep salts in water · "a"\nD7 2026-12-20 · {text}\n')
+            with MemoDB(self.workspace()) as db, self.subTest(text=text):
+                db.refresh()
+                self.assertEqual(db.get_record("solubility-qsar:D2")["status"], "active")
+                self.assertEqual([(r["id"], r["rel"]) for r in db.refs_of("solubility-qsar:D2")["incoming"]], [("solubility-qsar:D7", "mentions")])
+                self.assertEqual({o["rel"] for o in db.refs_of("solubility-qsar:D7")["outgoing"]}, {"mentions"})
+        # Whole decisions beside a part, and a project name that holds the word
+        self.assertEqual(self.edges('D7 2026-12-20 · Strip salts · "ok"\n  - replaces: D1, D2 の一部'), {("replaces", "D1")})
+        self.assertEqual(self.edges('D7 2026-12-20 · Strip salts · "ok"\n  - replaces: part-lib:D1 D2'), {("replaces", "D1"), ("replaces", "D2")})
+
+    def test_entry_status_is_the_status_the_parser_gives(self) -> None:
+        cases = {
+            'Use scaffolds · "ok"': "active",
+            "〔保留〕使う · 「はい」": "pending",
+            "D1 を置き換え：〔保留〕使う · 「はい」": "pending",
+            '[Pending] [Split] Use scaffolds · "ok"': "pending",
+            '[Pending assays] Use scaffolds · "ok"': "active",
+            'Use scaffolds · "ok" [retracted 2026-12-21: the [2+2] batch]': "retracted",
+            'Use scaffolds · "they wrote [retracted]"': "active",
+            "〔置き換え済み〕使う · 「はい」": "superseded",
+        }
+        for text, status in cases.items():
+            p = self.write("work", "solubility-qsar", "DECISIONS.md", text=f"# d\n\n## P\nD7 2026-12-20 · {text}\n")
+            with self.subTest(text=text):
+                self.assertEqual(parse_mod.entry_status(text), status)
+                self.assertEqual(parse_decisions_file("personal", "solubility-qsar", p).records[0].status, status)
+                old = parse_decisions_file("personal", "solubility-qsar", p, archived_file=True).records[0].status
+                self.assertEqual(old, "retracted" if status == "retracted" else "superseded")
+
     def test_unrelated_decision_stays_active(self) -> None:
         self.write(
             "work",
