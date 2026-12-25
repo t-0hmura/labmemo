@@ -72,7 +72,7 @@ labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
 - `project space add` は、`join` と同じ規則で Vault をマウントします。
 
 ### `labmemo search`
-クリアランス範囲内の Vault にわたり、決定・却下・制約・現状・今後の作業・履歴・incident・ノート・知見・規則・本棚資料を BM25 全文検索します。本棚資料の抽出本文に一致した結果は、`.pages/*.txt` の該当行を指します。
+クリアランス範囲内の Vault にわたり、決定・却下・制約・現状・今後の作業・履歴・incident・ノート・知見・規則・本棚資料を BM25 全文検索します。本棚資料の抽出本文に一致した結果は、`.pages/*.txt` の該当行を指します。DOI だけを指定した検索は、その DOI 全体を含む記録だけを返します。
 
 ```bash
 labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status STATUS] [-n|--limit N] [--json]
@@ -113,7 +113,7 @@ labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
 - `--replaces`・`--corrects`・`record retract` に渡せるのは、対象プロジェクトの決定 ID だけです。保留の決定には `--replaces` と `--corrects` を付けられません。付けずに記録し、決定した時点で旧決定を置き換えます。
 - 決定を保留にするには、要約を `〔保留〕`（または `[Pending]`）で始めます。状態を表す語だけ（`Pending`・`Replaced`・`Retracted` など）の `--title` は拒否します。
 - `--by agent` は agent の自律的な選択を示します。同時に渡した引用は `(agent) "..."` の形で保存します。`--topic` は、その名前と一致する見出しの下に決定を置き、見出しが無ければ追加します。存在しない ID を `--depends` に渡すと、警告を出して保存します。
-- `--keywords` には、その決定を呼び出す語を渡します。プロンプトにそのうち 2 語が含まれると、hook が決定を 1 行で示します。語は、`keywords` を設定していなければ `knowledge/keywords.tsv` に保存されます。
+- `--keywords` には、その決定を呼び出す語を渡します。`labmemo search` はこの語でも決定を検索でき、プロンプトにそのうち 2 語が含まれると、hook が決定を 1 行で示します。語は、`keywords` を設定していなければ `knowledge/keywords.tsv` に保存されます。
 - `--minor` を付けない `record incident` には `--rule` と `--on` が必要です（複数のパスには `--on` を繰り返し、該当するパスが無ければ `--on none`）。`--minor` にはどちらも付けられません。`--on` の対象はその下のファイルも含み、ディレクトリは後から作成しても構いません。
 - `record note --on` の相対パスは、`--project` のルート（`--project` 省略時は現在のディレクトリ）から解決します。
 - 記録ファイル・`log/`・`knowledge/` が Vault の外（共用 Vault では同じディレクトリの外も含む）へ向かうリンクの場合、`record` と `check --tidy` は処理を拒否します。`record` はエラーで停止し、`--tidy` はそのプロジェクトを対象外として表示して何も移動しません。
@@ -200,4 +200,4 @@ labmemo 0.1 が書いた設定はそのまま読み込みます。`store` と `e
 - `cites_doi`：本文中の DOI（`10.xxxx/...`）および `arxiv:...` 識別子。
 - `rule_on`：incident の記録と、`On:`（`対象:`）にプロジェクト相対パスで指定されたファイル／ディレクトリを結びます。規則ノートは、`on:` に Vault ルートからの相対パスまたは絶対パスで指定された対象と結びます。
 
-履歴の項目と incident の ID（`solubility-qsar:log:2026-12-25:f93ad6`）は、日付・見出し・本文から決まります。項目の追記や `log/YYYY-MM.md` への移動では変わらず、項目を編集すると変わります。
+履歴の項目と incident の ID（`solubility-qsar:log:2026-12-25:f93ad6`）は、labmemo 0.1 と同じく日付と見出しから決まります。本文の編集、上への項目の追加、`log/YYYY-MM.md` への移動では変わらず、見出しを変えたときだけ変わります。日付と見出しが同じ項目は、ファイルの下から順に番号（`~2`）を付けます。

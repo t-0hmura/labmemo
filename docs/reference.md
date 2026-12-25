@@ -72,7 +72,7 @@ labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
 - `project space add` mounts a vault under the rules of `join`.
 
 ### `labmemo search`
-BM25 full-text search across decisions, rejections, constraints, statuses, open work, logs, incidents, notes, know-how, rules, and bookshelves within clearance-visible vaults. A hit in the extracted text of a bookshelf document points to its line in `.pages/*.txt`.
+BM25 full-text search across decisions, rejections, constraints, statuses, open work, logs, incidents, notes, know-how, rules, and bookshelves within clearance-visible vaults. A hit in the extracted text of a bookshelf document points to its line in `.pages/*.txt`. A query that is a DOI returns only records that hold the whole DOI.
 
 ```bash
 labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status STATUS] [-n|--limit N] [--json]
@@ -113,7 +113,7 @@ labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
 - `--replaces`, `--corrects`, and `record retract` take decision IDs of the target project only. A held entry takes neither `--replaces` nor `--corrects`: record it without them and replace the old decision once it is decided.
 - A decision is held by starting its summary with `[Pending]` (or `〔保留〕`). A status word alone (`Pending`, `Replaced`, `Retracted`, ...) is refused as `--title`.
 - `--by agent` marks an autonomous choice; a quote given with it is stored as `(agent) "..."`. `--topic` files the decision under the heading of that exact name and adds the heading when it is missing. A `--depends` ID that does not exist is saved with a warning.
-- `--keywords` stores words that recall the decision: when a prompt contains two of them, the hook points to the decision in one line. They are kept in `knowledge/keywords.tsv` unless `keywords` is configured.
+- `--keywords` stores words that recall the decision: `labmemo search` matches them, and when a prompt contains two of them, the hook points to the decision in one line. They are kept in `knowledge/keywords.tsv` unless `keywords` is configured.
 - `record incident` without `--minor` requires `--rule` and `--on` (repeat `--on` for several paths; `--on none` when no path applies); `--minor` takes neither. An `--on` target covers the files below it, and a directory may be created later.
 - `record note --on` reads a relative path from the `--project` root, or from the current directory when `--project` is omitted.
 - `record` and `check --tidy` refuse a record file, `log/`, or `knowledge/` that is a link leading out of its vault (in a shared vault, also out of its own directory): `record` stops with an error, and `--tidy` lists the project as skipped and moves nothing.
@@ -200,4 +200,4 @@ Each vault's local SQLite file is disposable and rebuilt automatically from Mark
 - `cites_doi`: extracted DOIs (`10.xxxx/...`) and `arxiv:...` identifiers.
 - `rule_on`: links an incident to its project-relative `On:` file or directory, and a rule note to its `on:` path (relative to the vault root, or absolute).
 
-The ID of a log entry or incident (`solubility-qsar:log:2026-12-25:f93ad6`) is derived from its date, heading, and text: it stays the same when entries are appended or rotated into `log/YYYY-MM.md` and changes when the entry is edited.
+The ID of a log entry or incident (`solubility-qsar:log:2026-12-25:f93ad6`) is derived from its date and heading, as in labmemo 0.1: it stays the same when the text is edited, when entries are added above, and when the entry is rotated into `log/YYYY-MM.md`, and changes only with the heading. Entries with the same date and heading are numbered from the bottom of the file (`~2`).
