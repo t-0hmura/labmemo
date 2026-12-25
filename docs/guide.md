@@ -87,7 +87,7 @@ labmemo promote solubility-qsar:D3 --to chem-lab --project virtual-screen --appl
 
 # Maintainer reviews pending inbox proposals and accepts one into canonical shared files
 labmemo promote --to chem-lab --list
-labmemo promote --to chem-lab --accept 20261225_alice_Scaffold-split_4f2a --apply
+labmemo promote --to chem-lab --accept 20261225_alice_Scaffold-split_4f2a91c03b7d5e68 --apply
 
 # Mode 2 (--direct): write immediately when you hold direct write permission
 labmemo promote solubility-qsar --to chem-lab --direct --apply

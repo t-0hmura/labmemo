@@ -87,7 +87,7 @@ labmemo promote solubility-qsar:D3 --to chem-lab --project virtual-screen --appl
 
 # 管理者が保留中の提案一覧を確認し、承認して正本へ反映
 labmemo promote --to chem-lab --list
-labmemo promote --to chem-lab --accept 20261225_alice_Scaffold-split_4f2a --apply
+labmemo promote --to chem-lab --accept 20261225_alice_Scaffold-split_4f2a91c03b7d5e68 --apply
 
 # モード 2（--direct）：書込権限を持つメンバーやフラットなチームで正本へ即時反映
 labmemo promote solubility-qsar --to chem-lab --direct --apply
