@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
 
 from labmemo import db as db_mod
 from labmemo import parse as parse_mod
+from labmemo.cli import main as cli_main
 from labmemo.config import ProjectSpec, atomic_write, load_workspace, locked_dir
 from labmemo.db import MemoDB, prune_stale_dbs
 from labmemo.parse import discover_candidate_files, parse_decisions_file, parse_log_file
+from labmemo.hook import redact_secrets
 from labmemo.setup import check_workspace
-from labmemo.text import fts_query, units
+from labmemo.text import detect_secret, fts_query, units
 from labmemo.writer import Writer
 
 
@@ -120,6 +125,46 @@ class RelationParsingTests(IndexCase):
         with MemoDB(self.workspace()) as db:
             db.refresh()
             self.assertEqual(db.get_record("solubility-qsar:D3")["status"], "active")
+
+    def test_origin_of_a_promoted_decision_is_no_reference(self) -> None:
+        p = self.write(
+            "work", "solubility-qsar", "DECISIONS.md",
+            text='# d\n\n## P\nD7 2026-12-20 · Use scaffolds · "ok"\n  - promoted_from: mol-prep:D5\n  - 昇格元: mol-prep:D6\n',
+        )
+        pf = parse_decisions_file("personal", "solubility-qsar", p)
+        self.assertEqual([e for e in pf.edges if e.dst_id.split(":")[-1] in ("D5", "D6")], [])
+        self.assertNotIn("mol-prep", pf.records[0].body)
+
+    def test_held_decisions_are_listed_by_status(self) -> None:
+        self.write(
+            "work", "solubility-qsar", "DECISIONS.md",
+            text='# d\n\n## P\nD1 2026-12-01 · Keep salts · "a"\nD2 2026-12-02 · [Pending] Compare scalers first · "hold"\n',
+        )
+        self.workspace()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = cli_main(["--config", self.cfg, "search", "scalers", "-k", "decision", "-s", "pending", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual([h["id"].split(":")[-1] for h in json.loads(out.getvalue())], ["D2"])
+
+    def test_held_decisions_are_pending(self) -> None:
+        self.write(
+            "work", "solubility-qsar", "DECISIONS.md",
+            text='# d\n\n## P\nD1 2026-12-01 · Keep salts · "a"\n'
+            "D2 2026-12-02 · 〔保留〕【骨格分割】D1 の代わりに使う · 「保留で」\n  - replaces: D1\n"
+            'D3 2026-12-03 · [Pending] [Scaler choice] Compare scalers first · "hold"\n'
+            'D4 2026-12-04 · replaces D1: 〔保留〕 Wait for the assay · "hold"\n'
+            'D5 2026-12-05 · [Pending pKa values] Use measured ones · "ok"\n'
+            'D6 2026-12-06 · 〔保留〕の決定は有効として扱わない規則にする · "ok"\n  - depends: D3\n',
+        )
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            rec = lambda n: db.get_record(f"solubility-qsar:D{n}")  # noqa: E731
+            self.assertEqual([rec(n)["status"] for n in range(1, 6)], ["active", "pending", "pending", "pending", "active"])
+            self.assertEqual((rec(2)["title"], rec(3)["title"]), ("骨格分割", "Scaler choice"))
+            self.assertEqual({h["id"][-2:] for h in db.search("", kind="decision")} & {"D2", "D3", "D4"}, set())
+            self.assertEqual(len(db.search("", kind="decision", status="pending")), 4)
+            self.assertEqual(db.integrity_check()["superseded_citations"], [])
 
     def test_title_with_brackets(self) -> None:
         p = self.write(
@@ -337,6 +382,24 @@ class DuplicateTests(IndexCase):
             self.assertEqual(db.integrity_check()["duplicate_ids"], [])
 
 
+    def test_used_copy_does_not_depend_on_the_order_of_updates(self) -> None:
+        dec = os.path.join(self.qsar, "DECISIONS.md")
+        self.write("work", "solubility-qsar", "log", "decisions_replaced.md", text='# r\n\nD5 2026-12-19 · Use the time split · "c"\n')
+        for name in ("a", "b"):
+            self.write("k", f"{name}.md", text=f"---\nid: doc:tip\nkind: knowhow\n---\n# Tip {name}\n")
+        ws = self.workspace(knowledge=[os.path.join(self.base, "k")])
+        with MemoDB(ws) as db:
+            db.refresh()
+            atomic_write(dec, '# d\n\n## P\nD5 2026-12-20 · 〔保留〕 Use the scaffold split · "b"\n')
+            atomic_write(os.path.join(self.base, "k", "a.md"), "---\nid: doc:tip\nkind: knowhow\n---\n# Tip a2\n")
+            db.refresh()
+            self.assertEqual(db.get_record("solubility-qsar:D5")["status"], "pending")
+            self.assertEqual(db.get_record("doc:tip")["title"], "Tip a2")
+            atomic_write(os.path.join(self.base, "k", "b.md"), "---\nid: doc:tip\nkind: knowhow\n---\n# Tip b2\n")
+            db.refresh()
+            self.assertEqual(db.get_record("doc:tip")["title"], "Tip a2")
+
+
 class SearchTests(IndexCase):
     def test_exact_title_outranks_weak_decisions(self) -> None:
         rows = "\n".join(f'D{n} 2026-12-20 · Learned split number {n} of molecular data · "ok"' for n in range(1, 41))
@@ -426,6 +489,31 @@ class DatabaseFileTests(IndexCase):
             conn.close()
             half.close()
 
+    def test_threads_of_one_process_share_the_first_build(self) -> None:
+        self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD1 2026-12-01 · Use scaffolds · "a"\n')
+        ws = self.workspace()
+        errors: list[Exception] = []
+
+        def run(start: threading.Barrier) -> None:
+            try:
+                start.wait()
+                with MemoDB(ws) as db:
+                    db.refresh()
+                    if db.get_record("solubility-qsar:D1") is None:
+                        raise AssertionError("record missing")
+            except Exception as exc:
+                errors.append(exc)
+
+        for n in range(25):
+            os.environ["LABMEMO_CACHE_DIR"] = os.path.join(self.cache, str(n))
+            start = threading.Barrier(6)
+            threads = [threading.Thread(target=run, args=(start,)) for _ in range(6)]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join()
+        self.assertEqual(errors, [])
+
     def test_busy_database_is_not_discarded(self) -> None:
         path = os.path.join(self.base, "cache", "vault-x.sqlite")
         db_mod._open_single_vault_db(path).close()
@@ -500,6 +588,53 @@ class GraphAndRuleTests(IndexCase):
             self.assertEqual([(r["id"], r["depth"]) for r in refs["active_impact"]], [("solubility-qsar:D3", 1), ("solubility-qsar:D4", 2)])
             self.assertIn("solubility-qsar:D5", [r["id"] for r in refs["incoming"]])
 
+    def test_record_ids_ignore_letter_case_everywhere(self) -> None:
+        self.write("work", "mol-prep", "DECISIONS.md", text='# d\n\n## P\nD2 2026-12-01 · Strip salts · "a"\n')
+        self.write(
+            "work", "solubility-qsar", "DECISIONS.md",
+            text='# d\n\n## P\nD1 2026-12-01 · Random split · "a"\n'
+            'D5 2026-12-02 · Scaffold split · "a"\n  - replaces: d1\n  - depends: Mol-Prep:D2\n',
+        )
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            self.assertEqual(db.get_record("Solubility-QSAR:d1")["status"], "superseded")
+            self.assertEqual(db.get_record("solubility-qsar:D5")["stale_premise"], 0)
+            self.assertEqual([h["id"][-2:] for h in db.history_chain("solubility-qsar:d1")], ["D1", "D5"])
+            self.assertEqual([r["id"] for r in db.refs_of("mol-prep:D2")["active_impact"]], ["solubility-qsar:D5"])
+            self.assertEqual({o["dst_status"] for o in db.refs_of("solubility-qsar:D5")["outgoing"]}, {"superseded", "active"})
+
+    def test_ids_that_differ_in_case_only(self) -> None:
+        self.write("k", "Setup.md", text="# One\n\n## Install\nECFP radius\n\n## install\nD-MPNN depth\n")
+        self.write("k", "setup.md", text="# Two\n\n## Install\nsalt stripping\n")
+        with MemoDB(self.workspace(knowledge=[os.path.join(self.base, "k")])) as db:
+            db.refresh()
+            ids = {db.search(q)[0]["id"].lower() for q in ("ECFP radius", "MPNN depth", "salt stripping")}
+            self.assertEqual(len(ids), 3)
+
+    def test_check_leaves_out_records_hidden_from_the_caller(self) -> None:
+        self.write(
+            "work", "mol-prep", "DECISIONS.md",
+            text='# d\n\n## P\nD1 2026-12-01 · Hidden · "a"\n  - depends: D9\nD1 2026-12-01 · Twin · "a"\n',
+        )
+        self.write("work", "mol-prep", "LOG.md", text="# L\n\n## 2026-12-24 incident: X\n- Rule: Rebuild.\n- On: gone.py\n")
+        restricted = self.write("restricted.tsv", text=f"path\n{self.prep}\n")
+        with MemoDB(self.workspace(restricted_lists=[restricted])) as db:
+            db.refresh()
+            self.assertEqual({k: len(v) for k, v in db.integrity_check().items()},
+                             {"duplicate_ids": 1, "stale_premises": 1, "superseded_citations": 0, "broken_rule_paths": 1})
+            with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
+                self.assertEqual([x for v in db.integrity_check().values() for x in v], [])
+
+    def test_assigned_visibility_rule_applies_to_every_caller(self) -> None:
+        self.write("work", "mol-prep", "DECISIONS.md", text='# d\n\n## P\nD1 2026-12-01 · Base · "a"\nD2 2026-12-02 · Next · "a"\n  - replaces: D1\n')
+        ws = self.workspace()
+        with MemoDB(ws) as db:
+            db.refresh()
+            self.assertEqual(len(db.history_chain("mol-prep:D1")), 2)
+            ws.is_hidden_for_caller = lambda path: path.startswith(self.prep)
+            self.assertEqual(db.history_chain("mol-prep:D1"), [])
+            self.assertEqual(db.search("Next"), [])
+
     def test_rules_stay_in_their_vault(self) -> None:
         for lab in ("chem-lab", "screen-lab"):
             root = self.vault(lab, "mol-prep")
@@ -519,8 +654,9 @@ class GraphAndRuleTests(IndexCase):
     def test_rule_note_carries_its_instruction_and_edge(self) -> None:
         self.write(
             "k", "rule-1.md",
-            text="---\nid: doc:rule-1\nkind: rule\nproject: solubility-qsar\non: scripts/featurize.py\n---\n\n"
-            "# Scaler handling\n\nPass --scaler train-scaler.json on test sets.\n",
+            text="---\nid: doc:rule-1\nkind: rule\nproject: solubility-qsar\non: "
+            + os.path.join(self.qsar, "scripts", "featurize.py")
+            + "\n---\n\n# Scaler handling\n\nPass --scaler train-scaler.json on test sets.\n",
         )
         with MemoDB(self.workspace(knowledge=[os.path.join(self.base, "k")])) as db:
             db.refresh()
@@ -530,19 +666,55 @@ class GraphAndRuleTests(IndexCase):
             out = db.refs_of("doc:rule-1")["outgoing"]
             self.assertEqual([(o["rel"], o["dst_id"]) for o in out], [("rule_on", "scripts/featurize.py")])
 
-    def test_vault_relative_rule_target_round_trips(self) -> None:
+    def test_shared_rule_note_target_is_relative_to_the_vault(self) -> None:
+        lab = self.vault("chem-lab", "mol-prep", knowledge=["knowledge"])
+        atomic_write(
+            os.path.join(lab, "knowledge", "rule-2.md"),
+            "---\nid: doc:rule-2\nkind: rule\nproject: chem-lab/mol-prep\non: mol-prep/scripts/desalt.py\n---\n\n# Salts\n\nKeep zwitterions.\n",
+        )
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            rule = db.rules_for_paths([os.path.join(lab, "mol-prep", "scripts", "desalt.py")])[0]
+            self.assertEqual((rule["project"], rule["rel_path"]), ("mol-prep", "scripts/desalt.py"))
+            # A personal working copy of the project is covered as well
+            self.assertEqual(len(db.rules_for_paths([os.path.join(self.prep, "scripts", "desalt.py")])), 1)
+
+    def test_incident_target_in_another_project_of_the_vault(self) -> None:
         lab = self.vault("chem-lab", "mol-prep", "virtual-screen")
-        target = os.path.join(lab, "virtual-screen", "dock.py")
-        atomic_write(target, "# dock\n")
-        ws = self.workspace()
-        with MemoDB(ws) as db:
-            Writer(ws, db, today="2026-12-25").incident(
-                "chem-lab/mol-prep", "Wrong grid", ["Problem: grid"], rule="Regenerate the grid.", on=[target]
-            )
-            self.assertEqual([r["rule_text"] for r in db.rules_for_paths([target])], ["Regenerate the grid."])
-        # The directory of a personal config.json is no base for project-relative targets
-        rel, abs_p, _ = parse_mod.normalize_rule_target("config.json", self.qsar, os.path.dirname(self.cfg))
-        self.assertEqual((rel, abs_p), ("config.json", os.path.join(self.qsar, "config.json")))
+        atomic_write(
+            os.path.join(lab, "mol-prep", "LOG.md"),
+            "# L\n\n## 2026-12-24 incident: Wrong grid\n- Rule: Regenerate the grid.\n- On: ../virtual-screen/dock.py\n",
+        )
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            hits = db.rules_for_paths([os.path.join(lab, "virtual-screen", "dock.py")])
+            self.assertEqual([r["rule_text"] for r in hits], ["Regenerate the grid."])
+
+
+class SecretPatternTests(unittest.TestCase):
+    def test_private_key_block_is_covered_whole(self) -> None:
+        for kind in ("", "OPENSSH ", "ENCRYPTED ", "RSA "):
+            begin, end = f"-----BEGIN {kind}PRIVATE" + " KEY-----", f"-----END {kind}PRIVATE" + " KEY-----"
+            body = "b3BlbnNzaC1rZXktdjEAAAAA\nBG5vbmUAAAAEbm9uZQ=="
+            for text in (f"use this\n{begin}\n{body}\n{end}\nplease", f"use this\n{begin}\n{body}"):
+                self.assertIsNotNone(detect_secret(text))
+                self.assertNotIn("b3BlbnNzaC1", redact_secrets(text))
+                self.assertNotIn("BG5vbmUAAAAE", redact_secrets(text))
+            self.assertTrue(redact_secrets(f"{begin}\n{body}\n{end}\nplease").endswith("please"))
+
+    def test_quoted_keys_and_gitlab_tokens(self) -> None:
+        value = "supersecret" + "value123456"
+        for text in (f'{{"api_key": "{value}"}}', f"'password': '{value}'", f'"db_password" : "{value}"', "glpat-" + "aB3_" * 6):
+            self.assertIsNotNone(detect_secret(text), text)
+            self.assertNotIn(value, redact_secrets(text))
+        for text in (
+            "the password field is empty",
+            'fill in the "password" field: see the wiki',
+            '{"api_key": "<your-key-here>"}',
+            '{"token": "${TOKEN}"}',
+            '{"api_key": null, "password": "", "n_tokens": 4096}',
+        ):
+            self.assertIsNone(detect_secret(text), text)
 
 
 class SceneAndDiscoveryTests(IndexCase):

@@ -31,12 +31,19 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GitHub credential", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
     ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("Slack credential", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{20,}\b")),
+    ("GitLab credential", re.compile(r"\bglpat-[A-Za-z0-9_.-]{20,}")),
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("Bearer credential", re.compile(r"(?i)\bAuthorization\s*:\s*Bearer\s+[A-Za-z0-9._~+/=-]{16,}")),
-    ("Private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
+    (
+        # The whole block, or everything after the opening line of a cut-off one, so that redaction covers the key body
+        "Private key block",
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S
+        ),
+    ),
     (
         "Credential assignment",
-        re.compile(rf"(?i)\b(?:[A-Z0-9_]*_)?(?:{_CRED_WORDS})\s*[:=]\s*['\"]?[A-Za-z0-9._~+/=-]{{8,}}"),
+        re.compile(rf"(?i)\b(?:[A-Z0-9_]*_)?(?:{_CRED_WORDS})['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9._~+/=-]{{8,}}"),
     ),
 )
 

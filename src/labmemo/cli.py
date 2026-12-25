@@ -201,7 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-s",
         "--status",
         default="active",
-        choices=("active", "superseded", "retracted", "all"),
+        choices=("active", "pending", "superseded", "retracted", "all"),
         help="Record status filter (default: active)",
     )
     s_search.add_argument("-n", "--limit", type=int, default=15, help="Maximum results (default: 15)")

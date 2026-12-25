@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import sqlite3
+import threading
 import time
 
 from .config import ProjectSpec, Space, Workspace, locked_dir
@@ -12,16 +14,17 @@ from .text import fts_query, fts_tokens, normalize, short_hash, snippet
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from typing import Any
+    from typing import Any, Iterator
     from .parse import ParsedFile
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 STALE_DB_DAYS = 7
 
 # Search order: BM25, with this factor for the kinds that state what to do, so that they win near ties only
 KIND_BOOST = 1.15
 BOOSTED_KINDS = frozenset({"decision", "constraint", "rule", "incident"})
 
+# Record IDs compare without regard to letter case (``COLLATE NOCASE`` on every ID column)
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
     k TEXT PRIMARY KEY,
@@ -42,7 +45,7 @@ CREATE TABLE IF NOT EXISTS files (
 
 CREATE TABLE IF NOT EXISTS records (
     rec_num       INTEGER PRIMARY KEY,
-    id            TEXT NOT NULL UNIQUE,
+    id            TEXT NOT NULL COLLATE NOCASE UNIQUE,
     space         TEXT NOT NULL,
     project       TEXT NOT NULL,
     kind          TEXT NOT NULL,
@@ -76,7 +79,7 @@ CREATE INDEX IF NOT EXISTS idx_pages_rec ON pages(rec_num);
 
 -- Entries left out of records because another entry uses the same ID
 CREATE TABLE IF NOT EXISTS duplicates (
-    rec_id  TEXT NOT NULL,
+    rec_id  TEXT NOT NULL COLLATE NOCASE,
     line    INTEGER NOT NULL,
     file_id INTEGER NOT NULL REFERENCES files(file_id) ON DELETE CASCADE
 );
@@ -91,9 +94,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5(
 );
 
 CREATE TABLE IF NOT EXISTS edges (
-    src_id   TEXT NOT NULL,
+    src_id   TEXT NOT NULL COLLATE NOCASE,
     rel      TEXT NOT NULL,
-    dst_id   TEXT NOT NULL,
+    dst_id   TEXT NOT NULL COLLATE NOCASE,
     file_id  INTEGER NOT NULL REFERENCES files(file_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_edges_src ON edges(src_id, rel);
@@ -102,7 +105,7 @@ CREATE INDEX IF NOT EXISTS idx_edges_file ON edges(file_id);
 
 CREATE TABLE IF NOT EXISTS rules (
     rule_id   INTEGER PRIMARY KEY,
-    rec_id    TEXT NOT NULL,
+    rec_id    TEXT NOT NULL COLLATE NOCASE,
     space     TEXT NOT NULL,
     project   TEXT NOT NULL,
     rel_path  TEXT NOT NULL,
@@ -118,7 +121,7 @@ CREATE INDEX IF NOT EXISTS idx_rules_file ON rules(file_id);
 CREATE TABLE IF NOT EXISTS names (
     norm_key  TEXT NOT NULL,
     kind      TEXT NOT NULL,
-    target_id TEXT NOT NULL,
+    target_id TEXT NOT NULL COLLATE NOCASE,
     space     TEXT NOT NULL,
     label     TEXT NOT NULL,
     path      TEXT NOT NULL,
@@ -128,7 +131,7 @@ CREATE INDEX IF NOT EXISTS idx_names_key ON names(norm_key);
 CREATE INDEX IF NOT EXISTS idx_names_file ON names(file_id);
 
 CREATE TABLE IF NOT EXISTS keywords (
-    rec_id   TEXT NOT NULL,
+    rec_id   TEXT NOT NULL COLLATE NOCASE,
     space    TEXT NOT NULL,
     kw_norm  TEXT NOT NULL,
     kw_raw   TEXT NOT NULL,
@@ -151,6 +154,16 @@ CREATE TABLE IF NOT EXISTS scenes (
 );
 CREATE INDEX IF NOT EXISTS idx_scenes_file ON scenes(file_id);
 """
+
+
+_THREAD_LOCK = threading.RLock()
+
+
+@contextlib.contextmanager
+def _index_lock(db_path: str) -> Iterator[None]:
+    """Hold the writer lock of one index file against other processes and against threads of this process."""
+    with _THREAD_LOCK, locked_dir(os.path.dirname(db_path), lock_name=f".{os.path.basename(db_path)}.lock", shared=False):
+        yield
 
 
 def _discard_sqlite_files(db_path: str) -> None:
@@ -195,14 +208,14 @@ def _open_current_db(db_path: str) -> sqlite3.Connection | None:
 
 
 def _open_single_vault_db(db_path: str) -> sqlite3.Connection:
-    parent = os.path.dirname(db_path)
-    os.makedirs(parent, mode=0o700, exist_ok=True)
+    os.makedirs(os.path.dirname(db_path), mode=0o700, exist_ok=True)
 
-    conn = _open_current_db(db_path)
+    with _THREAD_LOCK:
+        conn = _open_current_db(db_path)
     if conn is not None:
         return conn
-    # One process builds the file; the others wait for the lock and then find it complete
-    with locked_dir(parent, lock_name=f".{os.path.basename(db_path)}.lock", shared=False):
+    # One caller builds the file; the others wait for the lock and then find it complete
+    with _index_lock(db_path):
         conn = _open_current_db(db_path)
         if conn is not None:
             return conn
@@ -377,9 +390,7 @@ class MemoDB:
             return {"added": 0, "updated": 0, "removed": 0}
 
         # Serialize concurrent writers to the same vault SQLite file via host-local fcntl lock
-        lock_parent = os.path.dirname(db_path)
-        lock_name = f".{os.path.basename(db_path)}.lock"
-        with locked_dir(lock_parent, lock_name=lock_name, shared=False):
+        with _index_lock(db_path):
             rows = self._indexed_files(conn)
             changed, removed = differences(rows)
             old_ids = [rows[key][0] for key in (*changed, *removed) if key in rows]
@@ -435,11 +446,10 @@ class MemoDB:
 
         active_ids: set[str] = set()
         for sp in vaults:
-            rows = self.connect(sp.name).execute("SELECT lower(id) FROM records WHERE status = 'active'")
-            active_ids.update(row[0] for row in rows)
+            rows = self.connect(sp.name).execute("SELECT id FROM records WHERE status = 'active'")
+            active_ids.update(row["id"].lower() for row in rows)
 
-        db_p = self._db_path_for("personal")
-        with locked_dir(os.path.dirname(db_p), lock_name=f".{os.path.basename(db_p)}.lock", shared=False):
+        with _index_lock(self._db_path_for("personal")):
             with p_conn:
                 stale: dict[str, tuple[int, int]] = {}
                 for row in p_conn.execute(
@@ -467,15 +477,18 @@ class MemoDB:
         conn.executemany("DELETE FROM records_fts WHERE rowid = ?", [(rec_num,), *(tuple(r) for r in pages)])
 
     def _insert_parsed_file(self, conn: sqlite3.Connection, file_id: int, pf: ParsedFile) -> None:
+        from .parse import id_rank
+
         left_out: set[str] = set()
         rec_nums: dict[str, int] = {}
         duplicates = [(rid, line, file_id) for rid, line in pf.duplicates]
         for rec in pf.records:
             existing = conn.execute(
-                "SELECT rec_num, base_status, line, file_id FROM records WHERE id = ?", (rec.id,)
+                "SELECT rec_num, base_status, path, line, file_id FROM records WHERE id = ?", (rec.id,)
             ).fetchone()
             if existing is not None:
-                if existing["base_status"] != "active" and rec.status == "active":
+                # Equal ranks go by path, so that the result does not depend on the order of updates
+                if (-id_rank(rec.status), rec.path) < (-id_rank(existing["base_status"]), existing["path"]):
                     duplicates.append((rec.id, existing["line"], existing["file_id"]))
                     self._delete_fts_rows(conn, existing["rec_num"])
                     conn.execute("DELETE FROM records WHERE rec_num = ?", (existing["rec_num"],))
@@ -591,13 +604,13 @@ class MemoDB:
             """
             UPDATE records
             SET status = 'superseded'
-            WHERE status = 'active'
+            WHERE status IN ('active', 'pending')
               AND id IN (
                   SELECT e.dst_id
                   FROM edges e
                   JOIN records src ON src.id = e.src_id
                   WHERE e.rel IN ('replaces', 'corrects')
-                    AND src.base_status != 'retracted'
+                    AND src.base_status NOT IN ('retracted', 'pending')
               )
             """
         )
@@ -618,8 +631,6 @@ class MemoDB:
 
     # --- unified retrieval across clearance-visible vaults ------------------------------------------
     def _filter_hidden(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not self.ws.is_worker:
-            return rows
         return [r for r in rows if not self.ws.is_hidden_for_caller(r.get("path", ""))]
 
     def _best_rows(
@@ -751,7 +762,7 @@ class MemoDB:
             candidates += [(conn, f"{sp.name}/{rid}") for sp, conn in conns if sp.name != "personal"]
         space_names = {sp.name for sp in self.ws.visible_spaces(space)}
         for conn, cand in candidates:
-            row = conn.execute("SELECT * FROM records WHERE lower(id) = lower(?)", (cand,)).fetchone()
+            row = conn.execute("SELECT * FROM records WHERE id = ?", (cand,)).fetchone()
             if row is not None and row["space"] in space_names:
                 d = dict(row)
                 if self.ws.is_hidden_for_caller(d.get("path", "")):
@@ -825,18 +836,18 @@ class MemoDB:
                     }
                 )
             for inc in conn.execute(
-                "SELECT e.rel, r.* FROM edges e JOIN records r ON r.id = e.src_id WHERE lower(e.dst_id) = lower(?)",
+                "SELECT e.rel, r.* FROM edges e JOIN records r ON r.id = e.src_id WHERE e.dst_id = ?",
                 (canonical,),
             ).fetchall():
                 incoming.append(dict(inc))
 
         # 3-hop BFS across visible vaults for active dependents
         impact_map: dict[str, dict[str, Any]] = {}
-        frontier = [canonical.lower()]
+        frontier = [canonical]
         visited = {canonical.lower()}
         for depth in range(1, 4):
             next_frontier: list[str] = []
-            for cur_low in frontier:
+            for cur in frontier:
                 seen_c2: set[int] = set()
                 for _, conn in conns:
                     if id(conn) in seen_c2:
@@ -847,9 +858,9 @@ class MemoDB:
                         SELECT r.id, r.project, r.kind, r.status, r.title, r.path, r.line
                         FROM edges e
                         JOIN records r ON r.id = e.src_id
-                        WHERE lower(e.dst_id) = ? AND e.rel = 'depends' AND r.status = 'active'
+                        WHERE e.dst_id = ? AND e.rel = 'depends' AND r.status = 'active'
                         """,
-                        (cur_low,),
+                        (cur,),
                     ).fetchall()
                     for r in rows:
                         rl = r["id"].lower()
@@ -858,7 +869,7 @@ class MemoDB:
                             d = dict(r)
                             d["depth"] = depth
                             impact_map[r["id"]] = d
-                            next_frontier.append(rl)
+                            next_frontier.append(r["id"])
             frontier = next_frontier
             if not frontier:
                 break
@@ -1135,6 +1146,8 @@ class MemoDB:
                 "SELECT r.id AS src_id, r.kind AS src_kind, r.path, r.line, e.rel, e.dst_id "
                 "FROM edges e JOIN records r ON r.id = e.src_id WHERE r.status = 'active'"
             ).fetchall():
+                if self.ws.is_hidden_for_caller(e["path"]):
+                    continue
                 dst_low = e["dst_id"].lower()
                 dst_info = all_records.get(dst_low)
                 if e["rel"] == "depends" and dst_low not in active_ids:
@@ -1142,12 +1155,14 @@ class MemoDB:
                     stale_premises.append(
                         f"{e['src_id']} ({self.ws.display_path(e['path'])}:{e['line']}) depends on {e['dst_id']} ({st_lbl})"
                     )
-                elif e["rel"] == "mentions" and e["src_kind"] in ("decision", "constraint") and dst_info and dst_info["status"] != "active":
+                elif e["rel"] == "mentions" and e["src_kind"] in ("decision", "constraint") and dst_info and dst_info["status"] not in ("active", "pending"):
                     superseded_citations.append(
                         f"{e['src_id']} ({self.ws.display_path(e['path'])}:{e['line']}) cites {e['dst_id']} ({dst_info['status']})"
                     )
-            for rl in conn.execute("SELECT rec_id, rel_path, abs_path FROM rules").fetchall():
-                if rl["abs_path"] and not os.path.exists(rl["abs_path"]):
+            for rl in conn.execute(
+                "SELECT rl.rec_id, rl.rel_path, rl.abs_path, r.path FROM rules rl JOIN records r ON r.id = rl.rec_id"
+            ).fetchall():
+                if rl["abs_path"] and not os.path.exists(rl["abs_path"]) and not self.ws.is_hidden_for_caller(rl["path"]):
                     broken_rules.append(f"{rl['rec_id']}: rule target does not exist: {rl['rel_path'] or rl['abs_path']}")
 
             # Log entries carry a content hash, so equal IDs there are copies; a catalog row may repeat an entry's ID
@@ -1156,6 +1171,8 @@ class MemoDB:
                 "FROM duplicates d JOIN files f ON f.file_id = d.file_id JOIN records r ON r.id = d.rec_id "
                 "WHERE r.kind NOT IN ('log', 'incident') AND f.role != 'catalog' ORDER BY f.path, d.line"
             ).fetchall():
+                if self.ws.is_hidden_for_caller(d["path"]) or self.ws.is_hidden_for_caller(d["used_path"]):
+                    continue
                 duplicate_ids.append(
                     f"Duplicate ID {d['rec_id']}: {self.ws.display_path(d['path'])}:{d['line']} is not indexed because "
                     f"{self.ws.display_path(d['used_path'])}:{d['used_line']} uses the same ID"
@@ -1191,7 +1208,7 @@ def prune_stale_dbs(ws: Workspace, max_age_days: int = STALE_DB_DAYS) -> list[st
         try:
             if last_use(full) >= cutoff:
                 continue
-            with locked_dir(idx_dir, lock_name=f".{fn}.lock", shared=False):
+            with _index_lock(full):
                 if last_use(full) < cutoff:
                     _discard_sqlite_files(full)
                     removed.append(full)

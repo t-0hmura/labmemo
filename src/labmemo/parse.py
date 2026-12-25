@@ -52,13 +52,22 @@ DETAILS_INLINE_RE = re.compile(
     r"[（(]\s*((?:recorded\s+by|記録者|evidence|根拠|reopen\s+when|見直す条件|再検討条件)\s*[:：][^()（）]+)[)）]",
     re.I,
 )
-# A status mark opens a field of the decision's own text or closes the line
+# A status mark opens a field of the decision's own text or closes the line. A held decision is "pending".
 _STATUS_MARK = (
-    r"(?:\[(?i:(retracted)|replaced|superseded|corrected)(?:\s+\d{4}-\d{2}-\d{2}(?:[^\[\]]|\[[^\[\]]*\])*)?\]"
-    r"|〔(?:(撤回)|置き換え|置換済み|訂正)[^〕]*〕|【(撤回)(?:\s*\d{4}-\d{2}-\d{2}[^】]*)?】)"
+    r"(?:\[((?i:retracted|replaced|superseded|corrected|pending|on[ -]hold))"
+    r"(?:\s+\d{4}-\d{2}-\d{2}(?:[^\[\]]|\[[^\[\]]*\])*)?\]"
+    r"|〔(撤回|保留|置き換え|置換済み|訂正)[^〕]*〕|【(撤回|保留)(?:\s*\d{4}-\d{2}-\d{2}[^】]*)?】)"
 )
 STATUS_FIELD_RE = re.compile(rf"(?:^|·\s*){_STATUS_MARK}")
 STATUS_END_RE = re.compile(rf"{_STATUS_MARK}\s*$")
+STATUS_WORDS = {
+    "retracted": "retracted",
+    "撤回": "retracted",
+    "pending": "pending",
+    "on hold": "pending",
+    "on-hold": "pending",
+    "保留": "pending",
+}
 
 # Cross-reference extractors with scientific false-positive exclusion (e.g. DFT-D3, D3(BJ), vitamin D3, S1 state)
 QUALIFIED_REF_RE = re.compile(
@@ -82,6 +91,11 @@ RULE_TEXT_CHARS = 400
 
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)")
 ARXIV_RE = re.compile(r"\barxiv\s*[:/]\s*(\d{4}\.\d{4,5}(?:v\d+)?)\b", re.I)
+
+
+def id_rank(status: str) -> int:
+    """Which of two entries with one ID is used: an active one before a held one before any other."""
+    return {"active": 2, "pending": 1}.get(status, 0)
 
 
 @dataclass
@@ -118,7 +132,7 @@ class RecordRow:
     space: str
     project: str
     kind: str  # decision | rejection | constraint | status | todo | log | incident | note | knowhow | rule | paper
-    status: str  # active | superseded | retracted | candidate | retired
+    status: str  # active | pending | superseded | retracted | candidate | retired
     date: str
     author: str
     title: str
@@ -157,12 +171,12 @@ class ParsedFile:
     duplicates: list[tuple[str, int]] = field(default_factory=list)  # (rec_id, line) of entries left out of ``records``
 
     def claim_id(self, seen: dict[str, RecordRow], rid: str, status: str, line: int) -> bool:
-        """Whether the entry at ``line`` may use ``rid``. The first active entry keeps a repeated ID; the other
-        entry is listed in ``duplicates`` and gives no record, edge or name."""
+        """Whether the entry at ``line`` may use ``rid``. A repeated ID goes to the first entry of the highest
+        :func:`id_rank`; the other entry is listed in ``duplicates`` and gives no record, edge or name."""
         prev = seen.get(rid)
         if prev is None:
             return True
-        if prev.status == "active" or status != "active":
+        if id_rank(prev.status) >= id_rank(status):
             self.duplicates.append((rid, line))
             return False
         self.duplicates.append((rid, prev.line))
@@ -261,16 +275,9 @@ def extract_text_edges(
 
 
 def normalize_rule_target(raw_target: str, project_root: str, space_root: str) -> tuple[str, str, bool]:
-    """Return ``(rel_path, abs_path, is_dir)`` for a rule ``On:`` target, preferring project-relative paths.
-
-    For a project inside the vault, a relative target is read from the vault root when it exists only there, or
-    when read from there it points into the project (the form `record note` and `promote` write)."""
+    """Return ``(rel_path, abs_path, is_dir)`` for a rule ``On:`` target, preferring project-relative paths."""
     t = raw_target.strip()
     base = project_root or space_root
-    if project_root and space_root and is_within(project_root, space_root) and not os.path.exists(expand(t, project_root)):
-        in_vault = expand(t, space_root)
-        if os.path.exists(in_vault) or is_within(in_vault, project_root):
-            base = space_root
     abs_p = expand(t, base) if base else expand(t)
     rel_p = t.replace(os.sep, "/")
     if project_root and is_within(abs_p, project_root):
@@ -519,16 +526,22 @@ def parse_decisions_file(
             status = "superseded" if archived_file else "active"
             own = _own_text(rest)
             words = rest[len(own) :]
+            own, replaces_targets, corrects_targets = _take_legacy_relations(own)
             mark = STATUS_END_RE.search(rest) or STATUS_FIELD_RE.search(own)
             if mark:
-                status = "retracted" if any(mark.groups()) else "superseded"
+                marked = STATUS_WORDS.get(next(g for g in mark.groups() if g).lower(), "superseded")
+                status = status if archived_file and marked == "pending" else marked
+            # A leading mark is no title
+            if lead := STATUS_FIELD_RE.match(own):
+                own, more_replaced, more_corrected = _take_legacy_relations(own[lead.end() :].lstrip())
+                replaces_targets += more_replaced
+                corrects_targets += more_corrected
 
             depends_targets: list[str] = []
             author = ""
             evidence = ""
             reopen_when = ""
 
-            own, replaces_targets, corrects_targets = _take_legacy_relations(own)
             rest = own + words if own else words.lstrip("· ")
 
             # Parse legacy inline (rests on ...) / （前提：...）
@@ -584,9 +597,11 @@ def parse_decisions_file(
                         reopen_when = aval
                     elif akey in ("by", "author", "recorded_by", "記録者"):
                         author = aval
-                    elif akey in ("status", "状態") and aval.lower() in ("retracted", "撤回"):
-                        status = "retracted"
-                    else:
+                    elif akey in ("status", "状態") and aval.lower() in STATUS_WORDS:
+                        marked = STATUS_WORDS[aval.lower()]
+                        status = status if archived_file and marked == "pending" else marked
+                    elif akey not in ("promoted_from", "昇格元"):
+                        # The origin of a promoted decision names a personal record and is no reference
                         extra_lines.append(nxt.strip())
                     j += 1
                 elif nxt.startswith(("  ", "\t")) and not DECISION_LINE_RE.match(nxt.strip()):
@@ -856,8 +871,10 @@ def parse_knowledge_markdown(
         pf.edges.extend(extract_text_edges(rid, body_text, space, proj, decisions_project))
         on_val = meta.get("on") or ""
         if on_val and status == "active":
+            # ``on:`` is relative to the vault root; inside the note's project the rule covers the project-relative path
             spec = (projects or {}).get(proj)
-            rel_p, abs_p, is_dir = normalize_rule_target(on_val, spec.root if spec else "", space_root)
+            target = expand(on_val, space_root) + ("/" if on_val.endswith("/") else "")
+            rel_p, abs_p, is_dir = normalize_rule_target(target, spec.root if spec else "", space_root)
             instruction = re.sub(r"\s+", " ", " ".join(text_lines)).strip()[:RULE_TEXT_CHARS]
             rule_text = f"{title}: {instruction}" if instruction else title
             pf.rules.append(RuleRow(rid, space, proj, rel_p, abs_p, is_dir, rule_text))
@@ -901,7 +918,7 @@ def parse_knowledge_markdown(
         slug = "lead" if idx_sec == 0 and s_line <= start_idx + 2 else (
             re.sub(r"\W+", "-", head).strip("-")[:32] or f"sec{idx_sec}"
         )
-        cnt = slug_counts[slug] = slug_counts.get(slug, 0) + 1
+        cnt = slug_counts[slug.lower()] = slug_counts.get(slug.lower(), 0) + 1  # IDs ignore letter case
         rid = f"{prefix}:{slug}" if cnt == 1 else f"{prefix}:{slug}~{cnt}"
         pf.records.append(
             RecordRow(
@@ -1182,10 +1199,11 @@ def clashing_id_tags(discovered: Iterable[tuple[Space, ProjectSpec | None, str, 
             continue
         base = _doc_base(sp, role, path)
         is_paper = role == "paper"
-        key = (sp.name, "shelf" if is_paper else "doc", _doc_rel(os.path.dirname(path) if is_paper else path, base))
+        place = _doc_rel(os.path.dirname(path) if is_paper else path, base)
+        key = (sp.name, "shelf" if is_paper else "doc", place.lower())  # IDs ignore letter case
         if key in used:
-            place = os.path.relpath(path, sp.root) if _is_under(path, sp.root) else path
-            tags[(sp.name, path)] = f"~{short_hash(place, 4)}"
+            where = os.path.relpath(path, sp.root) if _is_under(path, sp.root) else path
+            tags[(sp.name, path)] = f"~{short_hash(where, 4)}"
         used.add(key)
     return tags
 
