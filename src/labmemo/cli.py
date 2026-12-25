@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import sqlite3
 import sys
 from typing import Any
 
@@ -98,8 +99,8 @@ def _rewrite_legacy_argv(argv: list[str]) -> list[str]:
         _refuse_legacy(
             tail,
             ("--update",),
-            "`labmemo record shelf FILE` extracts the text of one document; `labmemo check --tidy` extracts all of them, "
-            "and also rotates logs and trims AGENTS.md",
+            "`labmemo record shelf FILE` extracts the text of one document; `labmemo check --tidy` extracts all documents "
+            "of the vault of the working directory (or of `--space NAME`), and also rotates logs and trims AGENTS.md",
         )
         return [*prefix, "search", "-k", "shelf", *tail]
     if cmd == "note":
@@ -360,6 +361,9 @@ def main(argv: list[str] | None = None) -> int:
         # A full disk or a permission error: report it in one line instead of a traceback
         sys.stderr.write(f"labmemo: {exc}\n")
         return 1
+    except sqlite3.Error as exc:
+        sys.stderr.write(f"labmemo: index error: {exc}\n")
+        return 1
 
 
 def _dispatch(args: argparse.Namespace) -> int:
@@ -537,6 +541,9 @@ def _dispatch(args: argparse.Namespace) -> int:
                 space=args.space,
                 limit=args.limit,
             )
+        if args.project and not hits:
+            # A note may carry the name of a project that is not registered; otherwise the name must exist
+            ws.resolve_project(args.project, space=args.space if args.space != "all" else None)
         _emit(
             hits,
             as_json=args.json,
@@ -622,6 +629,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                         if r.get("pending_proposals")
                         else []
                     ),
+                    *(_tidy_lines(ws, r["tidy"]) if args.tidy else []),
                     *[f"ERROR: {e}" for e in r["errors"]],
                     *[f"WARN:  {w}" for w in r["warnings"][:25]],
                     *(
@@ -635,6 +643,23 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0 if res["ok"] else 1
 
     return 0
+
+
+def _tidy_lines(ws: Workspace, report: dict[str, Any]) -> list[str]:
+    """One line per kind of change made by ``check --tidy``, with the count and the files."""
+    lines = []
+    for key, label in (
+        ("rotated_logs", "Rotated logs"),
+        ("trimmed_tracks", "Trimmed state"),
+        ("extracted_docs", "Extracted documents"),
+        ("pruned_sqlite", "Deleted index files"),
+        ("pruned_sessions", "Deleted session files"),
+    ):
+        files = [ws.display_path(p) for p in report.get(key) or ()]
+        if files:
+            more = f", … {len(files) - 20} more (`--json` lists all)" if len(files) > 20 else ""
+            lines.append(f"{label} ({len(files)}): {', '.join(files[:20])}{more}")
+    return lines or ["Tidy: no changes"]
 
 
 def _listed_spaces(ws: Workspace, space: str | None) -> list[Space]:

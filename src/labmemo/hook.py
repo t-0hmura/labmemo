@@ -12,6 +12,7 @@ Events handled (<35 ms warm, zero tool denial, shell commands split with ``shlex
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -54,6 +55,11 @@ _AGY_REREAD_BYTES = 256 << 10
 _CLIP_MARK = "\n… (truncated)"
 _PROMPT_CHARS = 400
 _PROMPTS_REPLAYED = 8
+_CONSTRAINTS_SHOWN = 8
+_CONSTRAINT_CHARS = 220
+_STATUS_LINES = 12
+_RULES_SHOWN = 5
+_POINTERS_SHOWN = 5
 
 # Commands that only read or print their arguments: reading a file never shows its edit rules
 _READ_ONLY_COMMANDS = frozenset(
@@ -357,7 +363,7 @@ def _read_must_section(path: str, section_name: str = "") -> str:
                 continue
         elif capturing:
             out.append(ln)
-    return "\n".join(out).strip()[:1200]
+    return "\n".join(out).strip()
 
 
 class SessionState:
@@ -370,6 +376,7 @@ class SessionState:
         sp = ws.spaces.get(ws.active_space, ws.personal)
         self.bucket = f"{sp.name}|{os.path.realpath(sp.root)}|{agent_id}"
         self.buckets: dict[str, dict[str, Any]] = {}
+        self.failure: Exception | None = None
         self.dir = os.path.join(ws.state_dir, "sessions")
         self.path = ""
         if session_id:
@@ -379,19 +386,28 @@ class SessionState:
 
     @contextlib.contextmanager
     def locked(self) -> Iterator[dict[str, Any]]:
-        """Yield the current bucket, holding the session lock from loading to the end of the block."""
-        if not self.path:
+        """Yield the current bucket, holding the session lock from loading to the end of the block.
+
+        When the state directory cannot be used, the event goes on without state and ``failure`` holds the reason.
+        """
+        with contextlib.ExitStack() as stack:
+            if self.path:
+                try:
+                    os.makedirs(self.dir, mode=0o700, exist_ok=True)
+                    lock_name = f".{os.path.basename(self.path)}.lock"
+                    stack.enter_context(locked_dir(self.dir, lock_name=lock_name, shared=False))
+                    self.buckets = self._load()
+                except (OSError, ConfigError) as exc:
+                    self.path, self.failure = "", exc
             yield self._current()
-            return
-        os.makedirs(self.dir, mode=0o700, exist_ok=True)
-        with locked_dir(self.dir, lock_name=f".{os.path.basename(self.path)}.lock", shared=False):
-            try:
-                with open(self.path, encoding="utf-8") as fh:
-                    loaded = json.load(fh)["buckets"]
-                self.buckets = {k: v for k, v in loaded.items() if isinstance(v, dict)}
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                self.buckets = {}
-            yield self._current()
+
+    def _load(self) -> dict[str, dict[str, Any]]:
+        try:
+            with open(self.path, encoding="utf-8") as fh:
+                loaded = json.load(fh)["buckets"]
+            return {k: v for k, v in loaded.items() if isinstance(v, dict)}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
 
     def _current(self) -> dict[str, Any]:
         st = self.buckets.setdefault(self.bucket, {})
@@ -404,9 +420,19 @@ class SessionState:
         for st in self.buckets.values():
             st.update(shown_projects=[], shown_rules=[], shown_scenes=[])
 
+    def forget_prompts(self) -> None:
+        """Delete the saved prompt excerpts of the session."""
+        if any(st.get("prompts") for st in self.buckets.values()):
+            for st in self.buckets.values():
+                st["prompts"] = []
+            self.save()
+
     def save(self) -> None:
         if self.path:
-            atomic_write(self.path, json.dumps({"buckets": self.buckets}, ensure_ascii=False), private=True)
+            try:
+                atomic_write(self.path, json.dumps({"buckets": self.buckets}, ensure_ascii=False), private=True)
+            except OSError as exc:
+                self.failure = exc
 
 
 def queue_for_agy(ws: Workspace, session_id: str, text: str, *, agent_id: str = "") -> None:
@@ -422,11 +448,42 @@ def queue_for_agy(ws: Workspace, session_id: str, text: str, *, agent_id: str = 
         store.save()
 
 
-def _prompt_replay(prompts: list[str]) -> str:
-    return (
-        f"labmemo · User prompts before compaction (excerpts: at most the last {_PROMPTS_REPLAYED}, credentials redacted, "
-        f"first {_PROMPT_CHARS} characters each):\n" + "\n".join(prompts[-_PROMPTS_REPLAYED:])
+def _fit(
+    items: list[str],
+    room: int,
+    rest: str,
+    *,
+    limit: int | None = None,
+    least: int = 1,
+    unit: str = "",
+    shortened: bool = False,
+) -> list[str]:
+    """The leading ``items`` that fit into ``room`` characters, at least ``least`` and at most ``limit`` of them.
+
+    When some are left out, or are ``shortened``, a last line says so and names ``rest``, where to read them.
+    """
+    kept = items[:limit]
+    while True:
+        left = len(items) - len(kept)
+        note = f"… {left} more{unit}: {rest}" if left else (f"… full text: {rest}" if shortened else "")
+        lines = [*kept, note] if note else kept
+        if len(kept) <= least or sum(len(ln) + 1 for ln in lines) <= room:
+            return lines
+        kept = kept[:-1]
+
+
+def _prompt_replay(prompts: list[str], room: int) -> str:
+    """The newest saved prompts that fit into ``room`` characters, at least one."""
+    head = (
+        f"labmemo · User prompts before compaction (excerpts: at most the last {_PROMPTS_REPLAYED}, credentials "
+        f"redacted, first {_PROMPT_CHARS} characters each):"
     )
+    recent = prompts[-_PROMPTS_REPLAYED:]
+    for gone in range(len(recent)):
+        text = "\n".join([head, *([f"… {gone} earlier left out"] if gone else []), *recent[gone:]])
+        if len(text) <= room:
+            break
+    return text
 
 
 def visible_scenes(ws: Workspace, db: MemoDB, **query: Any) -> list[dict[str, Any]]:
@@ -441,14 +498,15 @@ def _visible_project(ws: Workspace, proj: ProjectSpec | None) -> ProjectSpec | N
     return proj if any(sp.name == proj.space for sp in ws.visible_spaces()) else None
 
 
-def build_project_brief(ws: Workspace, db: MemoDB, proj: ProjectSpec, *, include_body: bool = True) -> str:
-    """Build Block 1: concise project status, constraints, domain rules, decision count, and stale premises.
+def _brief_head(ws: Workspace, db: MemoDB, proj: ProjectSpec, room: int | None = None) -> str:
+    """Constraints, stale premises, domain rules, and decision count of a project; complete without ``room``.
 
     Raises ``ConfigError`` for a project the caller may not see.
     """
     if _visible_project(ws, proj) is None:
         raise ConfigError(f"Project {proj.qualified!r} is not visible from vault {ws.active_space!r}")
     conn = db.connect(proj.space)
+    rest = f"labmemo show {proj.qualified}"
     active_decs = [
         r
         for r in conn.execute(
@@ -461,17 +519,33 @@ def build_project_brief(ws: Workspace, db: MemoDB, proj: ProjectSpec, *, include
     n_dec = sum(int(r["n"]) for r in active_decs)
     n_stale = sum(int(r["stale"] or 0) for r in active_decs)
 
-    lines: list[str] = [
-        f"labmemo · {proj.qualified} ({ws.display_path(proj.status_path)})"
-    ]
-    if include_body:
-        status_rec = db.get_record(f"{proj.qualified}:status", space="all")
-        if status_rec:
-            excerpt_lines = status_rec["body"].splitlines()[:12]
-            lines.extend(excerpt_lines)
+    after: list[str] = []
+    if n_stale > 0:
+        stale = [
+            f"{r['id']} ({r['title']})"
+            for r in conn.execute(
+                "SELECT id, title, path FROM records WHERE space = ? AND project = ? AND kind = 'decision' "
+                "AND status = 'active' AND stale_premise = 1",
+                (proj.space, proj.name),
+            ).fetchall()
+            if not ws.is_hidden_for_caller(r["path"])
+        ]
+        shown = stale if room is None else stale[:5]
+        more = f", … {len(stale) - len(shown)} more: {rest}" if len(stale) > len(shown) else ""
+        after.append(f"Check premise (depends on a replaced/retracted decision): {', '.join(shown)}{more}")
 
+    sp = ws.spaces.get(proj.space)
+    if sp and proj.domains:
+        for dom in proj.domains:
+            if dom in sp.domain_rules and not ws.is_hidden_for_caller(sp.domain_rules[dom]):
+                after.append(f"Domain rules ({dom}): {ws.display_path(sp.domain_rules[dom])}")
+
+    dec_path = ws.display_path(os.path.join(proj.root, "DECISIONS.md"))
+    after.append(f"Active decisions: {n_dec} (`labmemo search -p {proj.qualified} -k decision`, source: {dec_path})")
+
+    lines = [f"labmemo · {proj.qualified} ({ws.display_path(proj.status_path)})"]
     constraints = [
-        r
+        (r["id"].split(":")[-1], r["body"])
         for r in conn.execute(
             "SELECT id, body, path FROM records WHERE space = ? AND project = ? AND kind = 'constraint' "
             "AND status = 'active' ORDER BY line ASC",
@@ -481,39 +555,50 @@ def build_project_brief(ws: Workspace, db: MemoDB, proj: ProjectSpec, *, include
     ]
     if constraints:
         lines.append("Constraints:")
-        for c in constraints[:8]:
-            short_cid = c["id"].split(":")[-1]
-            lines.append(f"- {short_cid}: {c['body'][:220]}")
+        if room is None:
+            lines.extend(f"- {cid}: {body}" for cid, body in constraints)
+        else:
+            items = [
+                f"- {cid}: {body if len(body) <= _CONSTRAINT_CHARS else body[: _CONSTRAINT_CHARS - 1].rstrip() + '…'}"
+                for cid, body in constraints
+            ]
+            lines += _fit(
+                items,
+                room - sum(len(ln) + 1 for ln in [*lines, *after]),
+                rest,
+                limit=_CONSTRAINTS_SHOWN,
+                shortened=any(len(body) > _CONSTRAINT_CHARS for _, body in constraints),
+            )
+    return "\n".join([*lines, *after])
 
-    sp = ws.spaces.get(proj.space)
-    if sp and proj.domains:
-        for dom in proj.domains:
-            if dom in sp.domain_rules and not ws.is_hidden_for_caller(sp.domain_rules[dom]):
-                lines.append(f"Domain rules ({dom}): {ws.display_path(sp.domain_rules[dom])}")
 
-    dec_path = ws.display_path(os.path.join(proj.root, "DECISIONS.md"))
-    lines.append(f"Active decisions: {n_dec} (`labmemo search -p {proj.qualified} -k decision`, source: {dec_path})")
-    if n_stale > 0:
-        stale_rows = [
-            r
-            for r in conn.execute(
-                "SELECT id, title, path FROM records WHERE space = ? AND project = ? AND kind = 'decision' "
-                "AND status = 'active' AND stale_premise = 1",
-                (proj.space, proj.name),
-            ).fetchall()
-            if not ws.is_hidden_for_caller(r["path"])
-        ]
-        ids = ", ".join(f"{r['id']} ({r['title']})" for r in stale_rows[:5])
-        lines.append(f"Check premise (depends on a replaced/retracted decision): {ids}")
-    return "\n".join(lines)
+def _status_lines(db: MemoDB, proj: ProjectSpec) -> list[str]:
+    status_rec = db.get_record(f"{proj.qualified}:status", space="all")
+    return status_rec["body"].splitlines() if status_rec else []
+
+
+def build_project_brief(ws: Workspace, db: MemoDB, proj: ProjectSpec, *, include_body: bool = True) -> str:
+    """The complete project brief: every constraint and stale premise, then the purpose and state sections.
+
+    Raises ``ConfigError`` for a project the caller may not see.
+    """
+    head = _brief_head(ws, db, proj)
+    status = _status_lines(db, proj) if include_body else []
+    return "\n".join([head, "", *status]) if status else head
 
 
 def handle_hook_event(ws: Workspace, db: MemoDB, ev: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     """Process a normalized hook event and return ``(plain_context, client_json_response_or_None)``."""
-    db.refresh(min_interval_sec=30.0)
+    # A session starts from the files as they are; later events of a busy session reuse an index of up to 30 s
+    db.refresh(min_interval_sec=0.0 if ev["event"] == "SessionStart" else 30.0)
     store = SessionState(ws, ev["client"], ev["session_id"], ev.get("agent_id", ""))
     with store.locked() as st:
-        return _handle_event(ws, db, ev, store, st)
+        if not ws.keep_prompts:
+            store.forget_prompts()
+        result = _handle_event(ws, db, ev, store, st)
+    if store.failure is not None:
+        _note_failure(ws.state_dir, ev["client"], store.failure)
+    return result
 
 
 def _handle_event(
@@ -523,6 +608,9 @@ def _handle_event(
     blocks: list[str] = []
     # (state key, value, text): the value counts as shown once the text is in the clipped output
     marks: list[tuple[str, str, str]] = []
+    # Purpose and state sections: the last block, in the room that the others leave
+    status: list[str] = []
+    status_head = status_rest = ""
 
     client = ev["client"]
     event_name = ev["event"]
@@ -531,19 +619,36 @@ def _handle_event(
     agent_id = ev.get("agent_id", "")
     brief_proj = _visible_project(ws, proj)
 
+    def room() -> int:
+        """Characters left for the next block, keeping enough for a status block that is cut to its last line."""
+        reserved = len(f"{status_head}\n… {len(status)} more lines: {status_rest}") + 2 if status else 0
+        return ws.max_chars - reserved - sum(len(b) + 2 for b in blocks)
+
     def add_brief() -> None:
+        nonlocal status, status_head, status_rest
         if brief_proj is None or any(key == "shown_projects" for key, _, _ in marks):
             return
-        include_body = not _client_autoloads_agents_md(client, brief_proj.root, cwd)
-        blocks.append(build_project_brief(ws, db, brief_proj, include_body=include_body))
+        if not _client_autoloads_agents_md(client, brief_proj.root, cwd):
+            status = _status_lines(db, brief_proj)
+            status_head = f"labmemo · {brief_proj.qualified} status:"
+            status_rest = f"labmemo show {brief_proj.qualified}"
+        blocks.append(_brief_head(ws, db, brief_proj, room()))
         marks.append(("shown_projects", brief_proj.qualified, blocks[-1].split("\n", 1)[0]))
+
+    def add_replay() -> None:
+        if ws.keep_prompts and st["prompts"]:
+            blocks.append(_prompt_replay(st["prompts"], room()))
 
     def add_scenes(**query: Any) -> None:
         for sc in visible_scenes(ws, db, active_project=proj, **query):
             must_txt = "" if sc["name"] in st["shown_scenes"] else _read_must_section(sc["source_path"], sc["section_name"])
             if must_txt:
-                blocks.append(f"labmemo · Task rules ({sc['name']} — {sc['display_source']}):\n{must_txt}")
-                marks.append(("shown_scenes", sc["name"], blocks[-1]))
+                head = f"labmemo · Task rules ({sc['name']} — {sc['display_source']}):"
+                rest = (f"section '{sc['section_name']}' of " if sc["section_name"] else "") + sc["display_source"]
+                text = "\n".join([head, *_fit(must_txt.splitlines(), room() - len(head) - 1, rest, unit=" lines")])
+                # A section that had the whole budget counts as shown even when it was cut
+                marks.append(("shown_scenes", sc["name"], f"{head}\n{must_txt}" if blocks else head))
+                blocks.append(text)
 
     # Subagent sessions on agy skip root SessionStart
     if client == "agy" and agent_id and event_name == "SessionStart":
@@ -559,13 +664,12 @@ def _handle_event(
             store.forget_shown()
             dirty = True
             add_brief()
-            if ws.keep_prompts and st["prompts"]:
-                blocks.append(_prompt_replay(st["prompts"]))
+            add_replay()
 
     # Flush queued agy PreToolUse context at PreInvocation; entries that do not fit wait for the next one
     if client == "agy" and event_name in ("UserPromptSubmit", "PreInvocationFollowup"):
         queue = st["agy_queue"]
-        while queue and (not blocks or len("\n\n".join([*blocks, queue[0]])) <= ws.max_chars):
+        while queue and (not blocks or len(queue[0]) <= room()):
             blocks.append(queue.pop(0))
             dirty = True
 
@@ -576,8 +680,8 @@ def _handle_event(
             store.forget_shown()
             dirty = True
         add_brief()
-        if is_compact and ws.keep_prompts and st["prompts"]:
-            blocks.append(_prompt_replay(st["prompts"]))
+        if is_compact:
+            add_replay()
 
     # 2. UserPromptSubmit (or agy turn-start PreInvocation)
     elif event_name == "UserPromptSubmit":
@@ -601,18 +705,18 @@ def _handle_event(
                     st["prompts"] = st["prompts"][-20:]
                     dirty = True
 
+            add_scenes(prompt=prompt)
+
             ptrs = db.match_prompt_references(
                 prompt,
                 current_project=proj.name if proj else "",
-                limit=5,
+                limit=50,
             )
             if ptrs:
-                ptr_lines = ["labmemo · Relevant references:"]
-                for p in ptrs:
-                    ptr_lines.append(f"- [{p['kind']}] {p['id']} · {p['label']} ({p['path']}:{p['line']})")
-                blocks.append("\n".join(ptr_lines))
-
-            add_scenes(prompt=prompt)
+                head = "labmemo · Relevant references:"
+                items = [f"- [{p['kind']}] {p['id']} · {p['label']} ({p['path']}:{p['line']})" for p in ptrs]
+                fitted = _fit(items, room() - len(head) - 1, "labmemo search WORDS", limit=_POINTERS_SHOWN)
+                blocks.append("\n".join([head, *fitted]))
 
     # 3. PreToolUse (write / edit / exec tools only)
     elif event_name == "PreToolUse":
@@ -622,12 +726,24 @@ def _handle_event(
             matched_rules = db.rules_for_paths(targets)
             new_rules = [r for r in matched_rules if r["rec_id"] not in st["shown_rules"]]
             if new_rules:
-                rlines = ["labmemo · Past-failure rules for target path:"]
-                for r in new_rules[:5]:
-                    rlines.append(f"- {r['rule_text']} ({r['rec_id']} · {r['display_source']}:{r['source_line']})")
-                    marks.append(("shown_rules", r["rec_id"], rlines[-1]))
-                blocks.append("\n".join(rlines))
+                head = "labmemo · Past-failure rules for target path:"
+                rlines = [
+                    f"- {r['rule_text']} ({r['rec_id']} · {r['display_source']}:{r['source_line']})" for r in new_rules
+                ]
+                marks += [("shown_rules", r["rec_id"], ln) for r, ln in zip(new_rules, rlines, strict=True)]
+                rest = ""
+                if len(rlines) > 1:
+                    import shlex
+
+                    ruled = itertools.islice((t for t in targets if db.rules_for_paths([t])), 3)
+                    rest = f"labmemo show {' '.join(map(shlex.quote, ruled))}"
+                blocks.append("\n".join([head, *_fit(rlines, room() - len(head) - 1, rest, limit=_RULES_SHOWN)]))
             add_scenes(command=cmd_str, paths=targets)
+
+    if status:
+        space_left = ws.max_chars - sum(len(b) + 2 for b in blocks) - len(status_head) - 1
+        lines = _fit(status, space_left, status_rest, limit=_STATUS_LINES, least=0, unit=" lines")
+        blocks.append("\n".join([status_head, *lines]))
 
     text_out = "\n\n".join(b for b in blocks if b.strip()).strip()
     if len(text_out) > ws.max_chars:
@@ -684,6 +800,14 @@ def _note_failure(state_dir: str, client: str, exc: Exception) -> None:
         atomic_write(os.path.join(state_dir, "hook-error.log"), line, private=True)
 
 
+def _utf8_stdio() -> None:
+    """Read and write UTF-8 whatever the locale is: the clients exchange UTF-8."""
+    for stream in (sys.stdin, sys.stdout):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def run_hook_cli(
     client: str,
     *,
@@ -702,15 +826,18 @@ def run_hook_cli(
     """
     ws: Workspace | None = None
     try:
+        _utf8_stdio()
         if dry_run:
             ws = load_workspace(config_path, space=space, cwd=cwd)
             with MemoDB(ws) as db:
                 db.refresh()
                 proj = ws.project_for_cwd(cwd)
-                brief_proj = _visible_project(ws, proj)
                 parts: list[str] = []
-                if brief_proj is not None and not prompt and not target_path and not command:
-                    parts.append(build_project_brief(ws, db, brief_proj, include_body=True))
+                if not prompt and not target_path and not command:
+                    # The output of a session start; without a session ID nothing is stored
+                    ev = normalize_client_event("claude", {"hook_event_name": "SessionStart", "cwd": cwd})
+                    ev["client"] = client
+                    parts.append(handle_hook_event(ws, db, ev)[0])
                 if prompt:
                     for p in db.match_prompt_references(prompt, current_project=proj.name if proj else "", limit=5):
                         parts.append(f"- [{p['kind']}] {p['id']} · {p['label']} ({p['path']}:{p['line']})")

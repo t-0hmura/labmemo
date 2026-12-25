@@ -7,6 +7,8 @@ import io
 import json
 import multiprocessing
 import os
+import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -322,6 +324,162 @@ class OutputBudgetTests(AuditCase):
         for letter in "ab":
             self.assertEqual(sum(letter * 200 in out for out in shown), 1)
         self.assertEqual(shown[2], "")
+
+
+class VisibleCutTests(AuditCase):
+    """Whatever a block leaves out or shortens is marked, with the way to read the rest, within ``max_chars``."""
+
+    def write_track(self, *, state: list[str], constraints: list[str]) -> None:
+        body = "\n".join(["# p", "", "## State", *state, "", "## Constraints", *constraints, ""])
+        atomic_write(os.path.join(self.proj, "AGENTS.md"), body)
+
+    def test_constraints_and_premises_come_before_a_long_state(self) -> None:
+        self.write_track(
+            state=[f"- state-{i} " + "x" * 410 for i in range(6)], constraints=[f"S{i} Constraint {i}." for i in range(1, 6)]
+        )
+        ws = load_workspace(self.cfg)
+        with MemoDB(ws) as db:
+            Writer(ws, db, today="2026-12-25").decide(
+                "solubility-qsar", "Use ECFP4", "ECFP4", title="Fingerprint", depends=["solubility-qsar:D9"]
+            )
+        for event, extra in (("SessionStart", {"source": "startup"}), ("UserPromptSubmit", {"prompt": "go on"})):
+            with self.subTest(event=event):
+                out = self.event("claude", self.proj, event, session_id=event, **extra)
+                self.assertEqual(re.findall(r"- (S\d+):", out), [f"S{i}" for i in range(1, 6)])
+                self.assertIn("Check premise", out)
+                self.assertLess(out.index("Check premise"), out.index("state-0"))
+                self.assertRegex(out, r"… \d+ more lines: labmemo show solubility-qsar$")
+                self.assertLessEqual(len(out), 2400)
+        self.assertIn("state-5", self.cli("show", "solubility-qsar")[1])
+
+    def test_left_out_and_shortened_constraints_are_marked(self) -> None:
+        long = "Keep the raw data read-only; " * 9
+        for count, note in ((3, "… full text: labmemo show solubility-qsar"), (12, "… 4 more: labmemo show solubility-qsar")):
+            with self.subTest(count=count):
+                self.write_track(state=["- ok"], constraints=[f"S{i} {long}END{i}." for i in range(1, count + 1)])
+                out = self.event("claude", self.proj, "SessionStart", source="startup")
+                self.assertIn(note, out.splitlines())
+                self.assertNotIn("END1.", out)
+                self.assertLessEqual(len(out), 2400)
+                for args in (("show", "solubility-qsar"), ("show", "solubility-qsar", "--brief")):
+                    full = self.cli(*args)[1]
+                    self.assertEqual(re.findall(r"END(\d+)\.", full), [str(i) for i in range(1, count + 1)])
+                    self.assertNotIn("…", full)
+
+    def test_left_out_rules_name_the_path_to_show(self) -> None:
+        for i in range(8):
+            self.add_rule("scripts/a b.py", f"Rule number {i}.", title=f"Case {i}")
+        target = os.path.join(self.proj, "scripts", "a b.py")
+        first, second, third = (self.edit(target) for _ in range(3))
+        self.assertEqual(len(re.findall(r"Rule number \d", first)), 5)
+        self.assertEqual(first.splitlines()[-1], f"… 3 more: labmemo show '{target}'")
+        self.assertEqual(len(re.findall(r"Rule number \d", second)), 3)
+        self.assertNotIn("more:", second)
+        self.assertEqual(third, "")
+        self.assertEqual(len(re.findall(r"Rule number \d", self.cli("show", target)[1])), 8)
+
+    def test_left_out_references_are_counted(self) -> None:
+        for i in range(7):
+            pdir = os.path.join(self.base, "work", f"screen-{i}")
+            register_project_in_config(load_workspace(self.cfg).personal, f"screen-{i}", pdir)
+        self.event("claude", self.proj, "SessionStart", source="startup")
+        prompt = "compare " + " ".join(f"screen-{i}" for i in range(7))
+        out = self.event("claude", self.proj, "UserPromptSubmit", prompt=prompt)
+        self.assertEqual(len(re.findall(r"^- \[project\]", out, re.M)), 5)
+        self.assertEqual(out.splitlines()[-1], "… 2 more: labmemo search WORDS")
+
+    def test_long_task_rule_sections(self) -> None:
+        config_dir = os.path.dirname(self.cfg)
+        rules = os.path.join(config_dir, "RULES.md")
+        atomic_write(
+            os.path.join(config_dir, "scenes.tsv"),
+            "scene\tprompt_re\tcmd_re\tpath_globs\tscope\tsource\nsplit\tscaffold\t\t\t*\tRULES.md#Splitting\n",
+        )
+        self.edit_config(scenes=["scenes.tsv"])
+        for count, complete in ((10, True), (40, False)):
+            with self.subTest(count=count):
+                lines = [f"- Rule {i}: " + "fit the scaler on the training fold " * 4 + f"end{i}." for i in range(count)]
+                atomic_write(rules, "# Rules\n\n## Splitting\n" + "\n".join(lines) + "\n")
+                sid = f"n{count}"
+                self.event("claude", self.proj, "SessionStart", source="startup", session_id=sid)
+                out = self.event("claude", self.proj, "UserPromptSubmit", prompt="scaffold split", session_id=sid)
+                shown = re.findall(r"end(\d+)\.", out)
+                self.assertEqual(shown, [str(i) for i in range(len(shown))])
+                self.assertLessEqual(len(out), 2400)
+                if complete:
+                    self.assertEqual(len(shown), count)
+                    self.assertNotIn("…", out)
+                else:
+                    self.assertIn(f"… {count - len(shown)} more lines: section 'Splitting' of {rules}", out)
+                again = self.event("claude", self.proj, "UserPromptSubmit", prompt="scaffold again", session_id=sid)
+                self.assertNotIn("Task rules", again)
+
+    def test_replay_keeps_the_newest_prompts(self) -> None:
+        for i in range(8):
+            self.event("claude", self.proj, "UserPromptSubmit", prompt=f"prompt-{i} " + "x" * 385)
+        out = self.event("claude", self.proj, "SessionStart", source="compact")
+        kept = [int(n) for n in re.findall(r"prompt-(\d)", out)]
+        self.assertEqual(kept, list(range(8 - len(kept), 8)))
+        self.assertTrue(kept)
+        self.assertIn(f"… {8 - len(kept)} earlier left out", out)
+        self.assertLessEqual(len(out), 2400)
+
+
+class HookRobustnessTests(AuditCase):
+    def test_context_without_a_usable_state_directory(self) -> None:
+        self.add_rule("scripts/f.py", "Never pass --fit.")
+        os.makedirs(os.path.dirname(self.state), exist_ok=True)
+        atomic_write(self.state, "a file where the state directory should be\n")
+        payload = {"session_id": "s1", "cwd": self.proj, "tool_name": "Edit", "tool_input": {"file_path": "scripts/f.py"}}
+        for _ in range(2):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = run_hook_cli(
+                    "claude", config_path=self.cfg, stdin_text=json.dumps({"hook_event_name": "PreToolUse", **payload})
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("Never pass --fit.", out.getvalue())
+
+    def test_context_when_the_state_cannot_be_saved(self) -> None:
+        with mock.patch("labmemo.hook.atomic_write", side_effect=OSError(28, "No space left on device")):
+            self.assertIn("solubility-qsar", self.event("claude", self.proj, "SessionStart", source="startup"))
+
+    def test_utf8_whatever_the_locale_is(self) -> None:
+        atomic_write(os.path.join(self.proj, "AGENTS.md"), "# p\n\n## 現状\n- 塩を除いた後に標準化\n")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for n, extra in enumerate(({"PYTHONIOENCODING": "latin-1"}, {"PYTHONIOENCODING": "ascii"}, {"PYTHONIOENCODING": "euc_jp"})):
+            env = {**os.environ, "PYTHONPATH": os.path.join(root, "src"), **extra}
+            for event, extra_fields in (("UserPromptSubmit", {"prompt": "骨格で分割"}), ("SessionStart", {"source": "compact"})):
+                payload = {"hook_event_name": event, "session_id": f"s{n}", "cwd": self.proj, **extra_fields}
+                proc = subprocess.run(
+                    [sys.executable, "-B", "-m", "labmemo", "hook", "claude"],
+                    input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    capture_output=True,
+                    cwd=self.proj,
+                    env=env,
+                )
+                with self.subTest(env=extra, event=event):
+                    self.assertIn("塩を除いた後に標準化", proc.stdout.decode("utf-8"))
+            self.assertIn("骨格で分割", proc.stdout.decode("utf-8"))
+
+    def test_keep_prompts_off_drops_saved_excerpts(self) -> None:
+        nda = self.add_vault("nda", isolated=True, project="virtual-screen")
+        for cwd in (self.proj, nda):
+            self.event("claude", cwd, "UserPromptSubmit", prompt="saved-marker")
+        self.assertIn("saved-marker", self.stored_state())
+        self.edit_config(keep_prompts=False)
+        self.edit(os.path.join(self.proj, "scripts", "none.py"))
+        self.assertNotIn("saved-marker", self.stored_state())
+
+    def test_session_start_reads_a_hand_edit_at_once(self) -> None:
+        track = os.path.join(self.proj, "AGENTS.md")
+        for marker in ("first-marker", "second-marker"):
+            atomic_write(track, f"# p\n\n## State\n- s\n\n## Constraints\n- S1: {marker}\n")
+            payload = {"hook_event_name": "SessionStart", "session_id": marker, "cwd": self.proj, "source": "startup"}
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                run_hook_cli("claude", config_path=self.cfg, stdin_text=json.dumps(payload))
+            self.assertIn(marker, out.getvalue())
 
 
 class AgyQueueTests(AuditCase):
@@ -687,6 +845,50 @@ class CommandLineTests(AuditCase):
                             self.assertEqual(entry(argv), 0)
                     slow_path.assert_not_called()
                     self.assertIn("solubility-qsar", out.getvalue())
+
+    def test_index_errors_are_one_line(self) -> None:
+        with mock.patch.object(MemoDB, "refresh", side_effect=sqlite3.OperationalError("database is locked")):
+            rc, out, err = self.cli("search", "scaffold")
+        self.assertEqual((rc, out), (1, ""))
+        self.assertEqual(err, "labmemo: index error: database is locked\n")
+
+    def test_search_in_an_unknown_project_is_an_error(self) -> None:
+        ws = load_workspace(self.cfg)
+        with MemoDB(ws) as db:
+            Writer(ws, db, today="2026-12-25").note("knowhow", "Salt stripping", "Strip salts first.", project="old-project")
+        for args in (("search", "x", "-p", "solubility-qsra"), ("search", "-p", "solubility-qsra"), ("decisions", "typo")):
+            with self.subTest(args=args):
+                rc, out, err = self.cli(*args)
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn("Unknown project", err)
+        self.assertEqual(self.cli("search", "no-such-word", "-p", "solubility-qsar")[0], 0)
+        rc, out, _ = self.cli("search", "salts", "-p", "old-project")
+        self.assertEqual(rc, 0)
+        self.assertIn("Salt stripping", out)
+
+    def test_tidy_reports_what_it_changed(self) -> None:
+        with open(os.path.join(self.proj, "LOG.md"), "a", encoding="utf-8") as fh:
+            fh.write("\n## 2020-01-15 Baseline\n- RMSE 0.61\n")
+        bullets = "\n".join(f"- 2026-01-{i:02d}: " + "x" * 600 for i in range(1, 20))
+        track = os.path.join(self.proj, "AGENTS.md")
+        atomic_write(track, f"# p\n\n## State\n{bullets}\n")
+        self.event("claude", self.proj, "SessionStart", source="startup")
+        sessions = os.path.join(self.state, "sessions")
+        old = [fn for fn in os.listdir(sessions) if fn.endswith(".json")]
+        for fn in old:
+            os.utime(os.path.join(sessions, fn), (1, 1))
+        rc, out, _ = self.cli("check", "--tidy")
+        self.assertEqual(rc, 0)
+        lines = out.splitlines()
+        self.assertIn(f"Rotated logs (1): {os.path.join(self.proj, 'log', '2020-01.md')}", lines)
+        self.assertIn(f"Trimmed state (1): {track}", lines)
+        self.assertIn(f"Deleted session files (1): {os.path.join(sessions, old[0])}", lines)
+        self.assertFalse(any(ln.startswith(("Extracted", "Deleted index")) for ln in lines))
+        self.assertIn("Tidy: no changes", self.cli("check", "--tidy")[1].splitlines())
+        self.assertNotIn("tidy", self.cli("check")[1])
+
+    def test_papers_update_hint_names_the_scope_of_tidy(self) -> None:
+        self.assertIn("--space NAME", self.cli("papers", "--update")[2])
 
     def test_legacy_history_and_dependents_accept_both_id_forms(self) -> None:
         self.assertEqual(self.cli("record", "decide", "solubility-qsar", "Use ECFP4", "use ECFP4")[0], 0)
