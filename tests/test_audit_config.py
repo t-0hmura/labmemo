@@ -104,6 +104,15 @@ class ModeTests(Base):
         self.assertEqual(mode_of(os.path.join(inbox, "proposal.md")), 0o644)
         self.assertEqual(mode_of(os.path.join(inbox, ".inbox.lock")), 0o664)
 
+    def test_private_write_keeps_the_mode_of_an_existing_file(self) -> None:
+        directory = self.mkdir("settings", 0o755)
+        path = os.path.join(directory, "config.json")
+        atomic_write(path, "{}\n", private=True)
+        self.assertEqual(mode_of(path), 0o600)
+        os.chmod(path, 0o640)
+        atomic_write(path, '{"user": "alice"}\n', private=True)
+        self.assertEqual(mode_of(path), 0o640)
+
     def test_umask_and_explicit_modes(self) -> None:
         d = self.mkdir("personal-dir", 0o755)
         os.umask(0o077)
@@ -290,6 +299,34 @@ class ResolutionTests(Base):
         self.assertEqual(ws.active_space, "chem-lab")
         self.assertEqual(ws.project_for_cwd(self.molprep).qualified, "chem-lab/mol-prep")
 
+    def test_isolated_vault_that_is_not_joined_takes_no_personal_project(self) -> None:
+        self.workspace()
+        nda = os.path.join(self.base, "client-y")
+        init_workspace(shared_dir=nda, isolated=True)
+        plain = os.path.join(self.base, "open-lab")
+        init_workspace(shared_dir=plain)
+        for root in (os.path.join(nda, "series-q"), os.path.join(plain, "notes")):
+            os.makedirs(root)
+        with open(self.p_cfg, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["projects"]["series-q"] = os.path.join(nda, "series-q")
+        data["projects"]["notes"] = os.path.join(plain, "notes")
+        data["spaces"]["slip"] = {"pth": nda}
+        data["spaces"]["all"] = nda
+        with open(self.p_cfg, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        ws = load_workspace(self.p_cfg, cwd=os.path.join(nda, "series-q"))
+        self.assertNotIn("series-q", ws.personal.projects)
+        self.assertIn("notes", ws.personal.projects)
+        self.assertEqual(ws.unjoined_isolated_root(os.path.join(nda, "series-q", "data.csv")), nda)
+        self.assertEqual(ws.unjoined_isolated_root(os.path.join(plain, "notes")), "")
+        self.assertEqual(ws.unjoined_isolated_root(self.molprep), "")
+        self.assertEqual(sum(f"labmemo join {nda}" in w for w in ws.warnings), 2)
+        self.assertTrue(any("'slip'" in w and "needs a 'path'" in w for w in ws.warnings))
+        self.assertTrue(any("'all'" in w and "reserved" in w for w in ws.warnings))
+        mount_shared_space(ws, "client-y", nda, apply=True, isolated=True)
+        self.assertEqual(load_workspace(self.p_cfg, cwd=self.qsar).unjoined_isolated_root(nda), "")
+
     def test_record_files_belong_to_their_own_vault(self) -> None:
         ws = self.workspace()
         shared = ws.shared_spaces["chem-lab"]
@@ -345,6 +382,39 @@ class SharedConfigTests(Base):
         self.assertNotIn(rules, sp.rules_files)
         self.assertNotIn(self.molprep, sp.knowledge)
 
+    def test_configuration_in_another_encoding_or_with_wrong_types_stops_nobody(self) -> None:
+        self.workspace()
+        shared_cfg = os.path.join(self.shared_root, ".labmemo", "config.json")
+        with open(shared_cfg, encoding="utf-8") as fh:
+            good = json.load(fh)
+        with open(shared_cfg, "w", encoding="shift_jis") as fh:
+            fh.write(json.dumps({"projects": {"溶解度": "mol-prep"}}, ensure_ascii=False))
+        ws = load_workspace(self.p_cfg, cwd=self.qsar)
+        self.assertEqual(ws.resolve_project("solubility-qsar").name, "solubility-qsar")
+        self.assertTrue(ws.shared_spaces["chem-lab"].isolated)
+        self.assertTrue(any("treated as isolated" in w for w in ws.warnings))
+        good["projects"] = {
+            "mol-prep": {"path": "mol-prep", "aliases": 5, "domains": True},
+            "screen": {"path": "mol-prep", "aliases": "salts"},
+            "broken": 5,
+        }
+        with open(shared_cfg, "w", encoding="utf-8") as fh:
+            json.dump(good, fh)
+        ws = load_workspace(self.p_cfg, cwd=self.qsar)
+        projects = ws.shared_spaces["chem-lab"].projects
+        self.assertEqual((projects["mol-prep"].aliases, projects["screen"].aliases), ((), ("salts",)))
+        self.assertNotIn("broken", projects)
+        self.assertEqual(sum("must be a list of strings" in w for w in ws.warnings), 2)
+        self.assertTrue(any("'broken' needs a path" in w for w in ws.warnings))
+
+    def test_vault_without_its_configuration_is_isolated(self) -> None:
+        self.workspace()
+        os.unlink(os.path.join(self.shared_root, ".labmemo", "config.json"))
+        ws = load_workspace(self.p_cfg, cwd=self.qsar)
+        self.assertTrue(ws.shared_spaces["chem-lab"].isolated)
+        self.assertEqual([sp.name for sp in ws.visible_spaces()], ["personal"])
+        self.assertTrue(any("is missing" in w for w in ws.warnings))
+
     def test_non_boolean_isolated_is_isolated(self) -> None:
         self.workspace()
         self.edit_shared(isolated="true")
@@ -375,6 +445,7 @@ class SharedWriteTests(Base):
             "client-x/doc:knowhow-20261225-863489",
             "client-x/contract:log:2026-12-25:f93ad6",
             "client-x/contract:C1",
+            "client-x/溶解度:D1",
         ):
             for target in (ws.personal, ws.shared_spaces["chem-lab"]):
                 with self.subTest(ref=ref, target=target.name):

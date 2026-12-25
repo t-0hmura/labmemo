@@ -12,7 +12,7 @@ import stat
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from typing import Any, Iterator
+    from typing import Any, Iterable, Iterator
 
 from .text import detect_secret, short_hash
 
@@ -93,7 +93,12 @@ SHARED_FORBIDDEN_KEYS = frozenset(
 # Directories under the default store ~/.labmemo that never hold labmemo 0.1 record files
 LEGACY_STORE_SKIP = frozenset({"cache", "state", "bookshelf", "knowledge", "skills", "inbox", "index", "tmp"})
 
-NETWORK_FS_TYPES = frozenset({"nfs", "nfs4", "lustre", "gpfs", "cifs", "smb", "smbfs", "afs", "fuse.sshfs"})
+NETWORK_FS_TYPES = frozenset(
+    {
+        "nfs", "nfs4", "lustre", "gpfs", "cifs", "smb", "smb3", "smbfs", "afs", "fuse.sshfs",
+        "beegfs", "ceph", "fuse.ceph", "glusterfs", "fuse.glusterfs", "9p",
+    }
+)  # fmt: skip
 WORKER_ENV_VARS = ("LABMEMO_WORKER", "HARNESS_SUBAGENT", "SHIELD_WORKER")
 
 # Structural labels for writing new Markdown sections/entries (parsing always accepts BOTH languages)
@@ -302,9 +307,7 @@ def atomic_write(
     try:
         target_mode = stat.S_IMODE(os.stat(abs_path).st_mode)
     except OSError:
-        target_mode = mode if mode is not None else new_entry_mode(parent, is_dir=False)
-    if private:
-        target_mode = 0o600
+        target_mode = 0o600 if private else mode if mode is not None else new_entry_mode(parent, is_dir=False)
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp-", dir=parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -554,6 +557,10 @@ class Workspace:
                 return sp
         return None
 
+    def unjoined_isolated_root(self, path: str) -> str:
+        """The isolated vault at or above ``path`` that is not mounted here, or "" (:func:`unmounted_isolated_root`)."""
+        return unmounted_isolated_root(path, {os.path.realpath(sp.root) for sp in self.shared_spaces.values()})
+
     def may_index(self, space: Space, path: str) -> bool:
         """Whether ``path`` may be read into ``space``: a shared vault takes only files that resolve inside its
         root, and no vault takes a file that resolves inside another, isolated vault."""
@@ -756,7 +763,7 @@ class Workspace:
             if not iso_sp.isolated or iso_name == target_space.name:
                 continue
             # Any record of the isolated vault: decisions, constraints, notes, bookshelf items, log entries
-            if re.search(rf"(?<![A-Za-z0-9_./-]){re.escape(iso_name)}/[A-Za-z0-9_.-]+:[A-Za-z0-9]", text, re.I):
+            if re.search(rf"(?<![A-Za-z0-9_./-]){re.escape(iso_name)}/[^\s:/]+:\S", text, re.I):
                 raise ConfigError(
                     f"Clearance boundary: cannot reference isolated vault '{iso_name}' inside '{target_space.name}'"
                 )
@@ -808,13 +815,58 @@ def _read_json_dict(path: str) -> dict[str, Any]:
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
         raise ConfigError(f"{path}: invalid JSON ({exc})") from exc
     except OSError as exc:
         raise ConfigError(f"{path}: cannot read ({exc})") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"{path}: configuration root must be a JSON object")
     return data
+
+
+def _names(value: Any, label: str, warnings: list[str]) -> tuple[str, ...]:
+    """A list of names from a configuration value: a list of strings, or one string. Other types are reported."""
+    if value is None or value == "" or value == []:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
+        return tuple(v for v in value if v)
+    warnings.append(f"{label} must be a list of strings; the value is ignored")
+    return ()
+
+
+def unmounted_isolated_root(path: str, mounted: Iterable[str], seen: dict[str, str] | None = None) -> str:
+    """The nearest directory at or above ``path`` that holds the configuration of an isolated vault and is not one of
+    the ``mounted`` vault roots (real paths), or "". A configuration that cannot be read counts as isolated.
+
+    ``seen`` caches the answer per directory across calls."""
+    roots = set(mounted)
+    trail: list[str] = []
+    cur = os.path.realpath(path)
+    found = ""
+    while True:
+        if seen is not None and cur in seen:
+            found = seen[cur]
+            break
+        trail.append(cur)
+        cfg = os.path.join(cur, SHARED_CONFIG_REL)
+        if cur not in roots and os.path.isfile(cfg):
+            try:
+                isolated = _read_json_dict(cfg).get("isolated", False) is not False
+            except ConfigError:
+                isolated = True
+            if isolated:
+                found = cur
+                break
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    if seen is not None:
+        for d in trail:
+            seen[d] = found
+    return found
 
 
 def load_projects_tsv(tsv_path: str, space_name: str, base: str, *, enforce_root: str | None = None) -> dict[str, ProjectSpec]:
@@ -940,10 +992,11 @@ def _populate_space_sources(
                 p_dir, aliases, domains = accept_path(val, f"project {name}"), (), ()
             elif isinstance(val, dict) and isinstance(val.get("path"), str):
                 p_dir = accept_path(val["path"], f"project {name}")
-                aliases = tuple(str(a) for a in (val.get("aliases") or ()) if a)
-                dom_raw = val.get("domains") or ([val["domain"]] if val.get("domain") else ())
-                domains = tuple(str(d) for d in dom_raw if d)
+                where = f"{sp.config_path}: project {name!r}"
+                aliases = _names(val.get("aliases"), f"{where}: 'aliases'", sp.warnings)
+                domains = _names(val.get("domains") or val.get("domain"), f"{where}: 'domains'", sp.warnings)
             else:
+                sp.warnings.append(f"{sp.config_path}: project {name!r} needs a path; the entry is ignored")
                 continue
             if p_dir:
                 sp.projects[str(name)] = ProjectSpec(str(name), sp.name, p_dir, "", aliases, domains)
@@ -1075,7 +1128,7 @@ def _populate_space_sources(
                 continue
             if stype == "project":
                 pname = str(entry.get("name") or os.path.basename(full))
-                aliases = tuple(str(a) for a in (entry.get("aliases") or ()) if a)
+                aliases = _names(entry.get("aliases"), f"{sp.config_path}: source {pname!r}: 'aliases'", sp.warnings)
                 sp.projects.setdefault(pname, ProjectSpec(pname, sp.name, full, "", aliases))
             elif stype == "bookshelf":
                 if full not in sp.bookshelves:
@@ -1159,6 +1212,13 @@ def _load_shared_space(
     cfg_path = os.path.join(root, SHARED_CONFIG_REL)
     sp = Space(name=name, root=root, config_path=cfg_path, shared=True, isolated=isolated_override)
     if not os.path.isfile(cfg_path):
+        # Whether the vault is isolated is written in the missing file: until it is back, nothing leaves the vault
+        if os.path.isdir(root) and not sp.isolated:
+            sp.isolated = True
+            sp.warnings.append(
+                f"{cfg_path} is missing; vault {name!r} is treated as isolated until `labmemo init --shared {root}` restores it"
+            )
+            personal_warnings.extend(sp.warnings)
         for sub, dest in (
             ("skills", sp.skills_dirs),
             ("bookshelf", sp.bookshelves),
@@ -1177,7 +1237,10 @@ def _load_shared_space(
     try:
         loaded = _read_json_dict(cfg_path)
     except ConfigError as exc:
-        sp.warnings.append(f"{exc}; vault {name!r} stays empty until its configuration is repaired")
+        sp.isolated = True
+        sp.warnings.append(
+            f"{exc}; vault {name!r} stays empty and is treated as isolated until its configuration is repaired"
+        )
         personal_warnings.extend(sp.warnings)
         return sp
     raw: dict[str, Any] = {}
@@ -1232,8 +1295,10 @@ def load_workspace(
     user = (os.environ.get("LABMEMO_USER") or "").strip() or str(raw.get("user") or "").strip() or default_user()
 
     max_chars = DEFAULT_MAX_CHARS
-    if isinstance(raw.get("max_chars"), int) and raw["max_chars"] > 0:
+    if isinstance(raw.get("max_chars"), int) and not isinstance(raw["max_chars"], bool) and raw["max_chars"] > 0:
         max_chars = raw["max_chars"]
+    elif raw.get("max_chars") is not None:
+        warnings.append(f"{cfg_file}: 'max_chars' must be a positive integer; using {DEFAULT_MAX_CHARS}")
     elif isinstance(raw.get("hook"), dict) and isinstance(raw["hook"].get("total_max"), int) and raw["hook"]["total_max"] > 0:
         max_chars = raw["hook"]["total_max"]
 
@@ -1268,28 +1333,37 @@ def load_workspace(
 
     shared_spaces: dict[str, Space] = {}
     raw_spaces = raw.get("spaces")
+    unused = "{}: vault entry {!r} in 'spaces' is not used: {}"
     if isinstance(raw_spaces, dict):
         for sname, sval in raw_spaces.items():
             if sname in ("personal", "all"):
-                continue
-            if isinstance(sval, str):
+                warnings.append(unused.format(cfg_file, sname, "the name is reserved"))
+            elif isinstance(sval, str):
                 shared_spaces[str(sname)] = _load_shared_space(str(sname), expand(sval, base), warnings)
             elif isinstance(sval, dict) and isinstance(sval.get("path"), str):
-                iso_flag = bool(sval.get("isolated", False))
+                iso_flag = sval.get("isolated", False) is not False
                 shared_spaces[str(sname)] = _load_shared_space(
                     str(sname), expand(sval["path"], base), warnings, isolated_override=iso_flag
                 )
+            else:
+                warnings.append(unused.format(cfg_file, sname, "it needs a 'path'"))
     elif isinstance(raw_spaces, list):
         for entry in raw_spaces:
             if isinstance(entry, dict) and isinstance(entry.get("name"), str) and isinstance(entry.get("path"), str):
                 sname = entry["name"]
-                if sname not in ("personal", "all"):
+                if sname in ("personal", "all"):
+                    warnings.append(unused.format(cfg_file, sname, "the name is reserved"))
+                else:
                     shared_spaces[sname] = _load_shared_space(
                         sname,
                         expand(entry["path"], base),
                         warnings,
-                        isolated_override=bool(entry.get("isolated", False)),
+                        isolated_override=entry.get("isolated", False) is not False,
                     )
+            else:
+                warnings.append(unused.format(cfg_file, entry, "it needs a 'name' and a 'path'"))
+    elif raw_spaces is not None:
+        warnings.append(f"{cfg_file}: 'spaces' must be an object; no vault is mounted")
 
     # A directory inside a mounted vault belongs to that vault: a personal registration there would put personal
     # records into the vault's files and open the personal vault to sessions working in it.
@@ -1304,7 +1378,22 @@ def load_workspace(
                 del personal.projects[pname]
                 break
 
+    # The same for an isolated vault that was initialized or cloned but not joined: its own configuration says so
+    mounted_roots = {os.path.realpath(sp.root) for sp in shared_spaces.values()}
+    seen_dirs: dict[str, str] = {}
+    for pname in list(personal.projects):
+        loose = unmounted_isolated_root(personal.projects[pname].root, mounted_roots, seen_dirs)
+        if loose:
+            warnings.append(
+                f"{cfg_file}: ignored personal project {pname!r} inside the isolated vault {loose}, "
+                f"which is not joined; run `labmemo join {loose}`"
+            )
+            del personal.projects[pname]
+
     here = os.path.abspath(cwd or os.getcwd())
+    loose = unmounted_isolated_root(here, mounted_roots, seen_dirs)
+    if loose:
+        warnings.append(f"{here} lies inside the isolated vault {loose}, which is not joined; run `labmemo join {loose}`")
     active_space = "personal"
     best_len = -1
     for sname, sp in shared_spaces.items():
