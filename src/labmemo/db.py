@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from typing import Any, Iterator
     from .parse import ParsedFile
 
-SCHEMA_VERSION = "11"
+SCHEMA_VERSION = "12"
 STALE_DB_DAYS = 7
 
 # Search order: BM25, with this factor for the kinds that state what to do, so that they win near ties only
@@ -74,19 +74,16 @@ CREATE TABLE IF NOT EXISTS records (
 CREATE INDEX IF NOT EXISTS idx_records_filter ON records(space, project, kind, status);
 CREATE INDEX IF NOT EXISTS idx_records_file ON records(file_id);
 
--- Pieces of the extracted text of a bookshelf record or of a long note, and the words that a keyword table (path)
--- gives a record (is_words); piece N is the records_fts row -N
+-- Pieces of the extracted text of a bookshelf record or of a long note; piece N is the records_fts row -N
 CREATE TABLE IF NOT EXISTS pages (
     page_num INTEGER PRIMARY KEY,
     rec_num  INTEGER NOT NULL REFERENCES records(rec_num) ON DELETE CASCADE,
-    is_words INTEGER NOT NULL DEFAULT 0,
     label    TEXT NOT NULL,
     path     TEXT NOT NULL,
     line     INTEGER NOT NULL,
     body     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pages_rec ON pages(rec_num);
-CREATE INDEX IF NOT EXISTS idx_pages_words ON pages(is_words) WHERE is_words = 1;
 
 -- Entries left out of records because another entry uses the same ID; is_copy: a log entry with the same text
 CREATE TABLE IF NOT EXISTS duplicates (
@@ -101,7 +98,6 @@ CREATE INDEX IF NOT EXISTS idx_dup_file ON duplicates(file_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5(
     id_tok,
     title_tok,
-    kw_tok,
     body_tok,
     tokenize = 'unicode61'
 );
@@ -142,16 +138,6 @@ CREATE TABLE IF NOT EXISTS names (
 );
 CREATE INDEX IF NOT EXISTS idx_names_key ON names(norm_key);
 CREATE INDEX IF NOT EXISTS idx_names_file ON names(file_id);
-
-CREATE TABLE IF NOT EXISTS keywords (
-    rec_id   TEXT NOT NULL COLLATE NOCASE,
-    space    TEXT NOT NULL,
-    kw_norm  TEXT NOT NULL,
-    kw_raw   TEXT NOT NULL,
-    file_id  INTEGER NOT NULL REFERENCES files(file_id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_kw_norm ON keywords(kw_norm);
-CREATE INDEX IF NOT EXISTS idx_kw_file ON keywords(file_id);
 
 CREATE TABLE IF NOT EXISTS scenes (
     scene_id     INTEGER PRIMARY KEY,
@@ -516,7 +502,6 @@ class MemoDB:
                     )
                     self._insert_parsed_file(conn, int(cur.lastrowid), pf)
                 if parsed or old_ids:
-                    self._attach_keywords(conn)
                     self._recompute_graph_statuses(conn)
                     _set_meta(conn, changed_at=str(time.time_ns()))
                 _set_meta(conn, last_sync=str(time.time()), policy=policy)
@@ -629,7 +614,7 @@ class MemoDB:
             )
             rn = rec_nums[rec.id] = int(cur.lastrowid)
             conn.execute(
-                "INSERT INTO records_fts(rowid, id_tok, title_tok, kw_tok, body_tok) VALUES (?,?,?,'',?)",
+                "INSERT INTO records_fts(rowid, id_tok, title_tok, body_tok) VALUES (?,?,?,?)",
                 (
                     rn,
                     fts_tokens(f"{rec.id} {rec.project}"),
@@ -646,7 +631,7 @@ class MemoDB:
                 (rec_nums[pg.rec_id], pg.label, pg.path, pg.line, pg.body),
             )
             conn.execute(
-                "INSERT INTO records_fts(rowid, id_tok, title_tok, kw_tok, body_tok) VALUES (?,'','','',?)",
+                "INSERT INTO records_fts(rowid, id_tok, title_tok, body_tok) VALUES (?,'','',?)",
                 (-int(cur.lastrowid), fts_tokens(pg.body)),
             )
 
@@ -672,11 +657,6 @@ class MemoDB:
                 "INSERT INTO names(norm_key, kind, target_id, space, label, path, file_id) VALUES (?,?,?,?,?,?,?)",
                 [(n.norm_key, n.kind, n.target_id, n.space, n.label, n.path, file_id) for n in pf.names if n.target_id not in left_out],
             )
-        if pf.keywords:
-            conn.executemany(
-                "INSERT INTO keywords(rec_id, space, kw_norm, kw_raw, file_id) VALUES (?,?,?,?,?)",
-                [(rid, pf.space, kn, kr, file_id) for rid, kn, kr in pf.keywords],
-            )
         if pf.scenes:
             conn.executemany(
                 "INSERT INTO scenes(space, name, prompt_re, cmd_re, path_globs, scope_filter, source_path, section_name, file_id) "
@@ -695,33 +675,6 @@ class MemoDB:
                     )
                     for s in pf.scenes
                 ],
-            )
-
-    def _attach_keywords(self, conn: sqlite3.Connection) -> None:
-        """Make the words of the keyword tables find their records: one piece per record and table.
-
-        A piece keeps the path of its table, so that a query leaves out the words of a table hidden from its caller."""
-        words: dict[tuple[int, str], set[str]] = {}
-        for r in conn.execute(
-            "SELECT r.rec_num, f.path, k.kw_raw FROM keywords k JOIN files f ON f.file_id = k.file_id "
-            "JOIN records r ON r.id = k.rec_id"
-        ).fetchall():
-            words.setdefault((r["rec_num"], r["path"]), set()).add(r["kw_raw"])
-        wanted = {key: ", ".join(sorted(found)) for key, found in words.items()}
-        for r in conn.execute("SELECT page_num, rec_num, path, body FROM pages WHERE is_words = 1").fetchall():
-            key = (r["rec_num"], r["path"])
-            if wanted.get(key) == r["body"]:
-                del wanted[key]
-                continue
-            conn.execute("DELETE FROM records_fts WHERE rowid = ?", (-r["page_num"],))
-            conn.execute("DELETE FROM pages WHERE page_num = ?", (r["page_num"],))
-        for (rec_num, path), text in wanted.items():
-            cur = conn.execute(
-                "INSERT INTO pages(rec_num, is_words, label, path, line, body) VALUES (?,1,'',?,1,?)", (rec_num, path, text)
-            )
-            conn.execute(
-                "INSERT INTO records_fts(rowid, id_tok, title_tok, kw_tok, body_tok) VALUES (?,'','',?,'')",
-                (-int(cur.lastrowid), fts_tokens(text)),
             )
 
     def _recompute_graph_statuses(self, conn: sqlite3.Connection) -> None:
@@ -811,7 +764,7 @@ class MemoDB:
                 taken.add(hit["rec_num"])
                 rec["score"] = hit["score"]
                 rec["match_text"] = rec["body"]
-                if page is not None and not page["is_words"]:
+                if page is not None:
                     rec.update(path=page["path"], line=page["line"], end_line=page["line"], page=page["label"])
                     rec["match_text"] = page["body"]
                 out.append(rec)
@@ -886,7 +839,7 @@ class MemoDB:
                 """
             else:
                 sql = f"""
-                    SELECT r.rec_num, r.space, r.path, p.page_num, bm25(records_fts, 8.0, 4.0, 4.0, 1.0) AS score
+                    SELECT r.rec_num, r.space, r.path, p.page_num, bm25(records_fts, 8.0, 4.0, 1.0) AS score
                     FROM records_fts f
                     LEFT JOIN pages p ON p.page_num = -f.rowid
                     JOIN records r ON r.rec_num = COALESCE(p.rec_num, f.rowid)
@@ -1179,32 +1132,6 @@ class MemoDB:
                         ).fetchone()
                         add_ptr("project", p.qualified, p.summary or (row["label"] if row else p.name), p.status_path, 1, space_name=p.space)
                         break
-
-        hits_by_rec: dict[str, set[str]] = {}
-        seen_c: set[int] = set()
-        for _, conn in conns:
-            if id(conn) in seen_c:
-                continue
-            seen_c.add(id(conn))
-            hidden_tables = {
-                r["path"]
-                for r in conn.execute("SELECT path FROM files WHERE role = 'keywords'").fetchall()
-                if self.ws.is_hidden_for_caller(r["path"])
-            }
-            for kr in conn.execute(
-                "SELECT k.rec_id, k.kw_norm, f.path FROM keywords k JOIN files f ON f.file_id = k.file_id"
-            ).fetchall():
-                kn = kr["kw_norm"]
-                if not kn or kr["path"] in hidden_tables:
-                    continue
-                ok = (kn in tokens) if re.fullmatch(r"[a-z0-9_.-]+", kn) else (kn in norm_text)
-                if ok:
-                    hits_by_rec.setdefault(kr["rec_id"], set()).add(kn)
-        for rid, matched_kws in sorted(hits_by_rec.items(), key=lambda kv: -len(kv[1])):
-            if len(matched_kws) >= 2:
-                rec = self.get_record(rid, space=space)
-                if rec and rec["status"] == "active":
-                    add_ptr(rec["kind"], rec["id"], rec["title"], rec["path"], rec["line"], space_name=rec["space"])
 
         return pointers
 

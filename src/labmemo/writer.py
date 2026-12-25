@@ -335,7 +335,6 @@ class Writer:
         depends: list[str] | None = None,
         evidence: str = "",
         reopen_when: str = "",
-        keywords: list[str] | None = None,
         git_id: bool | None = None,
         sequential_id: bool = False,
         promoted_from: str = "",
@@ -359,7 +358,6 @@ class Writer:
         cor_ids = [self._own_decision_id(proj, x) for x in (corrects or ()) if x.strip()]
         # A reference inside the same vault omits the vault name, which each member chooses at `join`
         dep_ids = [_one_line(x).removeprefix(f"{sp.name}/") for x in (depends or ()) if x.strip()]
-        kw_list = [_one_line(k) for k in (keywords or ()) if k.strip()]
         recorder = _one_line(author_override) or self.ws.user
         origin = _one_line(promoted_from)
 
@@ -367,7 +365,7 @@ class Writer:
         use_git_id = False if sequential_id else (bool(git_id) if git_id is not None else sp.shared)
 
         check_blob = "\n".join(
-            [summary_1, quote_1, title_1, topic_1, evidence_1, reopen_1, recorder, *kw_list, *rep_ids, *cor_ids, *dep_ids]
+            [summary_1, quote_1, title_1, topic_1, evidence_1, reopen_1, recorder, *rep_ids, *cor_ids, *dep_ids]
         )
         self.ws.check_shared_write(sp, check_blob)
         # The provenance line names a personal ID by design, so only the credential check applies to it
@@ -389,8 +387,6 @@ class Writer:
                     f"The new entry reads as {status}, so it cannot take the place of {', '.join([*rep_ids, *cor_ids])}: "
                     f"record it without `--replaces` / `--corrects`, and replace the old decision when the new one is decided"
                 )
-        if kw_list:
-            self._keyword_table(sp)
 
         dec_path = os.path.join(proj.root, "DECISIONS.md")
         arch_path = os.path.join(proj.root, "log", "decisions_replaced.md")
@@ -459,8 +455,6 @@ class Writer:
             "impacted": impacted,
             "related": [],
         }
-        with _after_commit(res, "saving its keywords"):
-            self._append_keywords(sp, full_id, kw_list)
         with _after_commit(res, "the index refresh"):
             self.db.refresh(space=sp.name)
             self.db.refresh()
@@ -1628,36 +1622,6 @@ class Writer:
             "promoted_id": f"{dest_sp.name}/doc:{os.path.splitext(os.path.basename(path))[0]}",
             "target_path": path,
         }
-
-    def _keyword_table(self, sp: Space) -> str:
-        """Path of the table that ``--keywords`` extends; a table that leads out of the vault is refused."""
-        path = sp.keyword_files[0] if sp.keyword_files else os.path.join(sp.default_knowledge_dir, "keywords.tsv")
-        _require_own(self.ws, sp, os.path.dirname(path), path)
-        return path
-
-    def _append_keywords(self, sp: Space, rec_id: str, kws: list[str]) -> None:
-        cleaned = [_one_line(k) for k in kws if _one_line(k)]
-        if not cleaned:
-            return
-        kw_path = self._keyword_table(sp)
-        parent = os.path.dirname(kw_path)
-        makedirs_for(parent, shared=sp.shared)
-        local_id = rec_id[len(sp.name) + 1 :] if sp.shared and rec_id.startswith(f"{sp.name}/") else rec_id
-        with _record_lock(parent, lock_name=".keywords.lock", shared=sp.shared):
-            cur = _read_for_update(kw_path)
-            lines = _split_lines(cur)
-            updated = False
-            for idx, ln in enumerate(lines):
-                if ln.startswith(f"{local_id}\t"):
-                    existing = {normalize(x) for x in ln.split("\t", 1)[1].split(",") if x.strip()}
-                    add = [w for w in cleaned if normalize(w) not in existing]
-                    if add:
-                        lines[idx] = f"{ln.rstrip()}, {', '.join(add)}"
-                    updated = True
-                    break
-            if not updated:
-                lines.append(f"{local_id}\t{', '.join(cleaned)}")
-            _write_record(kw_path, "\n".join(lines).rstrip() + "\n", shared=sp.shared)
 
 
 # --- Bookshelf and promotion helpers ----------------------------------------------------------------

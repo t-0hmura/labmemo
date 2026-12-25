@@ -4,7 +4,7 @@ Events handled (<35 ms warm, zero tool denial, shell commands split with ``shlex
 1. ``SessionStart`` (and post-compaction resume): concise project status, constraints, domain rules,
    stale-premise alerts, and (if ``keep_prompts``) redacted user instructions from before compaction.
 2. ``UserPromptSubmit`` (and ``agy`` turn-start ``PreInvocation``): up to 5 one-line pointers for named
-   projects, record IDs, DOIs/arXiv IDs, papers, 2-keyword matches, and matching task/scene rules.
+   projects, record IDs, DOIs/arXiv IDs, papers, and matching task/scene rules.
 3. ``PreToolUse`` (write/edit/exec tools): past-failure ``Rule:`` lines for target files/directories
    plus matching task/scene ``Required`` / ``必須`` sections, emitted once per session, subagent, and compaction.
 """

@@ -37,7 +37,8 @@ KNOWN_CONFIG_KEYS = frozenset(
         "max_chars",
     }
 )
-# Advanced / compatibility keys accepted cleanly so multi-project lab harnesses run natively on labmemo
+# Advanced / compatibility keys accepted cleanly so multi-project lab harnesses run natively on labmemo.
+# `keywords` is a key of 0.1: accepted and ignored.
 ADVANCED_CONFIG_KEYS = frozenset(
     {
         "keywords",
@@ -456,7 +457,6 @@ class Space:
         self.knowledge: list[str] = []
         self.rules_files: list[str] = []
         self.scenes_files: list[str] = []
-        self.keyword_files: list[str] = []
         self.domain_rules: dict[str, str] = {}
         self.core_rules: str = ""
         self.decisions_project: str = ""
@@ -492,7 +492,7 @@ class Space:
         return (
             f"{self.name}:{os.path.realpath(self.root)}:{self.isolated}:{sorted(self.projects)}:"
             f"{self.skills_dirs}:{self.bookshelves}:{self.knowledge}:{self.rules_files}:"
-            f"{self.scenes_files}:{self.keyword_files}"
+            f"{self.scenes_files}"
         )
 
 
@@ -1037,7 +1037,6 @@ def _populate_space_sources(
         ("knowledge", sp.knowledge),
         ("rules", sp.rules_files),
         ("scenes", sp.scenes_files),
-        ("keywords", sp.keyword_files),
         ("excludes", sp.excludes),
     )
     for key, dest in list_targets:
@@ -1131,11 +1130,6 @@ def _populate_space_sources(
                     continue
                 if cand not in sp.knowledge:
                     sp.knowledge.append(cand)
-
-    default_kw = os.path.join(sp.default_knowledge_dir, "keywords.tsv")
-    if os.path.isfile(default_kw) and default_kw not in sp.keyword_files:
-        if not enforce_root or is_within(default_kw, enforce_root):
-            sp.keyword_files.append(default_kw)
 
     raw_sources = raw.get("sources")
     if isinstance(raw_sources, list):

@@ -1168,7 +1168,7 @@ class IsolationTests(AuditSetupBase):
     def test_lock_files_are_ignored_by_git(self) -> None:
         lab = self.lab_with_skill()
         ignored = read_text(os.path.join(lab, ".gitignore")).splitlines()
-        for name in (".record.lock", ".config.lock", ".inbox.lock", ".keywords.lock"):
+        for name in (".record.lock", ".config.lock", ".inbox.lock"):
             self.assertIn(name, ignored)
         write(os.path.join(lab, ".gitignore"), "*.sdf\n")
         init_workspace(shared_dir=lab)

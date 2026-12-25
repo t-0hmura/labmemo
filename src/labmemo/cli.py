@@ -245,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--depends", "--rests-on", dest="depends", default="", help="Comma-separated premise IDs (including shared vault IDs)")
     rd.add_argument("--evidence", default="", help="Supporting file/table/citation (parentheses and semicolons allowed)")
     rd.add_argument("--reopen-when", default="", help="Condition under which to reconsider this decision")
-    rd.add_argument("--keywords", default="", help="Optional comma-separated lookup keywords")
+    rd.add_argument("--keywords", default="", help=argparse.SUPPRESS)  # an option of 0.1: accepted and ignored
     rd_id = rd.add_mutually_exclusive_group()
     rd_id.add_argument("--git-id", action="store_true", default=None, help="Force a distributed ID `D-YYYYMMDD-user-hash` (default in shared vaults)")
     rd_id.add_argument("--sequential-id", action="store_true", help="Force sequential D<n> ID even in a shared vault")
@@ -862,7 +862,6 @@ def _cmd_record(ws: Workspace, args: argparse.Namespace) -> int:
                 depends=_split_csv(args.depends),
                 evidence=args.evidence,
                 reopen_when=args.reopen_when,
-                keywords=_split_csv(args.keywords),
                 git_id=args.git_id,
                 sequential_id=args.sequential_id,
                 space=args.space,

@@ -429,17 +429,24 @@ class PromptReferenceTests(IndexCase):
                 self.assertEqual([p["id"] for p in db.match_prompt_references(prompt)], ["paper:paper/yang2019-dmpnn"], prompt)
             self.assertEqual(db.match_prompt_references("please review the split"), [])
 
-    def test_default_keyword_table_is_indexed(self) -> None:
-        self.workspace()
-        ws = load_workspace(self.cfg, cwd=self.qsar)
-        with MemoDB(ws) as db:
-            Writer(ws, db, today="2026-12-25").decide(
-                "solubility-qsar", "Use the scaffold split", "yes", keywords=["Murcko", "leakage"]
+    def test_keyword_tables_of_0_1_are_not_read(self) -> None:
+        ws = self.workspace()
+        table = os.path.join(ws.personal.default_knowledge_dir, "keywords.tsv")
+        atomic_write(table, "solubility-qsar:D1\tMurcko, leakage\n")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli_main(
+                ["--config", self.cfg, "record", "decide", "solubility-qsar", "Use the scaffold split", "yes", "--keywords", "Bemis, split"]
             )
-        with MemoDB(load_workspace(self.cfg, cwd=self.qsar)) as db:
+        self.assertEqual(rc, 0, err.getvalue())
+        with open(table, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "solubility-qsar:D1\tMurcko, leakage\n")
+        with MemoDB(self.workspace(keywords=[table])) as db:
             db.refresh()
-            ptrs = db.match_prompt_references("does murcko avoid leakage")
-            self.assertEqual([p["id"] for p in ptrs], ["solubility-qsar:D1"])
+            self.assertEqual(db.match_prompt_references("does murcko avoid leakage"), [])
+            self.assertEqual([h["id"] for h in db.search("murcko")], [])
+            self.assertEqual([h["id"] for h in db.search("bemis")], [])
+            self.assertEqual([h["id"] for h in db.search("scaffold")], ["solubility-qsar:D1"])
 
 
 class PageTextTests(IndexCase):
@@ -752,61 +759,6 @@ class SearchTests(IndexCase):
             for q in ("スケーラ", "骨格", "骨"):
                 self.assertEqual([h["id"] for h in db.search(q)], ["doc:c.md:lead"], q)
             self.assertEqual(db.search("の"), [])
-
-    def test_keywords_find_their_record(self) -> None:
-        self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD1 2026-12-01 · Use scaffolds · "a"\nD2 2026-12-02 · Use DMSO · "b"\n')
-        table = self.write("kw.tsv", text="solubility-qsar:D1\tBemis, 骨格分割\nmol-prep:D9\tmissing\n")
-        with MemoDB(self.workspace(keywords=[table])) as db:
-            db.refresh()
-            ids = lambda q: [h["id"] for h in db.search(q)]  # noqa: E731
-            self.assertEqual((ids("bemis"), ids("骨格")), (["solubility-qsar:D1"], ["solubility-qsar:D1"]))
-            atomic_write(table, "solubility-qsar:D2\tMurcko\n")
-            db.refresh()
-            self.assertEqual((ids("bemis"), ids("murcko")), ([], ["solubility-qsar:D2"]))
-            # An edited decision keeps its words
-            self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD2 2026-12-02 · Use DMSO stocks · "b"\n')
-            db.refresh()
-            self.assertEqual((ids("murcko"), ids("stocks")), (["solubility-qsar:D2"], ["solubility-qsar:D2"]))
-            os.unlink(table)
-            db.refresh()
-            self.assertEqual(ids("murcko"), [])
-
-    def test_words_of_a_hidden_keyword_table(self) -> None:
-        self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD1 2026-12-01 · Use scaffolds · "a"\nD2 2026-12-02 · Use DMSO · "b"\n')
-        common = self.write("kw.tsv", text="solubility-qsar:D1\tbemis, shared\n")
-        secret = self.write("kw_restricted.tsv", text="solubility-qsar:D1\tkoalakey, koalaother, shared\nsolubility-qsar:D2\tkoalaonly, koalatwo\n")
-        ws = self.workspace(keywords=[common, secret], restricted_lists=[self.write("restricted.tsv", text=f"path\n{secret}\n")])
-
-        def output(*argv: str) -> str:
-            out, err = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                cli_main(["--config", self.cfg, *argv])
-            return out.getvalue() + err.getvalue()
-
-        def ids(db: MemoDB, q: str) -> list[str]:
-            return [h["id"][-2:] for h in db.search(q)]
-
-        def pointers(db: MemoDB, prompt: str) -> list[str]:
-            return [p["id"][-2:] for p in db.match_prompt_references(prompt)]
-
-        with MemoDB(ws) as db:
-            db.refresh()
-            self.assertEqual((ids(db, "bemis"), ids(db, "koalakey"), ids(db, "koalaonly")), (["D1"], ["D1"], ["D2"]))
-            self.assertEqual((pointers(db, "koalakey koalaother"), pointers(db, "bemis koalakey")), (["D1"], ["D1"]))
-            with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
-                self.assertEqual((ids(db, "bemis"), ids(db, "shared")), (["D1"], ["D1"]))
-                for word in ("koalakey", "koalaonly"):
-                    self.assertEqual(ids(db, word), [], word)
-                self.assertEqual((pointers(db, "koalakey koalaother"), pointers(db, "bemis koalakey"), pointers(db, "bemis shared")), ([], [], ["D1"]))
-        # No output prints the words of any table, whoever asks
-        for env in ({}, {"LABMEMO_WORKER": "1"}):
-            with mock.patch.dict(os.environ, env):
-                for argv in (
-                    ("search", "scaffolds", "--json"), ("search", "", "--json"), ("show", "solubility-qsar:D1", "--json", "--history", "--refs"),
-                    ("show", "solubility-qsar", "--task", "scaffolds", "--json"), ("check", "--json"),
-                    ("hook", "claude", "--dry-run", "--prompt", "koalakey koalaother", "--cwd", self.qsar),
-                ):
-                    self.assertNotIn("koalak", output(*argv).replace("koalakey koalaother", ""), (env, argv))
 
     def test_a_doi_query_needs_the_whole_doi(self) -> None:
         for name, text in {

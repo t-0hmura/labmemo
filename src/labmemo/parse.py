@@ -1,4 +1,4 @@
-"""Canonical bilingual Markdown, bookshelf, keywords, and scene-rule parsers."""
+"""Canonical bilingual Markdown, bookshelf, and scene-rule parsers."""
 
 from __future__ import annotations
 
@@ -196,7 +196,6 @@ class ParsedFile:
     edges: list[EdgeRow] = field(default_factory=list)
     rules: list[RuleRow] = field(default_factory=list)
     names: list[NameRow] = field(default_factory=list)
-    keywords: list[tuple[str, str, str]] = field(default_factory=list)  # (rec_id, kw_norm, kw_raw)
     scenes: list[dict[str, str]] = field(default_factory=list)
     pages: list[PageRow] = field(default_factory=list)
     duplicates: list[tuple[str, int]] = field(default_factory=list)  # (rec_id, line) of entries left out of ``records``
@@ -1344,30 +1343,6 @@ def parse_catalog_tsv(space: str, path: str) -> ParsedFile:
     return pf
 
 
-def parse_keywords_tsv(space: str, path: str) -> ParsedFile:
-    """Parse ``keywords*.tsv`` (`<record_id>\\t<kw1, kw2, ...>`) for 2-keyword prompt recall."""
-    pf = ParsedFile(space=space, project="", role="keywords", path=path)
-    lines = _read_lines(path, pf)
-    if not lines:
-        return pf
-    for ln in lines:
-        s = ln.strip()
-        if not s or s.startswith("#") or "\t" not in s:
-            continue
-        rid, _, kw_part = s.partition("\t")
-        rid = rid.strip()
-        if not rid or rid.lower() in ("id", "record"):
-            continue
-        if space != "personal" and "/" not in rid.split(":", 1)[0]:
-            rid = f"{space}/{rid}"
-        for kw in re.split(r"[,、]+", kw_part):
-            raw_kw = kw.strip()
-            norm_kw = normalize(raw_kw)
-            if norm_kw:
-                pf.keywords.append((rid, norm_kw, raw_kw))
-    return pf
-
-
 def parse_scenes_tsv(space: str, path: str, space_root: str) -> ParsedFile:
     """Parse ``scenes.tsv`` task-rule triggers (`scene | prompt_re | cmd_re | path_globs | scope | source`).
 
@@ -1535,11 +1510,7 @@ def discover_candidate_files(
                         )
                     )
 
-        # 4. Keywords & Scenes tables
-        for kwf in sp.keyword_files:
-            emit(sp, None, "keywords", kwf)
-        if not sp.keyword_files and sp.default_knowledge_dir in knowledge_roots(sp):
-            emit(sp, None, "keywords", os.path.join(sp.default_knowledge_dir, "keywords.tsv"))
+        # 4. Scenes tables
         for scf in sp.scenes_files:
             emit(sp, None, "scenes", scf)
 
@@ -1588,8 +1559,6 @@ def parse_discovered_file(
         return parse_paper_abstract(sp.name, path, _doc_base(sp, role, path), dp, pages=pages, id_tag=id_tag)
     if role == "catalog":
         return parse_catalog_tsv(sp.name, path)
-    if role == "keywords":
-        return parse_keywords_tsv(sp.name, path)
     if role == "scenes":
         return parse_scenes_tsv(sp.name, path, sp.root)
     return ParsedFile(space=sp.name, project=proj.name if proj else "", role=role, path=path)

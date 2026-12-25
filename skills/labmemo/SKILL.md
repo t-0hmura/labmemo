@@ -10,7 +10,7 @@ Plain Markdown files (`AGENTS.md`, `DECISIONS.md`, `LOG.md`, `knowledge/*.md`, `
 ## Passive hook blocks (`labmemo · …`)
 - Project brief (on session start, entering a project, or after compaction): obey all listed `Constraints`; when a block ends with `… N more`, run the command it names before relying on the list; when `Check premise` appears, inspect both decisions with `labmemo show` before relying on the dependent decision.
 - User prompts before compaction: excerpts of the last user prompts (at most 8, the first 400 characters each, credentials redacted); where a summary paraphrases them differently, follow the user's words.
-- Relevant references (when a prompt names a project, a record ID, a DOI or arXiv ID, a bookshelf folder name, or two keywords of a decision): one-line `file:line` pointers; read the target file or run `labmemo show` before relying on it.
+- Relevant references (when a prompt names a project, a record ID, a DOI or arXiv ID, or a bookshelf folder name): one-line `file:line` pointers; read the target file or run `labmemo show` before relying on it.
 - Past-failure rules and task rules (before editing or running matching paths/commands): follow every rule in the current and subsequent calls. On `agy` they arrive at the next model invocation, so run `labmemo show PATH` before editing there.
 
 ## Lookup before deciding, editing, or asking
@@ -33,4 +33,4 @@ labmemo record note knowhow "Fit feature scalers on training fold only" --body "
 labmemo record shelf ~/talks/qsar-seminar.pptx --type slides --title "QSAR Seminar" --summary "Scaffold split comparison"  # types: paper, thesis, slides, poster, document, form, or any custom slug
 labmemo promote solubility-qsar:D3 --to chem-lab --project virtual-screen   # dry-run; add --apply for inbox/ proposal (or --direct --apply)
 ```
-Record user decisions with their exact words (use `--by agent` for autonomous choices; shared vaults assign distributed IDs). From a personal session, write to a shared project as `chem-lab/mol-prep` or with `--space chem-lab`. Never hand-edit `DECISIONS.md` or `LOG.md` to bypass `labmemo record` validation.
+Record user decisions with their exact words (use `--by agent` for autonomous choices; shared vaults assign distributed IDs). Write the words you would search for into `--title` and the summary, with another common wording where one exists. From a personal session, write to a shared project as `chem-lab/mol-prep` or with `--space chem-lab`. Never hand-edit `DECISIONS.md` or `LOG.md` to bypass `labmemo record` validation.

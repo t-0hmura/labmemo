@@ -101,7 +101,7 @@ Atomically update Markdown records under an `fcntl.lockf` lock and incrementally
 ```bash
 labmemo record decide <PROJECT> <SUMMARY> [QUOTE] [--by {user,agent}] [--by-agent] [--title TITLE] [--topic TOPIC] \
   [--replaces IDS] [--corrects IDS] [--depends|--rests-on IDS] [--evidence TEXT] [--reopen-when TEXT] \
-  [--keywords WORDS] [--git-id | --sequential-id] [--json]
+  [--git-id | --sequential-id] [--json]
 labmemo record reject <PROJECT> <PROPOSAL> <REASON> [--reopen-when TEXT] [--json]
 labmemo record retract <PROJECT> <DECISION_ID> <REASON> [--json]
 labmemo record done <PROJECT> <NUMBER> [--json]
@@ -115,11 +115,11 @@ labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
 - `--replaces`, `--corrects`, and `record retract` take decision IDs of the target project only. A held entry takes neither `--replaces` nor `--corrects`: record it without them and replace the old decision once it is decided.
 - A decision is held by starting its summary with `[Pending]` (or `〔保留〕`). A status word alone (`Pending`, `Replaced`, `Retracted`, ...) is refused as `--title`.
 - `--by agent` marks an autonomous choice; a quote given with it is stored as `(agent) "..."`. `--topic` files the decision under the heading of that exact name and adds the heading when it is missing. A `--depends` ID that does not exist is saved with a warning.
-- `--keywords` stores words that recall the decision: `labmemo search` matches them, and when a prompt contains two of them, the hook points to the decision in one line. They are kept in `knowledge/keywords.tsv` unless `keywords` is configured.
+- `labmemo search` reads the title and the text of a record: write the words you would search for into `--title` and the summary, with another common wording where one exists. `--keywords`, an option of 0.1, is accepted and ignored.
 - `record incident` without `--minor` requires `--rule` and `--on` (repeat `--on` for several paths; `--on none` when no path applies); `--minor` takes neither. An `--on` target covers the files below it, and a directory may be created later.
 - `record note --on` reads a relative path from the `--project` root, or from the current directory when `--project` is omitted.
 - `record` and `check --tidy` refuse a record file, `log/`, or `knowledge/` that is a link leading out of its vault (in a shared vault, also out of its own directory): `record` stops with an error, and `--tidy` lists the project as skipped and moves nothing.
-- A record file that is not UTF-8 is refused and left unchanged, and a file keeps its line ends. With `--json`, `write_warnings` lists a keyword or index update that failed after the record was saved; the exit code stays `0`.
+- A record file that is not UTF-8 is refused and left unchanged, and a file keeps its line ends. With `--json`, `write_warnings` lists an index update that failed after the record was saved; the exit code stays `0`.
 - `record shelf` refuses a slug taken by another document (pass `--slug`). Filing the same file again, also after editing it, updates its item: `--title` and `--summary` replace what `record shelf` wrote for you, and the header fields and text you added to `SUMMARY.md` stay. In a shared vault, an item that another member filed keeps its title and summary; your `--summary` is added below with your name and the date. To replace the original of such an item, put the new file into the item folder and file that copy with `--type` and `--slug <folder>`.
 - In a shared vault, `record shelf` checks the whole document for credentials and private paths: text and HTML files, every part of `.docx`, `.pptx`, and `.xlsx`, and the pages of a PDF when `pypdf` is installed. Images, PDF attributes and annotations, a PDF without `pypdf`, and other binary formats are filed unchecked. `--external-only` refuses an original under a home directory, a personal project, or an isolated vault. A text file that is not UTF-8 and an Office document that unpacks to more than 64 MB are refused. A document named like a directory that indexing skips (`cache`, `state`, `inbox`, ...) is filed under that name with `_doc` appended.
 
@@ -177,13 +177,13 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 | `excludes` | `string[]` | Directories, or globs such as `~/notes/private*`, excluded from indexing across all vaults (personal exclusions always win) |
 | `max_chars` | `integer` | Maximum characters emitted by a single hook invocation (default: `2400`) |
 
-Advanced optional keys for multi-project lab harnesses: `scenes` (`scenes.tsv` paths), `keywords` (`keywords.tsv` paths), `core_rules`, `domain_rules` (`{domain: path}`), `restricted_lists` (paths hidden when `LABMEMO_WORKER=1`), `keep_prompts` (`bool`, default `true`: prompt excerpts are kept per vault for the replay after compaction; `false` keeps none), `state_dir`, `index_dir` (host-local index directory), and `path_aliases`.
+Advanced optional keys for multi-project lab harnesses: `scenes` (`scenes.tsv` paths), `core_rules`, `domain_rules` (`{domain: path}`), `restricted_lists` (paths hidden when `LABMEMO_WORKER=1`), `keep_prompts` (`bool`, default `true`: prompt excerpts are kept per vault for the replay after compaction; `false` keeps none), `state_dir`, `index_dir` (host-local index directory), and `path_aliases`. `keywords`, a key of 0.1, is accepted and ignored.
 
 A configuration written by labmemo 0.1 is read as it is: `store` and `exclude_paths` (globs included) keep their effect, and `"write_project_files": false` stops `record` with a message, because labmemo 0.2 keeps records in the project directory.
 
 ### Shared `<shared_dir>/.labmemo/config.json`
 
-Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes` (and legacy `sources`). All paths inside a shared configuration must be relative to `<shared_dir>` and resolve inside it; personal or execution keys (`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`) are stripped with a warning. Any other key is ignored with a warning, a non-boolean `isolated` isolates the vault, and a configuration that is missing or cannot be read leaves the vault empty and isolated until it is repaired.
+Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `excludes` (and legacy `sources`; `keywords` of 0.1 is accepted and ignored). All paths inside a shared configuration must be relative to `<shared_dir>` and resolve inside it; personal or execution keys (`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`) are stripped with a warning. Any other key is ignored with a warning, a non-boolean `isolated` isolates the vault, and a configuration that is missing or cannot be read leaves the vault empty and isolated until it is repaired.
 
 ### Environment variables and host-local SQLite storage
 
@@ -194,7 +194,7 @@ Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `sh
 
 ## 4. Per-vault SQLite graph & FTS5 model
 
-Each vault's local SQLite file is disposable and rebuilt automatically from Markdown and extracted page text on `mtime_ns` / `size` change (`files`, `records`, `records_fts`, `pages`, `edges`, `rules`, `names`, `keywords`, `scenes`, `duplicates`). Typed edges in `edges(src_id, rel, dst_id)`:
+Each vault's local SQLite file is disposable and rebuilt automatically from Markdown and extracted page text on `mtime_ns` / `size` change (`files`, `records`, `records_fts`, `pages`, `edges`, `rules`, `names`, `scenes`, `duplicates`). Typed edges in `edges(src_id, rel, dst_id)`:
 
 - `replaces`, `corrects`: marks the target decision `superseded` (a `pending` decision replaces nothing). They are read from the indented attributes, and in the older one-line syntax only from its fixed positions; a phrase such as `replaces D1` in the text or in a quotation is no relation. A relation that names only part of a decision (`part of D1`, `D1 の一部`) leaves that decision active and is recorded as a mention.
 - `depends`: marks the source decision `stale_premise = 1` whenever its target (within the same vault or a mounted shared vault) is missing, `pending`, `superseded`, or `retracted`.

@@ -581,12 +581,21 @@ class PersonalConfigTests(Base):
         self.assertEqual(kdir, os.path.join(self.base, "custom", "knowledge"))
         os.makedirs(kdir)
         os.makedirs(bdir)
-        with open(os.path.join(kdir, "keywords.tsv"), "w", encoding="utf-8") as fh:
-            fh.write("solubility-qsar:D1\tscaffold, split\n")
         sp = load_workspace(p_cfg, cwd=self.base).personal
         self.assertIn(kdir, sp.knowledge)
         self.assertIn(bdir, sp.bookshelves)
-        self.assertEqual(sp.keyword_files, [os.path.join(kdir, "keywords.tsv")])
+
+    def test_keyword_tables_of_0_1_are_accepted_and_ignored(self) -> None:
+        p_cfg = os.path.join(self.base, "custom", "labmemo.json")
+        os.makedirs(os.path.dirname(p_cfg))
+        table = os.path.join(self.base, "custom", "keywords.tsv")
+        with open(table, "w", encoding="utf-8") as fh:
+            fh.write("solubility-qsar:D1\tscaffold, split\n")
+        with open(p_cfg, "w", encoding="utf-8") as fh:
+            json.dump({"projects": {}, "keywords": ["keywords.tsv"]}, fh)
+        ws = load_workspace(p_cfg, cwd=self.base)
+        self.assertFalse(hasattr(ws.personal, "keyword_files"))
+        self.assertFalse(any("keywords" in w for w in ws.warnings))
 
     def test_records_of_the_0_1_default_store_are_indexed(self) -> None:
         home = os.path.join(self.base, "home")

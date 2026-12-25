@@ -1,4 +1,4 @@
-"""Regression tests for record writing: decisions, retraction, logs, notes, keywords, and `check --tidy`."""
+"""Regression tests for record writing: decisions, retraction, logs, notes, and `check --tidy`."""
 
 from __future__ import annotations
 
@@ -249,15 +249,6 @@ class EncodingTests(WriterTestBase):
         self.assert_refused_unchanged(dec, lambda: w.decide("solubility-qsar", "Scaffold", "ok"))
         self.assert_refused_unchanged(dec, lambda: w.reject("solubility-qsar", "Random split", "Leaks"))
 
-    def test_non_utf8_keyword_table_is_left_unchanged(self) -> None:
-        table = os.path.join(self.ws.personal.default_knowledge_dir, "keywords.tsv")
-        _write_bytes(table, "solubility-qsar:D9\t塩\n".encode("cp932"))
-        before = _read_bytes(table)
-        res = self.w.decide("solubility-qsar", "Use a random split", "random", keywords=["split"])
-        self.assertEqual(res["id"], "solubility-qsar:D1")
-        self.assertTrue(any("UTF-8" in x for x in res["write_warnings"]))
-        self.assertEqual(_read_bytes(table), before)
-
     def test_tidy_skips_a_non_utf8_log(self) -> None:
         log = os.path.join(self.qsar, "LOG.md")
         _write_bytes(log, self.SJIS)
@@ -307,7 +298,7 @@ class LineEndTests(WriterTestBase):
                     text = kept.replace('please"', 'please" [retracted 2026-12-25: Not needed]')
                     self.assertIn(f"{text}\n  - status: retracted\n".replace("\n", eol).encode(), _read_bytes(arch))
 
-    def test_logs_status_files_and_keywords_keep_their_lines(self) -> None:
+    def test_logs_and_status_files_keep_their_lines(self) -> None:
         w, name = self.w, "solubility-qsar"
         for eol in ("\n", "\r\n"):
             for sep in self.SEPARATORS:
@@ -325,10 +316,6 @@ class LineEndTests(WriterTestBase):
                     tidy_workspace(self.ws, self.db, today=TODAY)
                     self.assertEqual(_read_bytes(log), f"# Log\n\n{new}".replace("\n", eol).encode())
                     self.assertEqual(_read_bytes(month), month_before + f"\n{old}".replace("\n", eol).encode())
-        table = os.path.join(self.ws.personal.default_knowledge_dir, "keywords.tsv")
-        _write_bytes(table, "solubility-qsar:D9\tsalt\u2028list\r\n".encode())
-        w.decide(name, "Use ECFP4", "ecfp4", keywords=["ecfp4"])
-        self.assertTrue(_read_bytes(table).startswith("solubility-qsar:D9\tsalt\u2028list\r\n".encode()))
 
     def test_mixed_line_ends_stay_as_they_are(self) -> None:
         dec = self.put("DECISIONS.md", "")
@@ -478,14 +465,12 @@ class SharedCheckTests(WriterTestBase):
         before = self.decisions(self.prep)
         for field, value in (
             ("topic", FAKE_CREDENTIAL),
-            ("keywords", ["salt", FAKE_CREDENTIAL]),
             ("title", FAKE_CREDENTIAL),
             ("evidence", FAKE_CREDENTIAL),
             ("reopen_when", FAKE_CREDENTIAL),
             ("author_override", FAKE_CREDENTIAL),
             ("promoted_from", FAKE_CREDENTIAL),
             ("topic", f"{self.qsar}/data"),
-            ("keywords", [f"{self.qsar}/data"]),
         ):
             with self.subTest(field=field, value=value):
                 with self.assertRaises((ConfigError, WriteError)):
@@ -548,12 +533,8 @@ class CommitReportTests(WriterTestBase):
         ids = re.findall(r"(?m)^(D\d+) ", self.decisions(self.qsar))
         self.assertEqual(sorted(ids, key=lambda x: int(x[1:])), [f"D{n}" for n in range(1, 13)])
 
-    def test_committed_id_is_returned_when_keywords_or_index_fail(self) -> None:
-        with mock.patch.object(Writer, "_append_keywords", side_effect=OSError("disk full")):
-            res = self.w.decide("solubility-qsar", "Use a random split", "random", keywords=["split", "random"])
-        self.assertEqual(res["id"], "solubility-qsar:D1")
-        self.assertTrue(any("disk full" in x for x in res["write_warnings"]))
-
+    def test_committed_id_is_returned_when_the_index_fails(self) -> None:
+        self.assertEqual(self.w.decide("solubility-qsar", "Use a random split", "random")["id"], "solubility-qsar:D1")
         with mock.patch.object(MemoDB, "refresh", side_effect=sqlite3.OperationalError("database is locked")):
             for call in (
                 lambda: self.w.decide("solubility-qsar", "Use ECFP4 features", "ecfp4"),
@@ -719,8 +700,6 @@ class ForeignLinkTests(WriterTestBase):
                 with self.unchanged(self.nda, self.prep):
                     with self.assertRaisesRegex(WriteError, "knowledge"):
                         w.note("knowhow", "Salt stripping", "Strip first.", space="chem-lab")
-                    with self.assertRaisesRegex(WriteError, "knowledge"):
-                        w.decide("chem-lab/mol-prep", "Strip salts", "strip", keywords=["salt", "counterion"])
 
     def test_note_file_in_another_vault_is_not_read_or_written(self) -> None:
         note = self.w.note("knowhow", "Salt stripping", "Strip first.", space="chem-lab")["path"]

@@ -14,7 +14,6 @@ from labmemo.parse import (
     extract_text_edges,
     parse_catalog_tsv,
     parse_decisions_file,
-    parse_keywords_tsv,
     parse_knowledge_markdown,
     parse_log_file,
     parse_paper_abstract,
@@ -122,7 +121,7 @@ D-20261225-alice-9f1a 2026-12-25 · [pH 7.4 desalting] Use ωB97M-D3(BJ)/def2-TZ
             self.assertEqual(len(rejs), 1)
             self.assertEqual(rejs[0].reopen_when, "single series interpolation")
 
-    def test_track_log_bookshelf_keywords_scenes_parsers(self) -> None:
+    def test_track_log_bookshelf_scenes_parsers(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proot = os.path.join(td, "mol-prep")
             os.makedirs(os.path.join(proot, "scripts"))
@@ -146,7 +145,7 @@ D-20261225-alice-9f1a 2026-12-25 · [pH 7.4 desalting] Use ωB97M-D3(BJ)/def2-TZ
             self.assertEqual(len(pf_lg.rules), 1)
             self.assertEqual(pf_lg.rules[0].rel_path, "scripts/featurize.py")
 
-            # Paper + catalog + keywords + scenes + knowledge
+            # Paper + catalog + scenes + knowledge
             pdir = os.path.join(td, "papers", "bemis1996")
             os.makedirs(pdir)
             with open(os.path.join(pdir, "ABSTRACT.md"), "w", encoding="utf-8") as fh:
@@ -159,12 +158,6 @@ D-20261225-alice-9f1a 2026-12-25 · [pH 7.4 desalting] Use ωB97M-D3(BJ)/def2-TZ
                 fh.write("id\ttitle\tdoi\tpath\nother2020\tOther Paper\t10.1000/xyz1\tother/paper.pdf\n")
             pf_cat = parse_catalog_tsv("chem-lab", cat_p)
             self.assertEqual(len(pf_cat.records), 1)
-
-            kw_p = os.path.join(td, "keywords.tsv")
-            with open(kw_p, "w", encoding="utf-8") as fh:
-                fh.write("mol-prep:D1\ttautomer, desalting\n")
-            pf_kw = parse_keywords_tsv("chem-lab", kw_p)
-            self.assertEqual(len(pf_kw.keywords), 2)
 
             sc_p = os.path.join(td, "scenes.tsv")
             with open(sc_p, "w", encoding="utf-8") as fh:

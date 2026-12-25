@@ -101,7 +101,7 @@ labmemo show [TARGET ...] [--history] [--refs] [--task TEXT] [--command CMD] [--
 ```bash
 labmemo record decide <PROJECT> <SUMMARY> [QUOTE] [--by {user,agent}] [--by-agent] [--title TITLE] [--topic TOPIC] \
   [--replaces IDS] [--corrects IDS] [--depends|--rests-on IDS] [--evidence TEXT] [--reopen-when TEXT] \
-  [--keywords WORDS] [--git-id | --sequential-id] [--json]
+  [--git-id | --sequential-id] [--json]
 labmemo record reject <PROJECT> <PROPOSAL> <REASON> [--reopen-when TEXT] [--json]
 labmemo record retract <PROJECT> <DECISION_ID> <REASON> [--json]
 labmemo record done <PROJECT> <NUMBER> [--json]
@@ -115,11 +115,11 @@ labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
 - `--replaces`・`--corrects`・`record retract` に渡せるのは、対象プロジェクトの決定 ID だけです。保留の決定には `--replaces` と `--corrects` を付けられません。付けずに記録し、決定した時点で旧決定を置き換えます。
 - 決定を保留にするには、要約を `〔保留〕`（または `[Pending]`）で始めます。状態を表す語だけ（`Pending`・`Replaced`・`Retracted` など）の `--title` は拒否します。
 - `--by agent` は agent の自律的な選択を示します。同時に渡した引用は `(agent) "..."` の形で保存します。`--topic` は、その名前と一致する見出しの下に決定を置き、見出しが無ければ追加します。存在しない ID を `--depends` に渡すと、警告を出して保存します。
-- `--keywords` には、その決定を呼び出す語を渡します。`labmemo search` はこの語でも決定を検索でき、プロンプトにそのうち 2 語が含まれると、hook が決定を 1 行で示します。語は、`keywords` を設定していなければ `knowledge/keywords.tsv` に保存されます。
+- `labmemo search` は記録の題と本文を検索します。検索に使う語を `--title` と要約に書き、別の言い方がある場合はそれも書きます。0.1 のオプション `--keywords` は、受け取って無視します。
 - `--minor` を付けない `record incident` には `--rule` と `--on` が必要です（複数のパスには `--on` を繰り返し、該当するパスが無ければ `--on none`）。`--minor` にはどちらも付けられません。`--on` の対象はその下のファイルも含み、ディレクトリは後から作成しても構いません。
 - `record note --on` の相対パスは、`--project` のルート（`--project` 省略時は現在のディレクトリ）から解決します。
 - 記録ファイル・`log/`・`knowledge/` が Vault の外（共用 Vault では同じディレクトリの外も含む）へ向かうリンクの場合、`record` と `check --tidy` は処理を拒否します。`record` はエラーで停止し、`--tidy` はそのプロジェクトを対象外として表示して何も移動しません。
-- UTF-8 でない記録ファイルへの書き込みは拒否し、ファイルを変更しません。ファイルの改行コードはそのまま保ちます。`--json` の `write_warnings` には、記録の保存後に失敗したキーワードや索引の更新が入ります（終了コードは `0` のまま）。
+- UTF-8 でない記録ファイルへの書き込みは拒否し、ファイルを変更しません。ファイルの改行コードはそのまま保ちます。`--json` の `write_warnings` には、記録の保存後に失敗した索引の更新が入ります（終了コードは `0` のまま）。
 - `record shelf` は、別の資料が使用中の slug を拒否します（`--slug` で指定）。同じファイルを再登録すると、編集後でもその資料を更新します。`--title` と `--summary` は自分の登録で `record shelf` が書いた内容だけを置き換え、`SUMMARY.md` に追加した欄と本文は残ります。共用 Vault で他のメンバーが登録した資料は、題と要約をそのまま残し、自分の `--summary` を名前と日付を付けて下に追加します。そのような資料の原本を差し替えるには、資料のフォルダに新しいファイルを置き、そのファイルを `--type` と `--slug <フォルダ名>` を付けて登録します。
 - 共用 Vault への `record shelf` は、文書の全体に秘密情報と私的パスの検査をかけます。対象は、テキストと HTML のファイル、`.docx`・`.pptx`・`.xlsx` の全パート、`pypdf` 導入時の PDF の各ページです。画像、PDF の属性と注釈、`pypdf` が無いときの PDF、その他のバイナリ形式は、検査せずに登録します。`--external-only` は、ホームディレクトリ・個人プロジェクト・隔離 Vault にある原本を拒否します。UTF-8 でないテキストファイルと、展開後に 64 MB を超える Office 文書は登録できません。索引が読み飛ばすディレクトリと同じ名前（`cache`・`state`・`inbox` など）の文書は、名前に `_doc` を付けたフォルダに登録します。
 
@@ -177,13 +177,13 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 | `excludes` | `string[]` | 全 Vault を通して索引から除外するディレクトリ、または `~/notes/private*` のような glob（個人の除外設定が常に最優先） |
 | `max_chars` | `integer` | 1 回の hook 呼び出しで注入する最大文字数（既定：`2400`） |
 
-多プロジェクト運用の拡張キー：`scenes`（`scenes.tsv` パス）、`keywords`（`keywords.tsv` パス）、`core_rules`、`domain_rules`（`{分野: パス}`）、`restricted_lists`（`LABMEMO_WORKER=1` 時に作業役から隠す一覧）、`keep_prompts`（既定 `true`。圧縮後に再掲するプロンプトの抜粋を Vault ごとに保存し、`false` では保存しません）、`state_dir`、`index_dir`（ホストローカルの索引ディレクトリ）、`path_aliases`。
+多プロジェクト運用の拡張キー：`scenes`（`scenes.tsv` パス）、`core_rules`、`domain_rules`（`{分野: パス}`）、`restricted_lists`（`LABMEMO_WORKER=1` 時に作業役から隠す一覧）、`keep_prompts`（既定 `true`。圧縮後に再掲するプロンプトの抜粋を Vault ごとに保存し、`false` では保存しません）、`state_dir`、`index_dir`（ホストローカルの索引ディレクトリ）、`path_aliases`。0.1 のキー `keywords` は、受け取って無視します。
 
 labmemo 0.1 が書いた設定はそのまま読み込みます。`store` と `exclude_paths`（glob を含む）は引き続き有効です。`"write_project_files": false` がある場合、labmemo 0.2 は記録をプロジェクトのディレクトリに置くため、`record` は理由を示して停止します。
 
 ### 共用 Vault 設定 `<shared_dir>/.labmemo/config.json`
 
-許可キー：`language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes`（および旧互換 `sources`）。共用設定内のパスはすべて `<shared_dir>` からの相対パスかつ Vault ルート内に限定され、個人・実行系キー（`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`）は警告を出して無視されます。それ以外のキーも警告を出して無視されます。`isolated` が真偽値でない場合は隔離 Vault として扱い、設定が無い、または読み込めない Vault は、修復されるまで空の隔離 Vault として扱います。
+許可キー：`language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `excludes`（および旧互換 `sources`。0.1 の `keywords` は受け取って無視します）。共用設定内のパスはすべて `<shared_dir>` からの相対パスかつ Vault ルート内に限定され、個人・実行系キー（`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`）は警告を出して無視されます。それ以外のキーも警告を出して無視されます。`isolated` が真偽値でない場合は隔離 Vault として扱い、設定が無い、または読み込めない Vault は、修復されるまで空の隔離 Vault として扱います。
 
 ### 環境変数とローカル SQLite 保存先
 
@@ -194,7 +194,7 @@ labmemo 0.1 が書いた設定はそのまま読み込みます。`store` と `e
 
 ## 4. 空間別 SQLite 索引と参照グラフ
 
-各 Vault のローカル SQLite 索引は使い捨て可能な派生キャッシュであり、正本 Markdown と抽出本文の `mtime_ns` と `size` の変化から自動更新されます（`files`, `records`, `records_fts`, `pages`, `edges`, `rules`, `names`, `keywords`, `scenes`, `duplicates`）。`edges(src_id, rel, dst_id)` の関係種別：
+各 Vault のローカル SQLite 索引は使い捨て可能な派生キャッシュであり、正本 Markdown と抽出本文の `mtime_ns` と `size` の変化から自動更新されます（`files`, `records`, `records_fts`, `pages`, `edges`, `rules`, `names`, `scenes`, `duplicates`）。`edges(src_id, rel, dst_id)` の関係種別：
 
 - `replaces`, `corrects`：対象の旧決定を `superseded`（置換済み）にします（`pending` の決定は置き換えを行いません）。関係は字下げした属性から読み取ります。旧来の 1 行書式では決まった位置だけを読み、本文や引用の中の `D1 を置き換え` のような語句は関係として扱いません。決定の一部だけを指す関係（`D1 の一部`、`part of D1`）は、その決定を有効のまま残し、言及として記録します。
 - `depends`：同一 Vault またはマウント済み共用 Vault 上の依存先が欠落した場合、または `pending`・`superseded`・`retracted` になった際、依存元の決定に `stale_premise = 1`（表示は `check-premise`）を付けます。

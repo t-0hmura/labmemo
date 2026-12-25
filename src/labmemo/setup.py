@@ -53,7 +53,7 @@ ID_NAME_RE = re.compile(r"_*[A-Za-z0-9][A-Za-z0-9_-]*")
 VAULT_NAME_RULE = "ASCII letters, digits, '-' or '_', at least one letter or digit"
 CLAUDE_INSTRUCTION_FILES = "claude-md-and-agents-md"
 # Lock files that labmemo leaves in a vault
-VAULT_GITIGNORE = ".record.lock\n.config.lock\n.inbox.lock\n.keywords.lock\n"
+VAULT_GITIGNORE = ".record.lock\n.config.lock\n.inbox.lock\n"
 
 
 def _skill_source_path() -> str:
