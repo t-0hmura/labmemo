@@ -376,7 +376,7 @@ class ProposalClaimTests(ShelfAndPromotionBase):
         real_refresh = w.db.refresh
 
         def refresh_fails_for_lab(**kw: object) -> dict:
-            if kw.get("space") == "chem-lab":
+            if kw.get("space") == "chem-lab" and self.accepted_count():
                 raise ConfigError("index is unavailable")
             return real_refresh(**kw)
 
@@ -490,6 +490,89 @@ class PromotionContentTests(ShelfAndPromotionBase):
         for project in ("", "mol-prep"):
             with self.assertRaises(REFUSED):
                 w.promote(old["id"], "chem-lab", to_project=project)
+
+    def hold(self, mark: str) -> None:
+        path = os.path.join(self.qsar, "DECISIONS.md")
+        text = self.read(path)
+        if mark == "attribute":
+            text = text.replace("  - by: alice", "  - status: pending\n  - by: alice")
+        elif mark == "leading":
+            text = text.replace("· [Fingerprint]", "· [pending] [Fingerprint]")
+        else:
+            text = text.replace('"use ECFP4"', '"use ECFP4" 〔保留〕')
+        atomic_write(path, text)
+
+    def test_held_decision_is_not_promoted(self) -> None:
+        for mark in ("attribute", "leading", "closing"):
+            w = self.writer()
+            rec = w.decide("solubility-qsar", f"Use ECFP4 ({mark})", "use ECFP4", title="Fingerprint")
+            self.hold(mark)
+            w.db.refresh()
+            self.assertEqual(w.db.get_record(rec["id"])["status"], "pending")
+            before = self.read(self.mol_prep, "DECISIONS.md")
+            for project in ("", "mol-prep"):
+                for direct in (False, True):
+                    for apply in (False, True):
+                        with self.subTest(mark, project=project, direct=direct, apply=apply):
+                            with self.assertRaisesRegex(WriteError, "pending"):
+                                w.promote(rec["id"], "chem-lab", to_project=project, direct=direct, apply=apply)
+            self.assertEqual(self.read(self.mol_prep, "DECISIONS.md"), before)
+            self.assertEqual(w.list_proposals("chem-lab"), [])
+
+    def test_decision_held_after_the_proposal_is_not_accepted(self) -> None:
+        w = self.writer()
+        rec = w.decide("solubility-qsar", "Use ECFP4", "use ECFP4", title="Fingerprint")
+        staged = w.promote(rec["id"], "chem-lab", to_project="mol-prep", apply=True)
+        self.hold("attribute")
+        for apply in (False, True):
+            with self.assertRaisesRegex(WriteError, "pending"):
+                w.accept_proposal("chem-lab", staged["proposal_id"], apply=apply)
+        payload = {
+            "mode": "decision",
+            "title": "Poses",
+            "slug": "Poses",
+            "by": "bob",
+            "date": "2026-12-25",
+            "target_space": "chem-lab",
+            "source_id": "virtual-screen:D7",
+            "target_project_short": "mol-prep",
+            "summary": "Keep 20 poses",
+            "quote": "keep 20",
+        }
+        for status in (None, "pending"):
+            name = self.drop_proposal({**payload, **({"source_status": status} if status else {})}, name=f"held_{status}")
+            with self.assertRaisesRegex(WriteError, "active"):
+                w.accept_proposal("chem-lab", name, apply=True)
+        self.assertNotIn("Use ECFP4", self.read(self.mol_prep, "DECISIONS.md"))
+        self.assertNotIn("Keep 20 poses", self.read(self.mol_prep, "DECISIONS.md"))
+
+    def test_only_premises_of_the_destination_are_kept(self) -> None:
+        w = self.writer()
+        known = w.decide("chem-lab/mol-prep", "Strip salts", "strip salts", title="Desalting")
+        later = w.decide("chem-lab/mol-prep", "Neutralize charges", "neutralize", title="Charges")
+        rec = w.decide(
+            "solubility-qsar",
+            "Use ECFP4",
+            "use ECFP4",
+            title="Fingerprint",
+            depends=[known["id"], "chem-lab/mol-prep:D8888", later["id"]],
+        )
+        prev = w.promote(rec["id"], "chem-lab", to_project="mol-prep")
+        self.assertCountEqual(prev["depends"], [x["id"].removeprefix("chem-lab/") for x in (known, later)])
+        self.assertIn("Not copied: depends on chem-lab/mol-prep:D8888", prev["preview"])
+        staged = w.promote(rec["id"], "chem-lab", to_project="mol-prep", apply=True)
+        path = os.path.join(self.mol_prep, "DECISIONS.md")
+        text = self.read(path)
+        start = text.index(later["id"].split(":")[1])
+        atomic_write(path, text[:start] + text[text.index("by: alice", start) + len("by: alice") :])
+        res = w.accept_proposal("chem-lab", staged["proposal_id"], apply=True)
+        entry = self.read(path).split("[Fingerprint]")[1]
+        self.assertIn(known["id"].split(":")[1], entry)
+        self.assertNotIn(later["id"].split(":")[1], entry)
+        self.assertNotIn("D8888", entry)
+        self.assertIn(f"depends on {later['id']}", res["preview"])
+        warnings = check_workspace(load_workspace(self.cfg, cwd=self.home))["warnings"]
+        self.assertEqual([x for x in warnings if res["promoted_id"] in x], [])
 
     def test_dry_run_and_apply_agree_for_a_note(self) -> None:
         w = self.writer()
@@ -648,6 +731,180 @@ class ShelfItemTests(ShelfAndPromotionBase):
         src = self.doc("queue_sop.md", "Add `module load rdkit` to ~/.bashrc before submitting.\n")
         res = w.record_shelf(src, doc_type="form", title="Queue SOP", space="chem-lab")
         self.assertTrue(os.path.isfile(res["copied_file"]))
+
+
+class ShelfUpdateTests(ShelfAndPromotionBase):
+    def tree(self, item: str) -> dict[str, bytes]:
+        out = {}
+        for cur, dirs, files in os.walk(item):
+            out[os.path.relpath(cur, item)] = b""
+            for fn in files:
+                with open(os.path.join(cur, fn), "rb") as fh:
+                    out[os.path.relpath(os.path.join(cur, fn), item)] = fh.read()
+        return out
+
+    def test_refiling_keeps_header_fields_and_text_of_the_user(self) -> None:
+        w = self.writer()
+        src = self.doc("draft.md", "Salt stripping\n")
+        rec = w.record_shelf(src, doc_type="paper", title="A", summary="First summary.\n\nSecond paragraph.")
+        text = self.read(rec["summary_path"])
+        text = text.replace("type: paper\n", "type: paper\ndoi: 10.5555/fixture\n# checked by hand\ntags:\n  - date: x\nreviewed: yes\n")
+        atomic_write(rec["summary_path"], text + "\nTable 2 uses the wrong split.\n\n## Notes\nAsk for the raw data.\n")
+        w.record_shelf(src, doc_type="paper", title="B")
+        text = self.read(rec["summary_path"])
+        kept = ("doi: 10.5555/fixture\n# checked by hand\ntags:\n  - date: x\nreviewed: yes\n", "Table 2 uses the wrong split.",
+                "## Notes\nAsk for the raw data.\n")
+        for part in (*kept, "# B\n", "First summary.\n\nSecond paragraph.\n"):
+            self.assertIn(part, text)
+        self.assertNotIn("# A\n", text)
+        w.record_shelf(src, doc_type="paper", summary="New summary.")
+        text = self.read(rec["summary_path"])
+        for part in (*kept, "# B\n\nNew summary.\n\nTable 2"):
+            self.assertIn(part, text)
+        self.assertNotIn("Second paragraph.", text)
+        self.assertEqual(text.count("\ndate: "), 1)
+        self.assertEqual(w.db.get_record(rec["id"])["title"], "B")
+
+    def test_summary_written_by_hand_is_not_replaced(self) -> None:
+        w = self.writer()
+        src = self.doc("draft.md", "Salt stripping\n")
+        rec = w.record_shelf(src, doc_type="paper")
+        atomic_write(rec["summary_path"], self.read(rec["summary_path"]) + "\nWritten by hand.\n")
+        for _ in range(2):
+            w.record_shelf(src, doc_type="paper", summary="From the command.")
+        text = self.read(rec["summary_path"])
+        self.assertIn("Written by hand.", text)
+        self.assertEqual(text.count("From the command."), 1)
+
+    def test_text_that_is_not_utf8_is_refused_before_any_change(self) -> None:
+        w = self.writer()
+        src = self.doc("draft.md", "Salt stripping\n")
+        rec = w.record_shelf(src, doc_type="paper")
+        with open(rec["summary_path"], "ab") as fh:
+            fh.write(b"Bad byte=\xff\n")
+        item = os.path.dirname(rec["summary_path"])
+        before = self.tree(item)
+        with self.assertRaisesRegex(WriteError, "UTF-8"):
+            w.record_shelf(src, doc_type="paper", title="B")
+        self.assertEqual(self.tree(item), before)
+        with self.assertRaisesRegex(WriteError, "UTF-8"):
+            w.promote(rec["id"], "chem-lab")
+        for name in ("sjis.md", "sjis.txt", "sjis.html"):
+            path = os.path.join(self.docs, name)
+            with open(path, "wb") as fh:
+                fh.write("溶解度".encode("cp932"))
+            for external in (False, True):
+                with self.subTest(name, external=external), self.assertRaisesRegex(WriteError, "UTF-8"):
+                    w.record_shelf(path, doc_type="document", external_only=external)
+        self.assertFalse(os.path.exists(os.path.join(os.path.dirname(os.path.dirname(item)), "document", "sjis")))
+
+    def test_failed_update_leaves_the_item_as_it_was(self) -> None:
+        import labmemo.writer as writer_module
+
+        w = self.writer()
+        src = self.doc("deck.md", "Scaffold split v1\n")
+        ext = self.doc("external.md", "Random split v1\n")
+        recs = [w.record_shelf(src, doc_type="slides", title="V1"), w.record_shelf(ext, doc_type="slides", title="V1", external_only=True)]
+        atomic_write(src, "Scaffold split v2\n")
+        atomic_write(ext, "Random split v2\n")
+        real_write, real_replace = writer_module.atomic_write, os.replace
+
+        def full_disk(path: str, *a: object, **kw: object) -> None:
+            if os.path.basename(path) == "SUMMARY.md":
+                raise OSError("disk is full")
+            real_write(path, *a, **kw)
+
+        def failing_last_move(a: str, b: str, **kw: object) -> None:
+            if os.path.basename(b) == "SUMMARY.md" and os.path.basename(a) == "SUMMARY.md":
+                raise OSError("server is gone")
+            real_replace(a, b, **kw)
+
+        faults = (
+            lambda: mock.patch.object(writer_module, "atomic_write", side_effect=full_disk),
+            lambda: mock.patch.object(writer_module.os, "replace", side_effect=failing_last_move),
+        )
+        for fault in faults:
+            for path, rec, external in ((src, recs[0], False), (ext, recs[1], True)):
+                item = os.path.dirname(rec["summary_path"])
+                before = self.tree(item)
+                with self.subTest(external=external), fault(), self.assertRaises(OSError):
+                    w.record_shelf(path, doc_type="slides", title="V2", external_only=external)
+                self.assertEqual(self.tree(item), before)
+            new = self.doc("new_deck.md", "Dock poses\n")
+            with fault(), self.assertRaises(OSError):
+                w.record_shelf(new, doc_type="slides")
+            self.assertFalse(os.path.exists(os.path.join(os.path.dirname(item), "new_deck")))
+        res = w.record_shelf(src, doc_type="slides", title="V2")
+        self.assertEqual(self.read(res["extracted_text"]), "Scaffold split v2\n")
+
+    def test_index_failure_after_filing_is_a_warning(self) -> None:
+        import sqlite3
+
+        src = self.doc("deck.md", "Scaffold split\n")
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(MemoDB, "refresh", side_effect=sqlite3.OperationalError("disk I/O error")),
+            mock.patch("sys.stdout", out),
+            mock.patch("sys.stderr", err),
+        ):
+            self.assertEqual(main(["record", "shelf", src, "--type", "slides", "--json"]), 0)
+        res = json.loads(out.getvalue())
+        self.assertIn("disk I/O error", " ".join(res["write_warnings"]))
+        self.assertEqual(res["warnings"], [])
+        self.assertIn("WARN: ", err.getvalue())
+        self.assertTrue(os.path.isfile(res["summary_path"]))
+
+    def test_edited_original_updates_its_item(self) -> None:
+        w = self.writer()
+        for space in ("personal", "chem-lab"):
+            with self.subTest(space):
+                src = self.doc(f"{space}/deck.md", "Scaffold split v1\n")
+                rec = w.record_shelf(src, doc_type="slides", summary="Kept summary", space=space)
+                self.assertNotIn(self.home, self.read(rec["summary_path"]))
+                atomic_write(src, "Scaffold split v2\nTwoNewCanary\n")
+                res = w.record_shelf(src, doc_type="slides", title="Revised", space=space)
+                self.assertEqual(res["id"], rec["id"])
+                self.assertEqual(self.read(rec["copied_file"]), "Scaffold split v2\nTwoNewCanary\n")
+                self.assertIn("TwoNewCanary", self.read(res["extracted_text"]))
+                self.assertIn("Kept summary", self.read(rec["summary_path"]))
+                self.assertTrue(w.db.search("TwoNewCanary", space=space))
+                other = self.doc(f"{space}/other/deck.md", "Scaffold split v2, by bob\n")
+                with self.assertRaisesRegex(WriteError, "--slug"):
+                    w.record_shelf(other, doc_type="slides", space=space)
+
+    def test_change_by_another_member_is_not_overwritten(self) -> None:
+        w = self.writer()
+        src = self.doc("deck.md", "Scaffold split v1\n")
+        rec = w.record_shelf(src, doc_type="slides", space="chem-lab")
+        atomic_write(rec["copied_file"], "Scaffold split v2 by bob\n")
+        res = w.record_shelf(rec["copied_file"], doc_type="slides", space="chem-lab")
+        self.assertEqual(res["id"], rec["id"])
+        self.assertEqual(self.read(res["extracted_text"]), "Scaffold split v2 by bob\n")
+        atomic_write(src, "Scaffold split v2 by alice\n")
+        with self.assertRaisesRegex(WriteError, "changed"):
+            w.record_shelf(src, doc_type="slides", space="chem-lab")
+        self.assertEqual(self.read(rec["copied_file"]), "Scaffold split v2 by bob\n")
+
+    def test_new_revision_without_text_drops_the_old_page_text(self) -> None:
+        w = self.writer()
+        src = os.path.join(self.docs, "talk.pptx")
+        with zipfile.ZipFile(src, "w") as zf:
+            zf.writestr("ppt/slides/slide1.xml", f"<p:sld {P_NS} {A_NS}><a:t>OldCanary</a:t></p:sld>")
+        rec = w.record_shelf(src, doc_type="slides")
+        atomic_write(src, "not a zip archive")
+        res = w.record_shelf(src, doc_type="slides")
+        self.assertTrue(res["warnings"])
+        self.assertFalse(os.path.exists(rec["extracted_text"]))
+        self.assertEqual(w.db.search("OldCanary"), [])
+
+    def test_stored_copy_is_not_turned_into_an_external_item(self) -> None:
+        w = self.writer()
+        src = self.doc("deck.md", "Scaffold split\n")
+        rec = w.record_shelf(src, doc_type="slides")
+        before = self.tree(os.path.dirname(rec["summary_path"]))
+        with self.assertRaisesRegex(WriteError, "--external-only"):
+            w.record_shelf(src, doc_type="slides", external_only=True)
+        self.assertEqual(self.tree(os.path.dirname(rec["summary_path"])), before)
 
 
 class ShelfTidyTests(ShelfAndPromotionBase):

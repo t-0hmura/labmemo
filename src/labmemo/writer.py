@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import threading
 import time
 from typing import Any, Iterator
@@ -32,6 +33,7 @@ from .db import MemoDB, prune_stale_dbs
 from .parse import (
     DECISION_LINE_RE,
     DETAILS_INLINE_RE,
+    H1_RE,
     H2_RE,
     IND_ATTR_RE,
     LOG_H2_RE,
@@ -725,6 +727,8 @@ class Writer:
         if not os.path.isfile(src_abs):
             raise WriteError(f"Document file not found: {src_abs}")
         self._refuse_isolated_source(src_abs, sp)
+        if os.path.splitext(src_abs)[1].lower() in TEXT_DOCUMENT_EXTS:
+            _read_for_update(src_abs)
 
         src_stem = os.path.splitext(os.path.basename(src_abs))[0]
         clean_slug = _shelf_slug(slug.strip() or src_stem)
@@ -734,72 +738,76 @@ class Writer:
             sp.bookshelves.append(shelf_root)
         item_dir = os.path.join(shelf_root, doc_type, clean_slug)
         self._require_destination(sp, item_dir)
-        dt = self.today()
 
         ext_ptr = ""
         if external_only:
             ext_ptr = os.path.relpath(src_abs, item_dir).replace(os.sep, "/") if is_within(src_abs, sp.root) else src_abs
-
-        old_meta_name, stored_name = _same_source_item(item_dir, src_abs)
-        old_text = _read_text(os.path.join(item_dir, old_meta_name)) if old_meta_name else ""
-        old_meta, old_title, old_body = _split_shelf_meta(old_text)
-        doc_title = _one_line(title) or old_title or src_stem
-        sum_body = (summary or "").strip() or old_body
-        if old_text and not title and not summary and old_meta.get("source_path", "") == ext_ptr:
-            meta_text = old_text
-        else:
-            fm = [
-                "---",
-                f"type: {doc_type}",
-                f"date: {dt}",
-                f"by: {self.ws.user}",
-            ]
-            if ext_ptr:
-                fm.append(f"source_path: {ext_ptr}")
-            fm.extend(["---", "", f"# {doc_title}", ""])
-            if sum_body:
-                fm.append(sum_body)
-            meta_text = "\n".join(fm).rstrip() + "\n"
-        summary_md = os.path.join(item_dir, old_meta_name or "SUMMARY.md")
-
-        copied_dst = ""
-        if not external_only:
-            copied_dst = os.path.join(item_dir, stored_name or _stored_name(src_abs))
-        page_stem = os.path.splitext(os.path.basename(copied_dst or src_abs))[0]
+        digest = _sha256(src_abs)
         problems: list[str] = []
         extracted_txt = extract_document_text(src_abs, problems)
-
-        self.ws.check_shared_write(sp, f"{clean_slug}\n{os.path.basename(copied_dst)}\n{page_stem}\n{meta_text}")
         if sp.shared:
             self._check_document_text(sp, extracted_txt, _raw_text(src_abs) or "")
 
-        within = sp.root if sp.shared else None
-        makedirs_for(item_dir, shared=sp.shared)
-        with locked_dir(item_dir, shared=sp.shared):
-            _same_source_item(item_dir, src_abs)
-            if copied_dst and not stored_name:
-                _copy_file(src_abs, copied_dst, shared=sp.shared)
+        with _record_lock(os.path.dirname(item_dir), shared=sp.shared):
+            old_meta_name, old_text, stored_name, same_bytes = _same_source_item(item_dir, src_abs, digest)
+            in_item = bool(stored_name) and os.path.samefile(src_abs, os.path.join(item_dir, stored_name))
+            if external_only and stored_name and not in_item:
+                raise WriteError(
+                    f"{item_dir} keeps a copy of the original: remove {stored_name} there first to file it with `--external-only`"
+                )
+            copied_name = "" if external_only else stored_name or _stored_name(src_abs)
+            copied_dst = os.path.join(item_dir, copied_name) if copied_name else ""
+            page_stem = os.path.splitext(copied_name or os.path.basename(src_abs))[0]
             pages_file = os.path.join(item_dir, ".pages", f"{page_stem}.txt")
-            if extracted_txt:
-                atomic_write(pages_file, extracted_txt.rstrip() + "\n", shared=sp.shared, within=within)
-            else:
-                if not problems and os.path.isfile(pages_file):
-                    os.unlink(pages_file)
-                pages_file = ""
-            atomic_write(summary_md, meta_text, shared=sp.shared, within=within)
+
+            old_page = _read_text(pages_file) if os.path.isfile(pages_file) else None
+            new_page = extracted_txt.rstrip() + "\n" if extracted_txt else None
+            if problems and old_page is not None:
+                # The earlier page text stays only while it belongs to this revision of the original
+                fresh = os.path.getmtime(pages_file) >= os.path.getmtime(src_abs)
+                if (fresh if external_only or in_item else same_bytes):
+                    new_page = old_page
+
+            fields = {"type": doc_type, "date": self.today(), "by": self.ws.user, "source_path": ext_ptr}
+            if not external_only and not in_item and copied_name == _stored_name(src_abs):
+                fields["filed_from"] = f"{_source_id(src_abs)}-{digest[:12]}"
+            old_fields = _shelf_fields(old_text)
+            meta_text = old_text
+            if (
+                not old_text
+                or title.strip()
+                or summary.strip()
+                or new_page != old_page
+                or not (external_only or same_bytes)
+                or any(old_fields.get(k, "") != v for k, v in fields.items() if k not in ("date", "by"))
+            ):
+                doc_title = _one_line(title) or ("" if old_text else src_stem)
+                meta_text = _shelf_meta_text(old_text, fields, doc_title, summary)
+            self.ws.check_shared_write(sp, f"{clean_slug}\n{copied_name}\n{page_stem}\n{meta_text}")
+
+            meta_name = old_meta_name or "SUMMARY.md"
+            texts: dict[str, str | None] = {}
+            if new_page != old_page:
+                texts[f".pages/{page_stem}.txt"] = new_page
+            if meta_text != old_text:
+                texts[meta_name] = meta_text
+            copies = {copied_name: (src_abs, digest)} if copied_name and not same_bytes else {}
+            _write_shelf_item(item_dir, copies, texts, shared=sp.shared, within=sp.root if sp.shared else "")
 
         rel_slug = f"{doc_type}/{clean_slug}"
-        rid = f"{sp.name}/{doc_type}:{rel_slug}" if sp.shared else f"{doc_type}:{rel_slug}"
-        self.db.refresh(space=sp.name)
-        return {
-            "id": rid,
+        res: dict[str, Any] = {
+            "id": f"{sp.name}/{doc_type}:{rel_slug}" if sp.shared else f"{doc_type}:{rel_slug}",
             "type": doc_type,
-            "summary_path": summary_md,
+            "summary_path": os.path.join(item_dir, meta_name),
             "copied_file": copied_dst,
-            "extracted_text": pages_file,
+            "extracted_text": pages_file if new_page is not None else "",
             "external_only": external_only,
+            "updated": bool(old_text),
             "warnings": problems,
         }
+        with _after_commit(res, "the index refresh"):
+            self.db.refresh(space=sp.name)
+        return res
 
     def _refuse_isolated_source(self, path: str, dest_sp: Space) -> None:
         iso = self.ws.isolated_space_containing(path)
@@ -862,7 +870,7 @@ class Writer:
         self.db.refresh()
 
         built, sources = self._build_promotion_payload(target, dest_sp, to_project=to_project)
-        payload = self._validated_payload(dest_sp, built)
+        payload = self._keep_known_premises(dest_sp, self._validated_payload(dest_sp, built))
         self._check_promotion(dest_sp, payload, sources)
         result = {
             **payload,
@@ -964,7 +972,14 @@ class Writer:
         if raw is None:
             raise WriteError(f"Invalid proposal bundle format: {prop_path}")
 
+        self.db.refresh()
+        self.db.refresh(space=dest_sp.name)
         payload = self._validated_payload(dest_sp, raw)
+        # The source is visible here only when the proposer accepts; for others `source_status` records its state
+        source = self.db.get_record(payload["source_id"], space="all") if payload.get("source_id") else None
+        if source and source["space"] == "personal" and source["title"] == payload["title"]:
+            _require_active(source)
+        payload = self._keep_known_premises(dest_sp, payload)
         files_dir = os.path.join(inbox_d, prop_id)
         sources = _proposal_attachments(files_dir, payload)
         self._check_promotion(dest_sp, payload, sources)
@@ -1031,7 +1046,7 @@ class Writer:
                 src_f = os.path.join(src_proj.root, rel_fn)
                 if os.path.isfile(src_f):
                     self._refuse_isolated_source(src_f, dest_sp)
-                    txt = _read_text(src_f)
+                    txt = _read_for_update(src_f)
                     for prefix in (os.path.realpath(src_proj.root), src_proj.root):
                         txt = txt.replace(prefix.rstrip(os.sep) + os.sep, "")
                         txt = txt.replace(prefix, ".")
@@ -1054,8 +1069,7 @@ class Writer:
             raise WriteError(f"{rec['id']} already belongs to shared vault '{dest_sp.name}'")
         if rec["space"] != "personal":
             raise WriteError(f"{rec['id']} belongs to vault '{rec['space']}'; only personal records can be promoted")
-        if rec["status"] in ("superseded", "retracted", "retired"):
-            raise WriteError(f"{rec['id']} is {rec['status']} and cannot be promoted")
+        _require_active(rec)
         self._refuse_isolated_source(rec["path"], dest_sp)
 
         common.update({"by": rec.get("author") or self.ws.user, "title": rec["title"], "source_id": rec["id"]})
@@ -1079,6 +1093,7 @@ class Writer:
             return {
                 **common,
                 "mode": "decision",
+                "source_status": rec["status"],
                 "slug": rec["title"],
                 "target_project_short": to_project or rec["project"],
                 "summary": summary,
@@ -1097,6 +1112,7 @@ class Writer:
         return {
             **common,
             "mode": "knowledge",
+            "source_status": rec["status"],
             "note_kind": rec["kind"] if rec["kind"] in ("knowhow", "rule", "note") else "knowhow",
             "slug": rec["title"],
             "target_project_short": to_project,
@@ -1130,8 +1146,8 @@ class Writer:
         src_item_dir = os.path.dirname(rec["path"])
         meta_name = os.path.basename(rec["path"])
         item_slug = os.path.basename(src_item_dir.rstrip(os.sep)) or "doc"
-        meta_text = _read_text(rec["path"])
-        source_path = _split_shelf_meta(meta_text)[0].get("source_path", "")
+        meta_text = _read_for_update(rec["path"])
+        source_path = _shelf_fields(meta_text).get("source_path", "")
         if source_path:
             original = expand(source_path, src_item_dir)
             self._refuse_isolated_source(original, dest_sp)
@@ -1187,6 +1203,8 @@ class Writer:
             raise WriteError(f"Promotion payload has unknown fields: {', '.join(unknown)}")
         data = {name: _payload_field(name, kind, raw.get(name)) for name, kind in fields.items()}
 
+        if data.get("source_status", "active") != "active":
+            raise WriteError("The proposal does not come from an active record: propose the record again once it is active")
         if data["target_space"] not in (_vault_label(dest_sp), dest_sp.name):
             raise WriteError(f"Proposal was written for vault '{data['target_space']}', not '{_vault_label(dest_sp)}'")
         if not data["title"]:
@@ -1209,15 +1227,15 @@ class Writer:
             if not pname or not data["summary"] or not (data["quote"] or data["by_agent"]):
                 raise WriteError("A promoted decision needs a project, a summary, and the user's words or an agent mark")
             for dep in data["depends"]:
-                if not re.fullmatch(r"[^\s/:,]+:D[-\w]+", dep):
-                    raise WriteError(f"Dependency {dep!r} is not a decision of '{dest_sp.name}'")
+                if not re.fullmatch(r"[^\s/:,]+:(?:D[-\w]+|S\d+)", dep):
+                    raise WriteError(f"Premise {dep!r} is not a decision or constraint of '{dest_sp.name}'")
         elif mode == "shelf":
             stype, slug = data["shelf_type"], _safe_name(data["slug"], "shelf item name")
             if normalize_shelf_type(stype) != stype:
                 raise WriteError(f"Invalid bookshelf category: {stype!r}")
             if data["meta_name"] not in SHELF_META_NAMES:
                 raise WriteError(f"Bookshelf metadata must be one of {', '.join(SHELF_META_NAMES)}")
-            if infer_shelf_type(_split_shelf_meta(data["meta_text"])[0], f"{stype}/{slug}") != stype:
+            if infer_shelf_type(_shelf_fields(data["meta_text"]), f"{stype}/{slug}") != stype:
                 raise WriteError(f"The `type` in {data['meta_name']} differs from the bookshelf category {stype!r}")
             for fn in data["pages_blobs"]:
                 if not _safe_name(fn, "page text name").endswith(".txt"):
@@ -1233,6 +1251,21 @@ class Writer:
             if on.startswith("~") or not is_within(os.path.join(dest_sp.root, on), dest_sp.root):
                 raise WriteError(f"Rule target {on!r} is outside '{dest_sp.name}'")
         return data
+
+    def _keep_known_premises(self, dest_sp: Space, payload: dict[str, Any]) -> dict[str, Any]:
+        """Move the premises that are no record of the destination vault to the parts that are not copied."""
+        missing = [
+            dep
+            for dep in payload.get("depends", ())
+            if self.db.get_record(f"{dest_sp.name}/{dep}", space=dest_sp.name) is None
+        ]
+        if not missing:
+            return payload
+        return {
+            **payload,
+            "depends": [dep for dep in payload["depends"] if dep not in missing],
+            "omitted": [*payload["omitted"], *(f"depends on {dest_sp.name}/{dep}" for dep in missing)],
+        }
 
     def _promotion_target(self, dest_sp: Space, payload: dict[str, Any]) -> str:
         """Return the file or directory a validated payload is written to."""
@@ -1416,20 +1449,12 @@ class Writer:
             dest_sp.bookshelves.append(shelf_root)
         item_dir = self._promotion_target(dest_sp, payload)
         meta_dst = os.path.join(item_dir, payload["meta_name"])
-        digests = {att["name"]: att["sha256"] for att in payload["attachments"]}
-        makedirs_for(item_dir, shared=True)
-        with locked_dir(item_dir, shared=True):
+        copies = {att["name"]: (sources[att["name"]], att["sha256"]) for att in payload["attachments"]}
+        texts = {f".pages/{fn}": txt.rstrip() + "\n" for fn, txt in payload["pages_blobs"].items()}
+        texts[payload["meta_name"]] = payload["meta_text"]
+        with _record_lock(os.path.dirname(item_dir), shared=True):
             self._refuse_existing(dest_sp, payload)
-            with _discard_on_error() as created:
-                for fn, src in sources.items():
-                    path = os.path.join(item_dir, fn)
-                    _copy_file(src, path, shared=True, sha256=digests[fn])
-                    created.append(path)
-                for fn, txt in payload["pages_blobs"].items():
-                    path = os.path.join(item_dir, ".pages", fn)
-                    atomic_write(path, txt.rstrip() + "\n", shared=True, within=dest_sp.root)
-                    created.append(path)
-                atomic_write(meta_dst, payload["meta_text"], shared=True, within=dest_sp.root)
+            _write_shelf_item(item_dir, copies, texts, shared=True, within=dest_sp.root)
         stype = payload["shelf_type"]
         return {"promoted_id": f"{dest_sp.name}/{stype}:{stype}/{payload['slug']}", "target_path": meta_dst}
 
@@ -1478,6 +1503,7 @@ class Writer:
 
 # --- Bookshelf and promotion helpers ----------------------------------------------------------------
 PROJECT_RECORD_FILES = ("AGENTS.md", "DECISIONS.md", "LOG.md")
+TEXT_DOCUMENT_EXTS = (".md", ".txt", ".html", ".htm")
 SHARED_VAULT_DIRS = frozenset({"inbox", "bookshelf", "papers", "knowledge", "skills"})
 
 # Fields of a promotion payload (the JSON of an `inbox/` proposal): line, text, flag, or a list/dict of them
@@ -1486,6 +1512,7 @@ PROMOTION_FIELDS: dict[str, dict[str, str]] = {
     "project": {"source_project": "line", "target_project_short": "line", "file_blobs": "texts"},
     "decision": {
         "source_id": "line",
+        "source_status": "line",
         "target_project_short": "line",
         "summary": "line",
         "quote": "line",
@@ -1506,6 +1533,7 @@ PROMOTION_FIELDS: dict[str, dict[str, str]] = {
     },
     "knowledge": {
         "source_id": "line",
+        "source_status": "line",
         "target_project_short": "line",
         "note_kind": "line",
         "on": "line",
@@ -1578,38 +1606,185 @@ def _shelf_item_files(item_dir: str) -> list[str]:
     return sorted(fn for fn in os.listdir(item_dir) if not fn.startswith(".") or fn == ".pages")
 
 
-def _split_shelf_meta(text: str) -> tuple[dict[str, str], str, str]:
-    """Split ``SUMMARY.md`` into its front matter, title, and body."""
-    lines = text.splitlines()
-    meta, start = _parse_front_matter(lines)
-    body = "\n".join(lines[start:]).strip()
-    m = re.match(r"#[ \t]+(.+?)[ \t]*(?:\n|\Z)", body)
-    return (meta, m.group(1), body[m.end() :].strip()) if m else (meta, "", body)
+def _require_active(rec: dict[str, Any]) -> None:
+    if rec["status"] != "active":
+        raise WriteError(f"{rec['id']} is {rec['status']}: only active records can be promoted")
 
 
-def _same_source_item(item_dir: str, src: str) -> tuple[str, str]:
-    """Return ``(metadata name, name of the stored copy)`` of an item filed earlier from ``src``.
+def _shelf_fields(text: str) -> dict[str, str]:
+    """Header fields of a ``SUMMARY.md``."""
+    return _parse_front_matter(text.splitlines())[0]
 
-    Both are empty for a new item. An item that holds another document raises ``WriteError``.
+
+def _shelf_meta_text(old: str, fields: dict[str, str], title: str, summary: str) -> str:
+    """Return ``SUMMARY.md`` with the given header fields, title, and summary; everything else in ``old`` is kept.
+
+    An empty field is removed. A new summary replaces the one that was filed before (`filed_summary` holds its hash);
+    without such a summary it goes above the text that is there.
     """
-    import filecmp
+    lines = old.splitlines()
+    old_fields, start = _parse_front_matter(lines)
+    header, body = lines[1 : start - 1] if start else [], lines[start:]
+    if not start and body and body[0].strip():
+        body.insert(0, "")
+    h1 = next((i for i, ln in enumerate(body[:10]) if H1_RE.match(ln)), -1)
+    if title and h1 >= 0:
+        body[h1] = f"# {title}"
+    elif title:
+        body[:0] = ["", f"# {title}"]
+        h1 = 1
+    summary = "\n".join(summary.strip().splitlines())
+    if summary:
+        rest = "\n".join(body[h1 + 1 :]).strip("\n")
+        parts = rest.split("\n\n")
+        filed = old_fields.get("filed_summary", "")
+        known = (k for k in range(len(parts), 0, -1) if short_hash("\n\n".join(parts[:k]), 12) == filed)
+        k = next(known, 0) if filed else 0
+        if k or f"\n\n{summary}\n\n" not in f"\n\n{rest}\n\n":
+            fields = {**fields, "filed_summary": short_hash(summary, 12)}
+            rest = "\n\n".join([summary, *parts[k:]])
+            body = [*body[: h1 + 1], "", *rest.splitlines()]
 
+    out: list[str] = []
+    left = dict(fields)
+    for ln in header:
+        key = "" if ln[:1].isspace() else ln.partition(":")[0].strip().lower()
+        if key not in fields:
+            out.append(ln)
+        elif value := left.pop(key, ""):
+            out.append(f"{key}: {value}")
+    out.extend(f"{key}: {value}" for key, value in left.items() if value)
+    text = "\n".join(["---", *out, "---", *body]).rstrip() + "\n"
+    if not _parse_front_matter(text.splitlines())[1]:
+        raise WriteError("The header of this item's summary is too long to take another field: move some fields into the text")
+    return text
+
+
+def _source_id(src: str) -> str:
+    """Hash of the resolved path of an original, so that a shared vault does not hold the path itself."""
+    return short_hash(os.path.realpath(src), 12)
+
+
+def _same_source_item(item_dir: str, src: str, digest: str) -> tuple[str, str, str, bool]:
+    """Find the item filed earlier from ``src``: its metadata name and text, the name of the stored copy, and whether
+    that copy has the content ``digest``. All are empty for a new item.
+
+    The source is the same when a stored file has the same content, when ``filed_from`` holds the hash of its path, or
+    when ``source_path`` points to it. Raises ``WriteError`` for an item of another document, and for a stored copy that
+    was changed after it was filed from ``src``.
+    """
     entries = _shelf_item_files(item_dir)
     if not entries:
-        return "", ""
+        return "", "", "", False
     meta_name = next((m for m in SHELF_META_NAMES if m in entries), "")
+    meta_text = _read_for_update(os.path.join(item_dir, meta_name)) if meta_name else ""
+    size = os.path.getsize(src)
     for fn in entries:
         path = os.path.join(item_dir, fn)
-        if fn not in SHELF_META_NAMES and os.path.isfile(path) and filecmp.cmp(src, path, shallow=False):
-            return meta_name, fn
-    if meta_name:
-        source_path = _split_shelf_meta(_read_text(os.path.join(item_dir, meta_name)))[0].get("source_path", "")
-        if source_path and os.path.realpath(expand(source_path, item_dir)) == os.path.realpath(src):
-            return meta_name, ""
+        if fn not in SHELF_META_NAMES and os.path.isfile(path) and os.path.getsize(path) == size and _sha256(path) == digest:
+            return meta_name, meta_text, fn, True
+    fields = _shelf_fields(meta_text)
+    path_id, _, content_id = fields.get("filed_from", "").partition("-")
+    if path_id == _source_id(src):
+        stored = _stored_name(src)
+        if stored not in entries:
+            return meta_name, meta_text, "", False
+        if _sha256(os.path.join(item_dir, stored))[:12] == content_id:
+            return meta_name, meta_text, stored, False
+        raise WriteError(
+            f"{os.path.join(item_dir, stored)} was changed after it was filed from {src}: "
+            f"bring both versions together in the stored file and file that one"
+        )
+    source_path = fields.get("source_path", "")
+    if source_path and os.path.realpath(expand(source_path, item_dir)) == os.path.realpath(src):
+        return meta_name, meta_text, "", False
     raise WriteError(
-        f"{item_dir} already holds another document: pass `--slug <name>` to file this one separately, "
-        f"or replace the original there and run `labmemo check --tidy` to update its text"
+        f"{item_dir} already holds another document: pass `--slug <name>` to file this one separately. "
+        f"To update that item, replace the original stored there and file the stored file"
     )
+
+
+def _write_shelf_item(
+    item_dir: str,
+    copies: dict[str, tuple[str, str]],
+    texts: dict[str, str | None],
+    *,
+    shared: bool,
+    within: str = "",
+) -> None:
+    """Write the files of a bookshelf item together: when one of them fails, the item stays as it was.
+
+    ``copies`` maps a file name to its source and sha256, ``texts`` a relative name to its content (None removes the
+    file). All files are first written to a temporary directory inside the item.
+    """
+    import tempfile
+
+    if not copies and not texts:
+        return
+    parents = [item_dir]
+    if any(rel.startswith(".pages/") and text is not None for rel, text in texts.items()):
+        parents.append(os.path.join(item_dir, ".pages"))
+    new_dirs = [d for d in parents if not os.path.isdir(d)]
+    undo: list[tuple[str, str]] = []
+    stage, done = "", False
+    try:
+        for d in parents:
+            if within and not is_within(d, within):
+                raise ConfigError(f"Refusing to write {d}: outside {within}")
+            makedirs_for(d, shared=shared)
+        stage = tempfile.mkdtemp(prefix=".tmp-", dir=item_dir)
+
+        def target(rel: str) -> tuple[str, int]:
+            """Final path of a file (a link to a neighbouring file is written through) and its mode."""
+            final = os.path.join(item_dir, rel)
+            if rel in texts and os.path.islink(final):
+                real = os.path.realpath(final)
+                if shared and os.path.dirname(real) != os.path.realpath(os.path.dirname(final)):
+                    raise ConfigError(f"Refusing to write through symlink {final} -> {real} in a shared vault")
+                final = real
+            if os.path.isfile(final):
+                return final, stat.S_IMODE(os.stat(final).st_mode)
+            return final, new_entry_mode(os.path.dirname(final), is_dir=False)
+
+        moves: list[tuple[str, str]] = []
+        for name, (src, digest) in copies.items():
+            final, mode = target(name)
+            staged = os.path.join(stage, name)
+            _copy_file(src, staged, shared=shared, sha256=digest)
+            if shared or os.path.isfile(final):
+                os.chmod(staged, mode)
+            moves.append((staged, final))
+        for rel, text in texts.items():
+            final, mode = target(rel)
+            staged = os.path.join(stage, rel) if text is not None else ""
+            if text is not None:
+                atomic_write(staged, text, mode=mode)
+            moves.append((staged, final))
+
+        for i, (staged, final) in enumerate(moves):
+            backup = os.path.join(stage, f".old-{i}") if os.path.lexists(final) else ""
+            undo.append((backup, final))
+            if backup:
+                try:
+                    os.link(final, backup, follow_symlinks=False)
+                except (OSError, NotImplementedError):
+                    os.replace(final, backup)
+            if staged:
+                os.replace(staged, final)
+            elif os.path.lexists(final):
+                os.unlink(final)
+        done = True
+    finally:
+        if not done:
+            for backup, final in reversed(undo):
+                with contextlib.suppress(OSError):
+                    os.replace(backup, final) if backup else os.unlink(final)
+        if stage:
+            shutil.rmtree(stage, ignore_errors=True)
+        if not done:
+            for d in reversed(new_dirs):
+                with contextlib.suppress(OSError):
+                    os.rmdir(d)
 
 
 def _raw_text(path: str) -> str | None:
