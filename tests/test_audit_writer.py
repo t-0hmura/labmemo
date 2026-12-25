@@ -773,10 +773,13 @@ class TidyTests(WriterTestBase):
         did = "D-20260105-alice-ab12"
         bullets = [f"- 2026-{m:02d}-15: Batch {m} (" + "x" * 900 + ")" for m in range(10, 0, -1)]
         bullets.append(f"- 2026-01-05: Split follows {did}.")
-        path = self.big_track(bullets, todo=f"1. Re-evaluate {did} on new data")
-        tidy_workspace(self.ws, self.db, today=TODAY)
-        self.assertIn(bullets[-1], _read(path))
-        self.assertLessEqual(os.path.getsize(path), 8192)
+        cite = f"1. Re-evaluate {did} on new data"
+        for todo in (cite, f"1. Next milestone\n\n## Future work\n{cite}"):
+            with self.subTest(todo=todo):
+                path = self.big_track(bullets, todo=todo)
+                tidy_workspace(self.ws, self.db, today=TODAY)
+                self.assertIn(bullets[-1], _read(path))
+                self.assertLessEqual(os.path.getsize(path), 8192)
 
     def test_only_whole_reference_tokens_protect_state(self) -> None:
         for cited, todo in (
@@ -852,6 +855,22 @@ class TidyTests(WriterTestBase):
                 self.w.done("solubility-qsar", 1)
         self.w.done("solubility-qsar", 1)
         self.assertEqual(_read(os.path.join(self.qsar, "LOG.md")).count("Define initial milestones"), 1)
+
+    def test_done_covers_every_open_work_section_and_refuses_an_ambiguous_number(self) -> None:
+        track, log = os.path.join(self.qsar, "AGENTS.md"), os.path.join(self.qsar, "LOG.md")
+        atomic_write(
+            track,
+            "# solubility-qsar\n\n## Open work\n1. Strip salts\n2. Split by scaffold\n\n## State\n- ok\n\n"
+            "## Future work\n1. Train a D-MPNN\n3. Dock the hits\n   with rigid receptors\n",
+        )
+        before = (_read(track), _read(log))
+        with self.assertRaisesRegex(WriteError, r"line 4: 1\. Strip salts.*line 11: 1\. Train a D-MPNN"):
+            self.w.done("solubility-qsar", 1)
+        self.assertEqual((_read(track), _read(log)), before)
+        self.assertEqual(self.w.done("solubility-qsar", 3)["moved"], ["3. Dock the hits", "with rigid receptors"])
+        self.assertEqual(self.w.done("solubility-qsar", 2)["moved"], ["2. Split by scaffold"])
+        self.assertIn("1. Strip salts\n\n## State", _read(track))
+        self.assertTrue(_read(track).endswith("## Future work\n1. Train a D-MPNN\n"))
 
     def test_done_keeps_an_item_that_extends_a_logged_one(self) -> None:
         track = os.path.join(self.qsar, "AGENTS.md")

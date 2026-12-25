@@ -572,19 +572,18 @@ class Writer:
             if not raw:
                 raise WriteError(f"Project status file does not exist: {track_path}")
             lines = raw.splitlines()
-            sec_start, sec_end = _find_h2_bounds(lines, TODO_HEAD_RE)
-            if sec_start < 0:
+            sections = _all_h2_bounds(lines, TODO_HEAD_RE)
+            if not sections:
                 raise WriteError(f"Open-work section not found in {track_path}")
 
             pat = re.compile(rf"^{item_number}\.\s+(.+)$")
-            hit_idx = -1
-            for k in range(sec_start + 1, sec_end):
-                if pat.match(lines[k].strip()):
-                    if hit_idx >= 0:
-                        raise WriteError(f"Ambiguous item #{item_number} in {track_path}")
-                    hit_idx = k
-            if hit_idx < 0:
+            hits = [(k, end) for start, end in sections for k in range(start + 1, end) if pat.match(lines[k].strip())]
+            if not hits:
                 raise WriteError(f"Item #{item_number} not found in {track_path}")
+            if len(hits) > 1:
+                where = "; ".join(f"line {k + 1}: {lines[k].strip()}" for k, _ in hits)
+                raise WriteError(f"Item #{item_number} is ambiguous in {track_path} ({where}): renumber one and retry")
+            hit_idx, sec_end = hits[0]
 
             end_idx = hit_idx + 1
             while end_idx < sec_end and lines[end_idx].startswith(("  ", "\t")):
@@ -2085,10 +2084,10 @@ def _trim_track_to_8kb(proj: ProjectSpec, track_path: str, log_path: str, dt: st
     raw = _read_for_update(track_path)
     lines = raw.splitlines()
     s_start, s_end = _find_h2_bounds(lines, STATE_HEAD_RE)
-    t_start, t_end = _find_h2_bounds(lines, TODO_HEAD_RE)
     if s_start < 0:
         return False
-    todo_refs = set(_REFERENCE_TOKEN_RE.findall("\n".join(lines[t_start:t_end]))) if t_start >= 0 else set()
+    open_work = [ln for start, end in _all_h2_bounds(lines, TODO_HEAD_RE) for ln in lines[start:end]]
+    todo_refs = set(_REFERENCE_TOKEN_RE.findall("\n".join(open_work)))
 
     bullets: list[tuple[int, int, str]] = []
     i = s_start + 1
@@ -2176,15 +2175,15 @@ def _is_session_state(path: str) -> bool:
     return {"shown_projects", "shown_rules"} <= data.keys()
 
 
+def _all_h2_bounds(lines: list[str], heading_re: re.Pattern[str]) -> list[tuple[int, int]]:
+    """Return ``(heading line, end)`` of every section whose heading matches, in file order."""
+    heads = [(i, m.group(1).strip()) for i, ln in enumerate(lines) if (m := H2_RE.match(ln))]
+    ends = [i for i, _ in heads[1:]] + [len(lines)]
+    return [(i, end) for (i, head), end in zip(heads, ends) if heading_re.match(head)]
+
+
 def _find_h2_bounds(lines: list[str], heading_re: re.Pattern[str]) -> tuple[int, int]:
-    for idx, ln in enumerate(lines):
-        m = H2_RE.match(ln)
-        if m and heading_re.match(m.group(1).strip()):
-            end = idx + 1
-            while end < len(lines) and not H2_RE.match(lines[end]):
-                end += 1
-            return idx, end
-    return -1, -1
+    return next(iter(_all_h2_bounds(lines, heading_re)), (-1, -1))
 
 
 def _insert_under_topic(
