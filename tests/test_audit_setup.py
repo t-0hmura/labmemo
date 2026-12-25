@@ -800,28 +800,45 @@ class RegistrationTests(AuditSetupBase):
             self.assertEqual({n: p.aliases for n, p in projects.items()}, {"mol-prep": ("desalt",), "solubility-qsar": ()})
             self.assertEqual(add("mol-prep", "desalt", "salts")[0], 0)
 
-    def test_project_names_that_break_record_ids_are_refused(self) -> None:
+    def test_project_names_that_a_record_id_cannot_carry_are_refused(self) -> None:
         init_workspace()
         work = os.path.join(self.home, "work")
         before = read_json(self.cfg)
-        for name, suggested in (
-            ("My Project", "My-Project"),
-            ("chem-lab/mol-prep", "chem-lab-mol-prep"),
-            ("mol:prep", "mol-prep"),
-            (".mol-prep", "mol-prep"),
-            ("~mol-prep", "mol-prep"),
-            ("mol\u3000prep", "mol-prep"),
+        for name, option in (
+            ("My Project", "--name My-Project --alias 'My Project'"),
+            ("R&D", "--name R-D --alias 'R&D'"),
+            ("model-v2.0", "--name model-v2-0 --alias model-v2.0"),
+            ("溶解度予測", "--name NAME --alias '溶解度予測'"),
+            ("chem-lab/mol-prep", "--name chem-lab-mol-prep`"),
+            ("mol:prep", "--name mol-prep`"),
+            (".mol-prep", "--name mol-prep --alias .mol-prep"),
+            ("~mol-prep", "--name mol-prep --alias"),
         ):
-            for argv in ((os.path.join(work, "x"), "--name", name), (os.path.join(work, "y"), "--alias", name)):
-                rc, _, err = self.run_cli("project", "add", *argv)
-                self.assertEqual(rc, 2, argv)
-                self.assertIn(f"`{suggested}`", err)
-                self.assertIn(argv[1], err)
-        self.assertEqual(self.run_cli("project", "add", os.path.join(work, "My Project"))[0], 2)
+            rc, _, err = self.run_cli("project", "add", os.path.join(work, "x"), "--name", name)
+            self.assertEqual(rc, 2, name)
+            self.assertIn(option, err)
+            self.assertEqual(self.run_cli("project", "add", os.path.join(work, "x"), "--alias", "a/b")[0], 2)
+            self.assertEqual(self.run_cli("project", "add", os.path.join(work, "x"), "--alias", "a:b")[0], 2)
         self.assertEqual(self.run_cli("project", "add", "/")[0], 2)
         self.assertEqual(read_json(self.cfg), before)
         self.assertFalse(os.path.exists(work))
-        self.assertEqual(self.run_cli("project", "add", os.path.join(work, "My Project"), "--name", "溶解度")[0], 0)
+
+        pdir = os.path.join(work, "溶解度予測")
+        rc, _, err = self.run_cli("project", "add", pdir)
+        self.assertEqual(rc, 2)
+        self.assertIn("--alias '溶解度予測'", err)
+        aliases = ("溶解度予測", "model v2.0", "R&D")
+        argv = ["project", "add", pdir, "--name", "solubility-qsar", *(t for a in aliases for t in ("--alias", a))]
+        self.assertEqual(self.run_cli(*argv)[0], 0)
+        for alias in aliases:
+            self.assertEqual(load_workspace().resolve_project(alias).name, "solubility-qsar")
+
+    def test_project_registered_earlier_under_another_name_stays_usable(self) -> None:
+        init_workspace()
+        pdir = os.path.join(self.home, "work", "溶解度予測")
+        write(self.cfg, {**read_json(self.cfg), "projects": {"溶解度予測": pdir}})
+        self.assertEqual(self.run_cli("project", "add", pdir, "--name", "溶解度予測", "--alias", "qsar")[0], 0)
+        self.assertEqual(load_workspace().personal.projects["溶解度予測"].aliases, ("qsar",))
 
     def test_vault_name_without_ascii_letters_or_digits_is_refused(self) -> None:
         first, second = self.lab_with_skill(os.path.join("shared", "生物研")), self.lab_with_skill("化学研")
@@ -1170,14 +1187,62 @@ class CheckInventoryTests(AuditSetupBase):
 
         personal = json.dumps(check_workspace(load_workspace()))
         self.assertIn("solubility-qsar", personal)
-        self.assertNotIn("client-x", personal)
+        self.assertNotIn(nda, personal)
         self.assertNotIn("series-z", personal)
         inside = json.dumps(check_workspace(load_workspace(cwd=nda)))
         self.assertIn("series-z", inside)
         self.assertIn("stripped forbidden key", inside)
         self.assertNotIn("solubility-qsar", inside)
         self.assertNotIn("colour", inside)
-        self.assertNotIn("chem-lab", inside)
+        self.assertNotIn(lab, inside)
+
+    def test_check_names_each_vault_out_of_view_with_the_reason(self) -> None:
+        roots = {n: self.lab_with_skill(n) for n in ("chem-lab", "client-a", "client-b", "client-c", "client-d", "client-e", "client-f")}
+        for name, root in roots.items():
+            join_shared_vault(root, isolated=name == "client-b")
+        config = {n: os.path.join(r, ".labmemo", "config.json") for n, r in roots.items()}
+        write(config["client-a"], {"isolated": True})
+        write(config["client-c"], {"isolated": "true"})
+        os.unlink(config["client-d"])
+        write(config["client-e"], "<<<<<<< HEAD")
+        shutil.rmtree(roots["client-f"])
+        write(self.cfg, {**read_json(self.cfg), "spaces": {
+            **read_json(self.cfg)["spaces"], "client-f": {"path": roots["client-f"], "isolated": True}
+        }})
+        reasons = {
+            "client-a": "isolated by its configuration",
+            "client-b": "isolated by its mount entry",
+            "client-c": "'isolated' in its configuration is neither true nor false",
+            "client-d": "its configuration is missing",
+            "client-e": "its configuration cannot be read",
+            "client-f": "its directory is missing",
+        }
+
+        def out_of_view(*argv: str) -> dict[str, str]:
+            out = self.run_cli(*argv, "check")[1]
+            found = {}
+            for line in out.splitlines():
+                if "out of view" in line:
+                    self.assertTrue(line.startswith("WARN:  vault '"), line)
+                    found[line.split("'")[1]] = line
+            return found
+
+        seen = out_of_view()
+        self.assertEqual(set(seen), set(reasons))
+        for name, reason in reasons.items():
+            self.assertIn(reason, seen[name])
+            self.assertNotIn(roots[name], seen[name])
+        inside = out_of_view("--space", "chem-lab")
+        self.assertEqual(set(inside), set(reasons))
+        os.chdir(roots["client-a"])
+        inside = out_of_view()
+        self.assertEqual(set(inside), set(roots) - {"client-a"})
+        self.assertIn("this check covers only 'client-a'", inside["chem-lab"])
+        os.chdir(self.home)
+        listing = write(os.path.join(self.home, "restricted.txt"), roots["client-a"] + "\n")
+        write(self.cfg, {**read_json(self.cfg), "restricted_lists": [listing]})
+        with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
+            self.assertNotIn("client-a", out_of_view())
 
     def test_check_leaves_out_projects_hidden_from_a_worker(self) -> None:
         init_workspace()

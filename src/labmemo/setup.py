@@ -48,6 +48,8 @@ RELEASED_SKILL_SHA256 = (
     "8e7f58eb3c8c7eb6d44d5a4152806ff3aaf454b83bba0294ffbe641b731362bd",
     "ce6b472c87368acf9858ec7ec83602ef4ba24d4c96bd848099717e5c7cf52149",
 )
+# Names that a record ID (`<vault>/<project>:D1`) can carry
+ID_NAME_RE = re.compile(r"_*[A-Za-z0-9][A-Za-z0-9_-]*")
 VAULT_NAME_RULE = "ASCII letters, digits, '-' or '_', at least one letter or digit"
 CLAUDE_INSTRUCTION_FILES = "claude-md-and-agents-md"
 # Lock files that labmemo leaves in a vault
@@ -232,14 +234,16 @@ def _stored_isolation(cfg_file: str, requested: bool) -> bool:
     return stored
 
 
-def _check_project_word(word: str, option: str) -> None:
-    """Refuse a project name or alias that a record ID, a list of IDs or a path argument would split or misread."""
-    if word and not re.search(r"[/:\s]", word) and word[0] not in ".~":
+def _check_project_name(name: str) -> None:
+    """Refuse a project name that a record ID cannot carry, and suggest it as an alias of an ASCII name."""
+    if ID_NAME_RE.fullmatch(name):
         return
-    suggested = re.sub(r"[/:\s]+", "-", word).strip("-").lstrip(".~")
+    options = f"--name {re.sub(r'[^A-Za-z0-9_-]+', '-', name).strip('-') or 'NAME'}"
+    if name and not re.search(r"[/:]", name):
+        options += f" --alias {shlex.quote(name)}"
     raise ConfigError(
-        f"{word!r} cannot be a project name or alias (no '/', ':' or white space, no leading '.' or '~'): "
-        f"pass {f'`{suggested}`' if suggested else 'a name'} with `{option}`"
+        f"{name!r} cannot be a project name, because record IDs carry only ASCII letters, digits, '-' and '_': "
+        f"pass `{options}`"
     )
 
 
@@ -319,8 +323,12 @@ def register_project_in_config(
             others[str(n)] = [str(a) for a in (val.get("aliases") or ())] if isinstance(val, dict) else ()
         others.pop(name, None)
         holders = _word_holders(others)
+        if not known:
+            _check_project_name(name)
+        bad_alias = next((a for a in new_aliases if re.search(r"[/:]", a)), "")
+        if bad_alias:
+            raise ConfigError(f"Alias {bad_alias!r} must not contain '/' or ':'")
         for word, option in [*([] if known else [(name, "--name")]), *((a, "--alias") for a in new_aliases)]:
-            _check_project_word(word, option)
             held = holders.get(word.lower())
             if held:
                 holder, use = next(iter(held.items()))
@@ -368,7 +376,7 @@ def mount_shared_space(
     sname = space_name.strip()
     if sname in ("personal", "all"):
         raise ConfigError(f"Invalid shared vault name: {space_name!r}")
-    if sname not in ws.shared_spaces and not re.fullmatch(r"[_-]*[A-Za-z0-9][A-Za-z0-9_-]*", sname):
+    if sname not in ws.shared_spaces and not ID_NAME_RE.fullmatch(sname):
         raise ConfigError(f"Invalid shared vault name: {space_name!r} ({VAULT_NAME_RULE})")
     root = expand(space_dir)
     _require_vault(root, isolated)
@@ -1089,6 +1097,7 @@ def check_workspace(
     warnings = [w for w in ws.warnings if w not in out_of_view]
     if ws.personal not in vis_spaces:
         warnings = [w for w in warnings if not w.startswith(f"{ws.config_path}:")]
+    warnings = [*_vaults_out_of_view(ws, vis_spaces), *warnings]
     for sp in vis_spaces:
         if sp.isolated and not ws.is_hidden_for_caller(sp.root):
             warnings.extend(_open_to_others(sp.root))
@@ -1137,6 +1146,33 @@ def check_workspace(
         "warnings": warnings,
         "tidy": tidy_report,
     }
+
+
+def _vaults_out_of_view(ws: Workspace, visible: list[Space]) -> list[str]:
+    """One line, with the name and the reason only, for each mounted vault that this check does not cover."""
+    covered = ", ".join(f"'{sp.name}'" for sp in visible)
+    return [
+        f"vault '{sp.name}' is out of view: "
+        + (_isolation_reason(sp) if sp.isolated else f"this check covers only {covered}")
+        for sp in ws.shared_spaces.values()
+        if sp not in visible and not ws.is_hidden_for_caller(sp.root)
+    ]
+
+
+def _isolation_reason(sp: Space) -> str:
+    if not os.path.isdir(sp.root):
+        return "its directory is missing"
+    if not os.path.isfile(sp.config_path):
+        return "its configuration is missing, so it counts as isolated"
+    try:
+        stored = _read_json_dict(sp.config_path).get("isolated", False)
+    except ConfigError:
+        return "its configuration cannot be read, so it counts as isolated"
+    if stored is True:
+        return "isolated by its configuration"
+    if stored is not False:
+        return "'isolated' in its configuration is neither true nor false, so it counts as isolated"
+    return "isolated by its mount entry"
 
 
 def _ids_hidden_from_caller(ws: Workspace, db: MemoDB, space: str | None) -> set[str]:
