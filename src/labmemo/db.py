@@ -302,14 +302,17 @@ class MemoDB:
         self.close()
 
     def total_counts(self, *, space: str | None = None) -> tuple[int, int]:
+        """Records and references in the visible vaults; a worker's totals leave out files hidden from it."""
         recs, edges = 0, 0
         seen: set[int] = set()
         for _, conn in self._visible_conns(space):
             if id(conn) in seen:
                 continue
             seen.add(id(conn))
-            recs += int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0])
-            edges += int(conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0])
+            per_file = conn.execute("SELECT path, COUNT(*) FROM records GROUP BY path").fetchall()
+            recs += sum(n for path, n in per_file if not self.ws.is_hidden_for_caller(path))
+            per_file = conn.execute("SELECT f.path, COUNT(*) FROM edges JOIN files f USING (file_id) GROUP BY f.path").fetchall()
+            edges += sum(n for path, n in per_file if not self.ws.is_hidden_for_caller(path))
         return recs, edges
 
     # --- incremental per-vault sync -----------------------------------------------------------------

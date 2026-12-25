@@ -9,8 +9,10 @@ import os
 import re
 import shlex
 import shutil
+import stat
+import subprocess
 import sys
-from typing import Any
+from typing import Any, Iterator
 
 from .config import (
     DEFAULT_CONFIG,
@@ -56,16 +58,21 @@ def _skill_source_path() -> str:
     repo_cand = os.path.abspath(os.path.join(here, "..", "..", "skills", "labmemo", "SKILL.md"))
     if os.path.isfile(repo_cand):
         return repo_cand
+    for path in _own_installed_files():
+        if path.replace(os.sep, "/").endswith(WHEEL_SKILL) and os.path.isfile(path):
+            return path
+    raise ConfigError(f"The labmemo installation in {here} has no {WHEEL_SKILL}: reinstall labmemo")
+
+
+def _own_installed_files() -> Iterator[str]:
+    """Paths recorded by the installed distribution that this module belongs to (none for a source tree)."""
     from importlib import metadata
 
+    here = os.path.dirname(os.path.realpath(__file__))
     for dist in metadata.distributions(name="labmemo"):
-        if os.path.realpath(str(dist.locate_file("labmemo"))) != here:
-            continue
-        for entry in dist.files or ():
-            path = os.path.abspath(str(dist.locate_file(entry)))
-            if entry.as_posix().endswith(WHEEL_SKILL) and os.path.isfile(path):
-                return path
-    raise ConfigError(f"The labmemo installation in {here} has no {WHEEL_SKILL}: reinstall labmemo")
+        if os.path.realpath(str(dist.locate_file("labmemo"))) == here:
+            for entry in dist.files or ():
+                yield os.path.abspath(str(dist.locate_file(entry)))
 
 
 def _vault_isolation(cfg_file: str) -> bool:
@@ -110,7 +117,13 @@ def init_workspace(
         gitignore = os.path.join(root, ".gitignore")
         if not os.path.lexists(gitignore) and os.access(root, os.W_OK):
             atomic_write(gitignore, VAULT_GITIGNORE, shared=True)
-        return {"shared": True, "isolated": isolated, "root": root, "config_path": cfg_file}
+        return {
+            "shared": True,
+            "isolated": isolated,
+            "root": root,
+            "config_path": cfg_file,
+            "write_warnings": _open_to_others(root) if isolated else [],
+        }
 
     cfg_file = expand(config_path or os.environ.get("LABMEMO_CONFIG") or DEFAULT_CONFIG)
     parent = os.path.dirname(cfg_file)
@@ -138,6 +151,25 @@ def init_workspace(
             if not os.path.isfile(cfg_file):
                 atomic_write(cfg_file, json.dumps(data, ensure_ascii=False, indent=2) + "\n", private=True)
     return {"shared": False, "config_path": cfg_file}
+
+
+def _open_to_others(root: str) -> list[str]:
+    """One warning when the root or ``inbox/`` of an isolated vault grants access to users outside its group."""
+    loose: dict[str, int] = {}
+    for path in (root, os.path.join(root, "inbox")):
+        try:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+        except OSError:
+            continue
+        if mode & 0o007:
+            loose[path] = mode
+    if not loose:
+        return []
+    listed = ", ".join(f"{path} (mode {mode:04o})" for path, mode in loose.items())
+    return [
+        f"isolated vault is open to users outside its group: {listed}; "
+        f"close it with `chmod o-rwx {shlex.join(loose)}`"
+    ]
 
 
 def _stored_isolation(cfg_file: str, requested: bool) -> bool:
@@ -253,6 +285,7 @@ def mount_shared_space(
         "personal_config": ws.config_path,
         "shared_config": shared_cfg,
         "applied": apply,
+        "write_warnings": _open_to_others(root) if isolated else [],
     }
     if not apply:
         return plan
@@ -285,6 +318,7 @@ def mount_shared_space(
             spaces[spaces.index(old)] = entry
         cur["spaces"] = spaces
         atomic_write(ws.config_path, json.dumps(cur, ensure_ascii=False, indent=2) + "\n", private=True)
+    plan["write_warnings"] = _open_to_others(root) if isolated else []
     return plan
 
 
@@ -322,12 +356,20 @@ def join_shared_vault(
 
 
 # --- Client hook & custom skill synchronization (`claude`, `codex`, `agy`, `all`) -------------------
-def _discover_custom_skills(skills_dirs: list[str]) -> list[tuple[str, str]]:
-    found: list[tuple[str, str]] = []
+def _discover_custom_skills(ws: Workspace) -> tuple[dict[str, str], list[str]]:
+    """The custom skills to link (name -> directory), and a note for each skill left out.
+
+    A skill of a shared vault whose directory or SKILL.md resolves outside that vault is left out. A personal skills
+    directory may link anywhere.
+    """
+    found: dict[str, str] = {}
+    outside: list[str] = []
     seen_names: set[str] = {"labmemo"}
-    for root in skills_dirs:
-        if not os.path.isdir(root):
-            continue
+    for root in ws.all_skills_dirs():
+        real_root = os.path.realpath(root)
+        vault = next(
+            (sp for sp in ws.shared_spaces.values() if real_root in map(os.path.realpath, sp.skills_dirs)), None
+        )
         try:
             entries = sorted(os.listdir(root))
         except OSError:
@@ -336,10 +378,19 @@ def _discover_custom_skills(skills_dirs: list[str]) -> list[tuple[str, str]]:
             if name.startswith(".") or name in seen_names:
                 continue
             sdir = os.path.join(root, name)
-            if os.path.isdir(sdir) and os.path.isfile(os.path.join(sdir, "SKILL.md")):
-                seen_names.add(name)
-                found.append((name, os.path.abspath(sdir)))
-    return found
+            skill_md = os.path.join(sdir, "SKILL.md")
+            if not os.path.isdir(sdir) or not os.path.isfile(skill_md):
+                continue
+            escaped = next((p for p in (sdir, skill_md) if vault is not None and not is_within(p, vault.root)), None)
+            if vault is not None and escaped is not None:
+                outside.append(
+                    f"WARNING: skill '{name}' of vault '{vault.name}' resolves to {os.path.realpath(escaped)}, "
+                    f"outside {vault.root}"
+                )
+                continue
+            seen_names.add(name)
+            found[name] = os.path.abspath(sdir)
+    return found, outside
 
 
 def setup_client(
@@ -369,7 +420,7 @@ def setup_client(
     home = os.path.abspath(home_dir or os.path.expanduser("~"))
     use_env_dirs = home_dir is None
     skills_dirs = ws.all_skills_dirs() if ws is not None else []
-    custom_skills = dict(_discover_custom_skills(skills_dirs))
+    custom_skills, outside = _discover_custom_skills(ws) if ws is not None and not uninstall else ({}, [])
 
     cmd_str = ""
     if not uninstall:
@@ -407,6 +458,7 @@ def setup_client(
             _merge_hooks_json(settings_p, hook_spec, backups, apply=apply, options_dir=claude_dir)
             actions.append(f"Configure 3 passive hook events + AGENTS.md loading in {settings_p}")
             actions.extend(_plan_or_sync_skills_dir(skills_root, custom_skills, skills_dirs, apply=apply))
+            actions.extend(f"{note}: not linked" for note in outside)
 
     elif client == "codex":
         codex_dir = (
@@ -441,6 +493,7 @@ def setup_client(
             actions.append(f"Configure 3 passive hook events in {hooks_p}")
             actions.append(activation)
             actions.extend(_plan_or_sync_skills_dir(skills_root, custom_skills, skills_dirs, apply=apply))
+            actions.extend(f"{note}: not linked" for note in outside)
 
     elif client == "agy":
         agy_cfg_dir = (
@@ -474,6 +527,7 @@ def setup_client(
             changed = _sync_agy_skills_json(skills_json_p, skills_dirs, backups, apply=apply)
             if skills_dirs or changed:
                 actions.append(f"Register {len(skills_dirs)} custom skill dir(s) in {skills_json_p}")
+            actions.extend(f"{note}: agy may still load it, as it reads the whole registered directory" for note in outside)
             actions.extend(_sync_skills_dir(skills_root, {}, apply=apply))
 
     return {
@@ -486,19 +540,55 @@ def setup_client(
 
 
 def _hook_command(client: str, ws: Workspace | None) -> str:
-    """The command a client runs, independent of the client's ``PATH`` and naming a non-default configuration.
-
-    It uses the console script that is running or the one on ``PATH``, else this interpreter; ``-P`` keeps modules
-    of the session's directory from being imported.
-    """
-    running = shutil.which(sys.argv[0]) if os.path.basename(sys.argv[0]) == "labmemo" else None
-    script = running or shutil.which("labmemo")
-    argv = [os.path.abspath(script)] if script else [sys.executable, "-P", "-m", "labmemo"]
+    """The command a client runs: this code, by absolute path, with a non-default configuration named in it."""
+    argv = _own_launch_argv()
     if ws is not None and os.path.realpath(ws.config_path) != os.path.realpath(expand(DEFAULT_CONFIG)):
         if not os.path.isfile(ws.config_path):
             raise ConfigError(f"Configuration file not found: {ws.config_path}")
         argv += ["--config", ws.config_path]
     return shlex.join([*argv, "hook", client])
+
+
+def _own_launch_argv() -> list[str]:
+    """How a client, which has neither this shell's ``PATH`` nor its ``PYTHONPATH``, starts the code running now.
+
+    In order: the console script being run; this interpreter's installation (its script beside the interpreter, else
+    ``python -P -m labmemo``, where ``-P`` keeps modules of the session's directory from being imported); the launcher
+    of a source tree or plugin; ``labmemo`` on ``PATH``.
+    """
+    here = os.path.dirname(os.path.realpath(__file__))
+    running = shutil.which(sys.argv[0]) if os.path.basename(sys.argv[0]) == "labmemo" else None
+    if running:
+        return [os.path.abspath(running)]
+    if _installed_for_interpreter(here):
+        script = os.path.join(os.path.dirname(sys.executable), "labmemo")
+        if os.access(script, os.X_OK) and os.path.realpath(script) in map(os.path.realpath, _own_installed_files()):
+            return [script]
+        return [sys.executable, "-P", "-m", "labmemo"]
+    launcher = os.path.join(os.path.dirname(os.path.dirname(here)), "bin", "labmemo")
+    if os.path.basename(os.path.dirname(here)) == "src" and os.access(launcher, os.X_OK):
+        return [launcher]
+    on_path = shutil.which("labmemo")
+    if on_path:
+        return [os.path.abspath(on_path)]
+    raise ConfigError(
+        f"No client can start the labmemo in {here}: install it (`python -m pip install labmemo`), then rerun setup"
+    )
+
+
+def _installed_for_interpreter(package_dir: str) -> bool:
+    """Whether this interpreter imports ``package_dir`` as labmemo without any ``PYTHON*`` variable."""
+    if not sys.executable:
+        return False
+    proc = subprocess.run(
+        [sys.executable, "-B", "-P", "-c", "import labmemo; print(labmemo.__file__)"],
+        env={k: v for k, v in os.environ.items() if not k.startswith("PYTHON")},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    found = proc.stdout.strip()
+    return proc.returncode == 0 and os.path.dirname(os.path.realpath(found)) == package_dir
 
 
 def _is_own_hook(handler: Any) -> bool:
@@ -846,6 +936,8 @@ def check_workspace(
     if ws.personal not in vis_spaces:
         warnings = [w for w in warnings if not w.startswith(f"{ws.config_path}:")]
     for sp in vis_spaces:
+        if sp.isolated and not ws.is_hidden_for_caller(sp.root):
+            warnings.extend(_open_to_others(sp.root))
         if sp.shared and not os.path.isdir(sp.root):
             errors.append(f"Shared vault '{sp.name}' root directory is missing: {sp.root}")
         if sp.shared and os.path.isdir(sp.inbox_dir):
