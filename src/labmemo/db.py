@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from typing import Any, Iterator
     from .parse import ParsedFile
 
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 STALE_DB_DAYS = 7
 
 # Search order: BM25, with this factor for the kinds that state what to do, so that they win near ties only
@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS files (
     mtime_ns  INTEGER NOT NULL,
     size      INTEGER NOT NULL,
     sig       TEXT NOT NULL,
+    not_utf8  INTEGER NOT NULL DEFAULT 0,
     UNIQUE(space, path)
 );
 
@@ -434,8 +435,8 @@ class MemoDB:
                     self._delete_file_rows(conn, fid)
                 for pf, stamp in parsed:
                     cur = conn.execute(
-                        "INSERT INTO files(space, project, role, path, mtime_ns, size, sig) VALUES (?,?,?,?,?,?,?)",
-                        (pf.space, pf.project, pf.role, pf.path, *stamp),
+                        "INSERT INTO files(space, project, role, path, mtime_ns, size, sig, not_utf8) VALUES (?,?,?,?,?,?,?,?)",
+                        (pf.space, pf.project, pf.role, pf.path, *stamp, int(pf.undecodable)),
                     )
                     self._insert_parsed_file(conn, int(cur.lastrowid), pf)
                 if parsed or old_ids:
@@ -798,36 +799,28 @@ class MemoDB:
         canonical = rec["id"] if rec else rec_id.strip()
         target_sp = rec["space"] if rec else None
         conn = self.connect(target_sp) if (target_sp and not self._override_path) else self.connect()
-        rows = conn.execute(
-            """
-            WITH RECURSIVE
-            ancestors(id, depth) AS (
-                SELECT ?, 0
-                UNION
-                SELECT e.dst_id, a.depth - 1
-                FROM edges e JOIN ancestors a ON e.src_id = a.id
-                WHERE e.rel IN ('replaces', 'corrects') AND a.depth > -20
-            ),
-            descendants(id, depth) AS (
-                SELECT ?, 0
-                UNION
-                SELECT e.src_id, d.depth + 1
-                FROM edges e JOIN descendants d ON e.dst_id = d.id
-                WHERE e.rel IN ('replaces', 'corrects') AND d.depth < 20
-            ),
-            lineage(id, depth) AS (
-                SELECT id, depth FROM ancestors
-                UNION
-                SELECT id, depth FROM descendants
-            )
-            SELECT DISTINCT r.*, l.depth
-            FROM lineage l
-            JOIN records r ON r.id = l.id
-            ORDER BY l.depth ASC, r.date ASC, r.line ASC
-            """,
-            (canonical, canonical),
-        ).fetchall()
-        out = self._filter_hidden([dict(r) for r in rows])
+        # Steps from the record: older decisions below zero, newer ones above; each is visited once, so cycles end
+        found: dict[str, tuple[str, int]] = {canonical.lower(): (canonical, 0)}
+        for col, other, step in (("dst_id", "src_id", -1), ("src_id", "dst_id", 1)):
+            frontier, level = [canonical], 0
+            while frontier:
+                level += step
+                reached: list[str] = []
+                for cur in frontier:
+                    for (rid,) in conn.execute(
+                        f"SELECT {col} FROM edges WHERE {other} = ? AND rel IN ('replaces', 'corrects')", (cur,)
+                    ):
+                        if rid.lower() not in found:
+                            found[rid.lower()] = (rid, level)
+                            reached.append(rid)
+                frontier = reached
+        rows = []
+        for rid, level in found.values():
+            row = conn.execute("SELECT * FROM records WHERE id = ?", (rid,)).fetchone()
+            if row is not None:
+                rows.append({**dict(row), "depth": level})
+        rows.sort(key=lambda r: (r["depth"], r["date"], r["line"]))
+        out = self._filter_hidden(rows)
         for item in out:
             item["display_path"] = self.ws.display_path(item.get("path", ""))
         return out
@@ -989,19 +982,28 @@ class MemoDB:
             seen_targets.add(target_id)
             pointers.append({"kind": kind, "id": target_id, "label": label, "path": self.ws.display_path(path), "line": line})
 
-        id_re = r"(?<![A-Za-z0-9_.-])(?:([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?):)?(D(?:\d+|-\d{8}-[A-Za-z0-9_-]+)|S\d+)\b"
-        for m in re.finditer(id_re, text):
-            proj_part, item_part = m.group(1), m.group(2)
-            if not proj_part:
+        # An ID after a colon belongs to the project named before it, whatever characters that name holds
+        projects = [p for p_sp, _ in conns for p in p_sp.projects.values()]
+        known = sorted(((w.lower(), p.qualified) for p in projects for w in (p.name, p.qualified, *p.aliases) if w), key=lambda x: -len(x[0]))
+
+        def named_project(before: str) -> str:
+            low = before.lower()
+            for word, qualified in known:
+                at = len(low) - len(word)
+                if low.endswith(word) and not (at and word[0].isascii() and re.match(r"[a-z0-9_.&/-]", low[at - 1])):
+                    return qualified
+            return ""
+
+        for m in re.finditer(r"(?<![A-Za-z0-9_.-])(D(?:\d+|-\d{8}-[A-Za-z0-9_-]+)|S\d+)\b", text):
+            if text[: m.start()].endswith(":"):
+                owner = named_project(text[: m.start() - 1])
+            else:
                 from .parse import is_chem_or_grade_token
 
-                if is_chem_or_grade_token(text, *m.span(2)):
-                    continue
-            cand_id = f"{proj_part}:{item_part}" if proj_part else (f"{current_project}:{item_part}" if current_project else "")
-            if cand_id:
-                rec = self.get_record(cand_id, space=space)
-                if rec:
-                    add_ptr(rec["kind"], rec["id"], rec["title"], rec["path"], rec["line"])
+                owner = "" if is_chem_or_grade_token(text, *m.span()) else current_project
+            rec = self.get_record(f"{owner}:{m.group(1)}", space=space) if owner else None
+            if rec:
+                add_ptr(rec["kind"], rec["id"], rec["title"], rec["path"], rec["line"])
 
         for m in re.finditer(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)", text):
             doi = m.group(1).rstrip(".,;:)]}>\"'").lower()
@@ -1033,7 +1035,11 @@ class MemoDB:
                         continue
                     matched = (cn in tokens) if re.fullmatch(r"[a-z0-9_-]+", cn) else (len(cn) >= 2 and cn in norm_text)
                     if matched:
-                        add_ptr("project", p.qualified, p.summary or p.name, p.status_path, 1)
+                        row = self.connect(p.space).execute(
+                            "SELECT label FROM names WHERE norm_key = ? AND kind = 'project' AND target_id = ?",
+                            (normalize(p.name), p.qualified),
+                        ).fetchone()
+                        add_ptr("project", p.qualified, p.summary or (row["label"] if row else p.name), p.status_path, 1)
                         break
 
         hits_by_rec: dict[str, set[str]] = {}
@@ -1157,6 +1163,7 @@ class MemoDB:
         superseded_citations: list[str] = []
         broken_rules: list[str] = []
         duplicate_ids: list[str] = []
+        undecodable: list[str] = []
         seen_c2: set[int] = set()
         for _, conn in conns:
             if id(conn) in seen_c2:
@@ -1185,6 +1192,12 @@ class MemoDB:
                 if rl["abs_path"] and not os.path.exists(rl["abs_path"]) and not self.ws.is_hidden_for_caller(rl["path"]):
                     broken_rules.append(f"{rl['rec_id']}: rule target does not exist: {rl['rel_path'] or rl['abs_path']}")
 
+            for (path,) in conn.execute("SELECT path FROM files WHERE not_utf8 = 1 ORDER BY path").fetchall():
+                if not self.ws.is_hidden_for_caller(path):
+                    undecodable.append(
+                        f"{self.ws.display_path(path)} is not valid UTF-8, so its records may not be found: convert it to UTF-8"
+                    )
+
             # Log entries carry a content hash, so equal IDs there are copies; a catalog row may repeat the ID of an
             # entry with its own folder, but not that of another row
             for d in conn.execute(
@@ -1200,6 +1213,7 @@ class MemoDB:
                 )
 
         return {
+            "undecodable_files": undecodable,
             "duplicate_ids": duplicate_ids,
             "stale_premises": stale_premises,
             "superseded_citations": superseded_citations,

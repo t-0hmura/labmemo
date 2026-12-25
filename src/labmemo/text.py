@@ -24,6 +24,14 @@ _CRED_WORDS = "|".join(
     ("PASS" + "WORD", "PASS" + "WD", "SEC" + "RET", "API_" + "KEY", "ACCESS_" + "KEY", "AUTH_" + "TOKEN", "PRIVATE_" + "KEY", "TO" + "KEN")
 )
 
+# The name of an assigned credential: API_KEY, DB_PASSWORD, PGPASSWORD, clientSecret, accessToken
+_CRED_NAME = (
+    rf"(?:(?i:(?:[A-Z0-9_]*_|PG)?(?:{_CRED_WORDS}))"
+    r"|(?:[a-z][A-Za-z0-9]*)?(?:[Aa]pi|[Aa]ccess|[Pp]rivate|[Ss]ecret|[Ss]igning|[Ee]ncryption)Key"
+    r"|(?:[a-z][A-Za-z0-9]*)?(?:[Aa]pi|[Aa]ccess|[Aa]uth|[Bb]earer|[Ii]d|[Rr]efresh|[Ss]ecret|[Ss]ession)Token"
+    r"|[a-z][A-Za-z0-9]*(?:Password|Passwd|Secret))"
+)
+
 # Credential patterns refused before writing to shared spaces or storing in records
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("OpenAI/Anthropic key", re.compile(r"\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b")),
@@ -32,8 +40,18 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("Slack credential", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{20,}\b")),
     ("GitLab credential", re.compile(r"\bglpat-[A-Za-z0-9_.-]{20,}")),
+    ("Slack webhook", re.compile(r"\bhooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{10,}")),
+    ("npm credential", re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b")),
+    ("PyPI credential", re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{16,}")),
+    ("JSON Web Token", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("Bearer credential", re.compile(r"(?i)\bAuthorization\s*:\s*Bearer\s+[A-Za-z0-9._~+/=-]{16,}")),
+    (
+        # Base64 of "user:password"; a word such as "authentication" has no digit, sign or inner capital
+        "Basic credential",
+        re.compile(r"(?i:\bAuthorization['\"]?\s*[:=]\s*['\"]?Basic)\s+(?=\S*(?:[0-9=+/]|[a-z][A-Z]))[A-Za-z0-9+/=]{8,}"),
+    ),
+    ("URL password", re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@'\"<>]*:[^\s/@'\"<>]{3,}@")),
     (
         # The whole block, or everything after the opening line of a cut-off one, so that redaction covers the key body
         "Private key block",
@@ -43,7 +61,7 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "Credential assignment",
-        re.compile(rf"(?i)\b(?:[A-Z0-9_]*_)?(?:{_CRED_WORDS})['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9._~+/=-]{{8,}}"),
+        re.compile(rf"\b{_CRED_NAME}['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9._~+/=-]{{8,}}"),
     ),
 )
 
@@ -51,6 +69,8 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _PLACEHOLDER_RHS = re.compile(
     r"(?i)^['\"]?(?:your[_-]|example|placeholder|dummy|redacted|none|null|true|false|<[^>]+>|\$\{?[A-Za-z_]|re\.|os\.|sys\.|config\.|args\.)"
 )
+
+_PLACEHOLDER_URL_PASSWORD = re.compile(r"(?i)^(?:pass(?:word|wd)?|pwd|pw|secret|x+|\*+|\$.*|\{.*|%.*%)$")
 
 
 def normalize(text: str) -> str:
@@ -181,6 +201,9 @@ def detect_secret(text: str) -> str | None:
                 rhs = re.split(r"[:=]", matched, maxsplit=1)[-1].strip()
                 after = text[m.end() : m.end() + 2].lstrip()
                 if _PLACEHOLDER_RHS.match(rhs) or after.startswith("("):
+                    continue
+            elif label == "URL password":
+                if _PLACEHOLDER_URL_PASSWORD.match(matched[:-1].rpartition(":")[2]):
                     continue
             return label
     return None

@@ -32,8 +32,11 @@ REJECT_LINE_RE = re.compile(r"^(?:-\s+)?[×xX]\s+(\d{4}-\d{2}-\d{2})\s*(?:[·・
 CONSTR_LINE_RE = re.compile(r"^(?:-\s+)?(S\d+)\b[:：.\s]+(.+)$")
 LOG_H2_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})(?:\s+(.+?))?\s*$")
 IND_ATTR_RE = re.compile(r"^[ \t]{2,}[-*]\s+([A-Za-z_\u3040-\u9FFF ]+?)\s*[:：]\s*(.+?)\s*$")
-RULE_BULLET_RE = re.compile(r"^\s*[-*]\s*(?:Rule|指示)\s*[:：]\s*(.+?)\s*$", re.I)
-ON_BULLET_RE = re.compile(r"^\s*[-*]\s*(?:On|対象)\s*[:：]\s*(.+?)\s*$", re.I)
+RULE_BULLET_RE = re.compile(r"^\s*[-*]\s*(?:Rule|指示)\s*[:：]\s*(.*?)\s*$", re.I)
+ON_BULLET_RE = re.compile(r"^\s*[-*]\s*(?:On|対象)\s*[:：]\s*(.*?)\s*$", re.I)
+# The description in a project's first heading: "# mol-prep — Standardized SMILES desalting"
+H1_DESCRIPTION_RE = re.compile(r"^.+?(?:\s*[—―]\s*|\s+[–-]{1,2}\s+)(.+)$")
+PURPOSE_PLACEHOLDER = "Describe the project objective."
 
 # Legacy inline markers inside a decision line. A relation counts only in a delimited position before the user's words:
 # the leading clause ("replaces D1: ..." / "D1 を置き換え：...", also after the title), a whole "·" field, and in
@@ -49,6 +52,8 @@ LEGACY_CLAUSE_RE = re.compile(rf"·\s*{_REL_EN}\s*(?=·|$)|(?<=[·。（(】])\s
 # "D1 の一部", "D1 の (2)", "part of D1": the relation names a part of the decision, which stays in force
 PART_OF_RE = re.compile(rf"{_DID}\s*の|一部|(?<![\w-])(?i:part|parts|partly|partial|partially)(?![\w:/-])")
 REF_TOKEN_RE = re.compile(rf"(?:[^\s:]+:)?(?:{_DID}|S\d+)")
+# A reference whose project name may hold spaces ("My Project:D1"), with or without a remark after it
+SPACED_REF_RE = re.compile(rf"(?:[^:()（）]+:)?(?:{_DID}|S\d+)(?=$|[\s(（])")
 RESTS_INLINE_RE = re.compile(r"[（(]\s*(?:rests\s+on|depends\s+on|前提)\s*[:：]?\s*([^)）]+)[)）]", re.I)
 DETAILS_INLINE_RE = re.compile(
     r"[（(]\s*((?:recorded\s+by|記録者|evidence|根拠|reopen\s+when|見直す条件|再検討条件)\s*[:：][^()（）]+)[)）]",
@@ -72,13 +77,30 @@ STATUS_WORDS = {
 }
 
 # Cross-reference extractors with scientific false-positive exclusion (e.g. DFT-D3, D3(BJ), vitamin D3, S1 state)
-QUALIFIED_REF_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])(?:([A-Za-z0-9_-]+)/)?([A-Za-z0-9_-]+):(D(?:\d+|-\d{8}-[A-Za-z0-9_-]+)|S\d+)\b"
-)
+_REF_NAME = r"[A-Za-z0-9_][A-Za-z0-9_.&-]*"
+QUALIFIED_REF_RE = re.compile(rf"(?<![A-Za-z0-9_.&-])(?:({_REF_NAME})/)?({_REF_NAME}):({_DID}|S\d+)\b")
 BARE_DEC_REF_RE = re.compile(r"(?<![A-Za-z0-9_.-])(D(?:\d+|-\d{8}-[A-Za-z0-9_-]+))\b(?!\s*\(BJ\))")
 CHEM_BEFORE_RE = re.compile(r"(?:DFT-|B3LYP-|PBE0?-|ωB97[A-Za-z0-9-]*-|M06-|vitamin\s+|ビタミン)\s*$", re.I)
 CHEM_AFTER_RE = re.compile(r"^\s*(?:\(BJ\)|分散|dispersion|補正|-BJ\b)", re.I)
 GRADE_AFTER_RE = re.compile(r"^\s*(?:在籍|進学|修了|課程|学年)")
+# "Table S1", "Figures S1 and S2", "補足図S2"
+LABEL_BEFORE_RE = re.compile(
+    r"(?:\b(?:tables?|tabs?\.|fig(?:ure)?s?\.?|schemes?|charts?|eqs?\.|equations?|movies?|videos?|datasets?|appendix"
+    r"|(?:supplementary|supporting)(?:\s+\w+)?)|(?<![発代公])表|(?<![意地])図|スキーム|補足|付録)"
+    r"\s*(?:S\d+[A-Za-z]?\s*(?:,|、|・|/|–|〜|and\b|to\b|と|から)\s*)*$",
+    re.I,
+)
+# "cyclin D1", "dopamine D2 receptor", "D1/D2 agonists", "the S1' pocket", "subsite S1"
+BIO_BEFORE_RE = re.compile(r"(?:\b(?:cyclins?|dopamine|dopaminergic)|サイクリン|ドー?パミン)\s*$", re.I)
+SITE_BEFORE_RE = re.compile(r"(?:\b(?:subsites?|pockets?|sites?)|サブサイト|ポケット|部位)\s*$", re.I)
+BIO_AFTER_RE = re.compile(
+    r"^['′]?(?:\s*[/,]\s*[DS]\d+['′]?)*\s*(?:(?:receptors?|agonists?|antagonists?|subsites?|pockets?|sites?)\b"
+    r"|受容体|作動薬|拮抗薬|サブサイト|ポケット|サイト|部位)",
+    re.I,
+)
+# "S1 state", "S1→S2": electronic states share only the letter S with record IDs
+STATE_BEFORE_RE = re.compile(r"(?:\b(?:excited|singlet)(?:\s+state)?|一重項|励起状態|→|->)\s*$", re.I)
+STATE_AFTER_RE = re.compile(r"^\s*(?:(?:excited\s+)?state\b|状態|励起|→|->)", re.I)
 
 # Directory names never searched for records; a bookshelf entry of its own (holding SUMMARY.md) may still use one
 SKIP_DIRS = frozenset(
@@ -171,6 +193,7 @@ class ParsedFile:
     scenes: list[dict[str, str]] = field(default_factory=list)
     pages: list[PageRow] = field(default_factory=list)
     duplicates: list[tuple[str, int]] = field(default_factory=list)  # (rec_id, line) of entries left out of ``records``
+    undecodable: bool = False  # the file is not valid UTF-8
 
     def claim_id(self, seen: dict[str, RecordRow], rid: str, status: str, line: int) -> bool:
         """Whether the entry at ``line`` may use ``rid``. A repeated ID goes to the first entry of the highest
@@ -188,12 +211,32 @@ class ParsedFile:
         return True
 
 
-def _read_lines(path: str) -> list[str] | None:
+def _read_lines(path: str, pf: ParsedFile | None = None) -> list[str] | None:
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            return split_lines(fh.read())
+            text = fh.read()
+        if pf is not None and "\ufffd" in text:
+            with open(path, "rb") as fh:
+                fh.read().decode("utf-8")
+    except UnicodeDecodeError:
+        pf.undecodable = True
     except OSError:
         return None
+    return split_lines(text)
+
+
+def _indent(line: str) -> int:
+    line = line.expandtabs(4)
+    return len(line) - len(line.lstrip())
+
+
+def _join_wrapped(parts: list[str]) -> str:
+    """One line from the pieces of wrapped text; pieces that meet in Japanese text are joined without a space."""
+    out = parts[0]
+    for part in parts[1:]:
+        cjk = out and part and not out[-1].isascii() and not part[0].isascii()
+        out += part if cjk or not out else f" {part}"
+    return out
 
 
 def _qualify_id(space: str, project: str, local_id: str) -> str:
@@ -228,9 +271,20 @@ def _resolve_ref_target(
 
 
 def is_chem_or_grade_token(text: str, start: int, end: int) -> bool:
-    """Whether ``text[start:end]`` (``D3``) belongs to a method, compound or school-grade name, not to a record ID."""
-    before, after = text[max(0, start - 20) : start], text[end : end + 20]
-    return bool(CHEM_BEFORE_RE.search(before) or CHEM_AFTER_RE.match(after) or GRADE_AFTER_RE.match(after))
+    """Whether ``text[start:end]`` (``D3``, ``S1``) belongs to a scientific name or label, not to a record ID:
+    a method or compound (``DFT-D3``), a table or figure, a receptor, cyclin or binding site, an electronic state,
+    or a school grade."""
+    before, after = text[max(0, start - 40) : start], text[end : end + 40]
+    if CHEM_BEFORE_RE.search(before) or CHEM_AFTER_RE.match(after) or GRADE_AFTER_RE.match(after):
+        return True
+    if LABEL_BEFORE_RE.search(before):
+        return True
+    if text[start] == "D":
+        # Dopamine receptors and cyclins end at D5; a higher number is a decision
+        return text[start:end] in ("D1", "D2", "D3", "D4", "D5") and bool(BIO_BEFORE_RE.search(before) or BIO_AFTER_RE.match(after))
+    return any(rx.search(before) for rx in (SITE_BEFORE_RE, STATE_BEFORE_RE)) or any(
+        rx.match(after) for rx in (BIO_AFTER_RE, STATE_AFTER_RE)
+    )
 
 
 def extract_text_edges(
@@ -276,34 +330,66 @@ def extract_text_edges(
     return edges
 
 
+def _rel_inside(path: str, root: str) -> str | None:
+    """``path`` relative to ``root``, as written or else with links resolved; None when it lies outside."""
+    if not root:
+        return None
+    for p, r in ((path, root), (os.path.realpath(path), os.path.realpath(root))):
+        if _is_under(p, r):
+            rel = os.path.relpath(p, r).replace(os.sep, "/")
+            return "" if rel == "." else rel
+    return None
+
+
 def normalize_rule_target(raw_target: str, project_root: str, space_root: str) -> tuple[str, str, bool]:
     """Return ``(rel_path, abs_path, is_dir)`` for a rule ``On:`` target, preferring project-relative paths."""
     t = raw_target.strip()
     base = project_root or space_root
     abs_p = expand(t, base) if base else expand(t)
-    rel_p = t.replace(os.sep, "/")
-    if project_root and is_within(abs_p, project_root):
-        rel_p = os.path.relpath(abs_p, project_root).replace(os.sep, "/")
-        if rel_p == ".":
-            rel_p = ""
-    elif space_root and is_within(abs_p, space_root):
-        rel_p = os.path.relpath(abs_p, space_root).replace(os.sep, "/")
+    rel_p = _rel_inside(abs_p, project_root)
+    if rel_p is None:
+        in_space = _rel_inside(abs_p, space_root)
+        rel_p = t.replace(os.sep, "/") if in_space is None else in_space or "."
     is_dir = os.path.isdir(abs_p) or raw_target.endswith("/") or rel_p == ""
     return rel_p, os.path.realpath(abs_p), is_dir
 
 
+def _project_label(title: str, sections: list[tuple[str, int, int, list[str]]]) -> str:
+    """What a project is about: the description in its first heading, else the first bullet of its purpose section."""
+    if m := H1_DESCRIPTION_RE.match(title):
+        return m.group(1).strip()[:120]
+    for head, _, _, body in sections:
+        if PURPOSE_HEAD_RE.match(head):
+            for parts in _bullets(body):
+                text = _join_wrapped([parts[0].strip()[2:].strip(), *parts[1:]])
+                return "" if text == PURPOSE_PLACEHOLDER else text[:120]
+    return ""
+
+
+def _bullets(lines: list[str]) -> Iterator[list[str]]:
+    """Each bullet line with the stripped lines indented below it: wrapped text and nested bullets.
+
+    A ``Rule:`` or ``On:`` line always starts a bullet of its own."""
+    cur: list[str] = []
+    depth = 0
+    for line in lines:
+        labelled = RULE_BULLET_RE.match(line) or ON_BULLET_RE.match(line)
+        if cur and line.strip() and _indent(line) > depth and not labelled:
+            cur.append(line.strip())
+            continue
+        if cur:
+            yield cur
+        cur = [line] if labelled or line.strip().startswith(("- ", "* ")) else []
+        depth = _indent(line)
+    if cur:
+        yield cur
+
+
 def parse_track_file(space: str, proj: ProjectSpec, path: str, decisions_project: str = "") -> ParsedFile:
     pf = ParsedFile(space=space, project=proj.name, role="track", path=path)
-    lines = _read_lines(path)
+    lines = _read_lines(path, pf)
     if not lines:
         return pf
-
-    # Register project names and aliases
-    pf.names.append(NameRow(normalize(proj.name), "project", proj.qualified, space, proj.name, path))
-    for alias in proj.aliases:
-        na = normalize(alias)
-        if na:
-            pf.names.append(NameRow(na, "project", proj.qualified, space, proj.name, path))
 
     title = proj.name
     sections: list[tuple[str, int, int, list[str]]] = []
@@ -328,6 +414,11 @@ def parse_track_file(space: str, proj: ProjectSpec, path: str, decisions_project
     if cur_head:
         sections.append((cur_head, cur_start, len(lines), cur_lines))
 
+    label = _project_label(title, sections) or proj.name
+    for word in (proj.name, *proj.aliases):
+        if key := normalize(word):
+            pf.names.append(NameRow(key, "project", proj.qualified, space, label, path))
+
     summary_parts: list[str] = []
     todo_parts: list[tuple[str, int, int, str]] = []
     seen: dict[str, RecordRow] = {}
@@ -337,22 +428,32 @@ def parse_track_file(space: str, proj: ProjectSpec, path: str, decisions_project
         if not text_body:
             continue
         if CONSTR_HEAD_RE.match(head):
-            for offset, bline in enumerate(body, start=1):
+            # (local ID, text with its deeper-indented continuation lines, first line, last line)
+            found: list[tuple[str, list[str], int, int]] = []
+            depth = -1
+            for lno, bline in enumerate(body, start=s_line + 1):
                 stripped = bline.strip()
-                if not stripped or stripped.startswith("#"):
+                if not stripped:
                     continue
                 mc = CONSTR_LINE_RE.match(stripped)
                 if mc:
-                    cid_local, ctext = mc.group(1), mc.group(2).strip()
+                    found.append((mc.group(1), [mc.group(2).strip()], lno, lno))
+                elif depth >= 0 and _indent(bline) > depth:
+                    cid, parts, first, _ = found[-1]
+                    found[-1] = (cid, [*parts, stripped], first, lno)
+                    continue
                 elif stripped.startswith(("- ", "* ")):
                     c_idx += 1
-                    cid_local, ctext = f"C{c_idx}", stripped[2:].strip()
+                    found.append((f"C{c_idx}", [stripped[2:].strip()], lno, lno))
                 else:
+                    depth = -1
                     continue
+                depth = _indent(bline)
+            for cid_local, parts, first, last in found:
                 rid = _qualify_id(space, proj.name, cid_local)
-                lno = s_line + offset
-                if not pf.claim_id(seen, rid, "active", lno):
+                if not pf.claim_id(seen, rid, "active", first):
                     continue
+                ctext = _join_wrapped(parts)
                 seen[rid] = RecordRow(
                     id=rid,
                     space=space,
@@ -364,8 +465,8 @@ def parse_track_file(space: str, proj: ProjectSpec, path: str, decisions_project
                     title=f"{proj.name} {cid_local}",
                     body=ctext,
                     path=path,
-                    line=lno,
-                    end_line=lno,
+                    line=first,
+                    end_line=last,
                 )
                 pf.records.append(seen[rid])
                 pf.edges.extend(extract_text_edges(rid, ctext, space, proj.name, decisions_project))
@@ -420,7 +521,45 @@ def parse_track_file(space: str, proj: ProjectSpec, path: str, decisions_project
 
 
 def _split_id_list(raw: str) -> list[str]:
-    return [tok.strip() for tok in re.split(r"[,、・;；&\s]+", raw) if tok.strip()]
+    """The IDs of a comma-separated list. A project name may hold spaces and ``&`` (``My Project:D1``); IDs that only
+    spaces, ``&`` or ``・`` separate are read as well, and a remark after an ID is left out."""
+    out: list[str] = []
+    for item in (x.strip() for x in re.split(r"[,、;；]+", raw)):
+        words = [w for w in re.split(r"[・&\s]+", item) if w]
+        if words and REF_TOKEN_RE.fullmatch(words[0]):
+            out.extend(w for w in words if REF_TOKEN_RE.fullmatch(w))
+        elif m := SPACED_REF_RE.match(item):
+            out.append(m.group(0))
+        elif item:
+            out.append(item)
+    return out
+
+
+def _entry_end(lines: list[str], start: int) -> int:
+    """The index after the entry that begins at ``lines[start]``: its indented attributes and continuation lines."""
+    end = start + 1
+    while end < len(lines) and lines[end].strip():
+        nxt = lines[end]
+        if not IND_ATTR_RE.match(nxt):
+            text = nxt.strip()
+            if not nxt.startswith(("  ", "\t")) or DECISION_LINE_RE.match(text) or REJECT_LINE_RE.match(text):
+                break
+            # A list that is indented as a whole has its next bullet at the same depth
+            if text.startswith(("- ", "* ")) and _indent(nxt) <= _indent(lines[start]):
+                break
+        end += 1
+    return end
+
+
+def _with_wrapped_attributes(lines: list[str]) -> list[str]:
+    """The lines of an entry, with an attribute that is wrapped over several lines joined into one."""
+    out: list[str] = []
+    for line in lines:
+        if out and IND_ATTR_RE.match(out[-1]) and not IND_ATTR_RE.match(line) and _indent(line) > _indent(out[-1]):
+            out[-1] = _join_wrapped([out[-1].rstrip(), line.strip()])
+        else:
+            out.append(line)
+    return out
 
 
 def _split_relation(raw: str) -> tuple[list[str], list[str]]:
@@ -460,10 +599,16 @@ def _take_legacy_relations(own: str) -> tuple[str, list[str], list[str]]:
     return own, replaced, corrected
 
 
+def _mark_after_title(own: str) -> re.Match[str] | None:
+    """A status mark directly after the bracketed title ("[Scaffold split] [Pending] ...")."""
+    titled = TITLE_BRACKET_RE.match(own)
+    return STATUS_FIELD_RE.match(own[titled.end() :]) if titled else None
+
+
 def entry_status(text: str) -> str:
     """The status a decision line gives itself (``text``: the line after its date): ``active`` without a mark."""
     own, _, _ = _take_legacy_relations(_own_text(text))
-    mark = STATUS_END_RE.search(text) or STATUS_FIELD_RE.search(own)
+    mark = STATUS_END_RE.search(text) or STATUS_FIELD_RE.search(own) or _mark_after_title(own)
     return STATUS_WORDS.get(next(g for g in mark.groups() if g).lower(), "superseded") if mark else "active"
 
 
@@ -476,7 +621,7 @@ def parse_decisions_file(
     decisions_project: str = "",
 ) -> ParsedFile:
     pf = ParsedFile(space=space, project=project, role="decisions_archive" if archived_file else "decisions", path=path)
-    lines = _read_lines(path)
+    lines = _read_lines(path, pf)
     if not lines:
         return pf
 
@@ -511,13 +656,16 @@ def parse_decisions_file(
             else:
                 dt, rest = "", stripped[2:].strip()
             attrs: dict[str, str] = {}
-            j = i + 1
-            while j < n:
-                ma = IND_ATTR_RE.match(lines[j])
-                if not ma:
-                    break
-                attrs[ma.group(1).strip().lower()] = ma.group(2).strip()
-                j += 1
+            j = _entry_end(lines, i)
+            parts = [rest]
+            for nxt in _with_wrapped_attributes(lines[i + 1 : j]):
+                ma = IND_ATTR_RE.match(nxt)
+                key = ma.group(1).strip().lower().replace(" ", "_") if ma else ""
+                if key in ("by", "記録者", "reopen_when", "再検討条件", "見直す条件"):
+                    attrs[key] = ma.group(2).strip()
+                else:
+                    parts.append(nxt.strip())
+            rest = _join_wrapped(parts)
             rid = _nth_id(_qualify_id(space, project, f"R-{short_hash(f'{dt}:{rest}', 8)}"), rej_counts)
             reopen = attrs.get("reopen_when") or attrs.get("再検討条件") or attrs.get("見直す条件") or ""
             author = attrs.get("by") or attrs.get("記録者") or ""
@@ -570,7 +718,7 @@ def parse_decisions_file(
 
             # Parse legacy inline (rests on ...) / （前提：...）
             for m_prem in RESTS_INLINE_RE.finditer(own):
-                depends_targets.extend(t for t in _split_id_list(m_prem.group(1)) if REF_TOKEN_RE.fullmatch(t))
+                depends_targets.extend(t for t in _split_id_list(m_prem.group(1)) if SPACED_REF_RE.fullmatch(t))
 
             # Parse legacy inline (recorded by: ...; evidence: ...; reopen when: ...)
             for m_det in DETAILS_INLINE_RE.finditer(own):
@@ -593,18 +741,16 @@ def parse_decisions_file(
             mt = TITLE_BRACKET_RE.match(rest)
             if mt:
                 title = (mt.group(1) or mt.group(2) or "").strip()
-                body_main = rest[mt.end() :].strip()
+                mark = _mark_after_title(own)
+                body_main = rest[mt.end() + (mark.end() if mark else 0) :].strip()
             else:
                 body_main = rest
                 title = body_main.split("·", 1)[0].strip()[:80]
 
             # Parse v0.2 indented attribute bullets (no character restrictions on parentheses or semicolons!)
-            j = i + 1
+            j = _entry_end(lines, i)
             extra_lines: list[str] = []
-            while j < n:
-                nxt = lines[j]
-                if not nxt.strip():
-                    break
+            for nxt in _with_wrapped_attributes(lines[i + 1 : j]):
                 ma = IND_ATTR_RE.match(nxt)
                 if ma:
                     akey = ma.group(1).strip().lower().replace(" ", "_")
@@ -628,12 +774,8 @@ def parse_decisions_file(
                     elif akey not in ("promoted_from", "昇格元"):
                         # The origin of a promoted decision names a personal record and is no reference
                         extra_lines.append(nxt.strip())
-                    j += 1
-                elif nxt.startswith(("  ", "\t")) and not DECISION_LINE_RE.match(nxt.strip()):
-                    extra_lines.append(nxt.strip())
-                    j += 1
                 else:
-                    break
+                    extra_lines.append(nxt.strip())
 
             i = j
             if archived_file and status in ("active", "pending"):
@@ -690,7 +832,7 @@ def parse_log_file(
     decisions_project: str = "",
 ) -> ParsedFile:
     pf = ParsedFile(space=space, project=proj.name, role="log", path=path)
-    lines = _read_lines(path)
+    lines = _read_lines(path, pf)
     if not lines:
         return pf
 
@@ -725,15 +867,14 @@ def parse_log_file(
 
         rule_text = ""
         on_targets: list[str] = []
-        for bl in body_lines:
-            mr = RULE_BULLET_RE.match(bl)
-            if mr:
-                rule_text = mr.group(1).strip()
-            mo = ON_BULLET_RE.match(bl)
-            if mo:
-                # A target may stand in Markdown code marks (`Makefile`)
-                targets = [x.strip().strip("`").strip() for x in re.split(r"[,、]+", mo.group(1))]
-                on_targets.extend(x for x in targets if x and x.lower() not in ("none", "なし", "-"))
+        for first, *below in _bullets(body_lines):
+            if mr := RULE_BULLET_RE.match(first):
+                rule_text = _join_wrapped([mr.group(1).strip(), *below])
+            if mo := ON_BULLET_RE.match(first):
+                # Targets stand after a comma or as nested bullets, and may be in Markdown code marks (`Makefile`)
+                for part in (mo.group(1), *(re.sub(r"^[-*]\s+", "", x) for x in below)):
+                    targets = [x.strip().strip("`").strip() for x in re.split(r"[,、]+", part)]
+                    on_targets.extend(x for x in targets if x and x.lower() not in ("none", "なし", "-"))
 
         pf.records.append(
             RecordRow(
@@ -779,7 +920,7 @@ def parse_dated_note(
     decisions_project: str = "",
 ) -> ParsedFile:
     pf = ParsedFile(space=space, project=proj.name, role="dated", path=path)
-    lines = _read_lines(path)
+    lines = _read_lines(path, pf)
     if not lines:
         return pf
     rel = os.path.relpath(path, proj.root).replace(os.sep, "/")
@@ -850,7 +991,7 @@ def parse_knowledge_markdown(
     id_tag: str = "",
 ) -> ParsedFile:
     pf = ParsedFile(space=space, project="", role="rules" if is_rules_file else "knowledge", path=path)
-    lines = _read_lines(path)
+    lines = _read_lines(path, pf)
     if not lines:
         return pf
 
@@ -1022,7 +1163,7 @@ def parse_paper_abstract(
     id_tag: str = "",
 ) -> ParsedFile:
     pf = ParsedFile(space=space, project="", role="paper", path=path)
-    lines = _read_lines(path)
+    lines = _read_lines(path, pf)
     if not lines:
         return pf
     meta, start_idx = _parse_front_matter(lines)
@@ -1039,6 +1180,10 @@ def parse_paper_abstract(
             title = m1.group(1).strip()
             break
     body = "\n".join(body_lines).strip()
+    # Identifiers in the front matter belong to the searchable text
+    for key, name in (("doi", "DOI"), ("arxiv", "arXiv")):
+        if meta.get(key) and meta[key] not in body:
+            body = f"{body}\n{name}: {meta[key]}".strip()
     ext_src = meta.get("source_path") or ""
     if ext_src:
         body = (body + f"\nSource file: {ext_src}").strip()
@@ -1079,7 +1224,7 @@ def parse_paper_abstract(
 def parse_catalog_tsv(space: str, path: str) -> ParsedFile:
     """Compatibility parser for ``bookshelf/CATALOG.tsv`` entries without ``ABSTRACT.md``."""
     pf = ParsedFile(space=space, project="", role="catalog", path=path)
-    lines = _read_lines(path)
+    lines = _read_lines(path, pf)
     if not lines:
         return pf
     headers = [h.strip().lower() for h in lines[0].split("\t")]
@@ -1141,7 +1286,7 @@ def parse_catalog_tsv(space: str, path: str) -> ParsedFile:
 def parse_keywords_tsv(space: str, path: str) -> ParsedFile:
     """Parse ``keywords*.tsv`` (`<record_id>\\t<kw1, kw2, ...>`) for 2-keyword prompt recall."""
     pf = ParsedFile(space=space, project="", role="keywords", path=path)
-    lines = _read_lines(path)
+    lines = _read_lines(path, pf)
     if not lines:
         return pf
     for ln in lines:
@@ -1167,7 +1312,7 @@ def parse_scenes_tsv(space: str, path: str, space_root: str) -> ParsedFile:
 
     ``source`` is relative to the table's own directory. A shared vault's table may only name files in that vault."""
     pf = ParsedFile(space=space, project="", role="scenes", path=path)
-    lines = _read_lines(path)
+    lines = _read_lines(path, pf)
     if not lines:
         return pf
     for ln in lines:

@@ -150,6 +150,10 @@ class RelationParsingTests(IndexCase):
             'Use scaffolds · "ok" [retracted 2026-12-21: the [2+2] batch]': "retracted",
             'Use scaffolds · "they wrote [retracted]"': "active",
             "〔置き換え済み〕使う · 「はい」": "superseded",
+            '[Scaffold split] [Pending] Use scaffolds · "hold it"': "pending",
+            "【骨格分割】〔保留〕使う · 「保留で」": "pending",
+            '[Scaffold split] [retracted 2026-12-21] Use scaffolds · "ok"': "retracted",
+            '[Scaffold split] Use the [Pending] set · "ok"': "active",
         }
         for text, status in cases.items():
             p = self.write("work", "solubility-qsar", "DECISIONS.md", text=f"# d\n\n## P\nD7 2026-12-20 · {text}\n")
@@ -230,6 +234,77 @@ class RelationParsingTests(IndexCase):
             self.assertEqual(len(db.search("", kind="decision", status="pending")), 4)
             self.assertEqual(db.integrity_check()["superseded_citations"], [])
 
+    def test_a_mark_after_the_title_leaves_the_title(self) -> None:
+        self.write(
+            "work", "solubility-qsar", "DECISIONS.md",
+            text='# d\n\n## P\nD1 2026-12-01 · Random split · "a"\n'
+            'D2 2026-12-02 · [Scaffold split] [Pending] Use scaffolds · "hold it"\n  - replaces: D1\n'
+            "D3 2026-12-03 · 【骨格分割】〔保留〕骨格で分ける · 「保留で」\n",
+        )
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            recs = [db.get_record(f"solubility-qsar:D{n}") for n in (1, 2, 3)]
+            self.assertEqual([r["status"] for r in recs], ["active", "pending", "pending"])
+            self.assertEqual([r["title"] for r in recs[1:]], ["Scaffold split", "骨格分割"])
+            self.assertTrue(recs[1]["body"].startswith("Use scaffolds") and recs[2]["body"].startswith("骨格で分ける"))
+
+    def test_wrapped_entries_keep_every_line(self) -> None:
+        self.write(
+            "work", "solubility-qsar", "AGENTS.md",
+            text="# q\n\n## Constraints\nS1 Do not submit to the GPU queue\n   unless the PI approved the run in writing.\n"
+            "- S2: Never delete raw data\n  that has no checksum.\n- Use RDKit 2024.09\n  - except for the legacy fingerprints\n"
+            "- 塩を除いてから\n  正規化する\n- Keep seeds\n\n## State\n- ok\n",
+        )
+        self.write(
+            "work", "solubility-qsar", "LOG.md",
+            text="# L\n\n## 2026-12-20 incident: Scaler\n- Problem: x\n- Rule: Pass --scaler on test sets;\n  never pass --fit.\n"
+            "- On: scripts/featurize.py,\n  scripts/train.py\n\n"
+            "## 2026-12-19 incident: Lists\n- Rule: Check the manifest\n- On:\n  - raw/\n  - runs\n",
+        )
+        self.write(
+            "work", "solubility-qsar", "DECISIONS.md",
+            text="# d\n\n## P\n\n## Rejected\n× 2026-12-20 · Random split · Shared scaffolds leak\n  analogs into the test set\n"
+            "  - reopen_when: one series\n  - by: alice\n- Time split\n  has no dates\n  - by: bob\n",
+        )
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            conn = db.connect("personal")
+            rows = conn.execute("SELECT id, body, line, end_line FROM records WHERE kind = 'constraint' ORDER BY line").fetchall()
+            self.assertEqual(
+                [(r["id"].split(":")[1], r["body"], r["line"], r["end_line"]) for r in rows],
+                [
+                    ("S1", "Do not submit to the GPU queue unless the PI approved the run in writing.", 4, 5),
+                    ("S2", "Never delete raw data that has no checksum.", 6, 7),
+                    ("C1", "Use RDKit 2024.09 - except for the legacy fingerprints", 8, 9),
+                    ("C2", "塩を除いてから正規化する", 10, 11),
+                    ("C3", "Keep seeds", 12, 12),
+                ],
+            )
+            for name in ("featurize.py", "train.py"):
+                hits = db.rules_for_paths([os.path.join(self.qsar, "scripts", name)])
+                self.assertEqual([r["rule_text"] for r in hits], ["Pass --scaler on test sets; never pass --fit."], name)
+            for name in ("raw", "runs"):
+                self.assertEqual(len(db.rules_for_paths([os.path.join(self.qsar, name, "a.csv")])), 1, name)
+            rejected = conn.execute("SELECT title, body, author, reopen_when FROM records WHERE kind = 'rejection' ORDER BY line").fetchall()
+            self.assertEqual(
+                [tuple(r) for r in rejected],
+                [
+                    ("Random split", "Random split · Shared scaffolds leak analogs into the test set", "alice", "one series"),
+                    ("Time split has no dates", "Time split has no dates", "bob", ""),
+                ],
+            )
+
+    def test_id_lists_are_split_at_commas(self) -> None:
+        def depends(value: str) -> list[str]:
+            p = self.write("work", "solubility-qsar", "DECISIONS.md", text=f'# d\n\n## P\nD7 2026-12-20 · Use it · "a"\n  - depends: {value}\n')
+            return [e.dst_id for e in parse_decisions_file("personal", "p", p).edges if e.rel == "depends"]
+
+        self.assertEqual(depends("My Project:D1, R&D:D2、溶解度予測:D3"), ["My Project:D1", "R&D:D2", "溶解度予測:D3"])
+        self.assertEqual(depends("D1 D2, mol-prep:D3 (see Table 2)"), ["p:D1", "p:D2", "mol-prep:D3"])
+        self.assertEqual(depends("chem-lab/mol-prep:D-20261220-bob-4c1e"), ["chem-lab/mol-prep:D-20261220-bob-4c1e"])
+        for text, want in (("see R&D:D3 and model-v2.0:S1", {"R&D:D3", "model-v2.0:S1"}), ("see 溶解度予測:D3", set()), ("詳細はmol-prep:D3", {"mol-prep:D3"})):
+            self.assertEqual({e.dst_id for e in parse_mod.extract_text_edges("p:D9", text, "personal", "p")}, want, text)
+
     def test_title_with_brackets(self) -> None:
         p = self.write(
             "work", "solubility-qsar", "DECISIONS.md",
@@ -253,6 +328,78 @@ class PromptReferenceTests(IndexCase):
             for prompt in ("why D3?", "see solubility-qsar:D3"):
                 ptrs = db.match_prompt_references(prompt, current_project="solubility-qsar")
                 self.assertEqual([p["id"] for p in ptrs], ["solubility-qsar:D3"], prompt)
+
+    def test_scientific_labels_are_not_record_ids(self) -> None:
+        self.write(
+            "work", "solubility-qsar", "DECISIONS.md",
+            text='# d\n\n## P\nD1 2026-12-01 · Keep salts · "a"\nD2 2026-12-01 · Use DMSO stocks · "b"\nD3 2026-12-01 · Use scaffolds · "c"\n',
+        )
+        self.write("work", "solubility-qsar", "AGENTS.md", text="# q\n\n## Constraints\nS1 Fit on train only\nS2 Keep seeds\n")
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            for prompt in (
+                "redraw Table S2", "see Tables S1 and S2", "Fig. S1 and Supplementary Figure S2", "表S1と図 S2 を直す", "Scheme S1", "補足図S2",
+                "the S1 pocket", "S1' subsite", "S1 ポケットに入る", "S2 site of the protease", "subsite S1",
+                "dopamine D2 receptor", "D1/D2 receptors", "D2受容体の作動薬", "cyclin D1", "サイクリン D1", "vitamin D2", "ビタミンD3",
+                "excited S1 state", "S1→S2 への遷移", "S1 状態",
+            ):
+                self.assertEqual(db.match_prompt_references(prompt, current_project="solubility-qsar"), [], prompt)
+            for prompt, ids in (
+                ("does S1 allow this?", ["S1"]), ("compare D1 and D2", ["D1", "D2"]), ("S2 の制約を確認", ["S2"]),
+                ("Table 2 follows D3", ["D3"]), ("Table 2, D3", ["D3"]), ("D2's reason", ["D2"]),
+                ("the receptor D3 describes", ["D3"]), ("受容体 D2、リガンド D3 の作り方", ["D2", "D3"]),
+            ):
+                got = [p["id"].split(":")[1] for p in db.match_prompt_references(prompt, current_project="solubility-qsar")]
+                self.assertEqual(got, ids, prompt)
+
+    def test_an_id_after_a_colon_belongs_to_the_named_project(self) -> None:
+        self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD3 2026-12-01 · Use scaffolds · "c"\n')
+        names = {"溶解度予測": "a", "model-v2.0": "b", "R&D": "c", "My Project": "d", "mol-prep": "e"}
+        for n, d in names.items():
+            self.write("work", d, "DECISIONS.md", text=f'# d\n\n## P\nD3 2026-12-01 · Choice of {d} · "c"\n')
+        projects = {"solubility-qsar": self.qsar, **{n: {"path": os.path.join(self.base, "work", d), "aliases": [f"{d}-alias"]} for n, d in names.items()}}
+        with MemoDB(self.workspace(projects=projects)) as db:
+            db.refresh()
+            ids = lambda q: [p["id"] for p in db.match_prompt_references(q, current_project="solubility-qsar") if p["kind"] == "decision"]  # noqa: E731
+            for n in names:
+                self.assertEqual(ids(f"see {n}:D3"), [f"{n}:D3"], n)
+            self.assertEqual(ids("詳細は溶解度予測:D3 と、詳細はmol-prep:D3"), ["溶解度予測:D3", "mol-prep:D3"])
+            self.assertEqual(ids("see e-alias:D3"), ["mol-prep:D3"])
+            for q in ("see unknown:D3", "see 別の課題:D3", "see xmol-prep:D3"):
+                self.assertEqual(ids(q), [], q)
+            self.assertEqual(ids("why D3"), ["solubility-qsar:D3"])
+
+    def test_project_pointer_describes_the_project(self) -> None:
+        d = lambda n: os.path.join(self.base, "work", n)  # noqa: E731
+        for n, text in (
+            ("p1", "# p1 — Standardized SMILES desalting\n"),
+            ("p2", "# p2 - Virtual screening of kinases\n"),
+            ("p3", "# p3\n\n## Purpose\n- Predict logS from structure\n- Second\n"),
+            ("p4", "# p4\n\n## Purpose\n- Describe the project objective.\n"),
+            ("p5-name", "# p5-name\n\n## State\n- running\n"),
+        ):
+            self.write("work", n, "AGENTS.md", text=text)
+        with MemoDB(self.workspace(projects={n: d(n) for n in ("p1", "p2", "p3", "p4", "p5-name")})) as db:
+            db.refresh()
+            labels = {p["id"]: p["label"] for p in db.match_prompt_references("p1 p2 p3 p4 p5-name", limit=9)}
+            self.assertEqual(
+                labels,
+                {"p1": "Standardized SMILES desalting", "p2": "Virtual screening of kinases", "p3": "Predict logS from structure", "p4": "p4", "p5-name": "p5-name"},
+            )
+        table = self.write("projects.tsv", text=f"project\tpath\tsummary\np1\t{d('p1')}\tFrom the table\n")
+        with MemoDB(self.workspace(projects=table)) as db:
+            db.refresh()
+            self.assertEqual([p["label"] for p in db.match_prompt_references("p1")], ["From the table"])
+
+    def test_doi_in_the_front_matter_of_an_entry(self) -> None:
+        self.write("shelf", "paper", "yang", "SUMMARY.md", text="---\ndoi: https://doi.org/10.1021/acs.jcim.9b00237\narxiv: 1904.01561\n---\n\n# Learned Representations\nText\n")
+        with MemoDB(self.workspace(bookshelves=[os.path.join(self.base, "shelf")])) as db:
+            db.refresh()
+            for q in ("see 10.1021/acs.jcim.9b00237", "see arXiv:1904.01561"):
+                self.assertEqual([p["id"] for p in db.match_prompt_references(q)], ["paper:paper/yang"], q)
+            cited = {o["dst_id"] for o in db.refs_of("paper:paper/yang")["outgoing"] if o["rel"] == "cites_doi"}
+            self.assertEqual(cited, {"10.1021/acs.jcim.9b00237", "arxiv:1904.01561"})
+            self.assertEqual([h["id"] for h in db.search("10.1021/acs.jcim.9b00237")], ["paper:paper/yang"])
 
     def test_arxiv_ids_and_shelf_names(self) -> None:
         self.write("shelf", "paper", "yang2019-dmpnn", "SUMMARY.md", text="# Learned Representations\narXiv:1904.01561v5\n")
@@ -879,7 +1026,7 @@ class GraphAndRuleTests(IndexCase):
         with MemoDB(self.workspace(restricted_lists=[restricted])) as db:
             db.refresh()
             self.assertEqual({k: len(v) for k, v in db.integrity_check().items()},
-                             {"duplicate_ids": 1, "stale_premises": 1, "superseded_citations": 0, "broken_rule_paths": 1})
+                             {"undecodable_files": 0, "duplicate_ids": 1, "stale_premises": 1, "superseded_citations": 0, "broken_rule_paths": 1})
             with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
                 self.assertEqual([x for v in db.integrity_check().values() for x in v], [])
 
@@ -892,6 +1039,46 @@ class GraphAndRuleTests(IndexCase):
             ws.is_hidden_for_caller = lambda path: path.startswith(self.prep)
             self.assertEqual(db.history_chain("mol-prep:D1"), [])
             self.assertEqual(db.search("Next"), [])
+
+    def test_check_names_record_files_that_are_not_utf8(self) -> None:
+        bad = os.path.join(self.qsar, "DECISIONS.md")
+        with open(bad, "wb") as fh:
+            fh.write('# 決定\n\n## 方針\nD1 2026-12-01 ・ 骨格分割を使う ・ 「はい」\n'.encode("shift_jis"))
+        self.write("work", "mol-prep", "LOG.md", text="# L\n\n## 2026-12-24 Kept\n- a real \ufffd character\n")
+        ws = self.workspace()
+        with MemoDB(ws) as db:
+            db.refresh()
+            listed = db.integrity_check()["undecodable_files"]
+            self.assertEqual(len(listed), 1)
+            self.assertIn(bad, listed[0])
+        self.assertTrue(any(bad in w and "UTF-8" in w for w in check_workspace(ws)["warnings"]))
+        atomic_write(bad, "# d\n")
+        with MemoDB(ws) as db:
+            db.refresh()
+            self.assertEqual(db.integrity_check()["undecodable_files"], [])
+
+    def test_history_is_complete_and_ends_on_cycles(self) -> None:
+        chain = "".join(f'D{n} 2026-12-01 · V{n} · "x"\n' + (f"  - replaces: D{n - 1}\n" if n > 1 else "") for n in range(1, 31))
+        self.write("work", "solubility-qsar", "DECISIONS.md", text=f"# d\n\n## P\n{chain}")
+        self.write("work", "mol-prep", "DECISIONS.md", text='# d\n\n## P\nD1 2026-12-01 · A · "x"\n  - replaces: D2\nD2 2026-12-02 · B · "x"\n  - replaces: D1\n')
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            for start in ("D1", "D15", "D30"):
+                self.assertEqual([h["id"].split(":")[1] for h in db.history_chain(f"solubility-qsar:{start}")], [f"D{n}" for n in range(1, 31)], start)
+            self.assertEqual(sorted(h["id"] for h in db.history_chain("mol-prep:D1")), ["mol-prep:D1", "mol-prep:D2"])
+
+    def test_rule_target_reached_through_a_link(self) -> None:
+        real = os.path.join(self.base, "scratch", "alice")
+        os.makedirs(os.path.join(real, "q", "scripts"))
+        os.makedirs(os.path.join(self.base, "store"))
+        os.symlink(real, os.path.join(self.base, "scr"))
+        root = os.path.join(self.base, "scr", "q")
+        os.symlink(os.path.join(self.base, "store"), os.path.join(root, "data"))
+        rel = lambda target: parse_mod.normalize_rule_target(target, root, self.base)[0]  # noqa: E731
+        for target in (os.path.join(real, "q", "scripts", "f.py"), os.path.join(root, "scripts", "f.py"), "scripts/f.py"):
+            self.assertEqual(rel(target), "scripts/f.py", target)
+        self.assertEqual(rel(os.path.join(root, "data", "raw.csv")), "data/raw.csv")
+        self.assertEqual(rel(os.path.join(real, "q")), "")
 
     def test_rules_stay_in_their_vault(self) -> None:
         for lab in ("chem-lab", "screen-lab"):
@@ -995,6 +1182,36 @@ class SecretPatternTests(unittest.TestCase):
                 self.assertNotIn("b3BlbnNzaC1", redact_secrets(text))
                 self.assertNotIn("BG5vbmUAAAAE", redact_secrets(text))
             self.assertTrue(redact_secrets(f"{begin}\n{body}\n{end}\nplease").endswith("please"))
+
+    def test_more_credential_forms(self) -> None:
+        value = "s3cretVal" + "ue1234567890"
+        for name, text in {
+            "PGPASSWORD": f"PGPASSWORD={value} psql",
+            "clientSecret": f'"clientSecret": "{value}"',
+            "accessToken": f"accessToken: {value}",
+            "apiKey": f"const apiKey = '{value}'",
+            "URL": f"postgres://alice:{value}@db.example.org/x",
+            "JWT": "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0In0." + value,
+            "Basic": "Authorization: Basic " + value + "==",
+            "Slack webhook": "https://hooks.slack.com/" + "services/T000/B000/" + value,
+            "npm": "npm_" + value + "abcdefgh",
+            "PyPI": "pypi-" + "AgEIcHlwaS5vcmc" + value,
+        }.items():
+            with self.subTest(name=name):
+                self.assertIsNotNone(detect_secret(text))
+                self.assertNotIn(value, redact_secrets(f"before {text} after"))
+        for text in (
+            "postgres://user:<password>@localhost/db",
+            "postgres://user:password@localhost/db",
+            "https://user:${PASSWORD}@host/x",
+            "see http://localhost:8080/@scope and git@github.com:lab/repo.git",
+            "10.1021/jm9602928, 12:30:45@noon",
+            "primaryKey: compound_id, maxTokens: 4096000000, sortKey = molecular_weight",
+            "npm_config_registry and pypi-publish-action-release-v1",
+            "the clientSecret field and the accessToken header",
+            '{"clientSecret": "<your-secret>", "accessToken": "${TOKEN}"}',
+        ):
+            self.assertIsNone(detect_secret(text), text)
 
     def test_quoted_keys_and_gitlab_tokens(self) -> None:
         value = "supersecret" + "value123456"

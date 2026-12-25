@@ -1130,7 +1130,7 @@ def check_workspace(
         rec_count, edge_count = db.total_counts(space=space)
         hidden_ids = _ids_hidden_from_caller(ws, db, space)
 
-    for kind in ("duplicate_ids", "stale_premises", "superseded_citations", "broken_rule_paths"):
+    for kind in ("undecodable_files", "duplicate_ids", "stale_premises", "superseded_citations", "broken_rule_paths"):
         warnings.extend(w for w in graph[kind] if not any(rid in w for rid in hidden_ids))
 
     vault_dbs = {sp.name: ws.space_db_path(sp.name) for sp in vis_spaces}
