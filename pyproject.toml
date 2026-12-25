@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "labmemo"
-version = "0.2.0"
-description = "Portable Markdown memory for researchers, laboratories, and R&D teams"
+version = "0.2.1"
+description = "Shared memory for AI agents across research projects"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

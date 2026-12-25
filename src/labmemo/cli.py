@@ -137,7 +137,7 @@ class _Once(argparse.Action):
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(
         prog="labmemo",
-        description="Portable Markdown memory infrastructure for researchers, university labs, and R&D teams.",
+        description="Decisions, rules and know-how across projects, for coding agents.",
     )
     p.add_argument("--version", "-V", action="version", version=f"labmemo {__version__}")
     p.add_argument("--config", help="Path to personal config.json (default: ~/.config/labmemo/config.json)")

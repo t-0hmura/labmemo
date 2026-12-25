@@ -1,26 +1,27 @@
-# labmemo — Portable Markdown memory for researchers, laboratories, and R&D teams
+# `labmemo` skill v0.2.1
 
 [![License](https://img.shields.io/github/license/t-0hmura/labmemo)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest)
 
-English | [日本語](README.ja.md) · [Guide](docs/guide.md) | [Reference](docs/reference.md)
+English | [日本語](README.ja.md)
 
-**labmemo** gives AI coding agents (**Claude Code**, **Codex CLI**, and **Antigravity `agy`**) persistent memory across research projects while keeping plain Markdown files on disk as the sole source of truth. Designed for individual researchers, university laboratories, and industrial R&D teams (up to ~10 members), each person runs their own preferred LLM client and account while sharing project decisions, custom `SKILL.md` workflows, and bookshelves over Git or a shared filesystem.
+This **skill** lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules and know-how** **across projects**. An agent working on one project can look up what was decided, tried or read in another. It works for a single researcher, and for a laboratory or a team of up to about ten people who share a vault.
 
-For autonomous research workflows, `labmemo` provides:
+For running research projects autonomously, labmemo provides:
 
-- Plain Markdown project files storing current state and constraints (`AGENTS.md`), active decisions with the user's words and indented attributes (`DECISIONS.md`), and chronological work logs with project-relative failure rules (`LOG.md`).
-- Host-local SQLite indexing combining FTS5 full-text search (English, chemical identifiers, and Japanese two-character terms) with a typed reference graph (`replaces`, `corrects`, `depends`, `mentions`, `cites_doi`, `rule_on`). Solo users get a single zero-config local database; mounting shared or `--isolated` NDA vaults automatically separates per-vault SQLite indexes by clearance tier.
-- Three passive hooks that add project state on session start or compaction, one-line `file:line` pointers when a prompt mentions another project or document, and past-failure rules right before editing or running matching files (on `agy`, at the next model invocation).
-- An extensible `bookshelf` covering six built-in categories (`paper`, `thesis` for PhD/Master's/Bachelor's theses, `slides`, `poster`, `document` for reports/seminar handouts/short memos, and `form` for office documents/SOPs/applications including fellowship & grant proposals) plus any user-defined custom category (`--type <custom>`), storing summaries, project notes, and stdlib-extracted text (`.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, plus optional `pypdf`).
-- Optional team sharing over Git or NFS using unified relative-path vaults, one-command onboarding (`labmemo join`), custom `skills/` synchronization across all three coding clients (`labmemo setup`), and two-mode sanitized promotion (`inbox/` proposals with maintainer `--accept`, or `--direct`).
+- Project records: the state and constraints (`AGENTS.md`), decisions with your words, their premises and evidence (`DECISIONS.md`), and the work log with rules from past failures (`LOG.md`), kept as plain Markdown files
+- Hooks: the project state at session start and after a compaction, one-line `file:line` pointers when a prompt names another project or a document, and past-failure rules before a matching file is edited or run
+- Bookshelf: papers, theses, slides, posters, reports, forms and categories of your own, stored with a summary, project notes and the extracted text
+- Local index: full-text search over English, chemical identifiers and Japanese, and the references between records; one index for solo use, and one per vault for shared and isolated NDA vaults
+- Team sharing: vaults on Git or a shared filesystem, so that each member keeps their own AI client and account while sharing decisions, custom skills, knowledge notes and bookshelves
 
-Runs on Linux and macOS with Python 3.11 or later using only the Python standard library (optional `pip install "labmemo[pdf]"` adds PDF page extraction).
+labmemo includes a CLI, a skill, and hooks for Claude Code, Codex CLI and Antigravity (`agy`). It runs on Linux and macOS with Python 3.11 or later, using only the standard library (`labmemo[pdf]` adds the page text of PDF files).
 
 <img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with AGENTS.md and custom skills linked by labmemo setup and join. Center: labmemo on the local host with 3 passive hooks, a local SQLite index separated per vault when shared, and atomic record and promote writers. Right: Authoritative Markdown files, custom skills, and extensible bookshelves across personal projects and optional shared vaults on Git or NFS." width="820">
 
+
 ## Examples
 
-When a prompt mentions another project or a document on the shared bookshelf, the hook adds one-line `file:line` pointers instead of loading whole files into the context:
+When a prompt names another project or a document on the bookshelf, a hook gives the agent one-line `file:line` pointers instead of whole files.
 
 > Match the salt-stripping protocol to `mol-prep`, and check whether the Bemis-Murcko paper (`10.1021/jm9602928`) covers ring systems with exocyclic double bonds.
 
@@ -30,16 +31,11 @@ labmemo · Relevant references:
 - [paper] chem-lab/paper:paper/bemis-murcko-1996 · The Properties of Known Drugs. 1. Molecular Frameworks (/shared/chem-lab/bookshelf/paper/bemis-murcko-1996/SUMMARY.md:1)
 ```
 
-When a scientific or engineering decision is settled, the agent records it atomically in `DECISIONS.md` with its premises and supporting evidence, and `labmemo` lists related active decisions across projects:
+---
 
-```bash
-labmemo record decide solubility-qsar \
-  "Use Bemis-Murcko scaffold split rather than random split for test evaluation" \
-  "Evaluate generalization on Bemis-Murcko scaffolds" \
-  --title "Scaffold split" \
-  --depends "chem-lab/mol-prep:D-20261220-bob-4c1e" \
-  --evidence "runs/split-check/README.md Table 1 (random RMSE 0.48 vs scaffold RMSE 0.61 logS)"
-```
+When you make a decision, the agent records it in `DECISIONS.md` with your exact words, its premises and its evidence, and labmemo lists related active decisions of other projects.
+
+> Evaluate generalization on Bemis-Murcko scaffolds.
 
 ```text
 Recorded solubility-qsar:D3 in /home/alice/work/solubility-qsar/DECISIONS.md:
@@ -51,39 +47,36 @@ Related active decisions:
   - chem-lab/virtual-screen:D-20261218-carol-8a2b: Hold out Murcko scaffolds shared with known actives
 ```
 
-## Quick start
 
-### Individual researcher (zero clearance configuration)
+## Installation
 
-Solo use requires no vault or clearance configuration: `labmemo init` writes your personal configuration, and a single local SQLite index is built on first use.
+Ask your AI agent to follow the [guide](docs/guide.md).
 
-```bash
-uv tool install labmemo                 # or: pipx install labmemo / pip install labmemo
-labmemo init
-labmemo project add ~/work/solubility-qsar
-labmemo setup all --apply               # or select one client: claude | codex | agy
-labmemo check
-```
+> Install labmemo from https://github.com/t-0hmura/labmemo, connect it to this client, and register this project.
 
-### University laboratory or R&D team
+A laboratory or a team shares its records through a vault on Git or NFS. The guide covers the setup of the maintainer and of each member.
 
-1. A maintainer initializes a shared vault once on a team Git repository or shared NFS directory (creating `.labmemo/config.json`, `skills/`, `bookshelf/`, `knowledge/`, and a sticky `03775` `inbox/`):
 
-```bash
-labmemo init --shared /shared/chem-lab
-labmemo join /shared/chem-lab
-labmemo --space chem-lab project add /shared/chem-lab/mol-prep
-```
+## Usage
 
-2. Each team member joins the vault and wires their coding client(s) in two commands:
+Restart your client, open or name a registered project, and work as usual. The hooks automatically give the agent the project state, pointers to the records a prompt names, and past-failure rules.
 
-```bash
-labmemo join /shared/chem-lab
-labmemo setup all --apply
-```
+Ask the agent, for example:
 
-See [docs/guide.md](docs/guide.md) for solo and team workflows, extensible bookshelves, `inbox/` and `--direct` promotion, and safe uninstallation, and [docs/reference.md](docs/reference.md) for all 10 commands, configuration keys, and hook contracts.
+> Record this as a decision of solubility-qsar: evaluate on Bemis-Murcko scaffolds.
+
+> What did the other projects decide about data splits?
+
+> File this PDF on the bookshelf and note how it bears on this project.
+
+See the [guide](docs/guide.md) for solo and team workflows, the bookshelf, promotion into a shared vault and uninstallation, and the [reference](docs/reference.md) for all commands, configuration keys and hooks.
+
 
 ## License
 
-Apache License 2.0. Includes ideas adapted from [projectmem](https://github.com/riponcm/projectmem) (MIT License); see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+The `labmemo` skill is distributed under the Apache License 2.0. It includes ideas adapted from [projectmem](https://github.com/riponcm/projectmem) (MIT License). See [LICENSE](LICENSE) and [NOTICE](NOTICE) for details.
+
+
+## Help
+
+If you have questions, bug reports or feature requests, please post them in [Issues](https://github.com/t-0hmura/labmemo/issues).

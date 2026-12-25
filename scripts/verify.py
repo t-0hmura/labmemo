@@ -6,11 +6,11 @@ Checks performed:
    fuzz test suite twice with the same HOME and state directory, which must stay empty.
 2. Cross-checks CLI commands and flags mentioned in all 7 Markdown docs (`README*.md`, `docs/*.md`,
    `skills/labmemo/SKILL.md`) against `labmemo.cli.build_parser()`.
-3. Runs the solo and team quick starts of `README*.md` and `docs/guide*.md` in temporary homes that hold private
+3. Runs the solo and team quick starts of `docs/guide*.md` in temporary homes that hold private
    (`0700` / `0600`) client profiles, and compares the file modes before and after every command.
 4. Runs `examples/config.example.json` and `examples/RULES.md` through `labmemo hook claude` and expects the rule text.
 5. Cross-checks `KNOWN_CONFIG_KEYS` & `SHARED_ALLOWED_KEYS` against `docs/reference*.md`, and the package version
-   against the plugin manifests.
+   against the plugin manifests and the titles of `README*.md`.
 6. Verifies every relative Markdown link and SVG image across all 7 docs and validates XML well-formedness.
 7. Scans every file for home-directory paths and credentials, plus the regular expressions (one per line) in the
    environment variable `LABMEMO_LEAK_PATTERNS`.
@@ -57,7 +57,7 @@ EXPECTED_DOCS = (
     "docs/reference.ja.md",
     "skills/labmemo/SKILL.md",
 )
-QUICK_START_DOCS = EXPECTED_DOCS[:4]
+QUICK_START_DOCS = EXPECTED_DOCS[2:4]  # the README names the guide; the commands are in the guide
 RETIRED_V01_DOCS = (
     "docs/quickstart.md",
     "docs/quickstart.ja.md",
@@ -191,6 +191,9 @@ def check_versions(clean_dir: str, errors: list[str]) -> str:
     found = {"src/labmemo/__init__.py": re.search(r'__version__ = "([^"]+)"', _read(clean_dir, "src/labmemo/__init__.py"))[1]}
     for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
         found[rel] = json.loads(_read(clean_dir, rel))["version"]
+    for rel in EXPECTED_DOCS[:2]:
+        title = _read(clean_dir, rel).split("\n", 1)[0]
+        found[f"{rel} (title)"] = (re.fullmatch(r"# `labmemo` skill v(\S+)", title) or [None, title])[1]
     errors.extend(f"{rel}: version {v} differs from pyproject.toml {version}" for rel, v in found.items() if v != version)
     return version
 
