@@ -151,13 +151,13 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 
 ### 共用 Vault 設定 `<shared_dir>/.labmemo/config.json`
 
-許可キー：`language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes`（および旧互換 `sources`）。共用設定内のパスはすべて `<shared_dir>` からの相対パスかつ Vault ルート内に限定され、個人・実行系キー（`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`）は警告を出して無視されます。それ以外のキーも警告を出して無視されます。`isolated` が真偽値でない場合は隔離 Vault として扱い、設定を読み込めない Vault は修復されるまで空として扱います。
+許可キー：`language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes`（および旧互換 `sources`）。共用設定内のパスはすべて `<shared_dir>` からの相対パスかつ Vault ルート内に限定され、個人・実行系キー（`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`）は警告を出して無視されます。それ以外のキーも警告を出して無視されます。`isolated` が真偽値でない場合は隔離 Vault として扱い、設定が無い、または読み込めない Vault は、修復されるまで空の隔離 Vault として扱います。
 
 ### 環境変数とローカル SQLite 保存先
 
 - `LABMEMO_CONFIG`：個人設定 `config.json` のパスを上書きします。
 - `LABMEMO_USER`：記録者名を上書きします。
-- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`：空間別ローカル SQLite ファイル（`vault-<space>-<hash>-v2.sqlite`、OS ローカル一時領域にディレクトリ `0700`・DB `0600` で作成）の保存先を上書きします。NFS・Lustre・GPFS・SMB 等のネットワークマウントは自動回避されます。ここで指定した既存のディレクトリは権限を変更せず、他のユーザーが書き込めない場合にだけ使います。指定したディレクトリを使わなかった場合は、`check` が警告します。自分専用のローカルディレクトリを確保できない場合、コマンドはこの変数を示すエラーで停止します。
+- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`：空間別ローカル SQLite ファイル（`vault-<space>-<hash>-v2.sqlite`、OS ローカル一時領域にディレクトリ `0700`・DB `0600` で作成）の保存先を上書きします。NFS・Lustre・GPFS・SMB 等のネットワークマウント（Linux で判定）は自動回避されます。ここで指定した既存のディレクトリは権限を変更せず、他のユーザーが書き込めない場合にだけ使います。指定したディレクトリを使わなかった場合は、`check` が警告します。自分専用のローカルディレクトリを確保できない場合、コマンドはこの変数を示すエラーで停止します。
 - `LABMEMO_WORKER`：非空（`1`）のとき、`restricted_lists` に含まれるプロジェクト・ファイルをサブエージェントの検索結果や表示内容に出さないようにします。
 
 ## 4. 空間別 SQLite 索引と参照グラフ

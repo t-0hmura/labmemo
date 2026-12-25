@@ -15,7 +15,7 @@ labmemo project add ~/work/solubility-qsar --alias qsar --domain cheminfo
 labmemo setup all --apply
 ```
 
-- `labmemo project add` は対象ディレクトリに `AGENTS.md`・`DECISIONS.md`・`LOG.md` が無い場合のみ雛形を作成し、既存ファイルは上書きしません。
+- `labmemo project add` は対象ディレクトリに `AGENTS.md`・`DECISIONS.md`・`LOG.md` が無い場合のみ雛形を作成し、既存ファイルは上書きしません。記録はプロジェクトのディレクトリに置く lock ファイル `.record.lock` の下で書き込むため、プロジェクトが Git リポジトリの場合は `.gitignore` に加えます。
 - `labmemo setup <claude|codex|agy|all>` は既定で変更内容の事前表示（dry-run）を行います。`--apply` を付けると既存設定の `.bak` 控えを作った上で hook と skill を登録します。
 - `labmemo check` は空間別 SQLite 索引を差分同期し、設定と参照グラフの整合を検査します。
 
@@ -72,11 +72,11 @@ Claude Code（`~/.claude/skills/`）・Codex CLI（`~/.agents/skills/`）・Anti
 
 1. 個人セッション（`~/work/...`）：`personal` に加え、非隔離の共用 Vault（`chem-lab`）を読み取り専用で横断検索できます。`--depends "chem-lab/mol-prep:D-..."` の依存指定も可能で、`isolated` な NDA Vault の DB は開かれません。共用プロジェクトへ記録するのは、`--space chem-lab` または `chem-lab/mol-prep` の形で Vault を明示したときだけです。
 2. 共用チームセッション（`/shared/chem-lab/...` または `--space chem-lab`）：`chem-lab` のみを検索・更新し、個人の未整理メモが混入しません。共用 Vault の決定 ID は分散 ID（`D-20261225-alice-9f1a`）が既定で、Git ブランチで並行して記録しても連番の取り合いが起きません。
-3. 完全隔離 NDA Vault（`--isolated` 指定）：他空間との双方向の検索・参照・`promote` を遮断し、共同研究データや顧客 NDA データの漏洩を構造的に防ぎます。
+3. 完全隔離 NDA Vault（`labmemo init --shared /nda/client-x --isolated` で作成し、各メンバーが `labmemo join /nda/client-x` で参加。隔離は参加したアカウントで有効になります）：他空間との双方向の検索・参照・`promote` を遮断し、共同研究データや顧客 NDA データの漏洩を構造的に防ぎます。
 
 ### POSIX / Git 権限と 2 モードの `labmemo promote`
 
-権限管理には独自の序列ファイルを作らず、OS の POSIX 権限と Git の PR レビューを使います。個人領域は `0700`、フラットなチームは `02775`/`0664`、管理者承認制の研究室は正本 `02755` ＋ sticky `03775` の `inbox/` で運用できます。`labmemo init --shared` が Vault の初期権限を設定し、その後 `labmemo` は既存のファイルとディレクトリの権限を変更しません。新規のファイルとディレクトリは親ディレクトリの権限に従うため、管理者は `chmod` でプロジェクトごとに書き込みを絞れます。
+権限管理には独自の序列ファイルを作らず、OS の POSIX 権限と Git の PR レビューを使います。個人領域は `0700`、フラットなチームは `02775`/`0664`、管理者承認制の研究室は正本 `02755` ＋ sticky `03775` の `inbox/` で運用できます。`labmemo init --shared` が Vault の初期権限を設定し、その後 `labmemo` は既存のファイルとディレクトリの権限を変更しません。新規のファイルとディレクトリは親ディレクトリの権限に従うため、管理者は `chmod -R g-w <project>` でプロジェクトごとに書き込みを絞れます。Vault のグループは、親ディレクトリに setgid が無ければ作成したアカウントのグループになるため、`chgrp -R <group> /shared/chem-lab` でチームのグループに変更します。
 
 個人で検証した決定・知見・本棚資料・プロジェクトを共用 Vault へ移す際、`promote` はプロジェクト内の絶対パスを相対パスへ変換し、API キー等の秘密情報・私的ホームパス・クリアランス違反を検査します。
 
@@ -151,3 +151,5 @@ labmemo search "骨格リーク" -k shelf
 labmemo setup all --uninstall --apply
 uv tool uninstall labmemo
 ```
+
+解除の後も、`labmemo` のディレクトリが 2 つ残ります。索引した記録の写しであるローカルの索引ファイル（`LABMEMO_CACHE_DIR`、または一時ディレクトリの `labmemo-<uid>`）と、セッションの状態ファイル（`~/.local/state/labmemo`）です。写しも消す場合は、この 2 つを削除します。

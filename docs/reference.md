@@ -151,13 +151,13 @@ Advanced optional keys for multi-project lab harnesses: `scenes` (`scenes.tsv` p
 
 ### Shared `<shared_dir>/.labmemo/config.json`
 
-Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes` (and legacy `sources`). All paths inside a shared configuration must be relative to `<shared_dir>` and resolve inside it; personal or execution keys (`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`) are stripped with a warning. Any other key is ignored with a warning, a non-boolean `isolated` isolates the vault, and a configuration that cannot be read leaves the vault empty until it is repaired.
+Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes` (and legacy `sources`). All paths inside a shared configuration must be relative to `<shared_dir>` and resolve inside it; personal or execution keys (`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`) are stripped with a warning. Any other key is ignored with a warning, a non-boolean `isolated` isolates the vault, and a configuration that is missing or cannot be read leaves the vault empty and isolated until it is repaired.
 
 ### Environment variables and host-local SQLite storage
 
 - `LABMEMO_CONFIG`: override path to personal `config.json`.
 - `LABMEMO_USER`: override recorder name.
-- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`: override host-local directory holding per-vault SQLite files (`vault-<space>-<hash>-v2.sqlite`, `0700` dir / `0600` DB in OS local temp directory; network mounts such as NFS, Lustre, GPFS, and SMB are skipped automatically so SQLite WAL never runs over a network filesystem). An existing directory named here keeps its mode and is used only when no other user can write to it; `check` warns when the named directory is not used. When no private local directory is available, commands stop with an error that names this variable.
+- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`: override host-local directory holding per-vault SQLite files (`vault-<space>-<hash>-v2.sqlite`, `0700` dir / `0600` DB in OS local temp directory; network mounts such as NFS, Lustre, GPFS, and SMB, which are recognized on Linux, are skipped automatically so SQLite WAL never runs over a network filesystem). An existing directory named here keeps its mode and is used only when no other user can write to it; `check` warns when the named directory is not used. When no private local directory is available, commands stop with an error that names this variable.
 - `LABMEMO_WORKER`: when non-empty (`1`), hides paths listed in `restricted_lists` from worker subagents.
 
 ## 4. Per-vault SQLite graph & FTS5 model
