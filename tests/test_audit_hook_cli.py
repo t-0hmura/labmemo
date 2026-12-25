@@ -7,6 +7,8 @@ import io
 import json
 import multiprocessing
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -231,6 +233,44 @@ class ToolTargetTests(AuditCase):
         self.assertEqual(self.targets("run_command", CommandLine="python f.py", Cwd="scripts"), ["scripts/f.py"])
 
 
+    def test_command_word_written_as_a_path(self) -> None:
+        for command, expected in (
+            ("scripts/f.py --fast", ["scripts/f.py"]),
+            ("./scripts/f.py", ["scripts/f.py"]),
+            (os.path.join(self.proj, "scripts", "f.py"), ["scripts/f.py"]),
+            ("cat scripts/g.py | scripts/f.py > data/out.csv", ["data/out.csv", "scripts/f.py"]),
+            ("cd scripts && ./f.py; ls ./g.py", ["scripts/f.py"]),
+            ("SEED=/tmp/x ./scripts/f.py", ["scripts/f.py"]),
+            ("SEED=1 cat scripts/f.py", []),
+            ("env SEED=1 ./scripts/f.py", ["scripts/f.py"]),
+            ("python -u scripts/f.py", ["scripts/f.py"]),
+            ("bash -x ./scripts/f.py", ["scripts/f.py"]),
+            ("/bin/cat scripts/f.py", []),
+            ("python3.11 -V", []),
+            ("f.py", []),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(sorted(self.targets("Bash", command=command)), expected)
+
+    def test_rule_for_a_file_run_directly_in_every_client(self) -> None:
+        atomic_write(os.path.join(self.proj, "rebuild.sh"), "#!/bin/sh\n")
+        self.add_rule("rebuild.sh", "Restore the baseline first.")
+        for n, command in enumerate(
+            ("./rebuild.sh", "sh ./rebuild.sh", "bash -x ./rebuild.sh", "env SEED=1 ./rebuild.sh", "SEED=1 ./rebuild.sh")
+        ):
+            for client, tool, key in (("claude", "Bash", "command"), ("codex", "exec_command", "cmd")):
+                with self.subTest(client=client, command=command):
+                    out = self.event(
+                        client, self.proj, "PreToolUse", session_id=f"s{n}", tool_name=tool, tool_input={key: command}
+                    )
+                    self.assertIn("Restore the baseline first.", out)
+            with self.subTest(client="agy", command=command):
+                call = {"name": "run_command", "args": {"CommandLine": command}}
+                self.event("agy", self.proj, "PreToolUse", session_id=f"s{n}", toolCall=call)
+                out = self.event("agy", self.proj, "PreInvocation", session_id=f"s{n}", invocationNum=1)
+                self.assertIn("Restore the baseline first.", out)
+
+
 class OutputBudgetTests(AuditCase):
     def test_any_positive_limit_holds(self) -> None:
         for limit in (1, 10, 14, 15, 23, 24, 60):
@@ -423,6 +463,49 @@ class HookFailureTests(AuditCase):
         rc, _, err = self.cli("hook", "claude", "--dry-run")
         self.assertEqual(rc, 2)
         self.assertIn("invalid JSON", err)
+
+
+    def test_launcher_reports_dry_run_failures_only(self) -> None:
+        launcher = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "labmemo")
+        payload = json.dumps({"hook_event_name": "SessionStart", "session_id": "s1", "cwd": self.proj})
+
+        def launch(*args: str, **env: str) -> tuple[int, str, str]:
+            proc = subprocess.run(
+                ["/bin/sh", launcher, *args],
+                input=payload,
+                capture_output=True,
+                text=True,
+                cwd=self.proj,
+                env={**os.environ, "LABMEMO_PYTHON": sys.executable, **env},
+            )
+            return proc.returncode, proc.stdout, proc.stderr
+
+        self.assertIn("solubility-qsar", launch("hook", "claude", "--dry-run")[1])
+        for prefix in ((), ("--config", self.cfg), (f"--config={self.cfg}",)):
+            rc, _, err = launch(*prefix, "--space", "nowhere", "hook", "claude", "--dry-run")
+            self.assertEqual(rc, 2)
+            self.assertIn("nowhere", err)
+            self.assertEqual(launch(*prefix, "--space", "nowhere", "hook", "claude"), (0, "", ""))
+        no_python = {"LABMEMO_PYTHON": "", "PATH": os.path.join(self.base, "empty")}
+        self.assertEqual(launch("hook", "claude", **no_python), (0, "", ""))
+        rc, _, err = launch("hook", "claude", "--dry-run", **no_python)
+        self.assertEqual(rc, 1)
+        self.assertIn("LABMEMO_PYTHON", err)
+
+
+class HookPreviewTests(AuditCase):
+    def test_prompt_only_preview_names_the_task_rule(self) -> None:
+        config_dir = os.path.dirname(self.cfg)
+        atomic_write(os.path.join(config_dir, "RULES.md"), "# Rules\n\n## Splitting\n- split-marker\n")
+        atomic_write(
+            os.path.join(config_dir, "scenes.tsv"),
+            "scene\tprompt_re\tcmd_re\tpath_globs\tscope\tsource\nsplit\tscaffold\ttrain\\.py\t\t*\tRULES.md#Splitting\n",
+        )
+        self.edit_config(scenes=["scenes.tsv"])
+        self.assertIn("split-marker", self.event("claude", self.proj, "UserPromptSubmit", prompt="scaffold split"))
+        for prompt, shown in (("scaffold split", True), ("salt stripping", False)):
+            _, out, _ = self.cli("hook", "claude", "--dry-run", "--cwd", self.proj, "--prompt", prompt)
+            self.assertEqual("scene:split" in out, shown, prompt)
 
 
 class ClaudeInstructionLoadingTests(AuditCase):

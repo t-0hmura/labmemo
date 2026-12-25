@@ -1,6 +1,7 @@
 #!/bin/sh
 
 # A hook call (`hook` as the first word after the global options) never fails the client: it exits 0 quietly.
+# With `--dry-run` a person or an agent reads the result, so it runs as an ordinary command.
 is_hook=
 skip=
 for arg in "$@"; do
@@ -8,13 +9,19 @@ for arg in "$@"; do
         skip=
         continue
     fi
+    if [ -n "$is_hook" ]; then
+        case "$arg" in
+            --dry*)
+                is_hook=
+                break
+                ;;
+        esac
+        continue
+    fi
     case "$arg" in
         --config | --space) skip=1 ;;
         --config=* | --space=*) ;;
-        hook)
-            is_hook=1
-            break
-            ;;
+        hook) is_hook=1 ;;
         *) break ;;
     esac
 done

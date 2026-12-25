@@ -58,6 +58,7 @@ _PROMPTS_REPLAYED = 8
 # Commands that only read their arguments: reading a file never shows its edit rules
 _READ_ONLY_COMMANDS = frozenset({"cat", "head", "tail", "less", "grep", "rg", "ls", "stat", "wc", "diff"})
 _SHELL_OPERATORS = "();<>|&\n"
+_ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
 _HEREDOC_RE = re.compile(
     r"(?<!<)<<-?[ \t]*(['\"\\]?)([A-Za-z_][\w.-]*)\1?([^\n]*)\n.*?(?:^[ \t]*\2[ \t]*$|\Z)", re.M | re.S
 )
@@ -188,7 +189,8 @@ def _agy_is_repeated_prompt(st: dict[str, Any], prompt: str, newest: str) -> tup
 
 
 def _shell_targets(command: str, cwd: str) -> tuple[list[str], str]:
-    """Paths a shell command line may change: ``>`` targets and the arguments of commands that are not read-only.
+    """Paths a shell command line may run or change: ``>`` targets, and the command word (when written as a path)
+    and arguments of commands that are not read-only.
 
     Each command of the line is judged on its own, relative to the directory set by an earlier ``cd``.
     Also returns the directory after the last command.
@@ -219,13 +221,15 @@ def _shell_targets(command: str, cwd: str) -> tuple[list[str], str]:
             redirect = ">" in tok and "(" not in tok
             if comment or redirect or tok == "<":
                 continue
+            while words and _ASSIGNMENT_RE.match(words[0]):
+                words.pop(0)
             name = os.path.basename(words[0]) if words else ""
             if name == "cd":
                 dest = next((expand(w, here) for w in words[1:] if not w.startswith("-")), here)
                 here = dest if os.path.isdir(dest) else here
             elif name not in _READ_ONLY_COMMANDS:
-                for w in words[1:]:
-                    if not w.startswith("-") and "://" not in w and "=" not in w and ("/" in w or "." in w):
+                for i, w in enumerate(words):
+                    if not w.startswith("-") and "://" not in w and "=" not in w and ("/" in w or (i > 0 and "." in w)):
                         add(w)
             words = []
         elif comment or tok.startswith("#"):
@@ -690,7 +694,7 @@ def run_hook_cli(
                 if prompt:
                     for p in db.match_prompt_references(prompt, current_project=proj.name if proj else "", limit=5):
                         parts.append(f"- [{p['kind']}] {p['id']} · {p['label']} ({p['path']}:{p['line']})")
-                if target_path or command:
+                if prompt or target_path or command:
                     t_paths = [expand(target_path, cwd or os.getcwd())] if target_path else []
                     for r in db.rules_for_paths(t_paths):
                         parts.append(f"- [rule] {r['rule_text']} ({r['rec_id']})")
