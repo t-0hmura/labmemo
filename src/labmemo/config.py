@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import _thread
 import contextlib
 import fcntl
 import json
@@ -219,30 +220,56 @@ def makedirs_for(path: str, *, shared: bool = False, sticky: bool = False, mode:
         os.chmod(path, mode)
 
 
+# Lock files this process holds: real path -> [thread lock, open file, depth]
+_HELD_LOCKS: dict[str, list[Any]] = {}
+_HELD_GUARD = _thread.allocate_lock()
+os.register_at_fork(after_in_child=_HELD_LOCKS.clear)  # a forked child holds none of its parent's locks
+
+
 @contextlib.contextmanager
 def locked_dir(directory: str, lock_name: str = ".record.lock", *, shared: bool | None = None) -> Iterator[str]:
-    """Acquire an NFS-compatible exclusive ``fcntl.lockf`` advisory lock in ``directory``."""
+    """Acquire an NFS-compatible exclusive ``fcntl.lockf`` advisory lock in ``directory``.
+
+    A nested call for the same lock file re-enters the lock already held: POSIX drops every lock a process holds on a
+    file as soon as any descriptor of that file is closed, so a second descriptor would release the outer lock.
+    Threads of one process take the lock in turn."""
     makedirs_for(directory, shared=bool(shared))
     lock_path = os.path.join(directory, lock_name)
+    with _HELD_GUARD:
+        held = _HELD_LOCKS.setdefault(os.path.realpath(lock_path), [_thread.RLock(), None, 0])
+    held[0].acquire()
     try:
+        if held[2] == 0:
+            try:
+                try:
+                    fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+                    with contextlib.suppress(OSError):
+                        os.fchmod(fd, new_entry_mode(directory, is_dir=False, lock=True))
+                except FileExistsError:
+                    fd = os.open(lock_path, os.O_RDWR)
+            except PermissionError as exc:
+                raise ConfigError(
+                    f"Cannot open lock file {lock_path}: check UNIX group/write permissions on {directory}"
+                ) from exc
+            f = os.fdopen(fd, "r+", encoding="utf-8")
+            try:
+                fcntl.lockf(f.fileno(), fcntl.LOCK_EX)
+            except BaseException:
+                f.close()
+                raise
+            held[1] = f
+        held[2] += 1
         try:
-            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
-            with contextlib.suppress(OSError):
-                os.fchmod(fd, new_entry_mode(directory, is_dir=False, lock=True))
-        except FileExistsError:
-            fd = os.open(lock_path, os.O_RDWR)
-    except PermissionError as exc:
-        raise ConfigError(
-            f"Cannot open lock file {lock_path}: check UNIX group/write permissions on {directory}"
-        ) from exc
-    f = os.fdopen(fd, "r+", encoding="utf-8")
-    try:
-        fcntl.lockf(f.fileno(), fcntl.LOCK_EX)
-        yield lock_path
+            yield lock_path
+        finally:
+            held[2] -= 1
+            if held[2] == 0:
+                f, held[1] = held[1], None
+                with contextlib.suppress(OSError):
+                    fcntl.lockf(f.fileno(), fcntl.LOCK_UN)
+                f.close()
     finally:
-        with contextlib.suppress(OSError):
-            fcntl.lockf(f.fileno(), fcntl.LOCK_UN)
-        f.close()
+        held[0].release()
 
 
 def atomic_write(
@@ -292,20 +319,23 @@ def atomic_write(
                 os.unlink(tmp_path)
 
 
-def _mount_fstypes() -> list[tuple[str, str]]:
-    mounts: list[tuple[str, str]] = []
-    if os.path.isfile("/proc/mounts"):
+def _mount_fstypes(table: str = "/proc/mounts") -> list[tuple[str, str]]:
+    """Mount points and their filesystem types, the longest mount point first.
+
+    An ``autofs`` row is only the trigger of an automounted directory, and the filesystem mounted over it is listed
+    later with the same mount point: the later row of a mount point wins and ``autofs`` rows are left out."""
+    mounted: dict[str, str] = {}
+    if os.path.isfile(table):
         try:
-            with open("/proc/mounts", encoding="utf-8", errors="replace") as fh:
+            with open(table, encoding="utf-8", errors="replace") as fh:
                 for line in fh:
                     parts = line.split()
-                    if len(parts) >= 3:
+                    if len(parts) >= 3 and parts[2].lower() != "autofs":
                         mnt = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[1])
-                        mounts.append((mnt, parts[2].lower()))
+                        mounted[mnt] = parts[2].lower()
         except OSError:
             pass
-    mounts.sort(key=lambda item: len(item[0]), reverse=True)
-    return mounts
+    return sorted(mounted.items(), key=lambda item: len(item[0]), reverse=True)
 
 
 def is_network_fs(path: str) -> bool:
@@ -725,11 +755,14 @@ class Workspace:
         for iso_name, iso_sp in self.shared_spaces.items():
             if not iso_sp.isolated or iso_name == target_space.name:
                 continue
-            if re.search(rf"\b{re.escape(iso_name)}/[A-Za-z0-9_-]+:(?:D|S)[-\w]+\b", text, re.I):
+            # Any record of the isolated vault: decisions, constraints, notes, bookshelf items, log entries
+            if re.search(rf"(?<![A-Za-z0-9_./-]){re.escape(iso_name)}/[A-Za-z0-9_.-]+:[A-Za-z0-9]", text, re.I):
                 raise ConfigError(
                     f"Clearance boundary: cannot reference isolated vault '{iso_name}' inside '{target_space.name}'"
                 )
-            if not is_within(target_space.root, iso_sp.root) and iso_sp.root in text:
+            if not is_within(target_space.root, iso_sp.root) and (
+                iso_sp.root in text or os.path.realpath(iso_sp.root) in text
+            ):
                 raise ConfigError(
                     f"Clearance boundary: contains path from isolated vault '{iso_name}'"
                 )
@@ -757,10 +790,18 @@ class Workspace:
         for tok in re.findall(r"(?:~/[A-Za-z0-9._/-]*|/[A-Za-z0-9._/-]+)", text):
             cleaned = tok.rstrip(".,;:)]}\"'")
             expanded = os.path.realpath(os.path.expanduser(cleaned))
-            if is_within(expanded, home) and not is_within(expanded, target_space.root):
+            if not is_within(expanded, home):
+                continue
+            if is_within(expanded, target_space.root):
+                # A copy of the vault under the home directory: the path differs for every member
+                rel = os.path.relpath(expanded, os.path.realpath(target_space.root))
                 raise ConfigError(
-                    f"Refusing shared write: contains private home path '{cleaned}' outside '{target_space.root}'"
+                    f"Refusing shared write: '{cleaned}' is a path under your home directory; "
+                    f"write it relative to the vault root ('{rel}')"
                 )
+            raise ConfigError(
+                f"Refusing shared write: contains private home path '{cleaned}' outside '{target_space.root}'"
+            )
 
 
 def _read_json_dict(path: str) -> dict[str, Any]:

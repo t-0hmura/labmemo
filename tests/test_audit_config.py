@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -149,6 +151,43 @@ class ModeTests(Base):
             atomic_write(os.path.join(d, "LOG.md"), "leak\n", within=d)
         with open(outside, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "private\n")
+
+    def test_automounted_network_directory_is_a_network_filesystem(self) -> None:
+        table = os.path.join(self.base, "mounts")
+        with open(table, "w", encoding="utf-8") as fh:
+            fh.write(
+                "/dev/sda1 / xfs rw 0 0\n"
+                "/etc/auto.data /data autofs rw,direct 0 0\n"
+                "/etc/auto.data /scratch autofs rw,direct 0 0\n"
+                "fileserver:/data /data nfs rw,vers=3 0 0\n"
+                "/dev/sdb1 /data/local\\040disk ext4 rw 0 0\n"
+            )
+        read_table = cfg._mount_fstypes
+        with mock.patch.object(cfg, "_mount_fstypes", lambda: read_table(table)):
+            self.assertTrue(cfg.is_network_fs("/data/alice/vault"))
+            self.assertFalse(cfg.is_network_fs("/data/local disk/index"))
+            self.assertFalse(cfg.is_network_fs("/scratch/alice"))
+            self.assertFalse(cfg.is_network_fs("/tmp/labmemo-1000"))
+
+    def test_nested_lock_keeps_the_outer_lock(self) -> None:
+        directory = self.mkdir("project", 0o755)
+        probe = (
+            "import fcntl, sys\n"
+            "with open(sys.argv[1], 'r+') as fh:\n"
+            "    try:\n"
+            "        fcntl.lockf(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "    except OSError:\n"
+            "        sys.exit(3)\n"
+        )
+
+        def free(lock_path: str) -> bool:
+            return subprocess.run([sys.executable, "-c", probe, lock_path], check=False).returncode == 0
+
+        with locked_dir(directory) as lock_path:
+            with locked_dir(directory):
+                self.assertFalse(free(lock_path))
+            self.assertFalse(free(lock_path))
+        self.assertTrue(free(lock_path))
 
     def test_index_directory_is_never_an_unchecked_fallback(self) -> None:
         with mock.patch.object(cfg, "is_network_fs", return_value=True):
@@ -321,6 +360,43 @@ class SharedConfigTests(Base):
         self.assertEqual(ws.resolve_project("solubility-qsar").space, "personal")
         self.assertEqual(ws.shared_spaces["chem-lab"].projects, {})
         self.assertTrue(any("invalid JSON" in w for w in ws.warnings))
+
+
+class SharedWriteTests(Base):
+    def test_any_record_of_an_isolated_vault_is_refused_elsewhere(self) -> None:
+        ws = self.workspace()
+        nda = os.path.join(self.base, "client-x")
+        init_workspace(shared_dir=nda, isolated=True)
+        mount_shared_space(ws, "client-x", nda, apply=True, isolated=True)
+        ws = load_workspace(self.p_cfg, cwd=self.qsar)
+        for ref in (
+            "client-x/contract:D-20261220-bob-4c1e",
+            "client-x/paper:paper/compound-z9",
+            "client-x/doc:knowhow-20261225-863489",
+            "client-x/contract:log:2026-12-25:f93ad6",
+            "client-x/contract:C1",
+        ):
+            for target in (ws.personal, ws.shared_spaces["chem-lab"]):
+                with self.subTest(ref=ref, target=target.name):
+                    with self.assertRaisesRegex(ConfigError, "isolated vault 'client-x'"):
+                        ws.check_shared_write(target, f"Follow {ref} for the salt form")
+        ws.check_shared_write(ws.shared_spaces["chem-lab"], "The client-x/y ratio of batch 3: 0.4")
+
+    def test_path_into_a_vault_under_the_home_directory_is_written_relative(self) -> None:
+        home = os.path.join(self.base, "home")
+        vault = os.path.join(home, "clones", "team-vault")
+        init_workspace(config_path=os.path.join(self.base, "personal", "config.json"), user="alice")
+        init_workspace(shared_dir=vault)
+        p_cfg = os.path.join(self.base, "personal", "config.json")
+        mount_shared_space(load_workspace(p_cfg), "team-vault", vault, apply=True)
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            ws = load_workspace(p_cfg, cwd=vault)
+            shared = ws.shared_spaces["team-vault"]
+            for text in (f"See {vault}/mol-prep/runs/x.csv", "See ~/clones/team-vault/mol-prep/runs/x.csv"):
+                with self.subTest(text=text):
+                    with self.assertRaisesRegex(ConfigError, "relative to the vault root .'mol-prep/runs/x.csv'"):
+                        ws.check_shared_write(shared, text)
+            ws.check_shared_write(shared, "See mol-prep/runs/x.csv and /nas/assays/plate7.csv")
 
 
 class DiscoveryTests(Base):
