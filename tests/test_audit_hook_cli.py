@@ -527,6 +527,27 @@ class AgyWorkspaceTests(AuditCase):
 
 
 class HookPreviewTests(AuditCase):
+    def test_command_preview_shows_the_file_rules_of_the_real_event(self) -> None:
+        for name in ("rebuild.sh", "clean.sh"):
+            atomic_write(os.path.join(self.proj, name), "#!/bin/sh\n")
+            self.add_rule(name, f"Rule of {name}.", title=f"Case {name}")
+        for n, (command, names) in enumerate(
+            (("./rebuild.sh", ["rebuild.sh"]), ("cat clean.sh && sh rebuild.sh", ["rebuild.sh"]), ("cat rebuild.sh", []))
+        ):
+            real = self.event(
+                "claude", self.proj, "PreToolUse", session_id=f"s{n}", tool_name="Bash", tool_input={"command": command}
+            )
+            _, preview, _ = self.cli("hook", "claude", "--dry-run", "--cwd", self.proj, "--command", command)
+            for name in ("rebuild.sh", "clean.sh"):
+                with self.subTest(command=command, rule=name):
+                    self.assertEqual(f"Rule of {name}." in real, name in names)
+                    self.assertEqual(f"Rule of {name}." in preview, name in names)
+        _, preview, _ = self.cli(
+            "hook", "claude", "--dry-run", "--cwd", self.proj, "--path", "clean.sh", "--command", "./rebuild.sh"
+        )
+        self.assertIn("Rule of clean.sh.", preview)
+        self.assertIn("Rule of rebuild.sh.", preview)
+
     def test_prompt_only_preview_names_the_task_rule(self) -> None:
         config_dir = os.path.dirname(self.cfg)
         atomic_write(os.path.join(config_dir, "RULES.md"), "# Rules\n\n## Splitting\n- split-marker\n")

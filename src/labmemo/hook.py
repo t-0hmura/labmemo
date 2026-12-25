@@ -715,7 +715,9 @@ def run_hook_cli(
                     for p in db.match_prompt_references(prompt, current_project=proj.name if proj else "", limit=5):
                         parts.append(f"- [{p['kind']}] {p['id']} · {p['label']} ({p['path']}:{p['line']})")
                 if prompt or target_path or command:
-                    t_paths = [expand(target_path, cwd or os.getcwd())] if target_path else []
+                    base = cwd or os.getcwd()
+                    t_paths = [expand(target_path, base)] if target_path else []
+                    t_paths += extract_tool_targets("Bash", {"command": command}, base)[0]
                     for r in db.rules_for_paths(t_paths):
                         parts.append(f"- [rule] {r['rule_text']} ({r['rec_id']})")
                     for sc in visible_scenes(ws, db, prompt=prompt, command=command, paths=t_paths, active_project=proj):
