@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     import zipfile
 
 from .config import ConfigError, atomic_write, expand, is_within
+from .text import split_lines
 
 SHELF_TYPES = ("paper", "thesis", "slides", "poster", "document", "form")
 SHELF_META_NAMES = ("SUMMARY.md", "ABSTRACT.md")
@@ -459,7 +460,7 @@ def extract_shelf_directory(
         meta_path = os.path.join(root_d, meta_fn)
         try:
             with open(meta_path, encoding="utf-8", errors="replace") as fh:
-                meta, _ = _parse_front_matter(fh.read().splitlines())
+                meta, _ = _parse_front_matter(split_lines(fh.read()))
         except OSError:
             meta = {}
         if meta.get("source_path"):

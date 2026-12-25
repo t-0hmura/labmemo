@@ -1098,6 +1098,21 @@ class ShelfUpdateTests(ShelfAndPromotionBase):
         self.assertEqual(text.count("\ndate: "), 1)
         self.assertEqual(w.db.get_record(rec["id"])["title"], "B")
 
+    def test_line_separators_inside_a_line_are_kept(self) -> None:
+        w = self.writer()
+        src = self.doc("draft.md", "Salt stripping\n")
+        rec = w.record_shelf(src, doc_type="paper", title="A")
+        line = "one\u2028two\x0cthree\x85four"
+        atomic_write(rec["summary_path"], self.read(rec["summary_path"]) + f"\n{line}\n")
+        w.record_shelf(src, doc_type="paper", title="B")
+        self.assertIn(f"\n{line}\n", self.read(rec["summary_path"]))
+        path = os.path.join(self.mol_prep, "DECISIONS.md")
+        atomic_write(path, self.read(path).replace("# mol-prep", "# mol-prep" + "\u2028" * 12, 1))
+        dec = w.decide("solubility-qsar", "Use ECFP4", "use ECFP4", title="Fingerprint")
+        w.promote(dec["id"], "chem-lab", to_project="mol-prep", direct=True, apply=True)
+        with self.assertRaisesRegex(WriteError, "already promoted"):
+            w.promote(dec["id"], "chem-lab", to_project="mol-prep")
+
     def test_summary_written_by_hand_is_not_replaced(self) -> None:
         w = self.writer()
         src = self.doc("draft.md", "Salt stripping\n")

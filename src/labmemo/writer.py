@@ -1153,7 +1153,7 @@ class Writer:
         if os.path.isfile(rec["path"]) and os.path.basename(rec["path"]) in SHELF_META_NAMES:
             return self._build_shelf_payload(rec, dest_sp, common)
 
-        note_meta, _ = _parse_front_matter(_read_text(rec["path"]).splitlines())
+        note_meta, _ = _parse_front_matter(_split_lines(_read_text(rec["path"])))
         return {
             **common,
             "mode": "knowledge",
@@ -1346,7 +1346,7 @@ class Writer:
             (dest_sp.name, payload["by"]),
         )
         for row in rows.fetchall():
-            lines = _read_text(row["path"]).splitlines()
+            lines = _split_lines(_read_text(row["path"]))
             # A decision carries its origin in its own lines, a note in the header above its text
             part = lines[row["line"] - 1 : row["end_line"]] if row["kind"] == "decision" else lines[: row["line"] - 1]
             origins = (re.match(r"\s*(?:-\s*)?(?:promoted_from|昇格元)\s*[:：]\s*(.+?)\s*$", ln) for ln in part)
@@ -1687,7 +1687,7 @@ def _require_active(rec: dict[str, Any]) -> None:
 
 def _shelf_fields(text: str) -> dict[str, str]:
     """Header fields of a ``SUMMARY.md``."""
-    return _parse_front_matter(text.splitlines())[0]
+    return _parse_front_matter(_split_lines(text))[0]
 
 
 def _shelf_meta_text(old: str, fields: dict[str, str], title: str, summary: str) -> str:
@@ -1696,7 +1696,7 @@ def _shelf_meta_text(old: str, fields: dict[str, str], title: str, summary: str)
     An empty field is removed. A new summary replaces the one that was filed before (`filed_summary` holds its hash);
     without such a summary it goes above the text that is there.
     """
-    lines = old.splitlines()
+    lines = _split_lines(old)
     old_fields, start = _parse_front_matter(lines)
     header, body = lines[1 : start - 1] if start else [], lines[start:]
     if not start and body and body[0].strip():
@@ -1707,7 +1707,7 @@ def _shelf_meta_text(old: str, fields: dict[str, str], title: str, summary: str)
     elif title:
         body[:0] = ["", f"# {title}"]
         h1 = 1
-    summary = "\n".join(summary.strip().splitlines())
+    summary = "\n".join(_split_lines(summary.strip()))
     if summary:
         rest = "\n".join(body[h1 + 1 :]).strip("\n")
         parts = rest.split("\n\n")
@@ -1717,7 +1717,7 @@ def _shelf_meta_text(old: str, fields: dict[str, str], title: str, summary: str)
         if k or f"\n\n{summary}\n\n" not in f"\n\n{rest}\n\n":
             fields = {**fields, "filed_summary": short_hash(summary, 12)}
             rest = "\n\n".join([summary, *parts[k:]])
-            body = [*body[: h1 + 1], "", *rest.splitlines()]
+            body = [*body[: h1 + 1], "", *_split_lines(rest)]
 
     out: list[str] = []
     left = dict(fields)
@@ -1729,7 +1729,7 @@ def _shelf_meta_text(old: str, fields: dict[str, str], title: str, summary: str)
             out.append(f"{key}: {value}")
     out.extend(f"{key}: {value}" for key, value in left.items() if value)
     text = "\n".join(["---", *out, "---", *body]).rstrip() + "\n"
-    if not _parse_front_matter(text.splitlines())[1]:
+    if not _parse_front_matter(_split_lines(text))[1]:
         raise WriteError("The header of this item's summary is too long to take another field: move some fields into the text")
     return text
 
@@ -1915,7 +1915,7 @@ def _discard_on_error() -> Iterator[list[str]]:
 
 def _split_attribution(body: str) -> tuple[str, str, bool]:
     """Split a decision body into its summary, the user's quoted words, and whether an agent made the choice."""
-    head, *rest = body.splitlines() or [""]
+    head, *rest = _split_lines(body) or [""]
     quote, by_agent, tail = "", False, ""
     m_agent = re.match(r"^(.+?)\s*·\s*[(（]\s*(?:by\s+)?agent[^()（）]*[)）]\s*(.*)$", head, re.I)
     m_quote = re.match(r"^(.+?)\s*·\s*[\"“「](.*)[\"”」]\s*((?:[(（][^()（）]*[)）]\s*)*)$", head)
