@@ -141,6 +141,23 @@ class HookFileTests(AuditSetupBase):
         guard_group = next(g for g in data["hooks"]["PreToolUse"] if g["hooks"][0]["command"] == GUARD_COMMAND)
         self.assertEqual(guard_group["matcher"], "Bash")
 
+    def test_own_command_with_one_word_options_is_replaced_and_removed(self) -> None:
+        init_workspace()
+        own = [
+            "labmemo --config=/c.json hook claude",
+            "labmemo --space=chem-lab --config=/c.json hook claude",
+            "/env/bin/python -P -m labmemo --space=chem-lab hook claude",
+            "labmemo --config /c.json --space=chem-lab hook claude",
+        ]
+        foreign = ["labmemo --config=/c.json hook claude | tee /tmp/x", "labmemo --config=/c.json check"]
+        for uninstall in (False, True):
+            entries = [{"hooks": [{"type": "command", "command": c}]} for c in own + foreign]
+            write(self.settings, {"hooks": {"UserPromptSubmit": entries}})
+            setup_client("claude", ws=load_workspace(), apply=True, uninstall=uninstall)
+            groups = read_json(self.settings)["hooks"]["UserPromptSubmit"]
+            left = [h["command"] for g in groups for h in g["hooks"]]
+            self.assertEqual(left, foreign + ([] if uninstall else [f"{self.exe} hook claude"]))
+
     def test_agy_group_keeps_foreign_handlers_and_enabled_flag(self) -> None:
         init_workspace()
         hooks_p = write(

@@ -631,7 +631,7 @@ def _installed_for_interpreter(package_dir: str) -> bool:
 
 def _is_own_hook(handler: Any) -> bool:
     """Whether a hook handler runs exactly ``labmemo [--config F] [--space S] hook CLIENT``, by script or by
-    ``python [-P] -m labmemo``."""
+    ``python [-P] -m labmemo``. An option and its value may be one word (``--config=F``)."""
     command = handler.get("command") if isinstance(handler, dict) else None
     if not isinstance(command, str):
         return False
@@ -647,8 +647,8 @@ def _is_own_hook(handler: Any) -> bool:
         rest = argv[1:]
     else:
         return False
-    while rest and rest[0] in ("--config", "--space"):
-        rest = rest[2:]
+    while rest and rest[0].split("=", 1)[0] in ("--config", "--space"):
+        rest = rest[1 if "=" in rest[0] else 2 :]
     return len(rest) == 2 and rest[0] == "hook" and rest[1] in CLIENTS
 
 
