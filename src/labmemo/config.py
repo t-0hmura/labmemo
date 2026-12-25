@@ -96,7 +96,7 @@ LEGACY_STORE_SKIP = frozenset({"cache", "state", "bookshelf", "knowledge", "skil
 NETWORK_FS_TYPES = frozenset(
     {
         "nfs", "nfs4", "lustre", "gpfs", "cifs", "smb", "smb3", "smbfs", "afs", "fuse.sshfs",
-        "beegfs", "ceph", "fuse.ceph", "glusterfs", "fuse.glusterfs", "9p",
+        "beegfs", "ceph", "fuse.ceph", "glusterfs", "fuse.glusterfs", "wekafs", "panfs", "9p",
     }
 )  # fmt: skip
 WORKER_ENV_VARS = ("LABMEMO_WORKER", "HARNESS_SUBAGENT", "SHIELD_WORKER")
@@ -506,9 +506,11 @@ class Workspace:
         warnings: list[str] | None = None,
         index_dir: str = "",
         restricted_unreadable: bool = False,
+        project_writes_off: bool = False,
     ) -> None:
         self.index_dir = index_dir
         self.restricted_unreadable = restricted_unreadable
+        self.project_writes_off = project_writes_off
         self.config_path = config_path
         self.user = user
         self.language = language
@@ -623,6 +625,12 @@ class Workspace:
         vault with ``for_write``; a project name wins over an alias. A name that matches nothing is unknown: it is
         never read as a path below the current directory. A project hidden from the caller resolves as unknown.
         """
+        if for_write and self.project_writes_off:
+            raise ConfigError(
+                f"{self.config_path} sets \"write_project_files\": false (labmemo 0.1 kept records in its store). "
+                "labmemo 0.2 writes AGENTS.md, DECISIONS.md and LOG.md in the project directory: "
+                "remove the key to allow that"
+            )
         target = name_or_path.strip()
         if space and space != "all":
             cand_spaces = self.visible_spaces(space)
@@ -693,17 +701,20 @@ class Workspace:
         return best
 
     def is_excluded(self, path: str) -> bool:
-        """Personal ``excludes`` ALWAYS take priority across every vault."""
+        """Personal ``excludes`` ALWAYS take priority across every vault. An entry is a path (it excludes what lies
+        inside it) or a glob (it excludes what matches it and what lies inside a match)."""
         real = os.path.realpath(path)
-        for ex in self.personal_excludes:
-            if is_within(real, ex):
-                return True
-        for sp in self.shared_spaces.values():
-            if is_within(real, sp.root):
-                for ex in sp.excludes:
-                    if is_within(real, ex):
-                        return True
-        return False
+
+        def hit(ex: str) -> bool:
+            if not any(c in ex for c in "*?["):
+                return is_within(real, ex)
+            from fnmatch import fnmatchcase
+
+            return fnmatchcase(real, ex) or fnmatchcase(real, ex.rstrip(os.sep) + os.sep + "*")
+
+        if any(hit(ex) for ex in self.personal_excludes):
+            return True
+        return any(is_within(real, sp.root) and any(hit(ex) for ex in sp.excludes) for sp in self.shared_spaces.values())
 
     def space_db_path(self, space_name: str) -> str:
         """Return the dedicated host-local SQLite file path for vault ``space_name`` (`0600`)."""
@@ -1074,8 +1085,8 @@ def _populate_space_sources(
 
     if isinstance(raw.get("exclude_paths"), list) and not enforce_root:
         for item in raw["exclude_paths"]:
-            if isinstance(item, str) and not any(c in item for c in "*?["):
-                p = expand(item, base)
+            if isinstance(item, str) and item.strip():
+                p = expand(item, base)  # may hold a glob (`~/notes/private*`), see Workspace.is_excluded
                 if p not in sp.excludes:
                     sp.excludes.append(p)
 
@@ -1434,4 +1445,5 @@ def load_workspace(
         warnings=warnings,
         index_dir=expand(str(raw.get("index_dir") or raw.get("cache_dir")), base) if (raw.get("index_dir") or raw.get("cache_dir")) else "",
         restricted_unreadable=bool(r_unreadable),
+        project_writes_off=raw.get("write_project_files") is False,
     )

@@ -504,6 +504,31 @@ class PersonalConfigTests(Base):
                     self.assertNotIn(os.path.join(home, ".labmemo", "cache"), sp.knowledge)
                     self.assertNotIn(os.path.join(home, ".labmemo"), sp.knowledge)
 
+    def test_settings_of_a_0_1_configuration_keep_their_effect_or_stop_the_write(self) -> None:
+        p_cfg = os.path.join(self.base, "custom", "config.json")
+        notes = self.mkdir("notes", 0o755)
+        for name in ("private-2026", "private", "public"):
+            os.makedirs(os.path.join(notes, name))
+        work = self.mkdir("work-a", 0o755)
+        os.makedirs(os.path.dirname(p_cfg))
+        with open(p_cfg, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "projects": {"work-a": work},
+                    "exclude_paths": [os.path.join(notes, "private*"), os.path.join(notes, "public", "drafts")],
+                    "write_project_files": False,
+                },
+                fh,
+            )
+        ws = load_workspace(p_cfg, cwd=work)
+        self.assertTrue(ws.is_excluded(os.path.join(notes, "private-2026", "a.md")))
+        self.assertTrue(ws.is_excluded(os.path.join(notes, "private")))
+        self.assertTrue(ws.is_excluded(os.path.join(notes, "public", "drafts", "b.md")))
+        self.assertFalse(ws.is_excluded(os.path.join(notes, "public", "c.md")))
+        self.assertEqual(ws.resolve_project("work-a").name, "work-a")
+        with self.assertRaisesRegex(ConfigError, "write_project_files"):
+            ws.resolve_project("work-a", for_write=True)
+
     def test_legacy_hook_setting_of_another_type_is_ignored(self) -> None:
         p_cfg = os.path.join(self.base, "custom", "config.json")
         os.makedirs(os.path.dirname(p_cfg))
