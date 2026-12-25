@@ -327,6 +327,7 @@ def parse_track_file(space: str, proj: ProjectSpec, path: str, decisions_project
         sections.append((cur_head, cur_start, len(lines), cur_lines))
 
     summary_parts: list[str] = []
+    todo_parts: list[tuple[str, int, int, str]] = []
     seen: dict[str, RecordRow] = {}
     c_idx = 0
     for head, s_line, e_line, body in sections:
@@ -367,26 +368,31 @@ def parse_track_file(space: str, proj: ProjectSpec, path: str, decisions_project
                 pf.records.append(seen[rid])
                 pf.edges.extend(extract_text_edges(rid, ctext, space, proj.name, decisions_project))
         elif TODO_HEAD_RE.match(head):
-            rid = _qualify_id(space, proj.name, "todo")
-            pf.records.append(
-                RecordRow(
-                    id=rid,
-                    space=space,
-                    project=proj.name,
-                    kind="todo",
-                    status="active",
-                    date="",
-                    author="",
-                    title=f"{proj.name}: {head}",
-                    body=text_body,
-                    path=path,
-                    line=s_line,
-                    end_line=e_line,
-                )
-            )
-            pf.edges.extend(extract_text_edges(rid, text_body, space, proj.name, decisions_project))
+            todo_parts.append((head, s_line, e_line, text_body))
         elif PURPOSE_HEAD_RE.match(head) or STATE_HEAD_RE.match(head):
             summary_parts.append(f"## {head}\n{text_body}")
+
+    if todo_parts:
+        rid = _qualify_id(space, proj.name, "todo")
+        single = len(todo_parts) == 1
+        joined = "\n\n".join(text if single else f"## {head}\n{text}" for head, _, _, text in todo_parts)
+        pf.records.append(
+            RecordRow(
+                id=rid,
+                space=space,
+                project=proj.name,
+                kind="todo",
+                status="active",
+                date="",
+                author="",
+                title=f"{proj.name}: {' / '.join(head for head, _, _, _ in todo_parts)}",
+                body=joined,
+                path=path,
+                line=todo_parts[0][1],
+                end_line=todo_parts[-1][2],
+            )
+        )
+        pf.edges.extend(extract_text_edges(rid, joined, space, proj.name, decisions_project))
 
     if summary_parts:
         rid = _qualify_id(space, proj.name, "status")
@@ -701,9 +707,9 @@ def parse_log_file(
                 rule_text = mr.group(1).strip()
             mo = ON_BULLET_RE.match(bl)
             if mo:
-                raw_on = mo.group(1).strip()
-                if raw_on.lower() not in ("none", "なし", "-"):
-                    on_targets.extend(x.strip() for x in re.split(r"[,、]+", raw_on) if x.strip())
+                # A target may stand in Markdown code marks (`Makefile`)
+                targets = [x.strip().strip("`").strip() for x in re.split(r"[,、]+", mo.group(1))]
+                on_targets.extend(x for x in targets if x and x.lower() not in ("none", "なし", "-"))
 
         pf.records.append(
             RecordRow(
@@ -1066,6 +1072,7 @@ def parse_catalog_tsv(space: str, path: str) -> ParsedFile:
     i_doi = col("doi")
     i_path = col("path", "file")
     shelf_dir = os.path.dirname(path)
+    seen: dict[str, RecordRow] = {}
 
     for lno, row in enumerate(lines[1:], start=2):
         if not row.strip() or row.lstrip().startswith("#"):
@@ -1084,22 +1091,23 @@ def parse_catalog_tsv(space: str, path: str) -> ParsedFile:
         title = cols[i_title].strip() if 0 <= i_title < len(cols) and cols[i_title].strip() else slug
         doi = cols[i_doi].strip().lower() if 0 <= i_doi < len(cols) else ""
         rid = f"{space}/paper:{slug}" if space != "personal" else f"paper:{slug}"
-        pf.records.append(
-            RecordRow(
-                id=rid,
-                space=space,
-                project="",
-                kind="paper",
-                status="active",
-                date="",
-                author="",
-                title=title,
-                body="\t".join(cols),
-                path=path,
-                line=lno,
-                end_line=lno,
-            )
+        if not pf.claim_id(seen, rid, "active", lno):
+            continue
+        seen[rid] = RecordRow(
+            id=rid,
+            space=space,
+            project="",
+            kind="paper",
+            status="active",
+            date="",
+            author="",
+            title=title,
+            body="\t".join(cols),
+            path=path,
+            line=lno,
+            end_line=lno,
         )
+        pf.records.append(seen[rid])
         pf.names.append(NameRow(normalize(slug), "paper", rid, space, title, path))
         if doi:
             pf.names.append(NameRow(doi, "doi", rid, space, title, path))

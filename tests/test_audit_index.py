@@ -309,6 +309,33 @@ class RefreshTests(IndexCase):
             db.refresh(min_interval_sec=30.0)
             self.assertEqual(db.search("proprietary"), [])
 
+    def test_premises_of_a_cold_cache_with_a_space_filter(self) -> None:
+        lab = self.vault("chem-lab", "mol-prep")
+        atomic_write(os.path.join(lab, "mol-prep", "DECISIONS.md"), '# d\n\n## P\nD1 2026-12-20 · Strip salts · "ok"\n')
+        self.write(
+            "work", "solubility-qsar", "DECISIONS.md",
+            text='# d\n\n## P\nD1 2026-12-20 · Use the split · "ok"\n  - depends: chem-lab/mol-prep:D1\n'
+            'D2 2026-12-21 · Use the scaler · "ok"\n  - depends: chem-lab/mol-prep:D9\n',
+        )
+        with MemoDB(self.workspace()) as db:
+            db.refresh(space="personal")
+            self.assertEqual([db.get_record(f"solubility-qsar:D{n}")["stale_premise"] for n in (1, 2)], [0, 1])
+
+    def test_connection_follows_the_index_path_of_a_vault(self) -> None:
+        ws = self.workspace()
+        with MemoDB(ws) as db:
+            db.refresh()
+            old_path = ws.space_db_path("personal")
+            new = self.write("work", "virtual-screen", "AGENTS.md", text="# v\n\n## State\n- docking grid\n")
+            ws.personal.projects["virtual-screen"] = ProjectSpec("virtual-screen", "personal", os.path.dirname(new))
+            new_path = ws.space_db_path("personal")
+            self.assertNotEqual(new_path, old_path)
+            db.refresh()
+            self.assertEqual(len(db.search("docking grid")), 1)
+            self.assertEqual(db.connect("personal").execute("PRAGMA database_list").fetchone()["file"], new_path)
+            with contextlib.closing(sqlite3.connect(old_path)) as old:
+                self.assertEqual(old.execute("SELECT COUNT(*) FROM records WHERE project = 'virtual-screen'").fetchone()[0], 0)
+
     def test_premises_follow_the_mounted_vaults(self) -> None:
         lab = self.vault("chem-lab", "mol-prep")
         atomic_write(os.path.join(lab, "mol-prep", "DECISIONS.md"), '# d\n\n## P\nD1 2026-12-20 · Strip salts · "ok"\n')
@@ -384,6 +411,33 @@ class DuplicateTests(IndexCase):
             self.assertEqual(db.integrity_check()["duplicate_ids"], [])
 
 
+    def test_open_work_sections_share_one_record(self) -> None:
+        self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD1 2026-12-01 · Use scaffolds · "a"\n')
+        self.write(
+            "work", "solubility-qsar", "AGENTS.md",
+            text="# q\n\n## Open work\n1. Recheck solubility-qsar:D1\n\n## State\n- running\n\n## Future work\n1. Macrocycle benchmark\n",
+        )
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            rec = db.get_record("solubility-qsar:todo")
+            self.assertEqual((rec["line"], rec["end_line"]), (3, 10))
+            self.assertIn("Recheck", rec["body"])
+            self.assertEqual([h["id"] for h in db.search("macrocycle")], ["solubility-qsar:todo"])
+            self.assertEqual([o["dst_id"] for o in db.refs_of("solubility-qsar:todo")["outgoing"]], ["solubility-qsar:D1"])
+            self.assertEqual(db.integrity_check()["duplicate_ids"], [])
+
+    def test_repeated_catalog_slug_keeps_the_first_row(self) -> None:
+        self.write(
+            "shelf", "CATALOG.tsv",
+            text="id\ttitle\tdoi\nyang2019\tLearned representations\t10.1000/a\nyang2019\tSecond row\t10.1000/b\nshen2020\tOther\t10.1000/c\n",
+        )
+        with MemoDB(self.workspace(bookshelves=[os.path.join(self.base, "shelf")])) as db:
+            db.refresh()
+            self.assertEqual(db.get_record("paper:yang2019")["title"], "Learned representations")
+            self.assertEqual([p["id"] for p in db.match_prompt_references("see 10.1000/a")], ["paper:yang2019"])
+            self.assertEqual(db.match_prompt_references("see 10.1000/b"), [])
+            self.assertEqual(len(db.integrity_check()["duplicate_ids"]), 1)
+
     def test_used_copy_does_not_depend_on_the_order_of_updates(self) -> None:
         dec = os.path.join(self.qsar, "DECISIONS.md")
         self.write("work", "solubility-qsar", "log", "decisions_replaced.md", text='# r\n\nD5 2026-12-19 · Use the time split · "c"\n')
@@ -428,6 +482,21 @@ class SearchTests(IndexCase):
                 self.assertEqual([h["id"] for h in db.search(q)], ["doc:d.md:lead"], q)
         # Voiced kana keep their marks
         self.assertNotIn("カキ", units("ガギ"))
+
+    def test_hiragana_terms_are_found_before_a_particle(self) -> None:
+        self.write("k", "a.md", text="# A\n結晶の位置ずれを確認し、格子のひずみを測定する。\n")
+        self.write("k", "b.md", text="# B\n解析ずみの試料をまとめる。応答が遅いので再測定する。\n")
+        self.write("k", "c.md", text="# C\nスケーラの学習に使う骨格分割\n")
+        with MemoDB(self.workspace(knowledge=[os.path.join(self.base, "k")])) as db:
+            db.refresh()
+            first = lambda q: [h["id"] for h in db.search(q)][:1]  # noqa: E731
+            for q in ("ひずみ", "ずれ", "ひずみを", "ずれを", "位置ずれ", "格子のひずみ"):
+                self.assertEqual(first(q), ["doc:a.md:lead"], q)
+            self.assertEqual({h["id"] for h in db.search("ずみ")}, {"doc:a.md:lead", "doc:b.md:lead"})
+            self.assertEqual(first("遅い"), ["doc:b.md:lead"])
+            for q in ("スケーラ", "骨格", "骨"):
+                self.assertEqual([h["id"] for h in db.search(q)], ["doc:c.md:lead"], q)
+            self.assertEqual(db.search("の"), [])
 
     def test_one_letter_fragments_are_not_searched(self) -> None:
         for q in ("D-MPNN", "ωB97X-D"):
@@ -515,6 +584,19 @@ class DatabaseFileTests(IndexCase):
             for th in threads:
                 th.join()
         self.assertEqual(errors, [])
+
+    def test_index_files_are_private_under_a_common_umask(self) -> None:
+        old = os.umask(0o022)
+        try:
+            os.makedirs(self.cache, mode=0o755)
+            path = os.path.join(self.cache, "vault-x.sqlite")
+            with contextlib.closing(db_mod._open_single_vault_db(path)) as conn:
+                conn.execute("INSERT INTO meta(k, v) VALUES ('a', 'b')")
+                conn.commit()
+                modes = {sfx: oct(os.stat(path + sfx).st_mode & 0o777) for sfx in ("", "-wal", "-shm")}
+        finally:
+            os.umask(old)
+        self.assertEqual(modes, {"": "0o600", "-wal": "0o600", "-shm": "0o600"})
 
     def test_busy_database_is_not_discarded(self) -> None:
         path = os.path.join(self.base, "cache", "vault-x.sqlite")
@@ -764,6 +846,21 @@ class GraphAndRuleTests(IndexCase):
             # A personal working copy of a shared project receives the shared rules as well
             self.assertIn("Rebuild from scratch in chem-lab.", texts(os.path.join(self.prep, "Makefile")))
             self.assertIn("Personal habit.", texts(os.path.join(self.prep, "Makefile")))
+
+    def test_code_marks_around_rule_targets(self) -> None:
+        for name in ("Makefile", "scripts/featurize.py", "runs/a.csv"):
+            self.write("work", "mol-prep", *name.split("/"), text="x\n")
+        self.write(
+            "work", "mol-prep", "LOG.md",
+            text="# L\n\n## 2026-12-24 incident: Build\n- Rule: Rebuild from scratch.\n- On: `Makefile`, ``scripts/featurize.py``、`runs/`\n\n"
+            "## 2026-12-23 incident: Habit\n- Rule: Ask first.\n- On: `none`\n",
+        )
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            for name in ("Makefile", "scripts/featurize.py", "runs/a.csv"):
+                hits = db.rules_for_paths([os.path.join(self.prep, *name.split("/"))])
+                self.assertEqual([r["rule_text"] for r in hits], ["Rebuild from scratch."], name)
+            self.assertEqual(db.integrity_check()["broken_rule_paths"], [])
 
     def test_rule_note_carries_its_instruction_and_edge(self) -> None:
         self.write(

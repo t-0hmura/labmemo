@@ -11,7 +11,7 @@ _IDENT_TOK = re.compile(r"[A-Za-z0-9\u0370-\u03ff]+(?:[-_./:][A-Za-z0-9\u0370-\u
 _KANJI_OKU = re.compile(r"[\u4E00-\u9FFF][\u3040-\u309F]{1,3}")
 # Contiguous Kanji or Katakana (including prolonged sound mark ー) for overlapping character 2-grams + unigrams
 _CJK_RUN = re.compile(r"[\u30A0-\u30FF\u4E00-\u9FFF\u3400-\u4DBF]+")
-# Contiguous Hiragana runs (>= 2 chars)
+# Contiguous Hiragana runs (>= 2 chars) for overlapping character 2-grams
 _HIRA_RUN = re.compile(r"[\u3040-\u309F]{2,}")
 
 _FTS_SAFE = re.compile(r"[^0-9a-z\u0370-\u03ff\u3040-\u30ff\u3400-\u9fff]+")
@@ -118,12 +118,10 @@ def units(text: str, *, include_unigrams: bool = True) -> list[str]:
                 for ch in run:
                     out.append(ch)
     for m in _HIRA_RUN.finditer(norm):
+        # Always 2-grams, so that a term is found whatever particle follows it ("ひずみ" in "ひずみを")
         run = m.group(0)
-        if len(run) <= 3:
-            out.append(run)
-        else:
-            for i in range(len(run) - 1):
-                out.append(run[i : i + 2])
+        for i in range(len(run) - 1):
+            out.append(run[i : i + 2])
     return list(dict.fromkeys(out))
 
 

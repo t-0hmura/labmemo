@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from typing import Any, Iterator
     from .parse import ParsedFile
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 STALE_DB_DAYS = 7
 
 # Search order: BM25, with this factor for the kinds that state what to do, so that they win near ties only
@@ -221,6 +221,10 @@ def _open_single_vault_db(db_path: str) -> sqlite3.Connection:
         if conn is not None:
             return conn
         _discard_sqlite_files(db_path)
+        # SQLite gives the -wal and -shm files the mode of the database file, so that file is private from the start
+        fd = os.open(db_path, os.O_CREAT | os.O_RDWR, 0o600)
+        os.fchmod(fd, 0o600)
+        os.close(fd)
         conn = sqlite3.connect(db_path, timeout=30.0)
         try:
             conn.row_factory = sqlite3.Row
@@ -234,10 +238,6 @@ def _open_single_vault_db(db_path: str) -> sqlite3.Connection:
         except sqlite3.Error:
             conn.close()
             raise
-        try:
-            os.chmod(db_path, 0o600)
-        except OSError:
-            pass
         return conn
 
 
@@ -265,20 +265,34 @@ class MemoDB:
         self.ws = ws
         self._override_path = db_path
         self.path = db_path or ws.index_db_path()
-        self._conns: dict[str, sqlite3.Connection] = {}
+        self._conns: dict[str, tuple[str, str, sqlite3.Connection]] = {}  # vault: (signature, index path, connection)
 
     def _db_path_for(self, sp_name: str) -> str:
         if self._override_path:
             return self._override_path
         return self.ws.space_db_path(sp_name)
 
-    def connect(self, space_name: str | None = None) -> sqlite3.Connection:
-        sp_key = space_name or (self.ws.active_space if self.ws.active_space in self.ws.spaces else "personal")
+    def _open(self, space_name: str | None = None) -> tuple[str, sqlite3.Connection]:
+        """``(index path, connection)`` of a vault.
+
+        The index path follows the vault's projects and directories; when these change, the new index is opened."""
+        name = space_name or (self.ws.active_space if self.ws.active_space in self.ws.spaces else "personal")
         if self._override_path:
-            sp_key = "__override__"
-        if sp_key not in self._conns:
-            self._conns[sp_key] = _open_single_vault_db(self._db_path_for(space_name or sp_key))
-        return self._conns[sp_key]
+            name, signature = "__override__", self._override_path
+        else:
+            signature = self.ws.spaces[name].db_signature()
+        cached = self._conns.get(name)
+        if cached is not None and cached[0] == signature:
+            return cached[1], cached[2]
+        if cached is not None:
+            del self._conns[name]
+            cached[2].close()
+        path = self._db_path_for(name)
+        self._conns[name] = (signature, path, _open_single_vault_db(path))
+        return path, self._conns[name][2]
+
+    def connect(self, space_name: str | None = None) -> sqlite3.Connection:
+        return self._open(space_name)[1]
 
     def _visible_conns(self, space_filter: str | None = None) -> list[tuple[Space, sqlite3.Connection]]:
         spaces = self.ws.visible_spaces(space_filter)
@@ -288,7 +302,7 @@ class MemoDB:
         return [(sp, self.connect(sp.name)) for sp in spaces]
 
     def close(self) -> None:
-        for conn in list(self._conns.values()):
+        for _, _, conn in list(self._conns.values()):
             try:
                 conn.close()
             except sqlite3.Error:
@@ -328,8 +342,7 @@ class MemoDB:
             return totals
 
         for sp in target_spaces:
-            conn = self.connect(sp.name)
-            db_p = self._db_path_for(sp.name)
+            db_p, conn = self._open(sp.name)
             st = self._refresh_vault_group([sp], conn, db_p, min_interval_sec)
             for k in totals:
                 totals[k] += st[k]
@@ -442,8 +455,13 @@ class MemoDB:
         """Set ``stale_premise`` of personal records from the active records of the mounted, non-isolated vaults.
 
         Runs again when one of these indexes or the set of mounted vaults changed since the last run."""
-        p_conn = self.connect("personal")
+        p_path, p_conn = self._open("personal")
         vaults = [self.ws.personal, *(sp for sp in self.ws.shared_spaces.values() if not sp.isolated)]
+        # An index that was never filled says nothing about its vault's records
+        for sp in vaults:
+            path, conn = self._open(sp.name)
+            if not _meta(conn, "last_sync"):
+                self._refresh_vault_group([sp], conn, path, 0.0)
         state = " ".join(f"{sp.name}={_meta(self.connect(sp.name), 'changed_at')}" for sp in vaults)
         if _meta(p_conn, "premise_state") == state:
             return
@@ -453,7 +471,7 @@ class MemoDB:
             rows = self.connect(sp.name).execute("SELECT id FROM records WHERE status = 'active'")
             active_ids.update(row["id"].lower() for row in rows)
 
-        with _index_lock(self._db_path_for("personal")):
+        with _index_lock(p_path):
             with p_conn:
                 stale: dict[str, tuple[int, int]] = {}
                 for row in p_conn.execute(
@@ -1169,11 +1187,12 @@ class MemoDB:
                 if rl["abs_path"] and not os.path.exists(rl["abs_path"]) and not self.ws.is_hidden_for_caller(rl["path"]):
                     broken_rules.append(f"{rl['rec_id']}: rule target does not exist: {rl['rel_path'] or rl['abs_path']}")
 
-            # Log entries carry a content hash, so equal IDs there are copies; a catalog row may repeat an entry's ID
+            # Log entries carry a content hash, so equal IDs there are copies; a catalog row may repeat the ID of an
+            # entry with its own folder, but not that of another row
             for d in conn.execute(
                 "SELECT d.rec_id, d.line, f.path, r.path AS used_path, r.line AS used_line "
                 "FROM duplicates d JOIN files f ON f.file_id = d.file_id JOIN records r ON r.id = d.rec_id "
-                "WHERE r.kind NOT IN ('log', 'incident') AND f.role != 'catalog' ORDER BY f.path, d.line"
+                "WHERE r.kind NOT IN ('log', 'incident') AND (f.role != 'catalog' OR r.file_id = d.file_id) ORDER BY f.path, d.line"
             ).fetchall():
                 if self.ws.is_hidden_for_caller(d["path"]) or self.ws.is_hidden_for_caller(d["used_path"]):
                     continue
