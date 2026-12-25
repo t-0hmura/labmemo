@@ -14,6 +14,7 @@ import time
 import unittest
 from unittest import mock
 
+from labmemo.__main__ import _fast_main
 from labmemo.cli import main
 from labmemo.config import ConfigError, Workspace, atomic_write, load_workspace
 from labmemo.db import MemoDB
@@ -251,6 +252,19 @@ class ToolTargetTests(AuditCase):
         ):
             with self.subTest(command=command):
                 self.assertEqual(sorted(self.targets("Bash", command=command)), expected)
+
+    def test_words_naming_an_existing_file_or_directory(self) -> None:
+        for command, expected in (
+            ("sed -i s/ok/no/ Makefile", ["Makefile"]),
+            ("cd scripts && touch f.py Makefile", ["scripts/f.py"]),
+            ("rm -r scripts missing", ["scripts"]),
+            ("Makefile", []),
+            ("cat Makefile", []),
+            ("echo scripts/f.py uses the Makefile", []),
+            ("printf '%s' Makefile > data/out.csv", ["data/out.csv"]),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.targets("Bash", command=command), expected)
 
     def test_rule_for_a_file_run_directly_in_every_client(self) -> None:
         atomic_write(os.path.join(self.proj, "rebuild.sh"), "#!/bin/sh\n")
@@ -493,6 +507,25 @@ class HookFailureTests(AuditCase):
         self.assertIn("LABMEMO_PYTHON", err)
 
 
+class AgyWorkspaceTests(AuditCase):
+    def test_workspace_path_stands_in_for_a_missing_cwd(self) -> None:
+        payload = {"hookEventName": "SessionStart", "conversationId": "c1"}
+        for extra, expected in (
+            ({"workspacePaths": [self.proj, self.base]}, self.proj),
+            ({"cwd": "", "workspacePaths": [self.proj]}, self.proj),
+            ({"cwd": self.base, "workspacePaths": [self.proj]}, self.base),
+            ({"workspacePaths": []}, os.getcwd()),
+            ({"workspacePaths": "x"}, os.getcwd()),
+            ({"workspacePaths": [None]}, os.getcwd()),
+        ):
+            with self.subTest(extra=extra):
+                self.assertEqual(normalize_client_event("agy", {**payload, **extra})["cwd"], expected)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run_hook_cli("agy", config_path=self.cfg, stdin_text=json.dumps({**payload, "workspacePaths": [self.proj]}))
+        self.assertIn("solubility-qsar", out.getvalue())
+
+
 class HookPreviewTests(AuditCase):
     def test_prompt_only_preview_names_the_task_rule(self) -> None:
         config_dir = os.path.dirname(self.cfg)
@@ -594,6 +627,45 @@ class CommandLineTests(AuditCase):
                     self.assertEqual((rc, out), (2, ""))
                     self.assertIn(target, err)
         self.assertIn("Keep raw data", self.cli("show", "scripts/new.py", cwd=self.proj)[1])
+
+    def test_show_of_a_subdirectory_prints_its_rules(self) -> None:
+        scripts = os.path.join(self.proj, "scripts")
+        os.makedirs(scripts)
+        self.add_rule("scripts/", "Run batch scripts with --dry first.")
+        for target, cwd in (("scripts/", self.proj), ("scripts", self.proj), (scripts, self.base), (".", scripts)):
+            with self.subTest(target=target):
+                rc, out, err = self.cli("show", target, "--json", cwd=cwd)
+                self.assertEqual(rc, 0, err)
+                item = json.loads(out)[0]
+                self.assertEqual(item["type"], "path")
+                self.assertEqual([r["rule_text"] for r in item["rules"]], ["Run batch scripts with --dry first."])
+        for target, cwd in ((".", self.proj), (self.proj + "/", self.base), ("solubility-qsar", scripts), ("..", scripts)):
+            with self.subTest(target=target):
+                self.assertEqual(json.loads(self.cli("show", target, "--json", cwd=cwd)[1])[0]["type"], "project")
+
+    def test_global_options_with_an_equals_sign(self) -> None:
+        os.environ["LABMEMO_CONFIG"] = os.path.join(self.base, "no-such", "config.json")
+        self.addCleanup(os.environ.__setitem__, "LABMEMO_CONFIG", self.cfg)
+        self.assertEqual(self.cli(f"--config={self.cfg}", "record", "decide", "solubility-qsar", "Use ECFP4", "ECFP4")[0], 0)
+        payload = json.dumps({"hook_event_name": "SessionStart", "session_id": "s1", "cwd": self.proj, "source": "startup"})
+        for prefix in (
+            ("--config", self.cfg, "--space", "personal"),
+            (f"--config={self.cfg}", "--space=personal"),
+            ("--space=personal", "--config", self.cfg),
+        ):
+            for command in (("decisions", "solubility-qsar"), ("history", "solubility-qsar", "D1")):
+                with self.subTest(prefix=prefix, command=command):
+                    rc, out, err = self.cli(*prefix, *command)
+                    self.assertEqual(rc, 0, err)
+                    self.assertIn("solubility-qsar:D1", out)
+            for entry in (main, lambda argv: _fast_main()):
+                with self.subTest(prefix=prefix, entry=entry), mock.patch("labmemo.cli.build_parser") as slow_path:
+                    argv, out = [*prefix, "hook", "claude"], io.StringIO()
+                    with mock.patch.object(sys, "argv", ["labmemo", *argv]), mock.patch.object(sys, "stdin", io.StringIO(payload)):
+                        with contextlib.redirect_stdout(out):
+                            self.assertEqual(entry(argv), 0)
+                    slow_path.assert_not_called()
+                    self.assertIn("solubility-qsar", out.getvalue())
 
     def test_legacy_history_and_dependents_accept_both_id_forms(self) -> None:
         self.assertEqual(self.cli("record", "decide", "solubility-qsar", "Use ECFP4", "use ECFP4")[0], 0)

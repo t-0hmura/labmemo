@@ -12,7 +12,7 @@ from typing import Any
 from . import __version__
 from .config import ConfigError, ProjectSpec, Space, Workspace, expand, load_workspace
 from .db import MemoDB
-from .hook import build_project_brief, run_hook_cli, visible_scenes
+from .hook import build_project_brief, run_hook_cli, split_global_options, visible_scenes
 from .setup import (
     check_workspace,
     init_workspace,
@@ -40,18 +40,7 @@ _LEGACY_REWRITES = {
 
 def _fast_hook(argv: list[str]) -> int | None:
     """Bypass full argparse construction on standard client hook invocations (`<25 ms` startup)."""
-    cfg: str | None = None
-    sp: str | None = None
-    i = 0
-    while i < len(argv):
-        if argv[i] == "--config" and i + 1 < len(argv):
-            cfg = argv[i + 1]
-            i += 2
-        elif argv[i] == "--space" and i + 1 < len(argv):
-            sp = argv[i + 1]
-            i += 2
-        else:
-            break
+    i, cfg, sp = split_global_options(argv)
     rest = argv[i:]
     if len(rest) == 2 and rest[0] == "hook" and rest[1] in ("claude", "codex", "agy"):
         return run_hook_cli(rest[1], config_path=cfg, space=sp)
@@ -72,18 +61,10 @@ def _legacy_id(tail: list[str]) -> list[str]:
 
 
 def _rewrite_legacy_argv(argv: list[str]) -> list[str]:
-    prefix: list[str] = []
-    i = 0
-    while i < len(argv):
-        if argv[i] in ("--config", "--space") and i + 1 < len(argv):
-            prefix.extend(argv[i : i + 2])
-            i += 2
-        elif argv[i] in ("-V", "--version", "-h", "--help"):
-            return argv
-        else:
-            break
+    i = split_global_options(argv)[0]
     if i >= len(argv):
         return argv
+    prefix = argv[:i]
     cmd = argv[i]
     tail = argv[i + 1 :]
     if cmd in _LEGACY_REWRITES:
@@ -329,9 +310,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _parse_args(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
     """Parse ``argv``; the body lines of ``record incident`` may stand before, between, or after its options."""
-    i = 0
-    while i < len(argv) and argv[i].split("=", 1)[0] in ("--config", "--space"):
-        i += 1 if "=" in argv[i] else 2
+    i = split_global_options(argv)[0]
     if argv[i : i + 2] != ["record", "incident"]:
         return parser.parse_args(argv)
     args = parser.parse_args(argv[:i])
@@ -741,7 +720,8 @@ def _cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
                 pass
 
             if proj_match is not None and (
-                os.path.isdir(abs_p) or (_names_project(proj_match, tgt) and not os.path.isfile(abs_p))
+                os.path.realpath(abs_p) == os.path.realpath(proj_match.root)
+                or (_names_project(proj_match, tgt) and not os.path.isfile(abs_p))
             ):
                 brief = build_project_brief(ws, db, proj_match, include_body=not args.brief)
                 t_lines = [brief]

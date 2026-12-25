@@ -55,8 +55,10 @@ _CLIP_MARK = "\n… (truncated)"
 _PROMPT_CHARS = 400
 _PROMPTS_REPLAYED = 8
 
-# Commands that only read their arguments: reading a file never shows its edit rules
-_READ_ONLY_COMMANDS = frozenset({"cat", "head", "tail", "less", "grep", "rg", "ls", "stat", "wc", "diff"})
+# Commands that only read or print their arguments: reading a file never shows its edit rules
+_READ_ONLY_COMMANDS = frozenset(
+    {"cat", "head", "tail", "less", "grep", "rg", "ls", "stat", "wc", "diff", "echo", "printf"}
+)
 _SHELL_OPERATORS = "();<>|&\n"
 _ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
 _HEREDOC_RE = re.compile(
@@ -66,6 +68,20 @@ _PATCH_FILE_RE = re.compile(r"^\*\*\* (?:(?:Update|Add|Delete) File|Move to):[ \
 _PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S
 )
+
+
+def split_global_options(argv: list[str]) -> tuple[int, str | None, str | None]:
+    """Index of the first word after the leading ``--config`` / ``--space`` options (``--x V`` or ``--x=V``), and
+    the two values."""
+    values: dict[str, str] = {}
+    i = 0
+    while i < len(argv):
+        name, equals, value = argv[i].partition("=")
+        if name not in ("--config", "--space") or not (equals or i + 1 < len(argv)):
+            break
+        values[name] = value if equals else argv[i + 1]
+        i += 1 if equals else 2
+    return i, values.get("--config"), values.get("--space")
 
 
 def normalize_client_event(client: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -91,6 +107,8 @@ def normalize_client_event(client: str, payload: dict[str, Any]) -> dict[str, An
         prompt_val = str(
             payload.get("lastUserInput") or payload.get("userPrompt") or payload.get("prompt") or ""
         )
+        workspaces = payload.get("workspacePaths")
+        workspace = workspaces[0] if isinstance(workspaces, list) and workspaces and isinstance(workspaces[0], str) else ""
         return {
             "client": "agy",
             "event": ev,
@@ -98,7 +116,7 @@ def normalize_client_event(client: str, payload: dict[str, Any]) -> dict[str, An
             "session_id": root_conv,
             "agent_id": conv if is_subagent else "",
             "transcript_path": str(payload.get("transcriptPath") or ""),
-            "cwd": str(payload.get("cwd") or os.getcwd()),
+            "cwd": str(payload.get("cwd") or workspace or os.getcwd()),
             "prompt": prompt_val,
             "source": str(payload.get("source") or ""),
             "tool_name": t_name,
@@ -190,7 +208,7 @@ def _agy_is_repeated_prompt(st: dict[str, Any], prompt: str, newest: str) -> tup
 
 def _shell_targets(command: str, cwd: str) -> tuple[list[str], str]:
     """Paths a shell command line may run or change: ``>`` targets, and the command word (when written as a path)
-    and arguments of commands that are not read-only.
+    and path-like or existing arguments of commands that are not read-only.
 
     Each command of the line is judged on its own, relative to the directory set by an earlier ``cd``.
     Also returns the directory after the last command.
@@ -229,7 +247,9 @@ def _shell_targets(command: str, cwd: str) -> tuple[list[str], str]:
                 here = dest if os.path.isdir(dest) else here
             elif name not in _READ_ONLY_COMMANDS:
                 for i, w in enumerate(words):
-                    if not w.startswith("-") and "://" not in w and "=" not in w and ("/" in w or (i > 0 and "." in w)):
+                    if w.startswith("-") or "://" in w or "=" in w:
+                        continue
+                    if "/" in w or (i > 0 and ("." in w or os.path.exists(expand(w, here)))):
                         add(w)
             words = []
         elif comment or tok.startswith("#"):
