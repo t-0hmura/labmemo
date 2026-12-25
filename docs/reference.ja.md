@@ -63,7 +63,7 @@ labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status 
 - `--status`：`active`（既定）, `pending`（保留の決定：`〔保留〕`・`[Pending]`・`- status: pending`）, `superseded`, `retracted`, `all`。
 
 ### `labmemo show`
-記録 ID（`solubility-qsar:D3`、`chem-lab/mol-prep:D-20261220-bob-4c1e`）、プロジェクト名／パス、またはファイルパスに紐づく再発防止の指示を表示します。対象省略時は作業ディレクトリのプロジェクトを表示します。記録 ID は大文字と小文字を区別せずに照合します。
+記録 ID（`solubility-qsar:D3`、`chem-lab/mol-prep:D-20261220-bob-4c1e`）、プロジェクト名またはプロジェクトのルートディレクトリ、あるいはファイルやサブディレクトリに紐づく再発防止の指示を表示します。対象省略時は作業ディレクトリのプロジェクトを表示します。記録 ID は大文字と小文字を区別せずに照合します。
 
 ```bash
 labmemo show [TARGET ...] [--history] [--refs] [--task TEXT] [--command CMD] [--brief] [--json]

@@ -63,7 +63,7 @@ labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status 
 - `--status`: `active` (default), `pending` (a held decision: `[Pending]`, `〔保留〕`, or `- status: pending`), `superseded`, `retracted`, `all`.
 
 ### `labmemo show`
-Inspect one or more record IDs (`solubility-qsar:D3`, `chem-lab/mol-prep:D-20261220-bob-4c1e`), a project name/directory, or a file path's applicable past-failure rules. Defaults to the current directory's project when no target is given. Record IDs match without regard to letter case.
+Inspect one or more record IDs (`solubility-qsar:D3`, `chem-lab/mol-prep:D-20261220-bob-4c1e`), a project name or root directory, or the past-failure rules of a file or subdirectory. Defaults to the current directory's project when no target is given. Record IDs match without regard to letter case.
 
 ```bash
 labmemo show [TARGET ...] [--history] [--refs] [--task TEXT] [--command CMD] [--brief] [--json]
