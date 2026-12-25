@@ -390,9 +390,43 @@ class SkillFileTests(AuditSetupBase):
             links = {n for n in os.listdir(skills_root) if os.path.islink(os.path.join(skills_root, n))}
             self.assertEqual(links, {"scaffold-split", "split-alias", "own-dock"})
 
-        res = setup_client("agy", ws=load_workspace(), apply=True)
-        self.assertEqual(len([a for a in res["actions"] if "outside" in a]), 2, res["actions"])
-        self.assertIn({"path": shared_skills}, read_json(os.path.join(self.agy_dir, "skills.json"))["entries"])
+    def test_agy_registers_a_shared_directory_only_while_every_skill_stays_in_its_vault(self) -> None:
+        init_workspace()
+        lab = self.lab_with_skill()
+        shared_skills = os.path.join(lab, "skills")
+        nda = os.path.join(lab, "client-x")
+        init_workspace(shared_dir=nda, isolated=True)
+        write(os.path.join(nda, "skills", "assay", "SKILL.md"), "# assay\n")
+        elsewhere = write(os.path.join(self.base, "elsewhere", "SKILL.md"), "# dock\n")
+        own_skills = os.path.join(self.home, "my-skills")
+        write(os.path.join(own_skills, "dock", "SKILL.md"), "# my dock\n")
+        write(self.cfg, {**read_json(self.cfg), "skills": [own_skills]})
+        join_shared_vault(lab)
+        join_shared_vault(nda)
+        agy_skills = os.path.join(self.agy_dir, "skills.json")
+
+        def registered() -> set[str]:
+            return {e["path"] for e in read_json(agy_skills)["entries"]}
+
+        setup_client("agy", ws=load_workspace(), apply=True)
+        self.assertEqual(registered(), {own_skills, shared_skills})
+        for name, target in (("dock", os.path.dirname(elsewhere)), ("assay", os.path.join(nda, "skills", "assay"))):
+            link = os.path.join(shared_skills, name)
+            os.symlink(target, link)
+            for apply in (False, True):
+                res = setup_client("agy", ws=load_workspace(), apply=apply)
+                notes = [a for a in res["actions"] if a.startswith("WARNING")]
+                self.assertEqual(len(notes), 1, res["actions"])
+                self.assertIn(f"'{name}'", notes[0])
+                self.assertIn(shared_skills, notes[0])
+            self.assertEqual(registered(), {own_skills}, name)
+            setup_client("claude", ws=load_workspace(), apply=True)
+            installed = os.path.join(self.claude_dir, "skills", name)
+            self.assertNotEqual(os.path.realpath(installed), target)
+            os.unlink(link)
+            res = setup_client("agy", ws=load_workspace(), apply=True)
+            self.assertEqual([a for a in res["actions"] if a.startswith("WARNING")], [])
+            self.assertEqual(registered(), {own_skills, shared_skills}, name)
 
     def test_linked_skill_that_moves_outside_its_vault_is_unlinked(self) -> None:
         init_workspace()
@@ -655,6 +689,100 @@ class RegistrationTests(AuditSetupBase):
         self.assertEqual(read_json(self.cfg)["projects"], {"virtual-screen": first})
         self.assertFalse(os.path.exists(second))
         self.assertEqual(self.run_cli("project", "add", second, "--name", "virtual-screen-2")[0], 0)
+
+    def test_name_or_alias_in_use_by_another_project_is_refused(self) -> None:
+        init_workspace()
+        lab = self.lab_with_skill()
+        join_shared_vault(lab)
+        for space, top in (("personal", os.path.join(self.home, "work")), ("chem-lab", lab)):
+
+            def add(name: str, *aliases: str) -> tuple[int, str]:
+                argv = ["--space", space, "project", "add", os.path.join(top, name)]
+                rc, _, err = self.run_cli(*argv, *(t for a in aliases for t in ("--alias", a)))
+                return rc, err
+
+            self.assertEqual(add("mol-prep", "desalt")[0], 0)
+            self.assertEqual(add("solubility-qsar")[0], 0)
+            for name, aliases, holder in (
+                ("desalt", (), "mol-prep"),
+                ("Desalt", (), "mol-prep"),
+                ("Mol-Prep", (), "mol-prep"),
+                ("virtual-screen", ("solubility-qsar",), "solubility-qsar"),
+                ("virtual-screen", ("vs", "DESALT"), "mol-prep"),
+                ("solubility-qsar", ("desalt",), "mol-prep"),
+            ):
+                rc, err = add(name, *aliases)
+                self.assertEqual(rc, 2, (space, name, aliases))
+                self.assertIn(f"'{holder}'", err)
+            self.assertFalse(os.path.exists(os.path.join(top, "desalt")))
+            self.assertFalse(os.path.exists(os.path.join(top, "virtual-screen")))
+            projects = load_workspace().spaces[space].projects
+            self.assertEqual({n: p.aliases for n, p in projects.items()}, {"mol-prep": ("desalt",), "solubility-qsar": ()})
+            self.assertEqual(add("mol-prep", "desalt", "salts")[0], 0)
+
+    def test_check_reports_colliding_names_of_a_handwritten_config(self) -> None:
+        init_workspace()
+        dirs = {n: os.path.join(self.home, "work", n) for n in ("mol-prep", "desalt", "solubility-qsar", "private-screen")}
+        for path in dirs.values():
+            write(os.path.join(path, "AGENTS.md"), "# project\n")
+        projects = {
+            "mol-prep": {"path": dirs["mol-prep"], "aliases": ["desalt", "prep"]},
+            "desalt": dirs["desalt"],
+            "solubility-qsar": {"path": dirs["solubility-qsar"], "aliases": ["Prep"]},
+            "private-screen": {"path": dirs["private-screen"], "aliases": ["mol-prep"]},
+        }
+        listing = write(os.path.join(self.home, "restricted.txt"), dirs["private-screen"] + "\n")
+        write(self.cfg, {**read_json(self.cfg), "projects": projects, "restricted_lists": [listing]})
+
+        def collisions() -> list[str]:
+            return [w for w in check_workspace(load_workspace())["warnings"] if "more than one project" in w]
+
+        found = collisions()
+        self.assertEqual(len(found), 3, found)
+        for word, holders in (
+            ("'desalt'", ("mol-prep", "desalt")),
+            ("'prep'", ("mol-prep", "solubility-qsar")),
+            ("'mol-prep'", ("mol-prep", "private-screen")),
+        ):
+            line = next(w for w in found if w.startswith(word))
+            for holder in holders:
+                self.assertIn(holder, line)
+        with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
+            self.assertNotIn("private-screen", json.dumps(collisions()))
+            self.assertEqual(len(collisions()), 2)
+
+    def test_personal_project_inside_a_mounted_vault_is_refused(self) -> None:
+        init_workspace()
+        lab = self.lab_with_skill()
+        join_shared_vault(lab)
+        pdir = os.path.join(lab, "mol-prep")
+        self.assertEqual(self.run_cli("--space", "chem-lab", "project", "add", pdir)[0], 0)
+        link = os.path.join(self.home, "link")
+        os.symlink(pdir, link)
+        before = read_json(self.cfg)
+        for target in (pdir, link, os.path.join(lab, "new-project"), lab):
+            for argv in (["project", "add", target], ["--space", "personal", "project", "add", target]):
+                rc, _, err = self.run_cli(*argv, "--name", "localcopy")
+                self.assertEqual(rc, 2, argv)
+                self.assertIn("labmemo --space chem-lab project add", err)
+        self.assertEqual(read_json(self.cfg), before)
+        self.assertFalse(os.path.exists(os.path.join(lab, "new-project")))
+        self.assertEqual(self.run_cli("project", "add", os.path.join(self.home, "work", "solubility-qsar"))[0], 0)
+
+    def test_joining_names_personal_projects_inside_the_vault(self) -> None:
+        init_workspace()
+        lab = self.lab_with_skill()
+        self.assertEqual(self.run_cli("project", "add", os.path.join(lab, "mol-prep"), "--name", "localcopy")[0], 0)
+        self.assertEqual(self.run_cli("project", "add", os.path.join(self.home, "work", "solubility-qsar"))[0], 0)
+        config = read_json(self.cfg)
+        for argv in (("join", lab, "--dry-run"), ("project", "space", "add", "chem-lab", lab), ("join", lab)):
+            write(self.cfg, config)
+            rc, _, err = self.run_cli(*argv)
+            self.assertEqual(rc, 0, err)
+            named = [ln for ln in err.splitlines() if ln.startswith("WARN") and "'localcopy'" in ln]
+            self.assertEqual(len(named), 1, (argv, err))
+            self.assertIn("chem-lab", named[0])
+            self.assertNotIn("solubility-qsar", err)
 
     def test_registering_again_keeps_aliases_and_domains(self) -> None:
         init_workspace()

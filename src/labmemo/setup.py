@@ -12,7 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 from .config import (
     DEFAULT_CONFIG,
@@ -183,6 +183,16 @@ def _stored_isolation(cfg_file: str, requested: bool) -> bool:
     return stored
 
 
+def _word_holders(projects: dict[str, Iterable[str]]) -> dict[str, dict[str, str]]:
+    """Each project name and alias in lower case, as names are looked up, with the projects that hold it and how."""
+    holders: dict[str, dict[str, str]] = {}
+    for name, aliases in projects.items():
+        for alias in aliases:
+            holders.setdefault(alias.lower(), {})[name] = "alias"
+        holders.setdefault(name.lower(), {})[name] = "name"
+    return holders
+
+
 def register_project_in_config(
     sp: Space,
     name: str,
@@ -194,8 +204,9 @@ def register_project_in_config(
 ) -> dict[str, Any]:
     """Locked atomic update of ``config.json`` to add a project (uses relative paths in shared vaults).
 
-    A name registered with another path is refused; registering the same path again adds aliases and domains.
-    With ``ws``, a path inside a mounted isolated vault is refused for every other vault.
+    A name registered with another path is refused, and so is a name or alias that another project of the vault holds;
+    registering the same path again adds aliases and domains. With ``ws``, a path inside a mounted vault is refused
+    for a personal project, and a path inside an isolated vault for every other vault.
     """
     cfg_file = sp.config_path
     cfg_dir = os.path.dirname(cfg_file)
@@ -207,11 +218,14 @@ def register_project_in_config(
         stored_path = os.path.relpath(abs_proj, sp.root).replace(os.sep, "/")
     else:
         stored_path = abs_proj
-    iso = ws.isolated_space_containing(abs_proj) if ws is not None else None
-    if iso is not None and iso.name != sp.name:
+    owner = ws.isolated_space_containing(abs_proj) if ws is not None else None
+    if owner is None and ws is not None and not sp.shared:
+        mounted = [v for v in ws.shared_spaces.values() if is_within(abs_proj, v.root)]
+        owner = max(mounted, key=lambda v: len(os.path.realpath(v.root)), default=None)
+    if owner is not None and owner.name != sp.name:
         raise ConfigError(
-            f"Clearance boundary: '{abs_proj}' lies inside isolated vault '{iso.name}'; "
-            f"register it there with `labmemo --space {iso.name} project add`"
+            f"Clearance boundary: '{abs_proj}' lies inside {'isolated' if owner.isolated else 'shared'} vault "
+            f"'{owner.name}'; register it there with `labmemo --space {owner.name} project add {shlex.quote(abs_proj)}`"
         )
 
     makedirs_for(cfg_dir, shared=sp.shared)
@@ -233,7 +247,21 @@ def register_project_in_config(
                 f"or edit {cfg_file} if the project moved"
             )
         all_aliases = list(entry.get("aliases") or ())
-        all_aliases += [a.strip() for a in (aliases or ()) if a.strip() and a.strip() not in all_aliases]
+        new_aliases = [a.strip() for a in (aliases or ()) if a.strip() and a.strip() not in all_aliases]
+        others: dict[str, Iterable[str]] = {n: p.aliases for n, p in sp.projects.items()}
+        for n, val in projects.items():
+            others[str(n)] = [str(a) for a in (val.get("aliases") or ())] if isinstance(val, dict) else ()
+        others.pop(name, None)
+        holders = _word_holders(others)
+        for word, option in [*([] if known else [(name, "--name")]), *((a, "--alias") for a in new_aliases)]:
+            held = holders.get(word.lower())
+            if held:
+                holder, use = next(iter(held.items()))
+                raise ConfigError(
+                    f"'{word}' is already {'the name' if use == 'name' else 'an alias'} of project '{holder}' "
+                    f"in vault '{sp.name}': choose another one with `{option}`"
+                )
+        all_aliases += new_aliases
         if all_aliases:
             entry["aliases"] = all_aliases
         domains = list(entry.get("domains") or ([entry["domain"]] if entry.get("domain") else ()))
@@ -278,6 +306,12 @@ def mount_shared_space(
     isolated = isolated or _vault_isolation(shared_cfg) or ws.isolated_space_containing(root) is not None
     if sname in ws.shared_spaces:
         _check_same_mount(sname, ws.shared_spaces[sname].root, root)
+    inside = [
+        f"personal project '{p.name}' lies inside vault '{sname}' and is ignored once the vault is mounted: "
+        f"use it as a project of the vault (`labmemo --space {sname} project add {shlex.quote(p.root)}`)"
+        for p in ws.personal.projects.values()
+        if is_within(p.root, root) and not ws.is_hidden_for_caller(p.root)
+    ]
     plan = {
         "space": sname,
         "root": root,
@@ -285,7 +319,7 @@ def mount_shared_space(
         "personal_config": ws.config_path,
         "shared_config": shared_cfg,
         "applied": apply,
-        "write_warnings": _open_to_others(root) if isolated else [],
+        "write_warnings": [*inside, *(_open_to_others(root) if isolated else [])],
     }
     if not apply:
         return plan
@@ -318,7 +352,7 @@ def mount_shared_space(
             spaces[spaces.index(old)] = entry
         cur["spaces"] = spaces
         atomic_write(ws.config_path, json.dumps(cur, ensure_ascii=False, indent=2) + "\n", private=True)
-    plan["write_warnings"] = _open_to_others(root) if isolated else []
+    plan["write_warnings"] = [*inside, *(_open_to_others(root) if isolated else [])]
     return plan
 
 
@@ -356,14 +390,14 @@ def join_shared_vault(
 
 
 # --- Client hook & custom skill synchronization (`claude`, `codex`, `agy`, `all`) -------------------
-def _discover_custom_skills(ws: Workspace) -> tuple[dict[str, str], list[str]]:
-    """The custom skills to link (name -> directory), and a note for each skill left out.
+def _discover_custom_skills(ws: Workspace) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """The custom skills to link (name -> directory), and a note for each skill left out by its skills directory.
 
-    A skill of a shared vault whose directory or SKILL.md resolves outside that vault is left out. A personal skills
-    directory may link anywhere.
+    A skill of a shared vault whose directory or SKILL.md resolves outside that vault, or inside an isolated vault
+    below it, is left out. A personal skills directory may link anywhere.
     """
     found: dict[str, str] = {}
-    outside: list[str] = []
+    outside: dict[str, list[str]] = {}
     seen_names: set[str] = {"labmemo"}
     for root in ws.all_skills_dirs():
         real_root = os.path.realpath(root)
@@ -375,18 +409,17 @@ def _discover_custom_skills(ws: Workspace) -> tuple[dict[str, str], list[str]]:
         except OSError:
             continue
         for name in entries:
-            if name.startswith(".") or name in seen_names:
-                continue
             sdir = os.path.join(root, name)
             skill_md = os.path.join(sdir, "SKILL.md")
             if not os.path.isdir(sdir) or not os.path.isfile(skill_md):
                 continue
-            escaped = next((p for p in (sdir, skill_md) if vault is not None and not is_within(p, vault.root)), None)
+            escaped = next((p for p in (sdir, skill_md) if vault is not None and not ws.may_index(vault, p)), None)
             if vault is not None and escaped is not None:
-                outside.append(
-                    f"WARNING: skill '{name}' of vault '{vault.name}' resolves to {os.path.realpath(escaped)}, "
-                    f"outside {vault.root}"
+                outside.setdefault(root, []).append(
+                    f"skill '{name}' of vault '{vault.name}' resolves to {os.path.realpath(escaped)}, outside that vault"
                 )
+                continue
+            if name.startswith(".") or name in seen_names:
                 continue
             seen_names.add(name)
             found[name] = os.path.abspath(sdir)
@@ -420,7 +453,8 @@ def setup_client(
     home = os.path.abspath(home_dir or os.path.expanduser("~"))
     use_env_dirs = home_dir is None
     skills_dirs = ws.all_skills_dirs() if ws is not None else []
-    custom_skills, outside = _discover_custom_skills(ws) if ws is not None and not uninstall else ({}, [])
+    custom_skills, outside = _discover_custom_skills(ws) if ws is not None and not uninstall else ({}, {})
+    not_linked = [f"WARNING: {note}: not linked" for notes in outside.values() for note in notes]
 
     cmd_str = ""
     if not uninstall:
@@ -458,7 +492,7 @@ def setup_client(
             _merge_hooks_json(settings_p, hook_spec, backups, apply=apply, options_dir=claude_dir)
             actions.append(f"Configure 3 passive hook events + AGENTS.md loading in {settings_p}")
             actions.extend(_plan_or_sync_skills_dir(skills_root, custom_skills, skills_dirs, apply=apply))
-            actions.extend(f"{note}: not linked" for note in outside)
+            actions.extend(not_linked)
 
     elif client == "codex":
         codex_dir = (
@@ -493,7 +527,7 @@ def setup_client(
             actions.append(f"Configure 3 passive hook events in {hooks_p}")
             actions.append(activation)
             actions.extend(_plan_or_sync_skills_dir(skills_root, custom_skills, skills_dirs, apply=apply))
-            actions.extend(f"{note}: not linked" for note in outside)
+            actions.extend(not_linked)
 
     elif client == "agy":
         agy_cfg_dir = (
@@ -524,10 +558,14 @@ def setup_client(
             }
             _merge_agy_hooks_json(hooks_p, agy_group, backups, apply=apply)
             actions.append(f"Configure 'labmemo' hook group (SessionStart, PreInvocation, PreToolUse) in {hooks_p}")
-            changed = _sync_agy_skills_json(skills_json_p, skills_dirs, backups, apply=apply)
-            if skills_dirs or changed:
-                actions.append(f"Register {len(skills_dirs)} custom skill dir(s) in {skills_json_p}")
-            actions.extend(f"{note}: agy may still load it, as it reads the whole registered directory" for note in outside)
+            closed_dirs = [d for d in skills_dirs if d not in outside]  # agy reads every skill of a registered directory
+            changed = _sync_agy_skills_json(skills_json_p, closed_dirs, backups, apply=apply)
+            if closed_dirs or changed:
+                actions.append(f"Register {len(closed_dirs)} custom skill dir(s) in {skills_json_p}")
+            actions.extend(
+                f"WARNING: {d} is not registered: {'; '.join(notes)}. Fix or remove it, then rerun setup"
+                for d, notes in outside.items()
+            )
             actions.extend(_sync_skills_dir(skills_root, {}, apply=apply))
 
     return {
@@ -944,9 +982,14 @@ def check_workspace(
             cnt = len(pending_proposals(sp))
             if cnt > 0:
                 pending_inbox[sp.name] = cnt
-        for proj in sp.projects.values():
-            if ws.is_hidden_for_caller(proj.root):
-                continue
+        shown = [p for p in sp.projects.values() if not ws.is_hidden_for_caller(p.root)]
+        for word, held in _word_holders({p.name: p.aliases for p in shown}).items():
+            if len(held) > 1:
+                uses = ", ".join(f"{use} of '{holder}'" for holder, use in held.items())
+                warnings.append(
+                    f"'{word}' stands for more than one project in vault '{sp.name}' ({uses}): edit {sp.config_path}"
+                )
+        for proj in shown:
             if not os.path.isdir(proj.root):
                 errors.append(f"Project '{proj.qualified}' root directory is missing: {proj.root}")
             elif not os.path.isfile(proj.status_path):
