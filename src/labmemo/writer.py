@@ -47,6 +47,7 @@ from .parse import (
     _resolve_ref_target,
     entry_status,
     extract_text_edges,
+    fenced_lines,
 )
 from .shelf import (
     EXTRACTABLE_EXTS,
@@ -2254,25 +2255,10 @@ def tidy_workspace(
     }
 
 
-def _fenced_lines(lines: list[str]) -> set[int]:
-    """Indices of the lines of closed code fences. A fence that is never closed counts as plain text."""
-    fenced: set[int] = set()
-    i = 0
-    while i < len(lines):
-        end = i
-        if m := re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})", lines[i]):
-            closing = re.compile(rf"\s*{m.group(1)[0]}{{{len(m.group(1))},}}\s*")
-            end = next((k for k in range(i + 1, len(lines)) if closing.fullmatch(lines[k])), i)
-            if end > i:
-                fenced.update(range(i, end + 1))
-        i = end + 1
-    return fenced
-
-
 def _rotate_project_log(ws: Workspace, sp: Space, proj: ProjectSpec, log_path: str, cur_month: str) -> list[str]:
     """Move the dated entries of earlier months to ``log/YYYY-MM.md``; sections without a date stay in place."""
     lines = _split_lines(_read_for_update(log_path))
-    fenced = _fenced_lines(lines)
+    fenced = fenced_lines(lines)
     heads = [i for i, ln in enumerate(lines) if i not in fenced and H2_RE.match(ln)]
     header = lines[: heads[0]] if heads else lines
 
@@ -2504,7 +2490,8 @@ def _prepend_log_entry(cur_text: str, section_lines: list[str], *, default_heade
     if not cur_text.strip():
         return f"{default_header}\n\n" + "\n".join(section_lines) + "\n"
     lines = _split_lines(cur_text)
-    first_h2 = next((i for i, l in enumerate(lines) if LOG_H2_RE.match(l) or H2_RE.match(l)), len(lines))
+    fenced = fenced_lines(lines)
+    first_h2 = next((i for i, l in enumerate(lines) if i not in fenced and H2_RE.match(l)), len(lines))
     head = "\n".join(lines[:first_h2]).rstrip() or default_header
     rest = "\n".join(lines[first_h2:]).strip()
     body = "\n".join(section_lines)

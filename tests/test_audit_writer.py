@@ -1062,6 +1062,31 @@ class TidyTests(WriterTestBase):
         self.assertEqual(_read(os.path.join(logs, "2026-11.md")), f"# 2026-11\n\n{old}")
         self.assertEqual(_read(os.path.join(logs, "2026-10.md")), f"# 2026-10\n\n{older}")
 
+    def test_rotation_and_the_parser_see_the_same_entries(self) -> None:
+        def entries() -> set[tuple[str, str, str]]:
+            self.db.refresh()
+            rows = self.db.search("", project="solubility-qsar", kind="log", limit=20)
+            return {(r["id"], r["title"], r["body"]) for r in rows}
+
+        log = os.path.join(self.qsar, "LOG.md")
+        new, colon = "## 2026-12-20：Docking\n- done\n", "## 2026-11-12：Salt list\n- 1204 salts\n"
+        old = "## 2026-11-10: Plate map\n```\n## 2026-11-01：quoted\n```\n- shifted rows\n"
+        atomic_write(log, f"# Log\n\n{new}\n{colon}\n{old}")
+        before = entries()
+        self.assertEqual({title for _, title, _ in before}, {"Docking", "Salt list", "Plate map"})
+        tidy_workspace(self.ws, self.db, today=TODAY)
+        self.assertEqual(_read(log), f"# Log\n\n{new}")
+        self.assertEqual(_read(os.path.join(self.qsar, "log", "2026-11.md")), f"# 2026-11\n\n{colon}\n{old}")
+        self.assertEqual(entries(), before)
+
+    def test_a_new_log_entry_goes_below_a_fenced_example(self) -> None:
+        log = os.path.join(self.qsar, "LOG.md")
+        head = "# Log\n\n```\n## 2026-01-01 title\n- line\n```\n"
+        atomic_write(log, f"{head}\n## 2026-12-20 Docking\n- done\n")
+        entry = self.w.log("solubility-qsar", "Salt list", ["1204 salts"])["entry"]
+        self.assertEqual(_read(log), f"{head}\n{entry}\n\n## 2026-12-20 Docking\n- done\n")
+        self.assertEqual([r["title"] for r in self.db.search("1204 salts", kind="log")], ["Salt list"])
+
     def test_an_unclosed_fence_does_not_hide_later_entries(self) -> None:
         log = os.path.join(self.qsar, "LOG.md")
         atomic_write(log, "# Log\n\n## 2026-11-10 Salt list\n```\n- 1204 salts\n\n## 2026-12-20 Docking\n- done\n")
