@@ -136,7 +136,7 @@ labmemo promote --to <SHARED_SPACE> --accept <PROPOSAL> [--apply] [--json]
 - An item or project already present in the destination is an error. A promoted project carries `AGENTS.md`, `DECISIONS.md`, and `LOG.md`, and its name must be usable in record IDs (pass `--project NAME` otherwise). A promoted decision keeps the premises that exist in the destination vault and lists the others as not copied; the preview warns about bare IDs such as `D1` in its text, which would point to records of the destination. A promoted rule whose `on:` path lies in the personal project is mapped to the same path in `--project`.
 
 ### `labmemo check`
-Refresh visible per-vault SQLite indexes and verify workspace directories, shared-config safety, pending `inbox/` proposals, duplicate record IDs, stale premises (`depends` on inactive/missing decisions), superseded citations, and rule target paths. A mounted vault that is out of view because its configuration is missing, unreadable, or wrong is named with the reason.
+Refresh visible per-vault SQLite indexes and verify workspace directories, shared-config safety, pending `inbox/` proposals, duplicate record IDs, record files that are not UTF-8, stale premises (`depends` on inactive/missing decisions), superseded citations, and rule target paths. A mounted vault that is out of view because its configuration is missing, unreadable, or wrong is named with the reason.
 
 ```bash
 labmemo check [--tidy] [--json]
@@ -196,7 +196,7 @@ Each vault's local SQLite file is disposable and rebuilt automatically from Mark
 
 - `replaces`, `corrects`: marks the target decision `superseded` (a `pending` decision replaces nothing). They are read from the indented attributes, and in the older one-line syntax only from its fixed positions; a phrase such as `replaces D1` in the text or in a quotation is no relation. A relation that names only part of a decision (`part of D1`, `D1 の一部`) leaves that decision active and is recorded as a mention.
 - `depends`: marks the source decision `stale_premise = 1` whenever its target (within the same vault or a mounted shared vault) is missing, `pending`, `superseded`, or `retracted`.
-- `mentions`: explicit record references (`mol-prep:D2`, `D3`), filtering out chemical and grade tokens (`DFT-D3`, `D3(BJ)`, `vitamin D3`).
+- `mentions`: explicit record references (`mol-prep:D2`, `D3`), filtering out chemical and grade tokens (`DFT-D3`, `D3(BJ)`, `vitamin D3`) and scientific labels (`Table S2`, `D2 receptor`, `S1 pocket`).
 - `cites_doi`: extracted DOIs (`10.xxxx/...`) and `arxiv:...` identifiers.
 - `rule_on`: links an incident to its project-relative `On:` file or directory, and a rule note to its `on:` path (relative to the vault root, or absolute).
 

@@ -111,7 +111,7 @@ D3 2026-12-25 · [Scaffold split] Use Bemis-Murcko scaffold split for evaluation
   - by: alice
 ```
 
-Indented attributes allow chemical formulas (`DFT-D3(BJ)`), parentheses, and semicolons without escaping. Replaced decisions move verbatim to `log/decisions_replaced.md`, and dependent active decisions are marked `check-premise`. A decision marked `[Pending]` (or `〔保留〕`) is held: it is not listed among the active decisions and replaces nothing. Incident rules in `LOG.md` store project-relative `On:` paths (`On: scripts/featurize.py`) so every clone receives the warning before editing that file.
+Indented attributes allow chemical formulas (`DFT-D3(BJ)`), parentheses, and semicolons without escaping, and an entry may continue on indented lines. `AGENTS.md` is read by its `##` headings: purpose (`Purpose`, `Objective`, `目的`), state (`State`, `Status`, `Progress`, `現状`), open work (`Open work`, `To-do`, `Next steps`, `Future work`, `今後の作業`), and constraints (`Constraints`, `Rules`, `制約`). The text after the dash in its first heading (`# mol-prep — Standardized SMILES desalting`) is the description that pointers show. Replaced decisions move verbatim to `log/decisions_replaced.md`, and dependent active decisions are marked `check-premise`. A decision marked `[Pending]` (or `〔保留〕`) is held: it is not listed among the active decisions and replaces nothing. Incident rules in `LOG.md` store project-relative `On:` paths (`On: scripts/featurize.py`) so every clone receives the warning before editing that file.
 
 ### Extensible `bookshelf` (6 built-in categories + custom categories)
 
