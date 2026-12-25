@@ -9,26 +9,26 @@ labmemo [--version | -V] [--config PATH] [--space NAME] <COMMAND> ...
 ```
 
 - `--config PATH`: path to personal configuration file (default: `~/.config/labmemo/config.json` or `$LABMEMO_CONFIG`).
-- `--space NAME`: target vault (`personal`, a mounted vault name such as `chem-lab`, or `all` for searches across personal and non-isolated shared vaults). When omitted, `labmemo` selects the vault containing the current working directory (`personal` by default).
+- `--space NAME`: target vault (`personal`, a mounted vault name such as `chem-lab`, or `all` for searches across personal and non-isolated shared vaults; inside a shared vault, `all` is that vault alone). When omitted, `labmemo` selects the vault containing the current working directory (`personal` by default). A project in another vault is written only with `--space NAME` or as `<vault>/<project>`.
 
 ## 2. Primary commands (10 commands)
 
 ### `labmemo init`
-Initialize a personal configuration (`0600`) or a shared/NDA vault (`02775` directories, `03775` sticky `inbox/`, `0664` config).
+Initialize a personal configuration (`0600`) or, with `--shared`, a team vault (`02775` directories, a sticky `03775` `inbox/`, and a `0664` config). `--isolated` requires `--shared` and creates an NDA vault closed to users outside its group (`02770`, `03770`). Afterwards `labmemo` keeps the mode of every existing file and directory; a new one follows the umask, becomes group-writable inside a setgid group-writable directory, and is never more open than its parent directory.
 
 ```bash
 labmemo init [--shared DIR] [--isolated] [--language {en,ja}] [--user NAME] [--json]
 ```
 
 ### `labmemo join`
-One-command onboarding for lab and team members: create personal configuration if missing and mount a shared or isolated NDA vault directory (NFS mount or local Git clone).
+One-command onboarding for lab and team members: create personal configuration if missing and mount a shared or isolated NDA vault directory (NFS mount or local Git clone). A vault whose own configuration sets `isolated` is mounted as isolated without the flag. A name already mounted from another directory is refused; pass `--name`.
 
 ```bash
 labmemo join <DIRECTORY> [--name NAME] [--isolated] [--language {en,ja}] [--user NAME] [--dry-run] [--json]
 ```
 
 ### `labmemo setup`
-Preview, apply, or uninstall passive three-event hooks, `skills/labmemo/SKILL.md`, and custom `skills/` links for coding agent clients. Dry-run by default; creates `.bak` backups when `--apply` modifies existing client files.
+Preview, apply, or uninstall passive three-event hooks, `skills/labmemo/SKILL.md`, and custom `skills/` links for coding agent clients. Dry-run by default. `--apply` keeps a `.bak` copy of a client file from before its first change. The hooks call `labmemo` by absolute path, so run `labmemo setup all --apply` again after reinstalling `labmemo` in another location (Codex then asks to trust the changed hooks in `/hooks`). `--uninstall` removes only the hooks, skill file, and links that `setup` installed.
 
 ```bash
 labmemo setup {claude,codex,agy,all} [--apply] [--uninstall] [--json]
@@ -37,60 +37,66 @@ labmemo setup {claude,codex,agy,all} [--apply] [--uninstall] [--json]
 | Client | Hook configuration target | Skill synchronization target |
 |---|---|---|
 | `claude` | `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json` (`SessionStart`, `UserPromptSubmit`, `PreToolUse` + `claude-md-and-agents-md`) | `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/<name>` |
-| `codex` | `${CODEX_HOME:-~/.codex}/hooks.json` + `config.toml` (`[features] codex_hooks = true`) | `~/.agents/skills/<name>` |
+| `codex` | `${CODEX_HOME:-~/.codex}/hooks.json` (`SessionStart`, `UserPromptSubmit`, `PreToolUse`; trusted once in `/hooks`) | `~/.agents/skills/<name>` |
 | `agy` | `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks.json` (`"labmemo"` group: `SessionStart`, `PreInvocation`, `PreToolUse`) | `${GEMINI_CONFIG_DIR:-~/.gemini/config}/skills.json` + `skills/labmemo/SKILL.md` |
 
 ### `labmemo project`
-Register project directories, list configured vaults and sources, or mount shared and NDA vaults.
+Register project directories, list the vaults visible from the current session and their sources, or mount shared and NDA vaults.
 
 ```bash
-labmemo project add [DIRECTORY] [--name NAME] [--alias ALIAS ...] [--domain DOMAIN] [--json]
+labmemo project add [DIRECTORY] [--name NAME] [--alias ALIAS]... [--domain DOMAIN] [--json]
 labmemo project list [--json]
 labmemo project space [list] [--json]
 labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
 ```
 
 ### `labmemo search`
-BM25 full-text search across decisions, rejections, constraints, statuses, open work, logs, incidents, notes, know-how, rules, and bookshelves within clearance-visible vaults.
+BM25 full-text search across decisions, rejections, constraints, statuses, open work, logs, incidents, notes, know-how, rules, and bookshelves within clearance-visible vaults. A hit in the extracted text of a bookshelf document points to its line in `.pages/*.txt`.
 
 ```bash
 labmemo search [QUERY ...] [-p|--project PROJECT] [-k|--kind KIND] [-s|--status STATUS] [-n|--limit N] [--json]
 ```
 
 - `--kind`: `decision`, `rejection`, `constraint`, `status`, `todo`, `log`, `incident`, `note`, `knowhow`, `rule`, `shelf` (all bookshelf items, including custom categories), `paper`, `thesis`, `slides`, `poster`, `document`, `form`, or any custom bookshelf category slug (such as `grant`).
-- `--status`: `active` (default), `superseded`, `retracted`, `all`.
+- `--status`: `active` (default), `pending` (a held decision: `[Pending]`, `〔保留〕`, or `- status: pending`), `superseded`, `retracted`, `all`.
 
 ### `labmemo show`
-Inspect one or more record IDs (`solubility-qsar:D3`, `chem-lab/mol-prep:D-20261220-bob-4c1e`), a project name/directory, or a file path's applicable past-failure rules. Defaults to the current directory's project when no target is given.
+Inspect one or more record IDs (`solubility-qsar:D3`, `chem-lab/mol-prep:D-20261220-bob-4c1e`), a project name/directory, or a file path's applicable past-failure rules. Defaults to the current directory's project when no target is given. Record IDs match without regard to letter case.
 
 ```bash
 labmemo show [TARGET ...] [--history] [--refs] [--task TEXT] [--command CMD] [--brief] [--json]
 ```
 
 - `--history`: print chronological `replaces` / `corrects` lineage for a decision.
-- `--refs`: print outgoing edges, incoming citations, and recursive active dependents (up to 3 hops across visible vaults).
+- `--refs`: print outgoing references, records that cite or depend on the target, and active decisions that depend on it indirectly (through `depends`, up to 3 hops across visible vaults).
 - `--task TEXT` / `--command CMD`: on a project target, append task-matched records and matching `scenes.tsv` task rules.
 - `--brief`: omit long status prose for compact subagent handoffs.
 
 ### `labmemo record`
-Atomically update Markdown records under an `fcntl.lockf` lock and incrementally refresh the target vault's SQLite index. Shared vaults default to collision-free distributed IDs (`D-YYYYMMDD-user-hash`); personal projects default to sequential `D<n>`.
+Atomically update Markdown records under an `fcntl.lockf` lock and incrementally refresh the target vault's SQLite index. Shared vaults default to distributed IDs (`D-YYYYMMDD-user-hash`, checked against the IDs already in the project); personal projects default to sequential `D<n>`.
 
 ```bash
 labmemo record decide <PROJECT> <SUMMARY> [QUOTE] [--by {user,agent}] [--by-agent] [--title TITLE] [--topic TOPIC] \
   [--replaces IDS] [--corrects IDS] [--depends|--rests-on IDS] [--evidence TEXT] [--reopen-when TEXT] \
-  [--keywords WORDS] [--git-id] [--sequential-id] [--json]
+  [--keywords WORDS] [--git-id | --sequential-id] [--json]
 labmemo record reject <PROJECT> <PROPOSAL> <REASON> [--reopen-when TEXT] [--json]
 labmemo record retract <PROJECT> <DECISION_ID> <REASON> [--json]
 labmemo record done <PROJECT> <NUMBER> [--json]
 labmemo record log <PROJECT> <TITLE> <LINE> [LINE ...] [--json]
-labmemo record incident [--minor] <PROJECT> <TITLE> [LINE ...] [--rule TEXT] [--on PATH ...] [--affects TEXT] [--json]
+labmemo record incident [--minor] <PROJECT> <TITLE> [LINE ...] [--rule TEXT] [--on PATH]... [--affects TEXT] [--json]
 labmemo record note {knowhow,rule,note} <TITLE> [--body TEXT|-] [--project PROJECT] [--on PATH] [--json]
 labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
   [--summary TEXT] [--external-only] [--json]
 ```
 
+- `--replaces`, `--corrects`, and `record retract` take decision IDs of the target project only.
+- A record file that is not UTF-8 is refused and left unchanged. With `--json`, `write_warnings` lists a keyword or index update that failed after the record was saved; the exit code stays `0`.
+- `record incident` without `--minor` requires `--rule` and `--on` (repeat `--on` for several paths; `--on none` when no path applies).
+- `record note --on` reads a relative path from the `--project` root, or from the current directory when `--project` is omitted.
+- `record shelf` refuses a slug taken by another document (pass `--slug`); registering the same original again updates its item. In a shared vault, `--external-only` refuses an original under a home directory, a personal project, or an isolated vault.
+
 ### `labmemo promote`
-Sanitize and promote a personal record (`solubility-qsar:D3`, `doc:knowhow-...`, `slides:slides/...`) or an entire personal project into a mounted shared vault. Stages a proposal bundle in `<shared>/inbox/` by default, accepts an `inbox/` proposal with `--accept`, or writes immediately with `--direct`. Dry-run unless `--apply` is passed.
+Sanitize and promote an active personal record (`solubility-qsar:D3`, `doc:knowhow-...`, `slides:slides/...`) or an entire personal project into a mounted shared vault. Stages a proposal bundle in `<shared>/inbox/` by default, accepts an `inbox/` proposal with `--accept`, or writes immediately with `--direct`. Dry-run unless `--apply` is passed.
 
 ```bash
 labmemo promote <TARGET> --to <SHARED_SPACE> [--project SHARED_PROJECT] [--direct] [--apply] [--json]
@@ -98,17 +104,21 @@ labmemo promote --to <SHARED_SPACE> --list [--json]
 labmemo promote --to <SHARED_SPACE> --accept <PROPOSAL> [--apply] [--json]
 ```
 
+- Inside a shared vault, name the source with `--space personal`. An isolated vault is neither a source nor a destination.
+- `--accept` takes a proposal ID listed by `--list`, applies it once, and records the acceptance in `inbox/accepted/`.
+- An item or project already present in the destination is an error. A promoted project carries `AGENTS.md`, `DECISIONS.md`, and `LOG.md`. A promoted decision keeps the premises that exist in the destination vault and lists the others as not copied. A promoted rule whose `on:` path lies in the personal project is mapped to the same path in `--project`.
+
 ### `labmemo check`
-Refresh visible per-vault SQLite indexes and verify workspace directories, shared-config safety, pending `inbox/` proposals, stale premises (`depends` on inactive/missing decisions), superseded citations, and rule target paths.
+Refresh visible per-vault SQLite indexes and verify workspace directories, shared-config safety, pending `inbox/` proposals, duplicate record IDs, stale premises (`depends` on inactive/missing decisions), superseded citations, and rule target paths.
 
 ```bash
 labmemo check [--tidy] [--json]
 ```
 
-- `--tidy`: rotate prior-month `LOG.md` entries to `log/YYYY-MM.md`, archive oldest unreferenced `State` bullets when `AGENTS.md` exceeds 8192 bytes, extract searchable text into `.pages/*.txt` for bookshelf documents (`.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, and `.pdf` when `pypdf` is installed), and prune stale local SQLite files (>7 days) and session files (>30 days).
+- `--tidy`: rotate prior-month `LOG.md` entries to `log/YYYY-MM.md`, archive oldest unreferenced `State` bullets when `AGENTS.md` exceeds 8192 bytes, extract searchable text into `.pages/*.txt` for bookshelf documents (`.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, and `.pdf` when `pypdf` is installed; in a shared vault, only originals inside the vault), and delete index files unused for 7 days (except those of the current configuration) and session files idle for 30 days.
 
 ### `labmemo hook`
-Client hook adapter reading hook event JSON on `stdin`, plus `--dry-run` preview mode. Fails open with exit code `0` on unexpected errors so a coding session is never interrupted.
+Client hook adapter reading hook event JSON on `stdin`, plus `--dry-run` preview mode. Fails open with exit code `0` on unexpected errors so a coding session is never interrupted; the latest failure is kept in `hook-error.log` under the state directory. With `--dry-run`, an error exits with code `2`. On `agy`, rules found at `PreToolUse` reach the agent at its next model invocation.
 
 ```bash
 labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path FILE] [--command CMD]
@@ -133,25 +143,25 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 | `excludes` | `string[]` | Directories excluded from indexing across all vaults (personal exclusions always win) |
 | `max_chars` | `integer` | Maximum characters emitted by a single hook invocation (default: `2400`) |
 
-Advanced optional keys for multi-project lab harnesses: `scenes` (`scenes.tsv` paths), `keywords` (`keywords.tsv` paths), `core_rules`, `domain_rules` (`{domain: path}`), `restricted_lists` (paths hidden when `LABMEMO_WORKER=1`), `keep_prompts` (`bool`, default `true`), `state_dir`, and `path_aliases`.
+Advanced optional keys for multi-project lab harnesses: `scenes` (`scenes.tsv` paths), `keywords` (`keywords.tsv` paths), `core_rules`, `domain_rules` (`{domain: path}`), `restricted_lists` (paths hidden when `LABMEMO_WORKER=1`), `keep_prompts` (`bool`, default `true`: prompt excerpts are kept per vault for the replay after compaction; `false` keeps none), `state_dir`, `index_dir` (host-local index directory), and `path_aliases`.
 
 ### Shared `<shared_dir>/.labmemo/config.json`
 
-Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes` (and legacy `sources`). All paths inside a shared configuration must be relative to `<shared_dir>` and resolve inside it; personal or execution keys (`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`) are stripped with a warning.
+Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `shelf_types`, `knowledge`, `rules`, `scenes`, `keywords`, `excludes` (and legacy `sources`). All paths inside a shared configuration must be relative to `<shared_dir>` and resolve inside it; personal or execution keys (`user`, `spaces`, `judge`, `sessions`, `cache_dir`, `state_dir`, `index_dir`, `restricted_lists`) are stripped with a warning. Any other key is ignored with a warning, a non-boolean `isolated` isolates the vault, and a configuration that cannot be read leaves the vault empty until it is repaired.
 
 ### Environment variables and host-local SQLite storage
 
 - `LABMEMO_CONFIG`: override path to personal `config.json`.
 - `LABMEMO_USER`: override recorder name.
-- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`: override host-local directory holding per-vault SQLite files (`vault-<space>-<hash>-v2.sqlite`, `0700` dir / `0600` DB in OS local temp directory; network mounts such as NFS, Lustre, GPFS, and SMB are skipped automatically so SQLite WAL never runs over a network filesystem).
+- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`: override host-local directory holding per-vault SQLite files (`vault-<space>-<hash>-v2.sqlite`, `0700` dir / `0600` DB in OS local temp directory; network mounts such as NFS, Lustre, GPFS, and SMB are skipped automatically so SQLite WAL never runs over a network filesystem). When no private local directory is available, commands stop with an error that names this variable.
 - `LABMEMO_WORKER`: when non-empty (`1`), hides paths listed in `restricted_lists` from worker subagents.
 
 ## 4. Per-vault SQLite graph & FTS5 model
 
-Each vault's local SQLite file is disposable and rebuilt automatically from Markdown on `mtime_ns` / `size` change (`files`, `records`, `records_fts`, `edges`, `rules`, `names`, `keywords`, `scenes`). Typed edges in `edges(src_id, rel, dst_id)`:
+Each vault's local SQLite file is disposable and rebuilt automatically from Markdown and extracted page text on `mtime_ns` / `size` change (`files`, `records`, `records_fts`, `pages`, `edges`, `rules`, `names`, `keywords`, `scenes`, `duplicates`). Typed edges in `edges(src_id, rel, dst_id)`:
 
-- `replaces`, `corrects`: marks the target decision `superseded`.
-- `depends`: marks the source decision `stale_premise = 1` whenever its target (within the same vault or a mounted shared vault) is missing, `superseded`, or `retracted`.
+- `replaces`, `corrects`: marks the target decision `superseded` (a `pending` decision replaces nothing).
+- `depends`: marks the source decision `stale_premise = 1` whenever its target (within the same vault or a mounted shared vault) is missing, `pending`, `superseded`, or `retracted`.
 - `mentions`: explicit record references (`mol-prep:D2`, `D3`), filtering out chemical and grade tokens (`DFT-D3`, `D3(BJ)`, `vitamin D3`).
 - `cites_doi`: extracted DOIs (`10.xxxx/...`) and `arxiv:...` identifiers.
-- `rule_on`: links an incident or rule record to its project-relative `On:` file or directory.
+- `rule_on`: links an incident to its project-relative `On:` file or directory, and a rule note to its `on:` path (relative to the vault root, or absolute).

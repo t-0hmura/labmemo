@@ -70,13 +70,13 @@ Claude Code（`~/.claude/skills/`）・Codex CLI（`~/.agents/skills/`）・Anti
 
 個人単独利用ではローカル SQLite は 1 つだけで、本節の設定は不要です。`labmemo join` 等で共用または NDA Vault を追加したときのみ、各 Vault の索引が別々のローカル SQLite ファイル（`vault-<space>-<hash>-v2.sqlite`、権限 `0600`）に自動分離され、次の 3 段クリアランスに従って参照範囲を制御します。
 
-1. 個人セッション（`~/work/...`）：`personal` に加え、非隔離の共用 Vault（`chem-lab`）を読み取り専用で横断検索できます。`--depends "chem-lab/mol-prep:D-..."` の依存指定も可能で、`isolated` な NDA Vault の DB は開かれません。
-2. 共用チームセッション（`/shared/chem-lab/...` または `--space chem-lab`）：`chem-lab` のみを検索・更新し、個人の未整理メモが混入しません。共用 Vault の決定 ID は Git ブランチの並行作業でも重複しない分散 ID（`D-20261225-alice-9f1a`）が既定になります。
+1. 個人セッション（`~/work/...`）：`personal` に加え、非隔離の共用 Vault（`chem-lab`）を読み取り専用で横断検索できます。`--depends "chem-lab/mol-prep:D-..."` の依存指定も可能で、`isolated` な NDA Vault の DB は開かれません。共用プロジェクトへ記録するのは、`--space chem-lab` または `chem-lab/mol-prep` の形で Vault を明示したときだけです。
+2. 共用チームセッション（`/shared/chem-lab/...` または `--space chem-lab`）：`chem-lab` のみを検索・更新し、個人の未整理メモが混入しません。共用 Vault の決定 ID は分散 ID（`D-20261225-alice-9f1a`）が既定で、Git ブランチで並行して記録しても連番の取り合いが起きません。
 3. 完全隔離 NDA Vault（`--isolated` 指定）：他空間との双方向の検索・参照・`promote` を遮断し、共同研究データや顧客 NDA データの漏洩を構造的に防ぎます。
 
 ### POSIX / Git 権限と 2 モードの `labmemo promote`
 
-権限管理には独自の序列ファイルを作らず、OS の POSIX 権限と Git の PR レビューを使います。個人領域は `0700`、フラットなチームは `02775`/`0664`、管理者承認制の研究室は正本 `02755` ＋ sticky `03775` の `inbox/` で運用できます。
+権限管理には独自の序列ファイルを作らず、OS の POSIX 権限と Git の PR レビューを使います。個人領域は `0700`、フラットなチームは `02775`/`0664`、管理者承認制の研究室は正本 `02755` ＋ sticky `03775` の `inbox/` で運用できます。`labmemo init --shared` が Vault の初期権限を設定し、その後 `labmemo` は既存のファイルとディレクトリの権限を変更しません。新規のファイルとディレクトリは親ディレクトリの権限に従うため、管理者は `chmod` でプロジェクトごとに書き込みを絞れます。
 
 個人で検証した決定・知見・本棚資料・プロジェクトを共用 Vault へ移す際、`promote` はプロジェクト内の絶対パスを相対パスへ変換し、API キー等の秘密情報・私的ホームパス・クリアランス違反を検査します。
 
@@ -111,7 +111,7 @@ D3 2026-12-25 · [骨格分割での評価] テスト評価には Bemis-Murcko �
   - by: alice
 ```
 
-属性はインデント箇条書きで保持されるため、化学式（`DFT-D3(BJ)`）や括弧・セミコロンをそのまま記述できます。置き換えた旧決定は `log/decisions_replaced.md` へ移動し、前提が失効した決定には `[check-premise]` が付きます。`LOG.md` の incident に記録する `対象:`（`On:`）はプロジェクト相対パス（`scripts/featurize.py`）で保存されるため、別メンバーの環境でも同じファイルを編集・実行する直前に指示が出ます。
+属性はインデント箇条書きで保持されるため、化学式（`DFT-D3(BJ)`）や括弧・セミコロンをそのまま記述できます。置き換えた旧決定は `log/decisions_replaced.md` へ移動し、前提が失効した決定には `check-premise` が付きます。`〔保留〕`（`[Pending]`）を付けた決定は保留として扱い、有効な決定の一覧に含めず、置き換えも行いません。`LOG.md` の incident に記録する `対象:`（`On:`）はプロジェクト相対パス（`scripts/featurize.py`）で保存されるため、別メンバーの環境でも同じファイルを編集・実行する直前に指示が出ます。
 
 ### 本棚の既定 6 区分と任意のカスタム区分追加
 
@@ -139,7 +139,7 @@ labmemo search "骨格リーク" -k shelf
 
 ### 場面別規則（`scenes.tsv`）
 
-6 列の `scenes.tsv`（`場面名`・`prompt正規表現`・`コマンド正規表現`・`対象glob`・`対象範囲`・`規則ファイル.md#節名`）を置くと、該当する作業に入った時点で `## 必須`（`## Required`）の箇条書きを hook が提示します（見本は [../examples/RULES.md](../examples/RULES.md) と [../examples/config.example.json](../examples/config.example.json)）。
+6 列の `scenes.tsv`（`場面名`・`prompt正規表現`・`コマンド正規表現`・`対象glob`・`対象範囲`・`規則ファイル.md#節名`）を置くと、該当する作業に入った時点で、最後の列が指す節（`#節名` を省いた場合は `## 必須`／`## Required` の節）を hook が提示します（見本は [../examples/RULES.md](../examples/RULES.md) と [../examples/config.example.json](../examples/config.example.json)）。
 
 ## 5. 定期保守と安全な解除手順
 

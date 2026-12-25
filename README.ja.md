@@ -10,7 +10,7 @@
 
 - プロジェクトごとの現状・今後の作業・制約（`AGENTS.md`）、ユーザーの言葉と前提・根拠を残す決定（`DECISIONS.md`）、作業経緯に加え、対象をプロジェクト相対パスで示す再発防止の指示（`LOG.md`）をプレーンテキストで保持
 - ホストローカルの SQLite 索引（FTS5 全文検索＋参照グラフ `edges` 表）による英語・化学識別子・日本語熟語の高速検索（個人単独利用ではクリアランス設定不要で単一 DB で完結し、共用・NDA Vault 接続時のみ空間別に自動分離）
-- セッション開始・圧縮後の現状と直前発言の復元、別プロジェクトや資料への言及時の 1 行参照（`file:line`）、編集・実行前の再発防止規則の提示を担う 3 つの受動 hook
+- セッション開始・圧縮後の現状と直前発言の復元、別プロジェクトや資料への言及時の 1 行参照（`file:line`）、編集・実行前の再発防止規則の提示（`agy` では次のモデル呼び出し時）を担う 3 つの受動 hook
 - 論文や文献、資料のファイルを要約とプロジェクトにかかわるメモと一緒に保存した bookshelf（既定の 6 区分：論文 `paper`・博論/修論/卒論 `thesis`・スライド `slides`・ポスター `poster`・レポート/ゼミ資料/短報 `document`・事務資料/SOP/各種申請書や奨学金・研究費の申請書 `form` に加え、`--type <任意の区分>` で自由に区分を追加でき、標準ライブラリによる `.pptx` / `.docx` / `.xlsx` / `.html` / `.md` 本文抽出に対応）
 - 新メンバーが 2 コマンドで参加できる `labmemo join` ＋ `labmemo setup`（3 クライアントへの独自 `skills/` 一括同期）と、POSIX/Git 権限に合わせて記録を共用 Vault へ反映する 2 モードの `labmemo promote`（既定の `inbox/` 提案＋管理者 `--accept`、および権限者向け `--direct`）
 
@@ -42,7 +42,7 @@ labmemo record decide solubility-qsar \
 ```
 
 ```text
-Recorded solubility-qsar:D3 in ~/work/solubility-qsar/DECISIONS.md:
+Recorded solubility-qsar:D3 in /home/alice/work/solubility-qsar/DECISIONS.md:
 D3 2026-12-25 · [骨格分割での評価] テスト評価にはランダム分割でなく Bemis-Murcko 骨格分割を使う · "評価は Bemis-Murcko の骨格分割で統一して"
   - depends: chem-lab/mol-prep:D-20261220-bob-4c1e
   - evidence: runs/split-check/README.md 表1（random RMSE 0.48 vs scaffold RMSE 0.61 logS）
@@ -55,7 +55,7 @@ Related active decisions:
 
 ### 個人の導入手順（クリアランス設定不要）
 
-個人単独で使う場合は Vault 分離やクリアランスの設定は一切不要で、下の 4 コマンドだけで完結します。
+個人単独で使う場合は Vault 分離やクリアランスの設定は一切不要で、インストール後は下の `labmemo` 4 コマンドだけで完結します。
 
 ```bash
 uv tool install labmemo                 # pipx install labmemo / pip install labmemo も可

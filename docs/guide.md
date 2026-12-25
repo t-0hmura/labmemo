@@ -70,13 +70,13 @@ Claude Code (`~/.claude/skills/`), Codex CLI (`~/.agents/skills/`), and Antigrav
 
 Solo users have only one personal SQLite file and can skip this section. When shared or NDA vaults are mounted via `labmemo join`, each vault is indexed into its own `0600` local SQLite file (`vault-<space>-<hash>-v2.sqlite`) so clearance boundaries hold automatically:
 
-1. Personal session (`~/work/...`): reads and searches `personal` plus non-isolated shared vaults (`chem-lab`), allowing `--depends "chem-lab/mol-prep:D-..."`. Isolated NDA vaults are never opened.
-2. Shared lab/team session (`/shared/chem-lab/...` or `--space chem-lab`): searches and writes only inside `chem-lab` so private personal drafts never mix into shared work. Shared decisions default to branch-safe distributed IDs (`D-20261225-alice-9f1a`) so concurrent Git branches merge without numbering conflicts.
-3. Isolated NDA vault (`labmemo init --shared /nda/client-x --isolated` or `labmemo join /nda/client-x --isolated`): strictly isolated in both directions; neither `personal` nor `--space all` queries cross into or out of an `isolated` vault, and promotion out of it is blocked.
+1. Personal session (`~/work/...`): reads and searches `personal` plus non-isolated shared vaults (`chem-lab`), allowing `--depends "chem-lab/mol-prep:D-..."`. Isolated NDA vaults are never opened. A record goes into a shared project only when the command names the vault (`--space chem-lab` or `chem-lab/mol-prep`).
+2. Shared lab/team session (`/shared/chem-lab/...` or `--space chem-lab`): searches and writes only inside `chem-lab` so private personal drafts never mix into shared work. Shared decisions default to distributed IDs (`D-20261225-alice-9f1a`), so decisions recorded on concurrent Git branches do not compete for the next sequence number.
+3. Isolated NDA vault (`labmemo init --shared /nda/client-x --isolated` or `labmemo join /nda/client-x --isolated`): strictly isolated in both directions; neither `personal` nor `--space all` queries cross into or out of an `isolated` vault, and promotion into or out of it is blocked.
 
 ### POSIX / Git permissions and two-mode `labmemo promote`
 
-`labmemo` delegates access control to OS POSIX permissions (`0700` personal, `02775`/`0664` group-writable shared projects, or `02755` maintainer-writable canonical directories with a `03775` sticky `inbox/`) and Git branch protection, eliminating custom user-rank files.
+`labmemo` delegates access control to OS POSIX permissions (`0700` personal, `02775`/`0664` group-writable shared projects, or `02755` maintainer-writable canonical directories with a `03775` sticky `inbox/`) and Git branch protection, eliminating custom user-rank files. `labmemo init --shared` sets the initial modes of a vault; after that `labmemo` never changes the mode of an existing file or directory, and a new one follows its parent directory, so a maintainer narrows write access to a project with `chmod`.
 
 When promoting a personal decision, note, bookshelf item, or project to a shared vault, `promote` strips project-internal absolute paths to relative paths and blocks credentials, private home paths, and cross-clearance references:
 
@@ -111,7 +111,7 @@ D3 2026-12-25 · [Scaffold split] Use Bemis-Murcko scaffold split for evaluation
   - by: alice
 ```
 
-Indented attributes allow chemical formulas (`DFT-D3(BJ)`), parentheses, and semicolons without escaping. Replaced decisions move verbatim to `log/decisions_replaced.md`, and dependent active decisions automatically display `[check-premise]`. Incident rules in `LOG.md` store project-relative `On:` paths (`On: scripts/featurize.py`) so every clone receives the warning before editing that file.
+Indented attributes allow chemical formulas (`DFT-D3(BJ)`), parentheses, and semicolons without escaping. Replaced decisions move verbatim to `log/decisions_replaced.md`, and dependent active decisions are marked `check-premise`. A decision marked `[Pending]` (or `〔保留〕`) is held: it is not listed among the active decisions and replaces nothing. Incident rules in `LOG.md` store project-relative `On:` paths (`On: scripts/featurize.py`) so every clone receives the warning before editing that file.
 
 ### Extensible `bookshelf` (6 built-in categories + custom categories)
 
@@ -139,7 +139,7 @@ labmemo search "scaffold leakage" -k shelf
 
 ### Task rules (`scenes.tsv`)
 
-An optional six-column `scenes.tsv` (`scene`, `prompt_re`, `cmd_re`, `path_globs`, `scope`, `source.md#Section`) injects a `## Required` (or `## 必須`) checklist when matching prompts, commands, or file globs appear; see [../examples/RULES.md](../examples/RULES.md) and [../examples/config.example.json](../examples/config.example.json).
+An optional six-column `scenes.tsv` (`scene`, `prompt_re`, `cmd_re`, `path_globs`, `scope`, `source.md#Section`) injects the section named in its last column (without `#Section`, the `## Required` or `## 必須` section) when matching prompts, commands, or file globs appear; see [../examples/RULES.md](../examples/RULES.md) and [../examples/config.example.json](../examples/config.example.json).
 
 ## 5. Upkeep and safe uninstallation
 

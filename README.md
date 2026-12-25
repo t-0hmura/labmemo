@@ -10,7 +10,7 @@ For autonomous research workflows, `labmemo` provides:
 
 - Plain Markdown project files storing current state and constraints (`AGENTS.md`), active decisions with the user's words and indented attributes (`DECISIONS.md`), and chronological work logs with project-relative failure rules (`LOG.md`).
 - Host-local SQLite indexing combining FTS5 full-text search (English, chemical identifiers, and Japanese two-character terms) with a typed reference graph (`replaces`, `corrects`, `depends`, `mentions`, `cites_doi`, `rule_on`). Solo users get a single zero-config local database; mounting shared or `--isolated` NDA vaults automatically separates per-vault SQLite indexes by clearance tier.
-- Three passive hooks that add project state on session start or compaction, one-line `file:line` pointers when a prompt mentions another project or document, and past-failure rules right before editing or running matching files.
+- Three passive hooks that add project state on session start or compaction, one-line `file:line` pointers when a prompt mentions another project or document, and past-failure rules right before editing or running matching files (on `agy`, at the next model invocation).
 - An extensible `bookshelf` covering six built-in categories (`paper`, `thesis` for PhD/Master's/Bachelor's theses, `slides`, `poster`, `document` for reports/seminar handouts/short memos, and `form` for office documents/SOPs/applications including fellowship & grant proposals) plus any user-defined custom category (`--type <custom>`), storing summaries, project notes, and stdlib-extracted text (`.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, plus optional `pypdf`).
 - Optional team sharing over Git or NFS using unified relative-path vaults, one-command onboarding (`labmemo join`), custom `skills/` synchronization across all three coding clients (`labmemo setup`), and two-mode sanitized promotion (`inbox/` proposals with maintainer `--accept`, or `--direct`).
 
@@ -42,7 +42,7 @@ labmemo record decide solubility-qsar \
 ```
 
 ```text
-Recorded solubility-qsar:D3 in ~/work/solubility-qsar/DECISIONS.md:
+Recorded solubility-qsar:D3 in /home/alice/work/solubility-qsar/DECISIONS.md:
 D3 2026-12-25 · [Scaffold split] Use Bemis-Murcko scaffold split rather than random split for test evaluation · "Evaluate generalization on Bemis-Murcko scaffolds"
   - depends: chem-lab/mol-prep:D-20261220-bob-4c1e
   - evidence: runs/split-check/README.md Table 1 (random RMSE 0.48 vs scaffold RMSE 0.61 logS)
@@ -55,7 +55,7 @@ Related active decisions:
 
 ### Individual researcher (zero clearance configuration)
 
-Solo use requires no vault or clearance configuration: `labmemo init` sets up your personal configuration and a single local SQLite index immediately.
+Solo use requires no vault or clearance configuration: `labmemo init` writes your personal configuration, and a single local SQLite index is built on first use.
 
 ```bash
 uv tool install labmemo                 # or: pipx install labmemo / pip install labmemo
