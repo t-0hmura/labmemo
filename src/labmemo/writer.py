@@ -51,6 +51,7 @@ from .parse import (
 )
 from .shelf import (
     EXTRACTABLE_EXTS,
+    OFFICE_EXTS,
     SHELF_META_NAMES,
     SHELF_TYPES,
     UNINDEXED_DIR_NAMES,
@@ -58,6 +59,7 @@ from .shelf import (
     extract_shelf_directory,
     infer_shelf_type,
     normalize_shelf_type,
+    office_package_text,
 )
 from .text import detect_secret, normalize, short_hash
 
@@ -745,7 +747,7 @@ class Writer:
         problems: list[str] = []
         extracted_txt = extract_document_text(src_abs, problems)
         if sp.shared:
-            self._check_document_text(sp, extracted_txt, _raw_text(src_abs) or "")
+            self._check_document_text(sp, extracted_txt, _whole_text(src_abs))
 
         with _record_lock(os.path.dirname(item_dir), shared=sp.shared):
             old_meta_name, old_text, stored_name, same_bytes = _same_source_item(item_dir, src_abs, digest)
@@ -1030,11 +1032,11 @@ class Writer:
         if not target or not target.strip():
             raise WriteError("Specify a personal record ID or project name to promote")
         to_project = to_project.strip()
-        common = {"by": self.ws.user, "date": self.today(), "target_space": _vault_label(dest_sp)}
+        common = {"by": self.ws.user, "date": self.today(), "target_space": dest_sp.name}
 
         # Case 1: Promoting an entire personal project
-        if target in self.ws.personal.projects or (os.path.isdir(expand(target)) and expand(target) in {p.root for p in self.ws.personal.projects.values()}):
-            src_proj = self.ws.resolve_project(target, space="personal")
+        src_proj = self._personal_project(target)
+        if src_proj is not None:
             new_name = to_project or src_proj.name
             # An ID qualified with the project itself becomes a bare ID, which stays valid under any project name
             own_id = re.compile(
@@ -1049,7 +1051,7 @@ class Writer:
                     for prefix in (os.path.realpath(src_proj.root), src_proj.root):
                         txt = txt.replace(prefix.rstrip(os.sep) + os.sep, "")
                         txt = txt.replace(prefix, ".")
-                    file_blobs[rel_fn] = own_id.sub("", txt)
+                    file_blobs[rel_fn] = _without_vault_name(dest_sp, own_id.sub("", txt))
             return {
                 **common,
                 "mode": "project",
@@ -1095,13 +1097,13 @@ class Writer:
                 "source_status": rec["status"],
                 "slug": rec["title"],
                 "target_project_short": to_project or rec["project"],
-                "summary": summary,
+                "summary": _without_vault_name(dest_sp, summary),
                 "quote": quote,
                 "by_agent": by_agent,
                 "depends": [d.removeprefix(f"{dest_sp.name}/") for d in in_vault],
                 "omitted": [f"depends on {d}" for d in depends if d not in in_vault],
-                "evidence": clean_ev,
-                "reopen_when": rec.get("reopen_when") or "",
+                "evidence": _without_vault_name(dest_sp, clean_ev),
+                "reopen_when": _without_vault_name(dest_sp, rec.get("reopen_when") or ""),
             }, {}
 
         if os.path.isfile(rec["path"]) and os.path.basename(rec["path"]) in SHELF_META_NAMES:
@@ -1116,8 +1118,22 @@ class Writer:
             "slug": rec["title"],
             "target_project_short": to_project,
             "on": self._shared_rule_target(note_meta.get("on", ""), dest_sp, to_project) if note_meta.get("kind") else "",
-            "clean_body": re.sub(rf"\A# {re.escape(rec['title'])}[ \t]*(?:\n+|\Z)", "", clean_body),
+            "clean_body": _without_vault_name(
+                dest_sp, re.sub(rf"\A# {re.escape(rec['title'])}[ \t]*(?:\n+|\Z)", "", clean_body)
+            ),
         }, {}
+
+    def _personal_project(self, target: str) -> ProjectSpec | None:
+        """Return the personal project with this name or alias (in any case), or with this directory."""
+        try:
+            proj = self.ws.resolve_project(target, space="personal")
+        except ConfigError:
+            return None
+        name = target.strip().lower().removeprefix("personal/")
+        if name in (proj.name.lower(), *(a.lower() for a in proj.aliases)):
+            return proj
+        # `resolve_project` also takes a path inside the project; that must not promote the whole project
+        return proj if os.path.realpath(expand(target)) == os.path.realpath(proj.root) else None
 
     def _shared_rule_target(self, on: str, dest_sp: Space, to_project: str) -> str:
         """Express an absolute ``on:`` target relative to the shared vault root.
@@ -1181,7 +1197,7 @@ class Writer:
             "shelf_type": rec["kind"],
             "slug": item_slug,
             "meta_name": meta_name,
-            "meta_text": meta_text.rstrip() + "\n",
+            "meta_text": _without_vault_name(dest_sp, meta_text.rstrip()) + "\n",
             "pages_blobs": pages_blobs,
             "attachments": [{"name": fn, "sha256": _sha256(path)} for fn, path in sources.items()],
             "omitted": omitted,
@@ -1204,8 +1220,6 @@ class Writer:
 
         if data.get("source_status", "active") != "active":
             raise WriteError("The proposal does not come from an active record: propose the record again once it is active")
-        if data["target_space"] not in (_vault_label(dest_sp), dest_sp.name):
-            raise WriteError(f"Proposal was written for vault '{data['target_space']}', not '{_vault_label(dest_sp)}'")
         if not data["title"]:
             raise WriteError("Promotion payload has no title")
         pname = data.get("target_project_short", "")
@@ -1305,13 +1319,10 @@ class Writer:
         strict.extend(payload.get("file_blobs", {}).values())
         strict.extend([*sources, *payload.get("pages_blobs", {})])
         self.ws.check_shared_write(dest_sp, "\n".join(strict))
-        texts = dict(payload.get("pages_blobs", {}))
-        for fn, path in sources.items():
-            raw = _raw_text(path)
-            if raw is None and f"{os.path.splitext(fn)[0]}.txt" not in texts:
-                raw = extract_document_text(path)
-            texts[f"{fn} (original)"] = raw or ""
-        self._check_document_text(dest_sp, *texts.values())
+        texts = list(payload.get("pages_blobs", {}).values())
+        for path in sources.values():
+            texts.extend([extract_document_text(path), _whole_text(path)])
+        self._check_document_text(dest_sp, *texts)
 
     def _promoted_note_text(self, payload: dict[str, Any], path: str) -> str:
         fm = [
@@ -1786,11 +1797,18 @@ def _write_shelf_item(
                     os.rmdir(d)
 
 
-def _raw_text(path: str) -> str | None:
-    """Content of a text file; None for a binary document."""
+def _whole_text(path: str) -> str:
+    """Text of a document beyond its page text: a text file itself, or every part of an Office package."""
+    import zipfile
+
     with open(path, "rb") as fh:
         head = fh.read(4096)
-    return None if b"\0" in head or head.startswith((b"%PDF", b"PK")) else _read_text(path)
+    if b"\0" not in head and not head.startswith((b"%PDF", b"PK")):
+        return _read_text(path)
+    if os.path.splitext(path)[1].lower() in OFFICE_EXTS:
+        with contextlib.suppress(zipfile.BadZipFile):
+            return office_package_text(path)
+    return ""
 
 
 def _sha256(path: str) -> str:
@@ -1846,9 +1864,10 @@ def _split_attribution(body: str) -> tuple[str, str, bool]:
     return _one_line(" ".join([head, tail, *notes])), quote.strip(), by_agent
 
 
-def _vault_label(sp: Space) -> str:
-    """Name of a vault in a proposal: its directory name, because each member chooses the mount name."""
-    return os.path.basename(os.path.realpath(sp.root))
+def _without_vault_name(sp: Space, text: str) -> str:
+    """Drop the vault name from references to records of ``sp``: each member chooses that name at `join`."""
+    record = r"[^\s/:,]+:(?:D\d|S\d|D-\d{8}-|R-[0-9a-f]|log:\d|note:[0-9a-f])|doc:|([\w-]+):\1/"
+    return re.sub(rf"(?<![\w./~-]){re.escape(sp.name)}/(?={record})", "", text, flags=re.I)
 
 
 def _decision_title(payload: dict[str, Any]) -> str:

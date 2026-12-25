@@ -19,13 +19,14 @@ import re
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from typing import Callable
+    from typing import IO, Callable
     import zipfile
 
 from .config import ConfigError, atomic_write, expand, is_within
 
 SHELF_TYPES = ("paper", "thesis", "slides", "poster", "document", "form")
 SHELF_META_NAMES = ("SUMMARY.md", "ABSTRACT.md")
+OFFICE_EXTS = (".pptx", ".docx", ".xlsx")
 EXTRACTABLE_EXTS = (".pptx", ".docx", ".xlsx", ".html", ".htm", ".pdf", ".md")
 CUSTOM_SHELF_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 NO_PYPDF = "no text extracted, `pypdf` is not installed"
@@ -313,6 +314,49 @@ def _extract_pdf(path: str) -> str:
         txt = re.sub(r"\s+", " ", (pg.extract_text() or "")).strip()
         if txt:
             out.append(f"[Page {idx}] {txt}")
+    return "\n".join(out)
+
+
+def office_package_text(source: str | IO[bytes], *, _depth: int = 0) -> str:
+    """Return every text of an Office package, for the checks of a shared write.
+
+    Unlike the page text it covers all parts: headers, footnotes, comments, hidden or unlisted slides and sheets, every
+    cell, names, link targets, document properties, and embedded packages. Each text stands on its own line, and each
+    paragraph also in one piece, because an editor may split a word into several runs.
+    """
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    out: dict[str, None] = {}
+    with zipfile.ZipFile(source, "r") as zf:
+        for part in zf.namelist():
+            try:
+                data = zf.read(part)
+            except Exception:  # a damaged or encrypted part
+                continue
+            if data.startswith(b"PK") and _depth < 3:
+                try:
+                    out[office_package_text(io.BytesIO(data), _depth=_depth + 1)] = None
+                except zipfile.BadZipFile:
+                    pass
+                continue
+            if b"\0" in data[:4096] and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
+                continue
+            try:
+                root = ET.fromstring(data)
+            except ET.ParseError:
+                out[data.decode("utf-8", errors="replace")] = None
+                continue
+            for el in root.iter():
+                for key, value in el.attrib.items():
+                    if key.rsplit("}", 1)[-1] in ("name", "title", "descr", "Target"):
+                        out[value] = None
+                for text in (el.text, el.tail):
+                    if text and text.strip():
+                        out[text] = None
+                if el.tag.rsplit("}", 1)[-1] in ("p", "si", "is"):
+                    out["".join(el.itertext())] = None
     return "\n".join(out)
 
 

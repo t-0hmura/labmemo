@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import multiprocessing
@@ -214,9 +215,6 @@ class ProposalTrustTests(ShelfAndPromotionBase):
         with self.assertRaises(REFUSED):
             w.accept_proposal("chem-lab", "linked", apply=True)
         self.assertEqual(w.list_proposals("chem-lab"), [])
-        other = self.drop_proposal(self.project_payload(target_space="screen-team"))
-        with self.assertRaises(REFUSED):
-            w.accept_proposal("chem-lab", other, apply=True)
         self.assertFalse(os.path.exists(os.path.join(self.lab, "virtual-screen")))
 
     def test_members_may_mount_the_vault_under_different_names(self) -> None:
@@ -233,6 +231,26 @@ class ProposalTrustTests(ShelfAndPromotionBase):
             res = maintainer.accept_proposal("group-lab", staged["proposal_id"], apply=True)
             out = db.refs_of(res["promoted_id"], space="group-lab")["outgoing"]
         self.assertEqual([o["dst_id"] for o in out if o["rel"] == "depends"], [dep["id"].replace("chem-lab/", "group-lab/")])
+
+    def test_proposal_moves_between_clones_with_other_names(self) -> None:
+        import shutil
+
+        clone = os.path.join(self.base, "chem-lab-alice")
+        shutil.copytree(self.lab, clone)
+        cfg = os.path.join(self.home, "alice", "config.json")
+        init_workspace(config_path=cfg, user="alice")
+        mount_shared_space(load_workspace(cfg), "alice-lab", clone, apply=True)
+        root = os.path.join(self.home, "alice", "screening")
+        register_project_in_config(load_workspace(cfg).personal, "screening", root)
+        ws = load_workspace(cfg, cwd=self.home)
+        with MemoDB(ws) as db:
+            alice = Writer(ws, db, today="2026-12-25")
+            rec = alice.decide("screening", "Keep 20 poses", "keep 20", title="Poses")
+            staged = alice.promote(rec["id"], "alice-lab", to_project="mol-prep", apply=True)
+        shutil.copy2(staged["proposal_path"], os.path.join(self.lab, "inbox"))
+        res = self.writer().accept_proposal("chem-lab", staged["proposal_id"], apply=True)
+        self.assertEqual(res["target_space"], "chem-lab")
+        self.assertIn("Keep 20 poses", self.read(self.mol_prep, "DECISIONS.md"))
 
     def test_accept_preview_is_rendered_from_the_payload(self) -> None:
         payload = self.project_payload(
@@ -601,6 +619,58 @@ class PromotionContentTests(ShelfAndPromotionBase):
         hits = w.db.rules_for_paths([os.path.join(self.mol_prep, "scripts", "train.py")], space="chem-lab")
         self.assertEqual([h["rec_id"] for h in hits], [res["promoted_id"]])
 
+    def test_references_to_the_destination_carry_no_mount_name(self) -> None:
+        w = self.writer()
+        dep = w.decide("chem-lab/mol-prep", "Strip salts", "strip salts", title="Desalting")
+        local = dep["id"].removeprefix("chem-lab/")
+        w.decide(
+            "solubility-qsar",
+            f"Use ECFP4 after {dep['id']}",
+            "use ECFP4",
+            title="Fingerprint",
+            depends=[dep["id"]],
+            evidence=f"{dep['id']}, chem-lab/slides:slides/seminar, https://example.org/chem-lab/run:D1",
+        )
+        w.log("solubility-qsar", "Baseline", [f"Compared with {dep['id']}"])
+        note = w.note("knowhow", "Desalting first", f"See {dep['id']}.")
+        single = w.promote("solubility-qsar:D1", "chem-lab", to_project="mol-prep", direct=True, apply=True)
+        self.assertNotIn("chem-lab/mol-prep", single["preview"].split("\n", 1)[1])
+        self.assertIn(f"See {local}.", w.promote(note["id"], "chem-lab")["preview"])
+        w.promote("solubility-qsar", "chem-lab", direct=True, apply=True)
+        text = self.read(self.lab, "solubility-qsar", "DECISIONS.md")
+        for part in (f"Use ECFP4 after {local} ·", f"  - depends: {local}\n", f"evidence: {local}, slides:slides/seminar, https://example.org/chem-lab/run:D1"):
+            self.assertIn(part, text)
+        self.assertIn(f"Compared with {local}\n", self.read(self.lab, "solubility-qsar", "LOG.md"))
+        other_cfg = os.path.join(self.home, "maintainer", "config.json")
+        init_workspace(config_path=other_cfg, user="bob")
+        mount_shared_space(load_workspace(other_cfg), "group-lab", self.lab, apply=True)
+        ws = load_workspace(other_cfg, cwd=self.home)
+        with MemoDB(ws) as db:
+            db.refresh()
+            out = db.refs_of("group-lab/solubility-qsar:D1", space="group-lab")["outgoing"]
+        self.assertIn(("depends", f"group-lab/{local}", "active"), [(o["rel"], o["dst_id"], o["dst_status"]) for o in out])
+
+    def test_project_is_found_by_alias_and_in_any_case(self) -> None:
+        ws = load_workspace(self.cfg)
+        register_project_in_config(ws.personal, "solubility-qsar", self.qsar, aliases=["ESOL"])
+        w = self.writer()
+        for target in ("esol", "Solubility-QSAR", "personal/solubility-qsar", self.qsar):
+            with self.subTest(target):
+                prev = w.promote(target, "chem-lab")
+                self.assertEqual((prev["mode"], prev["target_project"]), ("project", "chem-lab/solubility-qsar"))
+        rec = w.record_shelf(self.doc("notes.md", "radius 2\n"), doc_type="document")
+        inside = os.path.join(self.qsar, "scripts")
+        os.makedirs(inside)
+        old_cwd = os.getcwd()
+        os.chdir(self.qsar)
+        try:
+            self.assertEqual(w.promote(rec["id"], "chem-lab")["mode"], "shelf")
+            for target in ("scripts", inside, os.path.join(self.qsar, "LOG.md"), "slides:slides/unknown"):
+                with self.subTest(target), self.assertRaises(REFUSED):
+                    w.promote(target, "chem-lab")
+        finally:
+            os.chdir(old_cwd)
+
     def test_project_references_to_itself_are_requalified(self) -> None:
         w = self.writer()
         w.decide("solubility-qsar", "Use random split", "random first", title="Random split")
@@ -725,6 +795,79 @@ class ShelfItemTests(ShelfAndPromotionBase):
         atomic_write(nas, "Scaffold split\n")
         res = w.record_shelf(nas, doc_type="form", space="chem-lab", external_only=True)
         self.assertIn(f"source_path: {nas}", self.read(res["summary_path"]))
+
+    def office_files(self, hidden: str) -> dict[str, str]:
+        """Office packages with ``hidden`` where the page text does not show it."""
+        w_ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        x_ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        body = f"<w:document {w_ns}><w:p><w:r><w:t>Assay plan</w:t></w:r></w:p></w:document>"
+        half = len(hidden) // 2
+        cells = "".join(f"<c><v>{i}</v></c>" for i in range(402))
+        book = {
+            "xl/worksheets/sheet1.xml": f"<worksheet {x_ns}><sheetData><row>{cells}"
+            f'<c t="inlineStr"><is><t>{hidden}</t></is></c></row></sheetData></worksheet>'
+        }
+        slide = f"<p:sld {P_NS} {A_NS}><a:p><a:r><a:t>{{}}</a:t></a:r></a:p></p:sld>"
+        packages = {
+            "late_cell.xlsx": book,
+            "comment.xlsx": {**book, "xl/worksheets/sheet1.xml": f"<worksheet {x_ns}/>", "xl/comments1.xml": f"<comments {x_ns}><text><t>{hidden}</t></text></comments>"},
+            "header.docx": {"word/document.xml": body, "word/header1.xml": f"<w:hdr {w_ns}><w:p><w:r><w:t>{hidden}</w:t></w:r></w:p></w:hdr>"},
+            "split_runs.docx": {
+                "word/document.xml": body,
+                "word/footnotes.xml": f"<w:footnotes {w_ns}><w:p><w:r><w:t>{hidden[:half]}</w:t></w:r><w:r><w:t>{hidden[half:]}</w:t></w:r></w:p></w:footnotes>",
+            },
+            "link.docx": {"word/document.xml": body, "word/_rels/document.xml.rels": _rels(("rId1", "hyperlink", f"file://{hidden}"))},
+            "unlisted.pptx": {
+                "ppt/presentation.xml": f'<p:presentation {P_NS} {R_NS}><p:sldIdLst><p:sldId id="1" r:id="rId1"/></p:sldIdLst></p:presentation>',
+                "ppt/_rels/presentation.xml.rels": _rels(("rId1", "slide", "slides/slide1.xml"), ("rId2", "slide", "slides/slide2.xml")),
+                "ppt/slides/slide1.xml": slide.format("Assay plan"),
+                "ppt/slides/slide2.xml": slide.format(hidden),
+            },
+        }
+        out = {}
+        for name, parts in packages.items():
+            path = os.path.join(self.docs, name)
+            with zipfile.ZipFile(path, "w") as zf:
+                for part, text in parts.items():
+                    zf.writestr(part, text)
+            out[name] = path
+        embedded = os.path.join(self.docs, "embedded.pptx")
+        with zipfile.ZipFile(embedded, "w") as zf:
+            zf.writestr("ppt/slides/slide1.xml", slide.format("Assay plan"))
+            zf.write(out["late_cell.xlsx"], "ppt/embeddings/Microsoft_Excel_Sheet1.xlsx")
+        return {**out, "embedded.pptx": embedded}
+
+    def test_whole_office_document_is_checked(self) -> None:
+        w = self.writer()
+        for n, hidden in enumerate((FAKE_TOKEN, os.path.join(self.qsar, "assay.csv"))):
+            for name, path in self.office_files(hidden).items():
+                before = self.snapshot()
+                for external in (False, True):
+                    with self.subTest(name, hidden=hidden, external=external), self.assertRaises(REFUSED):
+                        w.record_shelf(path, doc_type="form", space="chem-lab", external_only=external)
+                self.assertEqual(self.snapshot(), before)
+                rec = w.record_shelf(path, doc_type="form", slug=f"case{n}_{name}")
+                with self.subTest(name, hidden=hidden, step="promote"), self.assertRaises(REFUSED):
+                    w.promote(rec["id"], "chem-lab", direct=True, apply=True)
+        for name, path in self.office_files("Weigh 5 mg").items():
+            with self.subTest(name):
+                rec = w.record_shelf(path, doc_type="form", slug=f"clean_{name}", space="chem-lab")
+                self.assertTrue(os.path.isfile(rec["copied_file"]))
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "pypdf is not installed")
+    def test_pdf_is_read_again_for_the_check_of_a_promotion(self) -> None:
+        from test_pdf_extraction import _one_page_pdf
+
+        path = os.path.join(self.docs, "assay.pdf")
+        with open(path, "wb") as fh:
+            fh.write(_one_page_pdf(f"key {FAKE_TOKEN}"))
+        w = self.writer()
+        with self.assertRaises(REFUSED):
+            w.record_shelf(path, doc_type="paper", space="chem-lab")
+        rec = w.record_shelf(path, doc_type="paper")
+        atomic_write(rec["extracted_text"], "[Page 1] earlier text\n")
+        with self.assertRaises(REFUSED):
+            w.promote(rec["id"], "chem-lab", direct=True, apply=True)
 
     def test_document_that_mentions_a_dotfile_can_be_shared(self) -> None:
         w = self.writer()
