@@ -65,6 +65,16 @@ def normalize(text: str) -> str:
     return re.sub(r"[ \t]+", " ", s).strip()
 
 
+def split_lines(text: str) -> list[str]:
+    """The lines of a file as an editor counts them: only ``\\n`` and ``\\r\\n`` end a line.
+
+    ``str.splitlines`` also breaks at U+2028, U+2029, U+0085, vertical tabs and form feeds, which pasted text holds."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    if not lines[-1]:
+        lines.pop()
+    return lines
+
+
 def fold_accents(text: str) -> str:
     """Lowercase ``text`` with accented Latin and Greek letters reduced to their base letter (``ö`` to ``o``)."""
     if text.isascii():

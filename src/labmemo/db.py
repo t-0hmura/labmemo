@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from typing import Any, Iterator
     from .parse import ParsedFile
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 STALE_DB_DAYS = 7
 
 # Search order: BM25, with this factor for the kinds that state what to do, so that they win near ties only
@@ -926,39 +926,37 @@ class MemoDB:
         if not all_rules:
             return []
 
-        # (space, project, path below the project root) of each target
-        probes: list[tuple[str, list[tuple[str, str, str]]]] = []
+        def below(path: str, top: str) -> bool:
+            return path == top or path.startswith(top.rstrip(os.sep) + os.sep)
+
+        # Each target as written and with its links resolved, with (space, project, path below the project root)
+        probes: list[tuple[set[str], set[tuple[str, str, str]]]] = []
         vis_projects = [p for sp in self.ws.visible_spaces(space) for p in sp.projects.values()]
         for raw_p in paths:
-            rp = os.path.realpath(os.path.abspath(raw_p))
-            rels: list[tuple[str, str, str]] = []
+            places = {os.path.abspath(raw_p), os.path.realpath(raw_p)}
+            rels: set[tuple[str, str, str]] = set()
             for pspec in vis_projects:
-                pr_real = os.path.realpath(pspec.root)
-                if rp == pr_real or rp.startswith(pr_real.rstrip(os.sep) + os.sep):
-                    rel = os.path.relpath(rp, pr_real).replace(os.sep, "/")
-                    rels.append((pspec.space, pspec.name, "" if rel == "." else rel))
-            probes.append((rp, rels))
+                for root in {pspec.root, os.path.realpath(pspec.root)}:
+                    for place in places:
+                        if below(place, root):
+                            rel = os.path.relpath(place, root).replace(os.sep, "/")
+                            rels.add((pspec.space, pspec.name, "" if rel == "." else rel))
+            probes.append((places, rels))
 
         matched: list[dict[str, Any]] = []
         seen_rules: set[tuple[str, str]] = set()
         for row in all_rules:
             if self.ws.is_hidden_for_caller(row["source_path"]):
                 continue
-            r_abs, r_proj, r_rel, is_dir = row["abs_path"], row["project"], row["rel_path"], bool(row["is_dir"])
+            # A target covers what lies below it, also when the directory was created after the rule was indexed
+            r_abs, r_proj, r_rel = row["abs_path"], row["project"], row["rel_path"]
             hit = False
-            for rp, all_rels in probes:
+            for places, rels in probes:
                 # A rule covers its own vault's project and personal working copies of that project
-                rels = [(name, rel) for sp_name, name, rel in all_rels if sp_name in (row["space"], "personal")]
-                if r_proj and r_rel:
-                    for p_name, p_rel in rels:
-                        if p_name == r_proj and (p_rel == r_rel or (is_dir and p_rel.startswith(r_rel.rstrip("/") + "/"))):
-                            hit = True
-                            break
-                elif r_proj and not r_rel and is_dir:
-                    if any(p_name == r_proj for p_name, _ in rels):
-                        hit = True
-                if not hit and r_abs and (rp == r_abs or (is_dir and rp.startswith(r_abs.rstrip(os.sep) + os.sep))):
-                    hit = True
+                hit = (bool(r_abs) and any(below(place, r_abs) for place in places)) or any(
+                    sp_name in (row["space"], "personal") and name == r_proj and (not r_rel or below(rel, r_rel.rstrip("/")))
+                    for sp_name, name, rel in rels
+                )
                 if hit:
                     break
             if hit:

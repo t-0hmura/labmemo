@@ -9,7 +9,7 @@ from typing import Iterable, Iterator
 
 from .config import ProjectSpec, Space, Workspace, expand, is_within
 from .shelf import SHELF_META_NAMES, infer_shelf_type
-from .text import normalize, short_hash
+from .text import normalize, short_hash, split_lines
 
 DATE_DIR_RE = re.compile(r"^(\d{4})(\d{2})(\d{2})(?:[_-].*)?$")
 H1_RE = re.compile(r"^#\s+(.+?)\s*$")
@@ -191,7 +191,7 @@ class ParsedFile:
 def _read_lines(path: str) -> list[str] | None:
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read().splitlines()
+            return split_lines(fh.read())
     except OSError:
         return None
 

@@ -23,7 +23,7 @@ from labmemo.db import MemoDB, prune_stale_dbs
 from labmemo.parse import discover_candidate_files, parse_decisions_file, parse_log_file
 from labmemo.hook import redact_secrets
 from labmemo.setup import check_workspace
-from labmemo.text import detect_secret, fts_query, units
+from labmemo.text import detect_secret, fts_query, split_lines, units
 from labmemo.writer import Writer
 
 
@@ -158,6 +158,26 @@ class RelationParsingTests(IndexCase):
                 self.assertEqual(parse_decisions_file("personal", "solubility-qsar", p).records[0].status, status)
                 old = parse_decisions_file("personal", "solubility-qsar", p, archived_file=True).records[0].status
                 self.assertEqual(old, "retracted" if status == "retracted" else "superseded")
+
+    def test_only_a_newline_ends_a_line(self) -> None:
+        for name, sep in (("U+2028", "\u2028"), ("U+2029", "\u2029"), ("U+0085", "\x85"), ("VT", "\x0b"), ("FF", "\x0c")):
+            for eol in ("\n", "\r\n"):
+                text = eol.join(
+                    ("# d", "", "## P", 'D1 2026-12-01 · Keep salts · "a"',
+                     f'D2 2026-12-02 · Report RMSE{sep}with the scaffold split · "yes{sep}please"', "  - depends: D1",
+                     "  - evidence: Table 2", 'D3 2026-12-03 · Use DMSO · "b"', "")
+                )
+                path = os.path.join(self.qsar, "DECISIONS.md")
+                with open(path, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(text)
+                with self.subTest(separator=name, eol=eol):
+                    recs = parse_decisions_file("personal", "solubility-qsar", path)
+                    self.assertEqual([(r.id[-2:], r.line, r.end_line) for r in recs.records], [("D1", 4, 4), ("D2", 5, 7), ("D3", 8, 8)])
+                    two = recs.records[1]
+                    self.assertTrue("scaffold split" in two.body and two.body.endswith(f'"yes{sep}please"'))
+                    self.assertEqual(two.evidence, "Table 2")
+                    self.assertIn(("depends", "solubility-qsar:D1"), {(e.rel, e.dst_id) for e in recs.edges})
+        self.assertEqual([split_lines(x) for x in ("", "a", "a\n", "a\n\n", "\n", "a\r\nb")], [[], ["a"], ["a"], ["a", ""], [""], ["a", "b"]])
 
     def test_unrelated_decision_stays_active(self) -> None:
         self.write(
@@ -888,6 +908,27 @@ class GraphAndRuleTests(IndexCase):
             # A personal working copy of a shared project receives the shared rules as well
             self.assertIn("Rebuild from scratch in chem-lab.", texts(os.path.join(self.prep, "Makefile")))
             self.assertIn("Personal habit.", texts(os.path.join(self.prep, "Makefile")))
+
+    def test_rule_for_a_directory_created_later(self) -> None:
+        self.write(
+            "work", "mol-prep", "LOG.md",
+            text="# L\n\n## 2026-12-24 incident: Raw\n- Rule: Never write below raw.\n- On: raw\n\n"
+            "## 2026-12-23 incident: Out\n- Rule: Keep the runs.\n- On: runs/old\n",
+        )
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            texts = lambda *p: [r["rule_text"] for r in db.rules_for_paths([os.path.join(self.prep, *p)])]  # noqa: E731
+            os.makedirs(os.path.join(self.prep, "raw"))
+            scratch = os.path.join(self.base, "scratch")
+            os.makedirs(scratch)
+            os.makedirs(os.path.join(self.prep, "runs"))
+            os.symlink(scratch, os.path.join(self.prep, "runs", "old"))
+            self.assertEqual(texts("raw", "new_file.csv"), ["Never write below raw."])
+            self.assertEqual(texts("raw"), ["Never write below raw."])
+            # A directory that is a link to other storage
+            self.assertEqual(texts("runs", "old", "a.csv"), ["Keep the runs."])
+            self.assertEqual(texts("raw_old", "a.csv"), [])
+            self.assertEqual(texts("runs", "new", "a.csv"), [])
 
     def test_code_marks_around_rule_targets(self) -> None:
         for name in ("Makefile", "scripts/featurize.py", "runs/a.csv"):
