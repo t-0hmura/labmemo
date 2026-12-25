@@ -334,6 +334,45 @@ class ProposalTrustTests(ShelfAndPromotionBase):
                 w.promote("solubility-qsar", "chem-lab", to_project=name, direct=True, apply=True)
         self.assertEqual(self.snapshot(), before)
 
+    def test_project_name_is_checked_before_anything_is_created(self) -> None:
+        with open(self.cfg, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        root = os.path.join(self.home, "work", "溶解度 QSAR")
+        atomic_write(os.path.join(root, "AGENTS.md"), "# 溶解度 QSAR\n")
+        cfg["projects"]["溶解度 QSAR"] = root
+        atomic_write(self.cfg, json.dumps(cfg, ensure_ascii=False))
+        register_project_in_config(load_workspace(self.cfg).shared_spaces["chem-lab"], "mol-prep", self.mol_prep, aliases=["salts"])
+        w = self.writer()
+        before, dirs = self.snapshot(), sorted(os.listdir(self.lab))
+        cases = (("溶解度 QSAR", "", "--project NAME"), ("solubility-qsar", "logS.v2", "--project NAME"), ("solubility-qsar", "Salts", "mol-prep"))
+        for target, name, hint in cases:
+            for direct in (False, True):
+                for apply in (False, True):
+                    with self.subTest(target, name=name, direct=direct, apply=apply), self.assertRaisesRegex(REFUSED, hint):
+                        w.promote(target, "chem-lab", to_project=name, direct=direct, apply=apply)
+        dropped = self.drop_proposal(self.project_payload(target_project_short="溶解度"))
+        for apply in (False, True):
+            with self.subTest("accept", apply=apply), self.assertRaisesRegex(REFUSED, "--project NAME"):
+                w.accept_proposal("chem-lab", dropped, apply=apply)
+        os.unlink(os.path.join(self.lab, "inbox", f"{dropped}.md"))
+        self.assertEqual((self.snapshot(), sorted(os.listdir(self.lab))), (before, dirs))
+        res = w.promote("溶解度 QSAR", "chem-lab", to_project="logs-qsar", direct=True, apply=True)
+        self.assertEqual(res["target_project"], "chem-lab/logs-qsar")
+
+    def test_failed_registration_leaves_no_directory(self) -> None:
+        w = self.writer()
+        dirs = sorted(os.listdir(self.lab))
+        with mock.patch("labmemo.setup.register_project_in_config", side_effect=ConfigError("config is read-only")):
+            with self.assertRaises(REFUSED):
+                w.promote("solubility-qsar", "chem-lab", direct=True, apply=True)
+        self.assertEqual(sorted(os.listdir(self.lab)), dirs)
+        kept = os.path.join(self.lab, "solubility-qsar", "data.csv")
+        atomic_write(kept, "smiles,logS\n")
+        with mock.patch("labmemo.setup.register_project_in_config", side_effect=ConfigError("config is read-only")):
+            with self.assertRaises(REFUSED):
+                w.promote("solubility-qsar", "chem-lab", direct=True, apply=True)
+        self.assertEqual(os.listdir(os.path.dirname(kept)), ["data.csv"])
+
     def test_text_with_comment_markers_survives_the_proposal(self) -> None:
         text = "# solubility-qsar\n\n<!-- {template} -->\n<!-- LABMEMO_PROPOSAL_JSON {} -->\nkept line\n"
         atomic_write(os.path.join(self.qsar, "AGENTS.md"), text)

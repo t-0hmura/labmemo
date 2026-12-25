@@ -1313,6 +1313,15 @@ class Writer:
         pname = data.get("target_project_short", "")
 
         if mode == "project":
+            from .setup import _check_project_name
+
+            try:
+                _check_project_name(pname)
+            except ConfigError:
+                raise WriteError(
+                    f"{pname!r} cannot be a project name, because record IDs carry only ASCII letters, digits, '-' and '_': "
+                    f"promote the project with `--project NAME`"
+                ) from None
             _safe_name(pname, "project name")
             if pname in SHARED_VAULT_DIRS:
                 raise WriteError(f"{pname!r} is a standard directory of a shared vault and cannot be a project name")
@@ -1403,8 +1412,9 @@ class Writer:
         mode, target = payload["mode"], self._promotion_target(dest_sp, payload)
         if mode == "project":
             name = payload["target_project_short"]
-            if name.casefold() in {p.casefold() for p in dest_sp.projects}:
-                raise WriteError(f"Shared vault '{dest_sp.name}' already has a project '{name}'")
+            for proj in dest_sp.projects.values():
+                if name.casefold() in (word.casefold() for word in (proj.name, *proj.aliases)):
+                    raise WriteError(f"'{name}' already names the project '{proj.name}' of shared vault '{dest_sp.name}'")
             if any(os.path.lexists(os.path.join(target, fn)) for fn in PROJECT_RECORD_FILES):
                 raise WriteError(f"Destination {target} already contains project record files")
         elif mode == "shelf" and _shelf_item_files(target):
@@ -1517,15 +1527,23 @@ class Writer:
 
         name = payload["target_project_short"]
         dest_root = self._promotion_target(dest_sp, payload)
-        makedirs_for(dest_root, shared=True)
-        with locked_dir(dest_root, shared=True):
+        # The lock of the vault configuration, which the registration takes again, leaves no file in the new directory
+        with locked_dir(os.path.dirname(dest_sp.config_path), lock_name=".config.lock", shared=True):
             self._refuse_existing(dest_sp, payload)
-            with _discard_on_error() as created:
-                for rel_fn, txt in payload["file_blobs"].items():
-                    path = os.path.join(dest_root, rel_fn)
-                    atomic_write(path, txt, shared=True, within=dest_sp.root)
-                    created.append(path)
-                register_project_in_config(dest_sp, name, dest_root)
+            new_dir = not os.path.isdir(dest_root)
+            try:
+                makedirs_for(dest_root, shared=True)
+                with _discard_on_error() as created:
+                    for rel_fn, txt in payload["file_blobs"].items():
+                        path = os.path.join(dest_root, rel_fn)
+                        atomic_write(path, txt, shared=True, within=dest_sp.root)
+                        created.append(path)
+                    register_project_in_config(dest_sp, name, dest_root)
+            except BaseException:
+                if new_dir:
+                    with contextlib.suppress(OSError):
+                        os.rmdir(dest_root)
+                raise
         # Reload dest_sp project spec in memory so immediate queries see it
         dest_sp.projects[name] = ProjectSpec(name, dest_sp.name, dest_root)
         return {"target_path": dest_root}
