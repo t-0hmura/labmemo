@@ -1187,62 +1187,57 @@ class CheckInventoryTests(AuditSetupBase):
 
         personal = json.dumps(check_workspace(load_workspace()))
         self.assertIn("solubility-qsar", personal)
-        self.assertNotIn(nda, personal)
+        self.assertNotIn("client-x", personal)
         self.assertNotIn("series-z", personal)
         inside = json.dumps(check_workspace(load_workspace(cwd=nda)))
         self.assertIn("series-z", inside)
         self.assertIn("stripped forbidden key", inside)
         self.assertNotIn("solubility-qsar", inside)
         self.assertNotIn("colour", inside)
-        self.assertNotIn(lab, inside)
+        self.assertNotIn("chem-lab", inside)
 
-    def test_check_names_each_vault_out_of_view_with_the_reason(self) -> None:
-        roots = {n: self.lab_with_skill(n) for n in ("chem-lab", "client-a", "client-b", "client-c", "client-d", "client-e", "client-f")}
-        for name, root in roots.items():
-            join_shared_vault(root, isolated=name == "client-b")
-        config = {n: os.path.join(r, ".labmemo", "config.json") for n, r in roots.items()}
-        write(config["client-a"], {"isolated": True})
-        write(config["client-c"], {"isolated": "true"})
-        os.unlink(config["client-d"])
-        write(config["client-e"], "<<<<<<< HEAD")
-        shutil.rmtree(roots["client-f"])
-        write(self.cfg, {**read_json(self.cfg), "spaces": {
-            **read_json(self.cfg)["spaces"], "client-f": {"path": roots["client-f"], "isolated": True}
-        }})
+    def test_check_names_a_vault_out_of_view_only_for_an_abnormal_reason(self) -> None:
         reasons = {
-            "client-a": "isolated by its configuration",
-            "client-b": "isolated by its mount entry",
-            "client-c": "'isolated' in its configuration is neither true nor false",
-            "client-d": "its configuration is missing",
-            "client-e": "its configuration cannot be read",
-            "client-f": "its directory is missing",
+            "string": "'isolated' in its configuration is neither true nor false",
+            "missing": "its configuration is missing",
+            "broken": "its configuration cannot be read",
         }
+        pinned = ("pinned", "pinned-string", "pinned-missing", "pinned-gone")
+        roots = {n: self.lab_with_skill(n) for n in ("chem-lab", "nda", "gone", *reasons, *pinned)}
+        for name, root in roots.items():
+            join_shared_vault(root, isolated=name in pinned)
+        config = {n: os.path.join(r, ".labmemo", "config.json") for n, r in roots.items()}
+        write(config["nda"], {"isolated": True})
+        for name in ("string", "pinned-string"):
+            write(config[name], {"isolated": "true"})
+        for name in ("missing", "pinned-missing"):
+            os.unlink(config[name])
+        write(config["broken"], "<<<<<<< HEAD")
+        for name in ("gone", "pinned-gone"):
+            shutil.rmtree(roots[name])
 
         def out_of_view(*argv: str) -> dict[str, str]:
-            out = self.run_cli(*argv, "check")[1]
-            found = {}
-            for line in out.splitlines():
-                if "out of view" in line:
-                    self.assertTrue(line.startswith("WARN:  vault '"), line)
-                    found[line.split("'")[1]] = line
-            return found
+            _, out, err = self.run_cli(*argv, "check")
+            for name in ("nda", *pinned):
+                self.assertNotIn(f"'{name}'", out + err)
+            lines = [ln for ln in out.splitlines() if "out of view" in ln]
+            for line in lines:
+                self.assertTrue(line.startswith("WARN:  vault '"), line)
+                self.assertNotIn(self.base, line)
+            return {ln.split("'")[1]: ln for ln in lines}
 
         seen = out_of_view()
         self.assertEqual(set(seen), set(reasons))
         for name, reason in reasons.items():
             self.assertIn(reason, seen[name])
-            self.assertNotIn(roots[name], seen[name])
         inside = out_of_view("--space", "chem-lab")
-        self.assertEqual(set(inside), set(reasons))
-        os.chdir(roots["client-a"])
-        inside = out_of_view()
-        self.assertEqual(set(inside), set(roots) - {"client-a"})
-        self.assertIn("this check covers only 'client-a'", inside["chem-lab"])
-        os.chdir(self.home)
-        listing = write(os.path.join(self.home, "restricted.txt"), roots["client-a"] + "\n")
+        self.assertEqual(set(inside), {*reasons, "gone"})
+        self.assertIn("its directory is missing", inside["gone"])
+
+        listing = write(os.path.join(self.home, "restricted.txt"), roots["string"] + "\n")
         write(self.cfg, {**read_json(self.cfg), "restricted_lists": [listing]})
         with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
-            self.assertNotIn("client-a", out_of_view())
+            self.assertEqual(set(out_of_view()), set(reasons) - {"string"})
 
     def test_check_leaves_out_projects_hidden_from_a_worker(self) -> None:
         init_workspace()

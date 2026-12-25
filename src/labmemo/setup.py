@@ -1149,17 +1149,27 @@ def check_workspace(
 
 
 def _vaults_out_of_view(ws: Workspace, visible: list[Space]) -> list[str]:
-    """One line, with the name and the reason only, for each mounted vault that this check does not cover."""
-    covered = ", ".join(f"'{sp.name}'" for sp in visible)
-    return [
-        f"vault '{sp.name}' is out of view: "
-        + (_isolation_reason(sp) if sp.isolated else f"this check covers only {covered}")
-        for sp in ws.shared_spaces.values()
-        if sp not in visible and not ws.is_hidden_for_caller(sp.root)
-    ]
+    """One line, with the name and the reason only, for each mounted vault that an abnormal state keeps out of view.
+
+    A vault isolated with ``true``, by its configuration or by its mount entry, is never named in another session.
+    """
+    raw = _read_json_dict(ws.config_path) if os.path.isfile(ws.config_path) else {}
+    spaces = raw.get("spaces") or {}
+    entries = spaces if isinstance(spaces, dict) else {e.get("name"): e for e in spaces if isinstance(e, dict)}
+    lines = []
+    for sp in ws.shared_spaces.values():
+        if sp in visible or ws.is_hidden_for_caller(sp.root):
+            continue
+        entry = entries.get(sp.name)
+        reason = _abnormal_state(sp, entry.get("isolated", False) if isinstance(entry, dict) else False)
+        if reason:
+            lines.append(f"vault '{sp.name}' is out of view: {reason}")
+    return lines
 
 
-def _isolation_reason(sp: Space) -> str:
+def _abnormal_state(sp: Space, mounted_as_isolated: Any) -> str:
+    if mounted_as_isolated is True:
+        return ""
     if not os.path.isdir(sp.root):
         return "its directory is missing"
     if not os.path.isfile(sp.config_path):
@@ -1169,10 +1179,11 @@ def _isolation_reason(sp: Space) -> str:
     except ConfigError:
         return "its configuration cannot be read, so it counts as isolated"
     if stored is True:
-        return "isolated by its configuration"
-    if stored is not False:
-        return "'isolated' in its configuration is neither true nor false, so it counts as isolated"
-    return "isolated by its mount entry"
+        return ""
+    for value, place in ((stored, "configuration"), (mounted_as_isolated, "mount entry")):
+        if value is not False:
+            return f"'isolated' in its {place} is neither true nor false, so it counts as isolated"
+    return ""
 
 
 def _ids_hidden_from_caller(ws: Workspace, db: MemoDB, space: str | None) -> set[str]:
