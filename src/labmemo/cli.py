@@ -896,7 +896,8 @@ def _cmd_record(ws: Workspace, args: argparse.Namespace) -> int:
             _emit(
                 res,
                 as_json=args.json,
-                formatter=lambda r: f"{'Updated' if r['updated'] else 'Filed'} [{r['type']}] {r['id']} -> {r['summary_path']}"
+                formatter=lambda r: f"{r['action']} [{r['type']}] {r['id']} -> {r['summary_path']}"
+                + "".join(f"\n{n}" for n in r["notes"])
                 + "".join(f"\nWARN: {w}" for w in r["warnings"]),
             )
             return 0

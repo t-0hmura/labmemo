@@ -1255,6 +1255,85 @@ class ShelfUpdateTests(ShelfAndPromotionBase):
         self.assertEqual(self.tree(os.path.dirname(rec["summary_path"])), before)
 
 
+class SharedItemOfTwoRecordersTests(ShelfAndPromotionBase):
+    def file(self, user: str, rel: str, *args: str, text: str = "D-MPNN paper text\n", space: str = "chem-lab") -> str:
+        """File the user's own copy through the command line and return the printed text."""
+        path = self.doc(os.path.join(user, rel), text)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"LABMEMO_USER": user}), mock.patch("sys.stdout", out):
+            self.assertEqual(main(["--space", space, "record", "shelf", path, *args]), 0)
+        return out.getvalue()
+
+    def meta(self) -> str:
+        return self.read(self.lab, "bookshelf", "paper", "yang2019", "SUMMARY.md")
+
+    def test_second_recorder_adds_and_never_replaces(self) -> None:
+        first = "Detailed: scaffold split seed 0, RMSE table 3"
+        out = self.file("bob", "yang2019.md", "--title", "Yang 2019 D-MPNN", "--summary", first)
+        self.assertIn("Filed [paper] chem-lab/paper:paper/yang2019", out)
+        before = self.meta()
+        out = self.file("alice", "yang2019.md", "--title", "Yang 2019", "--summary", "D-MPNN paper")
+        text = self.meta()
+        self.assertTrue(text.startswith(before.rstrip("\n")))
+        self.assertRegex(text[len(before) - 1 :], r"\A\n\nalice \(\d{4}-\d{2}-\d{2}\): D-MPNN paper\n\Z")
+        self.assertIn("Updated [paper] chem-lab/paper:paper/yang2019", out)
+        for part in ("Kept the title 'Yang 2019 D-MPNN'", "'Yang 2019' was not applied", "bob", "Added your summary"):
+            self.assertIn(part, out)
+        # The same command again adds nothing, and a new summary goes below
+        out = self.file("alice", "yang2019.md", "--title", "Yang 2019", "--summary", "D-MPNN paper")
+        self.assertEqual(self.meta(), text)
+        self.assertIn("Unchanged [paper]", out)
+        self.file("alice", "yang2019.md", "--summary", "Two\n\nparagraphs")
+        self.assertRegex(self.meta(), r"alice \([\d-]+\): D-MPNN paper\n\nalice \([\d-]+\):\n\nTwo\n\nparagraphs\n\Z")
+        self.file("alice", "yang2019.md", "--summary", "Two\n\nparagraphs")
+        self.assertEqual(self.meta().count("Two\n\nparagraphs"), 1)
+        out = self.file("carol", "yang2019.md")
+        self.assertIn("Unchanged [paper]", out)
+        hits = self.writer(space="chem-lab").db
+        hits.refresh()
+        self.assertEqual(len(hits.search("scaffold split seed", kind="shelf")), 1)
+        self.assertEqual(hits.get_record("chem-lab/paper:paper/yang2019")["author"], "bob")
+
+    def test_first_recorder_replaces_only_the_own_summary(self) -> None:
+        self.file("bob", "yang2019.md", "--title", "Yang 2019", "--summary", "First words")
+        self.file("alice", "yang2019.md", "--summary", "Alice's words")
+        out = self.file("bob", "yang2019.md", "--title", "Yang 2019 D-MPNN", "--summary", "Second words")
+        text = self.meta()
+        self.assertNotIn("Kept the title", out)
+        self.assertRegex(text, r"\n# Yang 2019 D-MPNN\n\nSecond words\n\nalice \([\d-]+\): Alice's words\n\Z")
+        self.assertNotIn("First words", text)
+        # The item still follows bob's file, not alice's copy
+        self.file("bob", "yang2019.md", text="D-MPNN paper text, second version\n")
+        self.assertIn("second version", self.read(self.lab, "bookshelf", "paper", "yang2019", "yang2019.md"))
+
+    def test_body_edited_by_hand_in_between_is_kept(self) -> None:
+        self.file("bob", "yang2019.md", "--title", "Yang 2019", "--summary", "First words")
+        path = os.path.join(self.lab, "bookshelf", "paper", "yang2019", "SUMMARY.md")
+        edited = self.meta().replace("First words", "First words, corrected by carol") + "\n## Notes\nSeed 0 only.\n"
+        atomic_write(path, edited)
+        self.file("alice", "yang2019.md", "--summary", "Alice's words")
+        self.file("bob", "yang2019.md", "--summary", "Second words")
+        text = self.meta()
+        for part in ("First words, corrected by carol", "## Notes\nSeed 0 only.\n", "): Alice's words\n", "\n\nSecond words\n\n"):
+            self.assertIn(part, text)
+        atomic_write(path, "# Written by hand\n\nNo header here.\n")
+        out = self.file("alice", "yang2019.md", "--title", "Other", "--summary", "More words")
+        self.assertRegex(self.meta(), r"\A# Written by hand\n\nNo header here.\n\nalice \([\d-]+\): More words\n\Z")
+        self.assertIn("Kept the title 'Written by hand'", out)
+
+    def test_external_item_of_another_recorder_stays_external(self) -> None:
+        nas = os.path.join(self.base, "nas", "yang2019.md")
+        atomic_write(nas, "D-MPNN paper text\n")
+        with mock.patch.dict(os.environ, {"LABMEMO_USER": "bob"}):
+            self.writer().record_shelf(nas, space="chem-lab", external_only=True)
+        before = self.meta()
+        with mock.patch.dict(os.environ, {"LABMEMO_USER": "alice"}):
+            with self.assertRaisesRegex(WriteError, "--external-only"):
+                self.writer().record_shelf(nas, space="chem-lab")
+            self.assertEqual(self.writer().record_shelf(nas, space="chem-lab", external_only=True)["action"], "Unchanged")
+        self.assertEqual(self.meta(), before)
+
+
 class ShelfTidyTests(ShelfAndPromotionBase):
     def item(self, root: str, meta: str) -> str:
         item = os.path.join(root, "bookshelf", "document", "assay")
@@ -1342,15 +1421,19 @@ class ShelfTidyTests(ShelfAndPromotionBase):
                         w.record_shelf(src, doc_type="document", space="chem-lab", external_only=external)
         self.assertTrue(w.record_shelf(path, doc_type="document", space="chem-lab")["extracted_text"])
 
-    def test_cut_sheet_says_how_many_values_are_missing(self) -> None:
+    def test_every_cell_of_a_sheet_is_searchable(self) -> None:
         path = os.path.join(self.docs, "plate.xlsx")
-        cells = "".join(f'<c t="inlineStr"><is><t>well{i}</t></is></c>' for i in range(768))
-        with zipfile.ZipFile(path, "w") as zf:
-            zf.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><row>{cells}</row></worksheet>')
-        text = extract_document_text(path)
-        self.assertTrue(text.endswith("well767"))
-        with mock.patch("labmemo.shelf.MAX_SHEET_VALUES", 700):
-            self.assertTrue(extract_document_text(path).endswith("well699 | (68 more values are not in this text)"))
+        cell = '<c t="inlineStr"><is><t>well{}x{}</t></is></c>'
+        rows = "".join("<row>" + "".join(cell.format(r, c) for c in range(4)) + "</row>" for r in range(6000))
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{rows}</sheetData></worksheet>')
+        w = self.writer()
+        rec = w.record_shelf(path, doc_type="document")
+        self.assertEqual(rec["warnings"], [])
+        lines = self.read(rec["extracted_text"]).splitlines()
+        self.assertEqual((lines[0], lines[-1]), ("[Sheet: Sheet1] well0x0 | well0x1 | well0x2 | well0x3", "well5999x0 | well5999x1 | well5999x2 | well5999x3"))
+        self.assertEqual(len(lines), 6000)
+        self.assertEqual([h["id"] for h in w.db.search("well5999x3", kind="document")], [rec["id"]])
 
     def test_missing_pypdf_is_reported_once_and_keeps_the_page_text(self) -> None:
         w = self.writer()
@@ -1415,6 +1498,25 @@ class OfficePartOrderTests(unittest.TestCase):
         self.assertEqual(
             extract_document_text(path).splitlines(),
             ["[Slide 1] Salt stripping", "[Slide 2] Scaffold split", "[Slide 2 notes] Say the RMSE"],
+        )
+
+    def test_formulas_stay_in_one_piece(self) -> None:
+        def runs(*texts: str) -> str:
+            return "<a:p>" + "".join(f"<a:r><a:t>{t}</a:t></a:r>" for t in texts) + "</a:p>"
+
+        slide = f"<p:sld {P_NS} {A_NS}>{runs('CO', '2', ' reduction, IC', '50')}{runs('p', 'K', 'a')}<a:p><a:r><a:t>line one</a:t></a:r><a:br/><a:r><a:t>line two</a:t></a:r></a:p></p:sld>"
+        path = self.make("talk.pptx", {"ppt/slides/slide1.xml": slide})
+        self.assertEqual(extract_document_text(path), "[Slide 1] CO2 reduction, IC50 pKa line one line two")
+        path = os.path.join(self._tmp.name, "page.html")
+        atomic_write(
+            path,
+            "<html><body><h1>CO<sub>2</sub> reduction</h1><p>IC<sub>50</sub> and\n p<i>K</i><sub>a</sub> of <b>sp</b><sup>3</sup></p>"
+            "<table><tr><td>H<sub>2</sub>O</td><td>5 mg</td></tr></table>one<br>two<ul><li>a</li><li>b</li></ul>"
+            "<dl><dt>key</dt><dd>value</dd></dl><pre>x</pre>tail</body></html>",
+        )
+        self.assertEqual(
+            extract_document_text(path).splitlines(),
+            ["CO2 reduction", "IC50 and pKa of sp3", "H2O 5 mg", "one two", "a", "b", "key", "value", "x", "tail"],
         )
 
     def test_sheet_names_follow_the_workbook_relationships(self) -> None:

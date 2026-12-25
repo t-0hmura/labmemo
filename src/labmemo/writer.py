@@ -825,8 +825,26 @@ class Writer:
             if not external_only and not in_item and copied_name == _stored_name(src_abs):
                 fields["filed_from"] = f"{_source_id(src_abs)}-{digest[:12]}"
             old_fields = _shelf_fields(old_text)
+            owner = old_fields.get("by") or old_fields.get("author") or ""
             meta_text = old_text
-            if (
+            notes: list[str] = []
+            if old_text and sp.shared and owner != self.ws.user:
+                # Text of another recorder is only added to
+                owner = owner or "a member whose name is not recorded"
+                if old_fields.get("source_path") and not external_only and not in_item:
+                    raise WriteError(f"{item_dir} was filed by {owner} without a copy: pass `--external-only`")
+                if fields.get("filed_from", "").partition("-")[0] == old_fields.get("filed_from", "").partition("-")[0] != "":
+                    meta_text = _shelf_meta_text(old_text, {"filed_from": fields["filed_from"]}, "", "")
+                old_title = _shelf_title(old_text) or clean_slug
+                if _one_line(title) not in ("", old_title):
+                    notes.append(f"Kept the title {old_title!r} of {owner}: --title {_one_line(title)!r} was not applied")
+                with_summary = _with_added_summary(meta_text, summary, self.ws.user, self.today())
+                if with_summary != meta_text:
+                    notes.append(f"Added your summary below the text of {owner}, which is kept")
+                elif summary.strip():
+                    notes.append("Your summary is already there")
+                meta_text = with_summary
+            elif (
                 not old_text
                 or title.strip()
                 or summary.strip()
@@ -845,6 +863,7 @@ class Writer:
             if meta_text != old_text:
                 texts[meta_name] = meta_text
             copies = {copied_name: (src_abs, digest)} if copied_name and not same_bytes else {}
+            action = "Filed" if not old_text else "Updated" if texts or copies else "Unchanged"
             _write_shelf_item(item_dir, copies, texts, shared=sp.shared, within=sp.root if sp.shared else "")
 
         rel_slug = f"{doc_type}/{clean_slug}"
@@ -855,7 +874,8 @@ class Writer:
             "copied_file": copied_dst,
             "extracted_text": pages_file if new_page is not None else "",
             "external_only": external_only,
-            "updated": bool(old_text),
+            "action": action,
+            "notes": notes,
             "warnings": problems,
         }
         with _after_commit(res, "the index refresh"):
@@ -1712,6 +1732,26 @@ def _require_active(rec: dict[str, Any]) -> None:
 def _shelf_fields(text: str) -> dict[str, str]:
     """Header fields of a ``SUMMARY.md``."""
     return _parse_front_matter(_split_lines(text))[0]
+
+
+def _shelf_title(text: str) -> str:
+    """Title of a ``SUMMARY.md``: its first heading, or the ``title`` of its header."""
+    lines = _split_lines(text)
+    fields, start = _parse_front_matter(lines)
+    heads = (H1_RE.match(ln) for ln in lines[start : start + 10])
+    return next((m.group(1).strip() for m in heads if m), fields.get("title", ""))
+
+
+def _with_added_summary(text: str, summary: str, recorder: str, date: str) -> str:
+    """Return ``text`` with the summary of another recorder at the end, unless ``text`` already holds that summary."""
+    summary = "\n".join(_split_lines(summary.strip()))
+    if not summary:
+        return text
+    signed = rf"{re.escape(recorder)} \(\d{{4}}-\d{{2}}-\d{{2}}\): "
+    if re.search(rf"\n\n(?:{signed})?{re.escape(summary)}\n\n", f"\n\n{text}\n\n"):
+        return text
+    gap = "\n\n" if "\n" in summary else " "
+    return text.rstrip("\n") + f"\n\n{recorder} ({date}):{gap}{summary}\n"
 
 
 def _shelf_meta_text(old: str, fields: dict[str, str], title: str, summary: str) -> str:

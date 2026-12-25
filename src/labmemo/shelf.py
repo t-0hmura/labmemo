@@ -30,8 +30,6 @@ SHELF_TYPES = ("paper", "thesis", "slides", "poster", "document", "form")
 SHELF_META_NAMES = ("SUMMARY.md", "ABSTRACT.md")
 # Largest size of the unpacked text parts of one Office document
 MAX_UNPACKED_BYTES = 64 * 1024 * 1024
-# Values of one spreadsheet sheet kept in the page text
-MAX_SHEET_VALUES = 20_000
 OFFICE_EXTS = (".pptx", ".docx", ".xlsx")
 EXTRACTABLE_EXTS = (".pptx", ".docx", ".xlsx", ".html", ".htm", ".pdf", ".md")
 CUSTOM_SHELF_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -121,7 +119,11 @@ def _make_clean_html_parser():
         _SKIP_TAGS = frozenset({"script", "style", "svg", "noscript", "template", "head"})
         _BLOCK_TAGS = frozenset(
             {"p", "div", "section", "article", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "figcaption", "blockquote"}
+            | {"ul", "ol", "dl", "dt", "dd", "table", "caption", "pre", "hr", "header", "footer", "main", "nav", "aside"}
+            | {"address", "details", "summary", "figure", "form", "fieldset", "legend"}
         )
+        # Separated by a space inside a line. Text of any other element joins its neighbours: CO<sub>2</sub>
+        _SPACE_TAGS = frozenset({"td", "th", "br", "option", "button"})
 
         def __init__(self) -> None:
             super().__init__()
@@ -133,24 +135,26 @@ def _make_clean_html_parser():
             t = tag.lower()
             if t in self._SKIP_TAGS:
                 self._skip_depth += 1
-            elif t in self._BLOCK_TAGS and self._cur:
+            elif t in self._BLOCK_TAGS:
                 self._flush()
+            elif t in self._SPACE_TAGS:
+                self._cur.append(" ")
 
         def handle_endtag(self, tag: str) -> None:
             t = tag.lower()
             if t in self._SKIP_TAGS and self._skip_depth > 0:
                 self._skip_depth -= 1
-            elif t in self._BLOCK_TAGS and self._cur:
+            elif t in self._BLOCK_TAGS:
                 self._flush()
+            elif t in self._SPACE_TAGS:
+                self._cur.append(" ")
 
         def handle_data(self, data: str) -> None:
             if self._skip_depth == 0:
-                s = re.sub(r"\s+", " ", data).strip()
-                if s:
-                    self._cur.append(s)
+                self._cur.append(data)
 
         def _flush(self) -> None:
-            line = " ".join(self._cur).strip()
+            line = re.sub(r"\s+", " ", "".join(self._cur)).strip()
             if line:
                 self.chunks.append(line)
             self._cur = []
@@ -217,11 +221,18 @@ def _extract_pptx(path: str) -> str:
     import zipfile
 
     def part_text(zf: zipfile.ZipFile, name: str) -> str:
-        return " ".join(
-            re.sub(r"\s+", " ", (el.text or "")).strip()
-            for el in ET.fromstring(zf.read(name)).iter()
-            if el.tag.endswith("}t") and (el.text or "").strip()
-        )
+        """Paragraphs separated by a space. The runs of one paragraph are joined as they are: CO + 2."""
+        root = ET.fromstring(zf.read(name))
+        in_paragraph: set[int] = set()
+        texts: list[str] = []
+        for el in root.iter():
+            if el.tag.endswith("}p"):
+                runs = [x for x in el.iter() if x.tag.endswith(("}t", "}br"))]
+                in_paragraph.update(map(id, runs))
+                texts.append("".join(" " if x.tag.endswith("}br") else x.text or "" for x in runs))
+            elif el.tag.endswith("}t") and id(el) not in in_paragraph:
+                texts.append(el.text or "")
+        return re.sub(r"\s+", " ", " ".join(texts)).strip()
 
     out: list[str] = []
     with zipfile.ZipFile(path, "r") as zf:
@@ -292,10 +303,13 @@ def _extract_xlsx(path: str) -> str:
                 sheets.append((title or f"Sheet{s_num}", part))
         for label, s_file in sheets:
             root = ET.fromstring(zf.read(s_file))
-            vals: list[str] = []
+            rows: list[list[str]] = [[]]
             for cell in root.iter():
+                if cell.tag.endswith("}row"):
+                    rows.append([])
                 if not cell.tag.endswith("}c"):
                     continue
+                vals = rows[-1]
                 ctype = cell.attrib.get("t", "")
                 if ctype == "inlineStr":
                     txt = "".join(t.text for t in cell.iter() if t.tag.endswith("}t") and t.text).strip()
@@ -311,10 +325,9 @@ def _extract_xlsx(path: str) -> str:
                                 vals.append(sv)
                         elif raw_v:
                             vals.append(raw_v)
-            if vals:
-                if len(vals) > MAX_SHEET_VALUES:
-                    vals[MAX_SHEET_VALUES:] = [f"({len(vals) - MAX_SHEET_VALUES} more values are not in this text)"]
-                out.append(f"[Sheet: {label}] " + " | ".join(vals))
+            lines = [" | ".join(vals) for vals in rows if vals]
+            if lines:
+                out.append(f"[Sheet: {label}] " + "\n".join(lines))
     return "\n".join(out)
 
 
