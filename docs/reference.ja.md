@@ -21,14 +21,14 @@ labmemo init [--shared DIR] [--isolated] [--language {en,ja}] [--user NAME] [--j
 ```
 
 ### `labmemo join`
-新メンバー向けの 1 コマンド参加コマンドです。個人設定が未作成なら自動初期化した上で、共用または NDA Vault（NFS パスまたはローカル Git クローン）をマウントします。Vault 自身の設定に `isolated` がある場合は、`--isolated` を付けなくても隔離 Vault としてマウントします。別のディレクトリで使用済みの名前は拒否されるため、`--name` で別名を指定します。
+新メンバー向けの 1 コマンド参加コマンドです。個人設定が未作成なら自動初期化した上で、共用または NDA Vault（NFS パスまたはローカル Git クローン）をマウントします。Vault 自身の設定に `isolated` がある場合は、`--isolated` を付けなくても隔離 Vault としてマウントします。別のディレクトリで使用済みの名前は拒否されるため、`--name` で別名を指定します。Vault の中に個人プロジェクトがある場合、`join` はその名前を表示します。以後、それらは個人プロジェクトとしては無視され、Vault のものとして扱われます。
 
 ```bash
 labmemo join <DIRECTORY> [--name NAME] [--isolated] [--language {en,ja}] [--user NAME] [--dry-run] [--json]
 ```
 
 ### `labmemo setup`
-各クライアントへの 3 受動 hook、`skills/labmemo/SKILL.md`、および共用・個人の独自 `skills/` の登録内容を確認・適用・解除します。既定は dry-run です。`--apply` は、クライアントの設定ファイルを初めて変更する前の内容を `.bak` に残します。hook は、`setup` を実行した `labmemo` を絶対パスで起動するため、`labmemo` を別の場所に入れ直した後は `labmemo setup all --apply` を再実行します（Codex では `/hooks` で変更後の hook を信頼し直します）。`--config` または `LABMEMO_CONFIG` で選んだ設定ファイルは、hook のコマンドにも書き込まれます。`--uninstall` は、`setup` が登録した hook・skill ファイル・リンクだけを削除し、Claude Code の `AGENTS.md` 読み込みオプションを元の値に戻します。共用 Vault の skill のうち Vault の外へ解決されるものはリンクしません。登録したディレクトリ全体を読む `agy` では、注意だけを表示します。
+各クライアントへの 3 受動 hook、`skills/labmemo/SKILL.md`、および共用・個人の独自 `skills/` の登録内容を確認・適用・解除します。既定は dry-run です。`--apply` は、クライアントの設定ファイルを初めて変更する前の内容を `.bak` に残します。hook は、`setup` を実行した `labmemo` を絶対パスで起動するため、`labmemo` を別の場所に入れ直した後は `labmemo setup all --apply` を再実行します（Codex では `/hooks` で変更後の hook を信頼し直します）。`--config` または `LABMEMO_CONFIG` で選んだ設定ファイルは、hook のコマンドにも書き込まれます。`--uninstall` は、`setup` が登録した hook・skill ファイル・リンクだけを削除し、Claude Code の `AGENTS.md` 読み込みオプションを元の値に戻します。共用 Vault の skill のうち Vault の外へ解決されるものはリンクしません。`agy` はディレクトリ全体を読むため、そのような skill を含む共用の skill ディレクトリは `agy` に登録しません。
 
 ```bash
 labmemo setup {claude,codex,agy,all} [--apply] [--uninstall] [--json]
@@ -50,7 +50,7 @@ labmemo project space [list] [--json]
 labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
 ```
 
-- `project add` は、別のディレクトリで登録済みの名前を拒否します（`--name` で指定）。同じディレクトリを再登録すると、既存の alias と domain を残して新しいものを追加します。`projects` が `projects.tsv` 台帳を指す場合は、その表に行を手で追加します。
+- `project add` は、同じ Vault の別のプロジェクトが使用中の名前と alias を、大文字と小文字を区別せずに拒否します（`--name` で指定）。マウント済みの Vault の中にあるディレクトリは、個人プロジェクトとして登録できません（`--space <vault>` で登録）。同じディレクトリを再登録すると、既存の alias と domain を残して新しいものを追加します。`projects` が `projects.tsv` 台帳を指す場合は、その表に行を手で追加します。
 
 ### `labmemo search`
 クリアランス範囲内の Vault にわたり、決定・却下・制約・現状・今後の作業・履歴・incident・ノート・知見・規則・本棚資料を BM25 全文検索します。本棚資料の抽出本文に一致した結果は、`.pages/*.txt` の該当行を指します。
@@ -91,12 +91,13 @@ labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
   [--summary TEXT] [--external-only] [--json]
 ```
 
-- `--replaces`・`--corrects`・`record retract` に渡せるのは、対象プロジェクトの決定 ID だけです。
+- `--replaces`・`--corrects`・`record retract` に渡せるのは、対象プロジェクトの決定 ID だけです。保留の決定には `--replaces` と `--corrects` を付けられません。付けずに記録し、決定した時点で旧決定を置き換えます。
+- 記録ファイル・`log/`・`knowledge/` が Vault の外（共用 Vault では同じディレクトリの外も含む）へ向かうリンクの場合、`record` と `check --tidy` は処理を拒否します。`record` はエラーで停止し、`--tidy` はそのプロジェクトを対象外として表示して何も移動しません。
 - `--keywords` には、その決定を呼び出す語を渡します。プロンプトにそのうち 2 語が含まれると、hook が決定を 1 行で示します。語は、`keywords` を設定していなければ `knowledge/keywords.tsv` に保存されます。
 - UTF-8 でない記録ファイルへの書き込みは拒否し、ファイルを変更しません。`--json` の `write_warnings` には、記録の保存後に失敗したキーワードや索引の更新が入ります（終了コードは `0` のまま）。
 - `--minor` を付けない `record incident` には `--rule` と `--on` が必要です（複数のパスには `--on` を繰り返し、該当するパスが無ければ `--on none`）。
 - `record note --on` の相対パスは、`--project` のルート（`--project` 省略時は現在のディレクトリ）から解決します。
-- `record shelf` は、別の資料が使用中の slug を拒否します（`--slug` で指定）。同じ原本を再登録すると、その資料を更新します。共用 Vault の `--external-only` は、ホームディレクトリ・個人プロジェクト・隔離 Vault にある原本を拒否します。
+- `record shelf` は、別の資料が使用中の slug を拒否します（`--slug` で指定）。同じファイルを再登録すると、編集後でもその資料を更新します。`--title` と `--summary` は `record shelf` が書いた内容だけを置き換え、`SUMMARY.md` に追加した欄と本文は残ります。他のメンバーが登録した資料は、資料のフォルダにある原本を差し替え、そのファイルを `--type` と `--slug <フォルダ名>` を付けて登録すると更新できます。UTF-8 でないテキストファイルは登録できません。共用 Vault の `--external-only` は、ホームディレクトリ・個人プロジェクト・隔離 Vault にある原本を拒否します。
 
 ### `labmemo promote`
 個人の有効な記録（決定・知見・本棚資料）または個人プロジェクト一式を、私的パス・秘密情報・クリアランス境界を検査した上で共用 Vault へ昇格します。既定では `<shared>/inbox/` に提案を出力し、管理者が `--accept` で反映します（権限者は `--direct` で即時反映可能。いずれも `--apply` なしは dry-run）。
@@ -118,7 +119,7 @@ labmemo promote --to <SHARED_SPACE> --accept <PROPOSAL> [--apply] [--json]
 labmemo check [--tidy] [--json]
 ```
 
-- `--tidy`：前月以前の `LOG.md` 項目の `log/YYYY-MM.md` への月次移動、ファイル全体が 8192 バイトを超えた `AGENTS.md` からの未参照 `現状` 項目の退避、本棚資料（`.pptx`, `.docx`, `.xlsx`, `.html`, `.md` および `pypdf` 導入時の `.pdf`。共用 Vault では Vault 内の原本だけ）からの `.pages/*.txt` 本文抽出、7 日間使われていないローカル SQLite 索引（現在の設定の索引を除く）と 30 日間更新のないセッション状態の削除を実行します。
+- `--tidy`（対象は作業ディレクトリの Vault。ほかは `--space NAME` または `--space all` で指定）：前月以前の `LOG.md` 項目の `log/YYYY-MM.md` への月次移動、ファイル全体が 8192 バイトを超えた `AGENTS.md` からの未参照 `現状` 項目の退避、本棚資料（`.pptx`, `.docx`, `.xlsx`, `.html`, `.md` および `pypdf` 導入時の `.pdf`。共用 Vault では Vault 内の原本だけ）からの `.pages/*.txt` 本文抽出、7 日間使われていない `labmemo` 自身のローカル SQLite 索引（現在の設定の索引、他のプログラムのファイル、使用中の索引は対象外）と 30 日間更新のないセッション状態の削除を実行します。
 
 ### `labmemo hook`
 標準入力からクライアントのイベント JSON を受け取る内部アダプタおよび `--dry-run` 確認用コマンドです。予期しない例外時も常に終了コード `0` で通過（fail-open）し、エージェントのセッションを止めません。直近の失敗は状態ディレクトリの `hook-error.log` に残ります。`--dry-run` では、エラー時に終了コード `2` を返します。`agy` では、`PreToolUse` で見つかった規則は次のモデル呼び出しの時点でエージェントに届きます。

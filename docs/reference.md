@@ -21,14 +21,14 @@ labmemo init [--shared DIR] [--isolated] [--language {en,ja}] [--user NAME] [--j
 ```
 
 ### `labmemo join`
-One-command onboarding for lab and team members: create personal configuration if missing and mount a shared or isolated NDA vault directory (NFS mount or local Git clone). A vault whose own configuration sets `isolated` is mounted as isolated without the flag. A name already mounted from another directory is refused; pass `--name`.
+One-command onboarding for lab and team members: create personal configuration if missing and mount a shared or isolated NDA vault directory (NFS mount or local Git clone). A vault whose own configuration sets `isolated` is mounted as isolated without the flag. A name already mounted from another directory is refused; pass `--name`. `join` names the personal projects that lie inside the vault; they are ignored from then on and belong to the vault.
 
 ```bash
 labmemo join <DIRECTORY> [--name NAME] [--isolated] [--language {en,ja}] [--user NAME] [--dry-run] [--json]
 ```
 
 ### `labmemo setup`
-Preview, apply, or uninstall passive three-event hooks, `skills/labmemo/SKILL.md`, and custom `skills/` links for coding agent clients. Dry-run by default. `--apply` keeps a `.bak` copy of a client file from before its first change. The hooks start the `labmemo` that ran `setup`, by absolute path, so run `labmemo setup all --apply` again after reinstalling `labmemo` in another location (Codex then asks to trust the changed hooks in `/hooks`). A configuration chosen with `--config` or `LABMEMO_CONFIG` is written into the hook command. `--uninstall` removes only the hooks, skill file, and links that `setup` installed, and restores the earlier value of the Claude Code option for loading `AGENTS.md`. A skill of a shared vault that resolves outside the vault is not linked; for `agy`, which reads the whole registered directory, `setup` prints a note instead.
+Preview, apply, or uninstall passive three-event hooks, `skills/labmemo/SKILL.md`, and custom `skills/` links for coding agent clients. Dry-run by default. `--apply` keeps a `.bak` copy of a client file from before its first change. The hooks start the `labmemo` that ran `setup`, by absolute path, so run `labmemo setup all --apply` again after reinstalling `labmemo` in another location (Codex then asks to trust the changed hooks in `/hooks`). A configuration chosen with `--config` or `LABMEMO_CONFIG` is written into the hook command. `--uninstall` removes only the hooks, skill file, and links that `setup` installed, and restores the earlier value of the Claude Code option for loading `AGENTS.md`. A skill of a shared vault that resolves outside the vault is not linked; `agy` reads whole directories, so a shared skills directory that holds such a skill is not registered for it.
 
 ```bash
 labmemo setup {claude,codex,agy,all} [--apply] [--uninstall] [--json]
@@ -50,7 +50,7 @@ labmemo project space [list] [--json]
 labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
 ```
 
-- `project add` refuses a name already registered for another directory (pass `--name`); adding the same directory again keeps its aliases and domains and adds the new ones. When `projects` names a `projects.tsv` registry, add the row to that table by hand.
+- `project add` refuses a name or alias held by another project of the vault, without regard to case (pass `--name`), and a personal project inside a mounted vault (register it with `--space <vault>`). Adding the same directory again keeps its aliases and domains and adds the new ones. When `projects` names a `projects.tsv` registry, add the row to that table by hand.
 
 ### `labmemo search`
 BM25 full-text search across decisions, rejections, constraints, statuses, open work, logs, incidents, notes, know-how, rules, and bookshelves within clearance-visible vaults. A hit in the extracted text of a bookshelf document points to its line in `.pages/*.txt`.
@@ -91,12 +91,13 @@ labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
   [--summary TEXT] [--external-only] [--json]
 ```
 
-- `--replaces`, `--corrects`, and `record retract` take decision IDs of the target project only.
+- `--replaces`, `--corrects`, and `record retract` take decision IDs of the target project only. A held entry takes neither `--replaces` nor `--corrects`: record it without them and replace the old decision once it is decided.
+- `record` and `check --tidy` refuse a record file, `log/`, or `knowledge/` that is a link leading out of its vault (in a shared vault, also out of its own directory): `record` stops with an error, and `--tidy` lists the project as skipped and moves nothing.
 - `--keywords` stores words that recall the decision: when a prompt contains two of them, the hook points to the decision in one line. They are kept in `knowledge/keywords.tsv` unless `keywords` is configured.
 - A record file that is not UTF-8 is refused and left unchanged. With `--json`, `write_warnings` lists a keyword or index update that failed after the record was saved; the exit code stays `0`.
 - `record incident` without `--minor` requires `--rule` and `--on` (repeat `--on` for several paths; `--on none` when no path applies).
 - `record note --on` reads a relative path from the `--project` root, or from the current directory when `--project` is omitted.
-- `record shelf` refuses a slug taken by another document (pass `--slug`); registering the same original again updates its item. In a shared vault, `--external-only` refuses an original under a home directory, a personal project, or an isolated vault.
+- `record shelf` refuses a slug taken by another document (pass `--slug`). Filing the same file again, also after editing it, updates its item: `--title` and `--summary` replace what `record shelf` wrote, and the header fields and text you added to `SUMMARY.md` stay. To update an item that another member filed, replace the original inside the item folder and file that copy with `--type` and `--slug <folder>`. Text files that are not UTF-8 are refused. In a shared vault, `--external-only` refuses an original under a home directory, a personal project, or an isolated vault.
 
 ### `labmemo promote`
 Sanitize and promote an active personal record (`solubility-qsar:D3`, `doc:knowhow-...`, `slides:slides/...`) or an entire personal project into a mounted shared vault. Stages a proposal bundle in `<shared>/inbox/` by default, accepts an `inbox/` proposal with `--accept`, or writes immediately with `--direct`. Dry-run unless `--apply` is passed.
@@ -118,7 +119,7 @@ Refresh visible per-vault SQLite indexes and verify workspace directories, share
 labmemo check [--tidy] [--json]
 ```
 
-- `--tidy`: rotate prior-month `LOG.md` entries to `log/YYYY-MM.md`, archive oldest unreferenced `State` bullets when `AGENTS.md` exceeds 8192 bytes, extract searchable text into `.pages/*.txt` for bookshelf documents (`.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, and `.pdf` when `pypdf` is installed; in a shared vault, only originals inside the vault), and delete index files unused for 7 days (except those of the current configuration) and session files idle for 30 days.
+- `--tidy` (the vault of the working directory; `--space NAME` or `--space all` selects others): rotate prior-month `LOG.md` entries to `log/YYYY-MM.md`, archive oldest unreferenced `State` bullets when `AGENTS.md` exceeds 8192 bytes, extract searchable text into `.pages/*.txt` for bookshelf documents (`.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, and `.pdf` when `pypdf` is installed; in a shared vault, only originals inside the vault), and delete its own index files unused for 7 days (never those of the current configuration, files of other programs, or an index in use) and session files idle for 30 days.
 
 ### `labmemo hook`
 Client hook adapter reading hook event JSON on `stdin`, plus `--dry-run` preview mode. Fails open with exit code `0` on unexpected errors so a coding session is never interrupted; the latest failure is kept in `hook-error.log` under the state directory. With `--dry-run`, an error exits with code `2`. On `agy`, rules found at `PreToolUse` reach the agent at its next model invocation.

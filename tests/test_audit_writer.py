@@ -637,12 +637,16 @@ class ForeignLinkTests(WriterTestBase):
         self.assertIn("random split", _read(os.path.join(notes, "decisions_replaced.md")))
         self.assertIn("Salt stripping", _read(os.path.join(notes, "LOG.md")))
 
-    def test_personal_project_kept_inside_a_shared_vault_still_records(self) -> None:
+    def test_personal_project_kept_inside_a_shared_vault_is_not_written(self) -> None:
         root = os.path.join(self.lab, "alice", "virtual-screen-2")
         register_project_in_config(self.ws.personal, "virtual-screen-2", root)
-        w = Writer(load_workspace(self.cfg), self.db, today=TODAY)
-        w.decide("virtual-screen-2", "Dock with rigid receptors", "rigid", space="personal")
-        self.assertIn("rigid receptors", self.decisions(root))
+        before = self.decisions(root)
+        ws = load_workspace(self.cfg)
+        self.assertNotIn("virtual-screen-2", ws.personal.projects)
+        w = Writer(ws, self.db, today=TODAY)
+        with self.assertRaises(ConfigError):
+            w.decide("virtual-screen-2", "Dock with rigid receptors", "rigid", space="personal")
+        self.assertEqual(self.decisions(root), before)
 
 
 class HeldEntryTests(WriterTestBase):
