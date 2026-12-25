@@ -14,6 +14,7 @@ or list custom categories under ``"shelf_types"`` in ``config.json``.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 
@@ -26,6 +27,10 @@ from .config import ConfigError, atomic_write, expand, is_within
 
 SHELF_TYPES = ("paper", "thesis", "slides", "poster", "document", "form")
 SHELF_META_NAMES = ("SUMMARY.md", "ABSTRACT.md")
+# Largest size of the unpacked text parts of one Office document
+MAX_UNPACKED_BYTES = 64 * 1024 * 1024
+# Values of one spreadsheet sheet kept in the page text
+MAX_SHEET_VALUES = 20_000
 OFFICE_EXTS = (".pptx", ".docx", ".xlsx")
 EXTRACTABLE_EXTS = (".pptx", ".docx", ".xlsx", ".html", ".htm", ".pdf", ".md")
 CUSTOM_SHELF_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -156,6 +161,16 @@ def _make_clean_html_parser():
     return _CleanHTMLTextParser()
 
 
+def _too_large(name: str) -> ConfigError:
+    limit = f"{MAX_UNPACKED_BYTES / 1024 / 1024:g} MB"
+    return ConfigError(f"{name}: the text of this Office document unpacks to more than {limit} and is not read")
+
+
+def _refuse_large_package(zf: zipfile.ZipFile, name: str) -> None:
+    if sum(i.file_size for i in zf.infolist() if i.filename.lower().endswith((".xml", ".rels"))) > MAX_UNPACKED_BYTES:
+        raise _too_large(name)
+
+
 def _part_relations(zf: zipfile.ZipFile, part: str) -> dict[str, tuple[str, str]]:
     """Return ``{relationship id: (type name, part name)}`` for an Office package part."""
     import posixpath
@@ -209,6 +224,7 @@ def _extract_pptx(path: str) -> str:
 
     out: list[str] = []
     with zipfile.ZipFile(path, "r") as zf:
+        _refuse_large_package(zf, path)
         slides = list(enumerate((part for _, part in _listed_parts(zf, "ppt/presentation.xml", "sldId")), start=1))
         numbered_notes: dict[int, str] = {}
         if not slides:
@@ -234,6 +250,7 @@ def _extract_docx(path: str) -> str:
 
     out: list[str] = []
     with zipfile.ZipFile(path, "r") as zf:
+        _refuse_large_package(zf, path)
         if "word/document.xml" not in zf.namelist():
             return ""
         root = ET.fromstring(zf.read("word/document.xml"))
@@ -252,6 +269,7 @@ def _extract_xlsx(path: str) -> str:
 
     out: list[str] = []
     with zipfile.ZipFile(path, "r") as zf:
+        _refuse_large_package(zf, path)
         names = set(zf.namelist())
         shared: list[str] = []
         if "xl/sharedStrings.xml" in names:
@@ -293,7 +311,9 @@ def _extract_xlsx(path: str) -> str:
                         elif raw_v:
                             vals.append(raw_v)
             if vals:
-                out.append(f"[Sheet: {label}] " + " | ".join(vals[:400]))
+                if len(vals) > MAX_SHEET_VALUES:
+                    vals[MAX_SHEET_VALUES:] = [f"({len(vals) - MAX_SHEET_VALUES} more values are not in this text)"]
+                out.append(f"[Sheet: {label}] " + " | ".join(vals))
     return "\n".join(out)
 
 
@@ -317,31 +337,45 @@ def _extract_pdf(path: str) -> str:
     return "\n".join(out)
 
 
-def office_package_text(source: str | IO[bytes], *, _depth: int = 0) -> str:
+def office_package_text(path: str) -> str:
     """Return every text of an Office package, for the checks of a shared write.
 
     Unlike the page text it covers all parts: headers, footnotes, comments, hidden or unlisted slides and sheets, every
     cell, names, link targets, document properties, and embedded packages. Each text stands on its own line, and each
-    paragraph also in one piece, because an editor may split a word into several runs.
+    paragraph also in one piece, because an editor may split a word into several runs. Raises ``ConfigError`` when the
+    text parts unpack to more than ``MAX_UNPACKED_BYTES``.
     """
+    out: dict[str, None] = {}
+    _collect_package_text(path, out, path, [MAX_UNPACKED_BYTES], 0)
+    return "\n".join(out)
+
+
+def _collect_package_text(source: str | IO[bytes], out: dict[str, None], name: str, left: list[int], depth: int) -> None:
+    """Add the texts of a package to ``out``; ``left`` holds the number of bytes that may still be unpacked."""
     import io
     import xml.etree.ElementTree as ET
     import zipfile
 
-    out: dict[str, None] = {}
     with zipfile.ZipFile(source, "r") as zf:
-        for part in zf.namelist():
+        for info in zf.infolist():
             try:
-                data = zf.read(part)
+                with zf.open(info) as fh:
+                    head = fh.read(4096)
+                    package = head.startswith(b"PK")
+                    if b"\0" in head and not package and not head.startswith((b"\xff\xfe", b"\xfe\xff")):
+                        continue
+                    left[0] -= info.file_size
+                    if left[0] < 0:
+                        raise _too_large(name)
+                    data = head + fh.read()
+            except ConfigError:
+                raise
             except Exception:  # a damaged or encrypted part
                 continue
-            if data.startswith(b"PK") and _depth < 3:
-                try:
-                    out[office_package_text(io.BytesIO(data), _depth=_depth + 1)] = None
-                except zipfile.BadZipFile:
-                    pass
-                continue
-            if b"\0" in data[:4096] and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
+            if package:
+                if depth < 3:
+                    with contextlib.suppress(zipfile.BadZipFile):
+                        _collect_package_text(io.BytesIO(data), out, name, left, depth + 1)
                 continue
             try:
                 root = ET.fromstring(data)
@@ -357,7 +391,6 @@ def office_package_text(source: str | IO[bytes], *, _depth: int = 0) -> str:
                         out[text] = None
                 if el.tag.rsplit("}", 1)[-1] in ("p", "si", "is"):
                     out["".join(el.itertext())] = None
-    return "\n".join(out)
 
 
 def extract_document_text(path: str, failures: list[str] | None = None) -> str:

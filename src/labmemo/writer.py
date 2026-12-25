@@ -47,6 +47,7 @@ from .parse import (
     _own_text,
     _parse_front_matter,
     _take_legacy_relations,
+    extract_text_edges,
     normalize_rule_target,
 )
 from .shelf import (
@@ -838,6 +839,11 @@ class Writer:
         return res
 
     def _refuse_isolated_source(self, path: str, dest_sp: Space) -> None:
+        if root := self.ws.unjoined_isolated_root(path):
+            raise ConfigError(
+                f"Clearance boundary: {path} belongs to the isolated vault {root}, which is not joined here, "
+                f"and cannot be copied into '{dest_sp.name}'"
+            )
         iso = self.ws.isolated_space_containing(path)
         if iso is not None and iso.name != dest_sp.name:
             raise ConfigError(
@@ -919,7 +925,13 @@ class Writer:
         dt = self.today().replace("-", "")
         safe_u = re.sub(r"[^A-Za-z0-9_-]", "", self.ws.user)[:12] or "user"
         slug = re.sub(r"[^A-Za-z0-9_-]+", "-", payload["slug"] or "item").strip("-")[:28] or "item"
-        prop_id = f"{dt}_{safe_u}_{slug}_{short_hash(json.dumps(payload, sort_keys=True), 4)}"
+        if payload["mode"] == "decision":
+            # The inbox is shared: premises from outside the vault are counted, not named
+            inside = [x for x in payload["omitted"] if x.startswith(f"depends on {dest_sp.name}/")]
+            outside = len(payload["omitted"]) - len(inside)
+            count = [f"{outside} premise{'' if outside == 1 else 's'} outside the vault"] if outside else []
+            payload = {**payload, "omitted": [*inside, *count]}
+        prop_id = f"{dt}_{safe_u}_{slug}_{_payload_hash(payload)}"
         prop_path = os.path.join(inbox_d, f"{prop_id}.md")
         # `<!--` and `-->` inside JSON strings are escaped so that the comment ends where the JSON ends
         blob = json.dumps(payload, ensure_ascii=False, indent=2).replace("<!--", "\\u003c!--").replace("-->", "--\\u003e")
@@ -951,30 +963,36 @@ class Writer:
                 for name, src in sources.items():
                     dst = os.path.join(inbox_d, prop_id, name)
                     self._require_destination(dest_sp, dst)
-                    makedirs_for(os.path.dirname(dst), shared=True)
+                    makedirs_for(os.path.dirname(dst), shared=True, sticky=True)
                     _copy_file(src, dst, shared=True)
                     created.append(dst)
                 atomic_write(prop_path, bundle_doc + "\n", shared=True, within=dest_sp.root)
         return {"proposal_id": prop_id, "proposal_path": prop_path}
 
-    def list_proposals(self, to_space: str) -> list[dict[str, Any]]:
+    def list_proposals(self, to_space: str, warnings: list[str] | None = None) -> list[dict[str, Any]]:
+        """List the readable proposals of the inbox; the reason for skipping any other goes to ``warnings``."""
         dest_sp = self._promotion_vault(to_space)
         items: list[dict[str, Any]] = []
         for prop_id in pending_proposals(dest_sp):
-            fp = os.path.join(dest_sp.inbox_dir, f"{prop_id}.md")
-            data = _parse_proposal_bundle(fp)
-            if data is not None:
-                items.append(
-                    {
-                        "proposal_id": prop_id,
-                        "mode": _one_line(str(data.get("mode", ""))),
-                        "source": _one_line(str(data.get("source_id") or data.get("source_project", ""))),
-                        "by": _one_line(str(data.get("by", ""))),
-                        "date": _one_line(str(data.get("date", ""))),
-                        "title": _one_line(str(data.get("title", ""))),
-                        "path": fp,
-                    }
-                )
+            try:
+                data = _read_proposal(dest_sp, prop_id)
+            except WriteError as exc:
+                if warnings is not None:
+                    warnings.append(_visible(str(exc)))
+                continue
+            path = os.path.join(dest_sp.inbox_dir, f"{prop_id}.md")
+            items.append(
+                {
+                    "proposal_id": _visible(prop_id),
+                    "mode": _visible_line(data.get("mode")),
+                    "source": _visible_line(data.get("source_id") or data.get("source_project")),
+                    "by": _visible_line(data.get("by")),
+                    "owner": _file_owner(path),
+                    "date": _visible_line(data.get("date")),
+                    "title": _visible_line(data.get("title")),
+                    "path": _visible(path),
+                }
+            )
         return items
 
     def accept_proposal(self, to_space: str, proposal_ref: str, *, apply: bool = False) -> dict[str, Any]:
@@ -994,11 +1012,7 @@ class Writer:
         state = _claim_state(dest_sp, prop_id)
         if state:
             raise WriteError(_claim_message(dest_sp, prop_id, state))
-        if not prop_id or os.path.islink(prop_path) or not os.path.isfile(prop_path):
-            raise WriteError(f"Proposal not found in {inbox_d}: {proposal_ref!r}")
-        raw = _parse_proposal_bundle(prop_path)
-        if raw is None:
-            raise WriteError(f"Invalid proposal bundle format: {prop_path}")
+        raw = _read_proposal(dest_sp, prop_id)
 
         self.db.refresh()
         self.db.refresh(space=dest_sp.name)
@@ -1011,9 +1025,12 @@ class Writer:
         files_dir = os.path.join(inbox_d, prop_id)
         sources = _proposal_attachments(files_dir, payload)
         self._check_promotion(dest_sp, payload, sources)
+        described = self._describe_promotion(dest_sp, payload, sources)
+        proposer = f"Proposed by {_visible(payload['by'])} (file owner: {_file_owner(prop_path)})"
         result = {
             **payload,
-            **self._describe_promotion(dest_sp, payload, sources),
+            **described,
+            "preview": f"{proposer}\n{described['preview']}",
             "applied": apply,
             "delivery": "accept",
             "proposal_id": prop_id,
@@ -1242,7 +1259,7 @@ class Writer:
         fields = {**PROMOTION_COMMON_FIELDS, **fields}
         unknown = sorted(set(raw) - set(fields))
         if unknown:
-            raise WriteError(f"Promotion payload has unknown fields: {', '.join(unknown)}")
+            raise WriteError(f"Promotion payload has unknown fields: {', '.join(map(repr, unknown))}")
         data = {name: _payload_field(name, kind, raw.get(name)) for name, kind in fields.items()}
 
         if data.get("source_status", "active") != "active":
@@ -1259,7 +1276,7 @@ class Writer:
                 raise WriteError(f"A promoted project consists of {', '.join(PROJECT_RECORD_FILES)} only")
         elif pname and pname not in dest_sp.projects:
             raise WriteError(
-                f"Shared vault '{dest_sp.name}' has no project '{pname}' "
+                f"Shared vault '{dest_sp.name}' has no project {pname!r} "
                 f"(pass `--project <shared_project>` or promote the project first)"
             )
 
@@ -1320,6 +1337,23 @@ class Writer:
         fname = f"{payload['note_kind']}-{self.today().replace('-', '')}-{short_hash(seed, 6)}.md"
         return os.path.join(dest_sp.default_knowledge_dir, fname)
 
+    def _earlier_promotion(self, dest_sp: Space, payload: dict[str, Any]) -> str:
+        """ID of the record of the vault that came from the same source, or "". Members may use the same personal
+        project name, so the author has to be the same as well."""
+        rows = self.db.connect(dest_sp.name).execute(
+            "SELECT id, kind, path, line, end_line FROM records WHERE space = ? AND author = ? "
+            "AND status IN ('active', 'pending') AND kind IN ('decision', 'knowhow', 'rule', 'note')",
+            (dest_sp.name, payload["by"]),
+        )
+        for row in rows.fetchall():
+            lines = _read_text(row["path"]).splitlines()
+            # A decision carries its origin in its own lines, a note in the header above its text
+            part = lines[row["line"] - 1 : row["end_line"]] if row["kind"] == "decision" else lines[: row["line"] - 1]
+            origins = (re.match(r"\s*(?:-\s*)?(?:promoted_from|昇格元)\s*[:：]\s*(.+?)\s*$", ln) for ln in part)
+            if any(m and m.group(1) == payload["source_id"] for m in origins):
+                return row["id"]
+        return ""
+
     def _refuse_existing(self, dest_sp: Space, payload: dict[str, Any]) -> None:
         """Refuse to replace a project, bookshelf item, or note that the shared vault already has."""
         mode, target = payload["mode"], self._promotion_target(dest_sp, payload)
@@ -1338,6 +1372,8 @@ class Writer:
         """Run the checks of the real write: destination, conflicts, and all content. ``source_id`` is provenance and
         may name a personal project; only its local part is checked."""
         self._require_destination(dest_sp, self._promotion_target(dest_sp, payload))
+        if payload["mode"] in ("decision", "knowledge") and (earlier := self._earlier_promotion(dest_sp, payload)):
+            raise WriteError(f"{payload['source_id']} was already promoted to '{dest_sp.name}' as {earlier}")
         self._refuse_existing(dest_sp, payload)
         strict = [payload["title"], payload["slug"], payload["by"], payload.get("source_id", "").partition(":")[2]]
         for key in ("target_project_short", "summary", "quote", "evidence", "reopen_when", "on", "clean_body", "meta_text"):
@@ -1377,12 +1413,12 @@ class Writer:
             return os.path.relpath(path, dest_sp.root).replace(os.sep, "/") if relative else path
 
         def block(name: str, text: str, limit: int) -> list[str]:
-            lines = text.splitlines()
+            lines = _visible(text).rstrip("\n").split("\n")
             more = [f"... ({len(lines) - limit} more lines)"] if len(lines) > limit else []
             return [f"--- {show(name)} ({len(lines)} lines)", *lines[:limit], *more]
 
         out: list[str] = []
-        extra: dict[str, Any] = {"target_space": dest_sp.name, "target_path": target}
+        extra: dict[str, Any] = {"target_space": dest_sp.name, "target_path": target, "title": _visible(payload["title"])}
         if mode == "project":
             extra["target_project"] = f"{dest_sp.name}/{payload['target_project_short']}"
             for fn, txt in payload["file_blobs"].items():
@@ -1410,9 +1446,8 @@ class Writer:
                 out.append(f"--- {show(os.path.join(target, fn))} ({os.path.getsize(path)} bytes)")
         else:
             out.extend(block(target, self._promoted_note_text(payload, target), 80))
-        if payload.get("omitted"):
-            out.append(f"Not copied: {', '.join(payload['omitted'])}")
-        return {**extra, "preview": "\n".join(out)}
+        out.extend(_promotion_notes(dest_sp, payload))
+        return {**extra, "preview": _visible("\n".join(out))}
 
     def _write_promotion(self, dest_sp: Space, payload: dict[str, Any], sources: dict[str, str]) -> dict[str, Any]:
         """Write a checked payload. An exception means that nothing of it was written."""
@@ -1472,8 +1507,8 @@ class Writer:
             if _read_text(dec_path).count(payload["source_id"]) == before:
                 raise
             return {"target_path": dec_path, "warnings": [_index_warning(exc)]}
-        omitted = f"\nNot copied: {', '.join(payload['omitted'])}" if payload["omitted"] else ""
-        written = {"promoted_id": res["id"], "target_path": res["path"], "preview": res["entry"] + omitted}
+        preview = _visible("\n".join([res["entry"], *_promotion_notes(dest_sp, payload)]))
+        written = {"promoted_id": res["id"], "target_path": res["path"], "preview": preview}
         if res.get("write_warnings"):
             written["warnings"] = res["write_warnings"]
         return written
@@ -1611,7 +1646,10 @@ def _safe_name(value: str, what: str) -> str:
         not 0 < size <= 200
         or value != value.strip()
         or value.startswith((".", "~"))
-        or re.search(r"[/\\\x00-\x1f\x7f]", value)
+        or re.search(r"[/\\]", value)
+        or _visible(value) != value
+        or "\t" in value
+        or "\n" in value
         or value in UNINDEXED_DIR_NAMES
     ):
         raise WriteError(f"Invalid {what}: {value!r}")
@@ -1906,6 +1944,68 @@ def _index_warning(exc: Exception) -> str:
     return f"The records were written, but the index was not refreshed ({exc}); run `labmemo check`"
 
 
+def _visible(text: str) -> str:
+    """Show control and text-direction characters as escapes, so that a terminal does not act on them."""
+
+    def escape(m: re.Match[str]) -> str:
+        code = ord(m.group())
+        return f"\\x{code:02x}" if code < 256 else f"\\u{code:04x}"
+
+    return re.sub("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069]", escape, text)
+
+
+def _visible_line(value: Any) -> str:
+    return _visible(re.sub(r"[ \t\n]+", " ", str(value or "")).strip())
+
+
+def _file_owner(path: str) -> str:
+    """User name of the owner of a file, or the number when the name is not known."""
+    import pwd
+
+    uid = os.stat(path).st_uid
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
+
+
+def _promotion_notes(dest_sp: Space, payload: dict[str, Any]) -> list[str]:
+    """Lines of the preview about parts that are not copied and bare IDs that lose their project."""
+    notes = [f"Not copied: {', '.join(payload['omitted'])}"] if payload.get("omitted") else []
+    if payload["mode"] != "project":
+        text = "\n".join(payload.get(k, "") for k in ("summary", "quote", "evidence", "reopen_when", "clean_body", "meta_text"))
+        edges = extract_text_edges("", text, "personal", "-")
+        bare = sorted({e.dst_id.removeprefix("-:") for e in edges if e.rel == "mentions" and e.dst_id.startswith("-:")})
+        if bare:
+            notes.append(
+                f"WARN: the text names {', '.join(bare)} without a project; "
+                f"in '{dest_sp.name}' this is another record or none"
+            )
+    return notes
+
+
+def _payload_hash(payload: dict[str, Any]) -> str:
+    """Hash at the end of a proposal ID; it covers the payload and, through their sha256, the attached originals."""
+    return short_hash(json.dumps(payload, sort_keys=True), 16)
+
+
+def _read_proposal(sp: Space, prop_id: str) -> dict[str, Any]:
+    """Return the payload of a proposal. Its content must match the hash at the end of its ID."""
+    path = os.path.join(sp.inbox_dir, f"{prop_id}.md")
+    if not prop_id or os.path.islink(path) or not os.path.isfile(path):
+        raise WriteError(f"Proposal not found in {sp.inbox_dir}: {prop_id!r}")
+    try:
+        payload = _parse_proposal_bundle(path)
+        digest = _payload_hash(payload) if payload is not None else ""
+    except RecursionError:
+        payload = None
+    if payload is None:
+        raise WriteError(f"{path} is not a readable proposal")
+    if prop_id.rpartition("_")[2] != digest:
+        raise WriteError(f"{path} was changed after it was proposed: its content does not match its ID")
+    return payload
+
+
 def _parse_proposal_bundle(path: str) -> dict[str, Any] | None:
     """Return the JSON payload at the end of a proposal file, or None when there is none."""
     txt = _read_text(path)
@@ -1944,15 +2044,16 @@ def _claim_state(sp: Space, prop_id: str) -> dict[str, Any]:
         return {}
     try:
         data = json.loads(_read_text(path))
-    except ValueError:
+    except (ValueError, RecursionError):
         data = {}
     return data if isinstance(data, dict) and data else {"state": "applying"}
 
 
 def _claim_message(sp: Space, prop_id: str, state: dict[str, Any]) -> str:
-    who = f"by {state.get('by') or 'another session'} on {state.get('date') or 'an unknown date'}"
+    who = _visible_line(f"by {state.get('by') or 'another session'} on {state.get('date') or 'an unknown date'}")
     if state.get("state") == "accepted":
-        return f"Proposal {prop_id} was already accepted {who}: {state.get('promoted_id') or state.get('target', '')}"
+        result = _visible_line(state.get("promoted_id") or state.get("target"))
+        return f"Proposal {prop_id} was already accepted {who}: {result}"
     return (
         f"Proposal {prop_id} was claimed {who} and is not finished. If that run was interrupted, "
         f"check the destination and delete {_claim_path(sp, prop_id)} to retry"
@@ -1964,7 +2065,7 @@ def _create_claim(sp: Space, prop_id: str, receipt: dict[str, Any]) -> None:
     path = _claim_path(sp, prop_id)
     acc_dir = os.path.dirname(path)
     try:
-        makedirs_for(acc_dir, shared=True)
+        makedirs_for(acc_dir, shared=True, sticky=True)
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
         raise WriteError(_claim_message(sp, prop_id, _claim_state(sp, prop_id))) from None

@@ -561,14 +561,17 @@ def _dispatch(args: argparse.Namespace) -> int:
         with MemoDB(ws) as db:
             w = Writer(ws, db)
             if args.list_inbox:
-                props = w.list_proposals(args.to_space)
+                skipped: list[str] = []
+                props = w.list_proposals(args.to_space, skipped)
+                for msg in skipped:
+                    sys.stderr.write(f"WARN: skipped {msg}\n")
                 _emit(
                     props,
                     as_json=args.json,
                     formatter=lambda ps: f"0 pending proposals in {args.to_space}"
                     if not ps
                     else "\n".join(
-                        f"{p['proposal_id']}\t{p['date']}\t{p['mode']}\tby={p['by']}\t{p['title']}\t({p['path']})"
+                        f"{p['proposal_id']}\t{p['date']}\t{p['mode']}\tby={p['by']} (file owner: {p['owner']})\t{p['title']}\t({p['path']})"
                         for p in ps
                     ),
                 )
