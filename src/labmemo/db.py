@@ -18,12 +18,14 @@ if TYPE_CHECKING:
     from typing import Any, Iterator
     from .parse import ParsedFile
 
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "10"
 STALE_DB_DAYS = 7
 
 # Search order: BM25, with this factor for the kinds that state what to do, so that they win near ties only
 KIND_BOOST = 1.15
 BOOSTED_KINDS = frozenset({"decision", "constraint", "rule", "incident"})
+# A query that is one complete DOI, bare, as a URL, or after "doi:"
+DOI_QUERY_RE = re.compile(r"(?:https?://(?:dx\.)?doi\.org/|doi\s*[:：]\s*)?(10\.\d{4,9}/\S+)", re.I)
 
 # Record IDs compare without regard to letter case (``COLLATE NOCASE`` on every ID column)
 SCHEMA_SQL = """
@@ -63,12 +65,13 @@ CREATE TABLE IF NOT EXISTS records (
     stale_premise INTEGER NOT NULL DEFAULT 0,
     body          TEXT NOT NULL,
     evidence      TEXT NOT NULL,
-    reopen_when   TEXT NOT NULL
+    reopen_when   TEXT NOT NULL,
+    keywords      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_records_filter ON records(space, project, kind, status);
 CREATE INDEX IF NOT EXISTS idx_records_file ON records(file_id);
 
--- Pieces of the extracted text of a bookshelf record; piece N is the records_fts row -N
+-- Pieces of the extracted text of a bookshelf record or of a long note; piece N is the records_fts row -N
 CREATE TABLE IF NOT EXISTS pages (
     page_num INTEGER PRIMARY KEY,
     rec_num  INTEGER NOT NULL REFERENCES records(rec_num) ON DELETE CASCADE,
@@ -79,10 +82,11 @@ CREATE TABLE IF NOT EXISTS pages (
 );
 CREATE INDEX IF NOT EXISTS idx_pages_rec ON pages(rec_num);
 
--- Entries left out of records because another entry uses the same ID
+-- Entries left out of records because another entry uses the same ID; is_copy: a log entry with the same text
 CREATE TABLE IF NOT EXISTS duplicates (
     rec_id  TEXT NOT NULL COLLATE NOCASE,
     line    INTEGER NOT NULL,
+    is_copy INTEGER NOT NULL DEFAULT 0,
     file_id INTEGER NOT NULL REFERENCES files(file_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_dup_rec ON duplicates(rec_id);
@@ -91,6 +95,7 @@ CREATE INDEX IF NOT EXISTS idx_dup_file ON duplicates(file_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5(
     id_tok,
     title_tok,
+    kw_tok,
     body_tok,
     tokenize = 'unicode61'
 );
@@ -440,6 +445,7 @@ class MemoDB:
                     )
                     self._insert_parsed_file(conn, int(cur.lastrowid), pf)
                 if parsed or old_ids:
+                    self._attach_keywords(conn)
                     self._recompute_graph_statuses(conn)
                     _set_meta(conn, changed_at=str(time.time_ns()))
                 _set_meta(conn, last_sync=str(time.time()), policy=policy)
@@ -504,15 +510,16 @@ class MemoDB:
 
         left_out: set[str] = set()
         rec_nums: dict[str, int] = {}
-        duplicates = [(rid, line, file_id) for rid, line in pf.duplicates]
+        duplicates = [(rid, line, 0, file_id) for rid, line in pf.duplicates]
         for rec in pf.records:
             existing = conn.execute(
-                "SELECT rec_num, base_status, path, line, file_id FROM records WHERE id = ?", (rec.id,)
+                "SELECT rec_num, base_status, path, line, body, file_id FROM records WHERE id = ?", (rec.id,)
             ).fetchone()
             if existing is not None:
+                is_copy = int(pf.role == "log" and rec.body == existing["body"])
                 # Equal ranks go by path, so that the result does not depend on the order of updates
                 if (-id_rank(rec.status), rec.path) < (-id_rank(existing["base_status"]), existing["path"]):
-                    duplicates.append((rec.id, existing["line"], existing["file_id"]))
+                    duplicates.append((rec.id, existing["line"], is_copy, existing["file_id"]))
                     self._delete_fts_rows(conn, existing["rec_num"])
                     conn.execute("DELETE FROM records WHERE rec_num = ?", (existing["rec_num"],))
                     for table, col in (("edges", "src_id"), ("rules", "rec_id"), ("names", "target_id")):
@@ -520,7 +527,7 @@ class MemoDB:
                             f"DELETE FROM {table} WHERE {col} = ? AND file_id = ?", (rec.id, existing["file_id"])
                         )
                 else:
-                    duplicates.append((rec.id, rec.line, file_id))
+                    duplicates.append((rec.id, rec.line, is_copy, file_id))
                     left_out.add(rec.id)
                     continue
             cur = conn.execute(
@@ -551,7 +558,7 @@ class MemoDB:
             )
             rn = rec_nums[rec.id] = int(cur.lastrowid)
             conn.execute(
-                "INSERT INTO records_fts(rowid, id_tok, title_tok, body_tok) VALUES (?,?,?,?)",
+                "INSERT INTO records_fts(rowid, id_tok, title_tok, kw_tok, body_tok) VALUES (?,?,?,'',?)",
                 (
                     rn,
                     fts_tokens(f"{rec.id} {rec.project}"),
@@ -568,12 +575,12 @@ class MemoDB:
                 (rec_nums[pg.rec_id], pg.label, pg.path, pg.line, pg.body),
             )
             conn.execute(
-                "INSERT INTO records_fts(rowid, id_tok, title_tok, body_tok) VALUES (?,'','',?)",
+                "INSERT INTO records_fts(rowid, id_tok, title_tok, kw_tok, body_tok) VALUES (?,'','','',?)",
                 (-int(cur.lastrowid), fts_tokens(pg.body)),
             )
 
         if duplicates:
-            conn.executemany("INSERT INTO duplicates(rec_id, line, file_id) VALUES (?,?,?)", duplicates)
+            conn.executemany("INSERT INTO duplicates(rec_id, line, is_copy, file_id) VALUES (?,?,?,?)", duplicates)
         if pf.edges:
             conn.executemany(
                 "INSERT INTO edges(src_id, rel, dst_id, file_id) VALUES (?,?,?,?)",
@@ -619,6 +626,18 @@ class MemoDB:
                 ],
             )
 
+    def _attach_keywords(self, conn: sqlite3.Connection) -> None:
+        """Make the words of the keyword tables part of the searchable text of their records."""
+        words: dict[int, set[str]] = {
+            r["rec_num"]: set() for r in conn.execute("SELECT rec_num FROM records WHERE keywords != ''").fetchall()
+        }
+        for r in conn.execute("SELECT r.rec_num, k.kw_raw FROM keywords k JOIN records r ON r.id = k.rec_id").fetchall():
+            words.setdefault(r["rec_num"], set()).add(r["kw_raw"])
+        for rec_num, found in words.items():
+            text = ", ".join(sorted(found))
+            if conn.execute("UPDATE records SET keywords = ? WHERE rec_num = ? AND keywords != ?", (text, rec_num, text)).rowcount:
+                conn.execute("UPDATE records_fts SET kw_tok = ? WHERE rowid = ?", (fts_tokens(text), rec_num))
+
     def _recompute_graph_statuses(self, conn: sqlite3.Connection) -> None:
         conn.execute(
             "UPDATE records SET status = base_status, stale_premise = 0 WHERE status != base_status OR stale_premise != 0"
@@ -657,11 +676,18 @@ class MemoDB:
         return [r for r in rows if not self.ws.is_hidden_for_caller(r.get("path", ""))]
 
     def _best_rows(
-        self, conn: sqlite3.Connection, sql: str, params: list[Any], limit: int, spaces: set[str]
+        self,
+        conn: sqlite3.Connection,
+        sql: str,
+        params: list[Any],
+        limit: int,
+        spaces: set[str],
+        must_hold: re.Pattern[str] | None = None,
     ) -> list[dict[str, Any]]:
         """The first ``limit`` records of an ordered hit query that the caller may see, one row per record.
 
-        A hit on extracted page text gives its record with the page's ``path``, ``line``, ``page`` label and text."""
+        A hit on extracted page text gives its record with the page's ``path``, ``line``, ``page`` label and text.
+        With ``must_hold``, only text that matches the pattern counts as a hit."""
         out: list[dict[str, Any]] = []
         taken: set[int] = set()
         conn.execute("BEGIN")  # one snapshot for the hits and the rows read for them
@@ -674,8 +700,12 @@ class MemoDB:
                     page = conn.execute("SELECT * FROM pages WHERE page_num = ?", (hit["page_num"],)).fetchone()
                     if self.ws.is_hidden_for_caller(page["path"]):
                         continue
-                taken.add(hit["rec_num"])
                 rec = dict(conn.execute("SELECT * FROM records WHERE rec_num = ?", (hit["rec_num"],)).fetchone())
+                if must_hold is not None:
+                    fields = ("id", "title", "keywords", "body", "evidence", "reopen_when")
+                    if not must_hold.search(normalize(page["body"] if page is not None else "\n".join(rec[k] for k in fields))):
+                        continue
+                taken.add(hit["rec_num"])
                 rec["score"] = hit["score"]
                 rec["match_text"] = rec["body"]
                 if page is not None:
@@ -700,7 +730,12 @@ class MemoDB:
     ) -> list[dict[str, Any]]:
         """BM25 full-text search across clearance-visible per-vault SQLite indexes."""
         q_clean = (query or "").strip()
-        expr = fts_query(q_clean) if q_clean else ""
+        # A complete DOI is found as a whole, never by its fragments
+        must_hold = None
+        if doi := DOI_QUERY_RE.fullmatch(q_clean):
+            q_clean = doi.group(1).rstrip(".,;:)]}>\"'").lower()
+            must_hold = re.compile(re.escape(q_clean) + r"(?![a-z0-9])")
+        expr = fts_query(q_clean, require_all=must_hold is not None) if q_clean else ""
         if q_clean and not expr:
             return []
 
@@ -748,7 +783,7 @@ class MemoDB:
                 """
             else:
                 sql = f"""
-                    SELECT r.rec_num, r.space, r.path, p.page_num, bm25(records_fts, 8.0, 4.0, 1.0) AS score
+                    SELECT r.rec_num, r.space, r.path, p.page_num, bm25(records_fts, 8.0, 4.0, 4.0, 1.0) AS score
                     FROM records_fts f
                     LEFT JOIN pages p ON p.page_num = -f.rowid
                     JOIN records r ON r.rec_num = COALESCE(p.rec_num, f.rowid)
@@ -756,7 +791,7 @@ class MemoDB:
                     ORDER BY score ASC
                 """
                 params.insert(0, expr)
-            combined.extend(self._best_rows(conn, sql, params, limit * 2, space_names))
+            combined.extend(self._best_rows(conn, sql, params, limit * 2, space_names, must_hold))
 
         if q_clean:
             q_norm = normalize(q_clean)
@@ -1198,12 +1233,12 @@ class MemoDB:
                         f"{self.ws.display_path(path)} is not valid UTF-8, so its records may not be found: convert it to UTF-8"
                     )
 
-            # Log entries carry a content hash, so equal IDs there are copies; a catalog row may repeat the ID of an
-            # entry with its own folder, but not that of another row
+            # An interrupted rotation leaves copies of log entries; a catalog row may repeat the ID of an entry with
+            # its own folder, but not that of another row
             for d in conn.execute(
                 "SELECT d.rec_id, d.line, f.path, r.path AS used_path, r.line AS used_line "
                 "FROM duplicates d JOIN files f ON f.file_id = d.file_id JOIN records r ON r.id = d.rec_id "
-                "WHERE r.kind NOT IN ('log', 'incident') AND (f.role != 'catalog' OR r.file_id = d.file_id) ORDER BY f.path, d.line"
+                "WHERE d.is_copy = 0 AND (f.role != 'catalog' OR r.file_id = d.file_id) ORDER BY f.path, d.line"
             ).fetchall():
                 if self.ws.is_hidden_for_caller(d["path"]) or self.ws.is_hidden_for_caller(d["used_path"]):
                     continue

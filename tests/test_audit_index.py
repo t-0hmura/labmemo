@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -304,6 +305,24 @@ class RelationParsingTests(IndexCase):
         self.assertEqual(depends("chem-lab/mol-prep:D-20261220-bob-4c1e"), ["chem-lab/mol-prep:D-20261220-bob-4c1e"])
         for text, want in (("see R&D:D3 and model-v2.0:S1", {"R&D:D3", "model-v2.0:S1"}), ("see 溶解度予測:D3", set()), ("詳細はmol-prep:D3", {"mol-prep:D3"})):
             self.assertEqual({e.dst_id for e in parse_mod.extract_text_edges("p:D9", text, "personal", "p")}, want, text)
+
+    def test_archive_headings_of_labmemo_01(self) -> None:
+        text = (
+            "# p — Archived decisions (verbatim, newest first)\n\n"
+            "## 2026-12-09 retracted: wrong assay\nD5 2026-12-01 · Use assay A · \"a\"\n- D6 2026-12-02 · Use assay B · \"b\"\n\n"
+            "## 2026-12-08 撤回：条件の誤り\nD4 2026-12-01 · 〜 · 「はい」\n\n"
+            "## 2026-12-07 corrected by D9\nD3 2026-12-01 · Use DMSO · \"c\"\n\n"
+            "## 2026-12-06 D8 で置き換え\nD2 2026-12-01〜03 · Keep salts · \"d\"\n\n"
+            "## 2026-12-05 retracted: no longer needed\nD1 2026-12-01 · Random split · \"e\"\n\n"
+            "D7 2026-12-10 · Appended by 0.2 · \"f\"\n  - by: alice\n"
+        )
+        p = self.write("work", "solubility-qsar", "log", "decisions_replaced.md", text=text)
+        recs = parse_decisions_file("personal", "p", p, archived_file=True).records
+        self.assertEqual(
+            {r.id: r.status for r in recs},
+            {"p:D5": "retracted", "p:D6": "retracted", "p:D4": "retracted", "p:D3": "superseded", "p:D2": "superseded", "p:D1": "retracted", "p:D7": "superseded"},
+        )
+        self.assertEqual(next(r for r in recs if r.id == "p:D2").title, "Keep salts")
 
     def test_title_with_brackets(self) -> None:
         p = self.write(
@@ -707,6 +726,64 @@ class SearchTests(IndexCase):
                 self.assertEqual([h["id"] for h in db.search(q)], ["doc:c.md:lead"], q)
             self.assertEqual(db.search("の"), [])
 
+    def test_keywords_find_their_record(self) -> None:
+        self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD1 2026-12-01 · Use scaffolds · "a"\nD2 2026-12-02 · Use DMSO · "b"\n')
+        table = self.write("kw.tsv", text="solubility-qsar:D1\tBemis, 骨格分割\nmol-prep:D9\tmissing\n")
+        with MemoDB(self.workspace(keywords=[table])) as db:
+            db.refresh()
+            ids = lambda q: [h["id"] for h in db.search(q)]  # noqa: E731
+            self.assertEqual((ids("bemis"), ids("骨格")), (["solubility-qsar:D1"], ["solubility-qsar:D1"]))
+            atomic_write(table, "solubility-qsar:D2\tMurcko\n")
+            db.refresh()
+            self.assertEqual((ids("bemis"), ids("murcko")), ([], ["solubility-qsar:D2"]))
+            # An edited decision keeps its words
+            self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD2 2026-12-02 · Use DMSO stocks · "b"\n')
+            db.refresh()
+            self.assertEqual((ids("murcko"), ids("stocks")), (["solubility-qsar:D2"], ["solubility-qsar:D2"]))
+            os.unlink(table)
+            db.refresh()
+            self.assertEqual(ids("murcko"), [])
+
+    def test_a_doi_query_needs_the_whole_doi(self) -> None:
+        for name, text in {
+            "a": "see https://doi.org/10.1021/acs.jcim.9b00237.",
+            "b": "DOI:10.1021/acs.jcim.9b002371 and 10.1021/acs.jcim.9b00999",
+            "c": "10.1016/S0022-2836(05)80360-2",
+            "d": "acs jcim 1021 notes",
+        }.items():
+            self.write("k", f"{name}.md", text=f"# {name}\n{text}\n")
+        with MemoDB(self.workspace(knowledge=[os.path.join(self.base, "k")])) as db:
+            db.refresh()
+            for query, want in (
+                ("10.1021/acs.jcim.9b00237", ["doc:a.md:lead"]),
+                ("https://doi.org/10.1021/ACS.JCIM.9b00237", ["doc:a.md:lead"]),
+                ("doi: 10.1021/acs.jcim.9b00999", ["doc:b.md:lead"]),
+                ("10.1016/S0022-2836(05)80360-2", ["doc:c.md:lead"]),
+                ("10.1021/acs.biochem.6c00723", []),
+            ):
+                self.assertEqual([h["id"] for h in db.search(query)], want, query)
+            self.assertGreater(len(db.search("jcim 1021 notes")), 1)
+
+    def test_long_notes_are_searchable_to_the_end(self) -> None:
+        filler = "\n".join(f"line {n} about assays and stocks" for n in range(1200))
+        late = f"\n\n### Late part\n{filler}\nThe macrocycle outlier, see mol-prep:D7\n"
+        self.write("work", "solubility-qsar", "20261201_run", "README.md", text=f"# Run\n{filler}{late}")
+        self.write("k", "guide.md", text=f"# Guide\n\n## Setup\n{filler}{late}")
+        self.write("k", "line.md", text="# One\n" + "溶媒" * 9000 + "互変異性体\n")
+        with MemoDB(self.workspace(knowledge=[os.path.join(self.base, "k")])) as db:
+            db.refresh()
+            hits = db.search("macrocycle outlier")
+            self.assertEqual({h["id"].split(":")[0] for h in hits}, {"solubility-qsar", "doc"})
+            for h in hits:
+                with open(h["path"], encoding="utf-8") as fh:
+                    near = fh.read().split("\n")[h["line"] - 1 :]
+                self.assertTrue(any("macrocycle" in ln for ln in near[:200]), h["id"])
+                self.assertEqual(h["page"], "Late part")
+                self.assertIn("mol-prep:D7", {o["dst_id"] for o in db.refs_of(h["id"])["outgoing"]})
+                self.assertTrue(db.get_record(h["id"])["body"].endswith("…"))
+            self.assertEqual([h["id"] for h in db.search("互変異性体")], ["doc:line.md:lead"])
+            self.assertEqual(len(db.search("assays stocks", kind="note")), 1)
+
     def test_one_letter_fragments_are_not_searched(self) -> None:
         for q in ("D-MPNN", "ωB97X-D"):
             self.assertNotIn('"d"', fts_query(q))
@@ -1010,6 +1087,70 @@ class LogIdTests(IndexCase):
         month = os.path.join(self.qsar, "log", "2026-11.md")
         after = [r.id for p in (path, month) for r in parse_log_file("personal", proj, p, self.base).records]
         self.assertEqual((len(after), set(after)), (4, before))
+
+    def test_ids_of_labmemo_01(self) -> None:
+        """The ID is `log:<date>:<first 6 hex digits of SHA-256(title)>`; repeats are numbered from the bottom."""
+        proj = ProjectSpec("solubility-qsar", "personal", self.qsar)
+        h6 = lambda text: hashlib.sha256(text.encode("utf-8")).hexdigest()[:6]  # noqa: E731
+        rows = [
+            ("## 2026-11-12 Batch run", "Batch run", "third"),
+            ("## 2026-11-12：塩の除去  ", "：塩の除去", "x"),
+            ("## 2026-11-12 Batch run", "Batch run", "second"),
+            ("## 2026-11-11", "", "no title"),
+            ("## 2026-11-10 incident: Scaler leak", "incident: Scaler leak", "- Rule: Fit on train only.\n- On: scripts/fit.py"),
+            ("## 2026-11-12 Batch run", "Batch run", "first"),
+            ("## 2026-11-09〜11-10 Survey", "〜11-10 Survey", "y"),
+        ]
+        text = "# Log\n\n" + "\n\n".join(f"{head}\n{body}" for head, _, body in rows) + "\n"
+        path = self.write("work", "solubility-qsar", "LOG.md", text=text)
+
+        def ids(p: str = path) -> dict[str, str]:
+            return {r.body.splitlines()[0]: r.id.split(":", 1)[1] for r in parse_log_file("personal", proj, p, self.base).records}
+
+        want = {
+            "third": f"log:2026-11-12:{h6('Batch run')}~3",
+            "x": f"log:2026-11-12:{h6('：塩の除去')}",
+            "second": f"log:2026-11-12:{h6('Batch run')}~2",
+            "no title": f"log:2026-11-11:{h6('')}",
+            "- Rule: Fit on train only.": f"log:2026-11-10:{h6('incident: Scaler leak')}",
+            "first": f"log:2026-11-12:{h6('Batch run')}",
+            "y": f"log:2026-11-09:{h6('〜11-10 Survey')}",
+        }
+        self.assertEqual(ids(), want)
+        # Entries added above and edited bodies change no ID
+        atomic_write(path, text.replace("# Log\n", "# Log\n\n## 2026-11-12 Batch run\nfourth\n").replace("\ny\n", "\ny\nedited\n"))
+        self.assertEqual({k: v for k, v in ids().items() if k != "fourth"}, want)
+        self.assertEqual(ids()["fourth"], f"log:2026-11-12:{h6('Batch run')}~4")
+        # The entries keep their IDs in the monthly file
+        atomic_write(path, text)
+        self.assertTrue(check_workspace(self.workspace(), tidy=True)["ok"])
+        self.assertEqual(ids(os.path.join(self.qsar, "log", "2026-11.md")), want)
+
+    def test_an_id_shared_by_two_log_files(self) -> None:
+        self.write("work", "solubility-qsar", "LOG.md", text="# Log\n\n## 2026-11-10 Batch run\n- late ECFP note\n\n## 2026-11-09 Copy\n- same\n")
+        self.write("work", "solubility-qsar", "log", "2026-11.md", text="# 2026-11\n\n## 2026-11-10 Batch run\n- D-MPNN run\n\n## 2026-11-09 Copy\n- same\n")
+        with MemoDB(self.workspace()) as db:
+            db.refresh()
+            listed = db.integrity_check()["duplicate_ids"]
+            # A copy that an interrupted rotation left is no conflict; another text under the same date and title is
+            self.assertEqual(len(listed), 1)
+            self.assertIn("2026-11.md:3 is not indexed", listed[0])
+
+    def test_rejection_ids_of_labmemo_01(self) -> None:
+        h6 = lambda text: hashlib.sha256(text.encode("utf-8")).hexdigest()[:6]  # noqa: E731
+        p = self.write(
+            "work", "solubility-qsar", "DECISIONS.md",
+            text="# d\n\n## Rejected\n× 2026-07-19 · Random split · leaks\n- × 2026-07-19〜22 · Time split · no dates\n× 2026-07-19 · Random split · leaks\n",
+        )
+        recs = parse_decisions_file("personal", "solubility-qsar", p).records
+        self.assertEqual(
+            [(r.id.split(":", 1)[1], r.date, r.title) for r in recs],
+            [
+                (f"x:2026-07-19:{h6('Random split · leaks')}", "2026-07-19", "Random split"),
+                (f"x:2026-07-19:{h6('〜22 · Time split · no dates')}", "2026-07-19", "Time split"),
+                (f"x:2026-07-19:{h6('Random split · leaks')}~2", "2026-07-19", "Random split"),
+            ],
+        )
 
     def test_rejection_ids_do_not_depend_on_order(self) -> None:
         first, second = "× 2026-12-20 · Random split · leaks\n", "× 2026-12-21 · Time split · no dates\n"

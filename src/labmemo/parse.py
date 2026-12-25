@@ -25,13 +25,17 @@ REJECT_HEAD_RE = re.compile(r"^(?:rejected|rejections?|却下)\b", re.I)
 MUST_HEAD_RE = re.compile(r"^(?:required|must|必須)\b", re.I)
 
 # Decision line: supports sequential D12 and distributed Git IDs D-20261225-sato-1 (or bullet prefix "- D12 ...")
-DECISION_LINE_RE = re.compile(
-    r"^(?:-\s+)?(D(?:\d+|-\d{8}-[A-Za-z0-9_-]+))\s+(\d{4}-\d{2}-\d{2})\s*(?:[·・:：]\s*|\s+)(.+)$"
-)
-REJECT_LINE_RE = re.compile(r"^(?:-\s+)?[×xX]\s+(\d{4}-\d{2}-\d{2})\s*(?:[·・:：]\s*|\s+)(.+)$")
+# A date may be the start of a range ("2026-07-19〜22")
+_LINE_DATE = r"(\d{4}-\d{2}-\d{2})(?:\s*[〜～~–—]\s*\d[\d-]*)?"
+DECISION_LINE_RE = re.compile(rf"^(?:-\s+)?(D(?:\d+|-\d{{8}}-[A-Za-z0-9_-]+))\s+{_LINE_DATE}\s*(?:[·・:：]\s*|\s+)(.+)$")
+REJECT_LINE_RE = re.compile(rf"^(?:-\s+)?[×xX]\s+{_LINE_DATE}\s*(?:[·・:：]\s*|\s+)(.+)$")
+# What labmemo 0.1 hashes for the ID of a rejection: the line after its date
+REJECT_ID_TEXT_RE = re.compile(r"^(?:- )?× \d{4}-\d{2}-\d{2}\s*(?:·\s*)?(.*)$")
+# A heading of the labmemo 0.1 archive: the decisions directly below it were retracted
+ARCHIVE_RETRACTED_RE = re.compile(r"^##\s+\d{4}-\d{2}-\d{2}\s+(?:(?i:retracted):|撤回[：:])")
 CONSTR_LINE_RE = re.compile(r"^(?:-\s+)?(S\d+)\b[:：.\s]+(.+)$")
-# "## 2026-12-25 title", also "## 2026-12-25：title"
-LOG_H2_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})(?![\d-])\s*[:：]?\s*(.*?)\s*$")
+# "## 2026-12-25 title", also "## 2026-12-25：title"; group 2 is all text after the date, group 3 the title
+LOG_H2_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s*([:：]?\s*(.*?))\s*$")
 IND_ATTR_RE = re.compile(r"^[ \t]{2,}[-*]\s+([A-Za-z_\u3040-\u9FFF ]+?)\s*[:：]\s*(.+?)\s*$")
 RULE_BULLET_RE = re.compile(r"^\s*[-*]\s*(?:Rule|指示)\s*[:：]\s*(.*?)\s*$", re.I)
 ON_BULLET_RE = re.compile(r"^\s*[-*]\s*(?:On|対象)\s*[:：]\s*(.*?)\s*$", re.I)
@@ -113,6 +117,8 @@ SHELF_SKIP_DIRS = SKIP_DIRS | {"pages"}
 PAGE_CHUNK_CHARS = 4000
 PAGE_MARK_RE = re.compile(r"^\[(Page \d+|Slide \d+(?: notes)?|Sheet: [^\]]+)\]")
 RULE_TEXT_CHARS = 400
+# A longer note keeps this much as its body; the text after it is indexed in pieces like page text
+NOTE_BODY_CHARS = 12000
 
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)")
 ARXIV_RE = re.compile(r"\barxiv\s*[:/]\s*(\d{4}\.\d{4,5}(?:v\d+)?)\b", re.I)
@@ -171,10 +177,10 @@ class RecordRow:
 
 @dataclass
 class PageRow:
-    """A bounded piece of a bookshelf document's extracted text."""
+    """A bounded piece of a bookshelf document's extracted text or of a long note."""
 
     rec_id: str
-    label: str  # "Page 12", "Slide 3 notes", "Sheet: assay", or the text file's stem
+    label: str  # "Page 12", "Slide 3 notes", "Sheet: assay", the text file's stem, or the heading above the piece
     path: str
     line: int
     body: str
@@ -648,6 +654,7 @@ def parse_decisions_file(
         return pf
 
     in_rejected = False
+    retracted_block = False
     i = 0
     n = len(lines)
     seen: dict[str, RecordRow] = {}
@@ -658,10 +665,14 @@ def parse_decisions_file(
         m2 = H2_RE.match(line)
         if m2:
             in_rejected = bool(REJECT_HEAD_RE.match(m2.group(1).strip()))
+            retracted_block = archived_file and bool(ARCHIVE_RETRACTED_RE.match(line))
             i += 1
             continue
 
         stripped = line.strip()
+        if not stripped and i and lines[i - 1].strip() and not H2_RE.match(lines[i - 1]):
+            # The block of a heading ends at the blank line after its entries; entries of 0.2 follow without a heading
+            retracted_block = False
         if not stripped or stripped.startswith("<!--"):
             if stripped.startswith("<!--") and "-->" not in stripped:
                 while i < n and "-->" not in lines[i]:
@@ -688,7 +699,9 @@ def parse_decisions_file(
                 else:
                     parts.append(nxt.strip())
             rest = _join_wrapped(parts)
-            rid = _nth_id(_qualify_id(space, project, f"R-{short_hash(f'{dt}:{rest}', 8)}"), rej_counts)
+            old = REJECT_ID_TEXT_RE.match(line)
+            digest = short_hash(old.group(1) if old else rest, 6)
+            rid = _nth_id(_qualify_id(space, project, f"x:{dt}:{digest}" if dt else f"x:{digest}"), rej_counts)
             reopen = attrs.get("reopen_when") or attrs.get("再検討条件") or attrs.get("見直す条件") or ""
             author = attrs.get("by") or attrs.get("記録者") or ""
             title = rest.split("·", 1)[0].strip()[:80]
@@ -801,7 +814,7 @@ def parse_decisions_file(
 
             i = j
             if archived_file and status in ("active", "pending"):
-                status = "superseded"
+                status = "retracted" if retracted_block else "superseded"
             if not pf.claim_id(seen, rid, status, start_line):
                 continue
             full_body = body_main if not extra_lines else (body_main + "\n" + "\n".join(extra_lines))
@@ -861,20 +874,27 @@ def parse_log_file(
     # An entry ends at the next ``## `` heading outside a code fence, dated or not, as in the monthly rotation
     fenced = fenced_lines(lines)
     heads = [(i, m.group(1).strip()) for i, ln in enumerate(lines) if i not in fenced and (m := H2_RE.match(ln))]
+    # As in labmemo 0.1, the ID hashes the heading's text, and repeats are numbered from the bottom of the file:
+    # new entries go on top, so an older entry keeps its ID, also in the monthly file
+    ids: dict[int, str] = {}
     counts: dict[str, int] = {}
+    for start, head in reversed(heads):
+        dated = LOG_H2_RE.match(lines[start])
+        local = f"log:{dated.group(1)}:{short_hash(dated.group(2), 6)}" if dated else f"log:{short_hash(head, 6)}"
+        ids[start] = _nth_id(_qualify_id(space, proj.name, local), counts)
+
     for (start, head), (end, _) in zip(heads, [*heads[1:], (len(lines), "")]):
         dated = LOG_H2_RE.match(lines[start])
-        dt, head_rest = (dated.group(1), (dated.group(2) or "").strip()) if dated else ("", head)
+        dt, head_rest = (dated.group(1), dated.group(3)) if dated else ("", head)
         body_lines = lines[start + 1 : end]
         s_line, e_line = start + 1, end
         low_head = head_rest.lower()
         is_inc = low_head.startswith(("incident", "失敗"))
         kind = "incident" if is_inc else "log"
         body_str = "\n".join(l for l in body_lines if l.strip()).strip()
-        digest = short_hash(f"{head_rest}\n{body_str}", 6)
         if not dt and not body_str:
             continue
-        rid = _nth_id(_qualify_id(space, proj.name, f"log:{dt}:{digest}" if dt else f"log:{digest}"), counts)
+        rid = ids[start]
 
         rule_text = ""
         on_targets: list[str] = []
@@ -923,6 +943,32 @@ def parse_log_file(
     return pf
 
 
+def _body_and_rest(lines: list[str], first_line: int) -> tuple[str, list[tuple[str, int, str]]]:
+    """A note's text as its body and, beyond ``NOTE_BODY_CHARS``, pieces ``(heading above, line, text)`` of the rest."""
+    size = cut = 0
+    while cut < len(lines) and size + len(lines[cut]) <= NOTE_BODY_CHARS:
+        size += len(lines[cut]) + 1
+        cut += 1
+    head, tail = lines[:cut], lines[cut:]
+    if not tail:
+        return "\n".join(lines).strip(), []
+    if not "".join(head).strip():
+        # One overlong line: the pieces overlap the body so that a word on the boundary stays whole
+        head, tail = [tail[0][:NOTE_BODY_CHARS]], [tail[0][NOTE_BODY_CHARS - 50 :], *tail[1:]]
+    title = next((ln for ln in reversed(head) if ln.startswith("#")), "").lstrip("#").strip()
+    parts: list[tuple[str, int, list[str]]] = [(title, cut, [])]
+    for k, line in enumerate(tail, start=cut):
+        if re.match(r"#{1,6}\s", line):
+            parts.append((line.lstrip("#").strip(), k, []))
+        parts[-1][2].append(line)
+    rest = [
+        (mark or label, first_line + start + lno - 1, text)
+        for label, start, part in parts
+        for mark, lno, text in split_page_text(part)
+    ]
+    return "\n".join(head).strip() + "\n…", rest
+
+
 def parse_dated_note(
     space: str,
     proj: ProjectSpec,
@@ -941,10 +987,11 @@ def parse_dated_note(
         if m1:
             title = m1.group(1).strip()
             break
-    body = "\n".join(lines).strip()
+    body, rest = _body_and_rest(lines, 1)
     if not body:
         return pf
     rid = _qualify_id(space, proj.name, f"note:{short_hash(rel, 8)}")
+    pf.pages.extend(PageRow(rid, label, path, lno, text) for label, lno, text in rest)
     pf.records.append(
         RecordRow(
             id=rid,
@@ -955,13 +1002,13 @@ def parse_dated_note(
             date=date_str,
             author="",
             title=title,
-            body=body[:12000],
+            body=body,
             path=path,
             line=1,
             end_line=len(lines),
         )
     )
-    pf.edges.extend(extract_text_edges(rid, body[:12000], space, proj.name, decisions_project))
+    pf.edges.extend(extract_text_edges(rid, "\n".join(lines), space, proj.name, decisions_project))
     return pf
 
 
@@ -1093,7 +1140,7 @@ def parse_knowledge_markdown(
 
     slug_counts: dict[str, int] = {}
     for idx_sec, (head, s_line, e_line, b_lines) in enumerate(sections):
-        text_sec = "\n".join(b_lines).strip()
+        text_sec, rest = _body_and_rest(b_lines, e_line - len(b_lines) + 1)
         if not text_sec:
             continue
         is_must = bool(MUST_HEAD_RE.match(head)) or is_rules_file
@@ -1112,13 +1159,14 @@ def parse_knowledge_markdown(
                 date="",
                 author="",
                 title=f"{doc_title} — {head}" if head != doc_title else doc_title,
-                body=text_sec[:12000],
+                body=text_sec,
                 path=path,
                 line=s_line,
                 end_line=e_line,
             )
         )
-        pf.edges.extend(extract_text_edges(rid, text_sec[:12000], space, "", decisions_project))
+        pf.pages.extend(PageRow(rid, label, path, lno, text) for label, lno, text in rest)
+        pf.edges.extend(extract_text_edges(rid, "\n".join(b_lines), space, "", decisions_project))
     return pf
 
 
