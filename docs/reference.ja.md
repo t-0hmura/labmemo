@@ -9,7 +9,7 @@ labmemo [--version | -V] [--config PATH] [--space NAME] <COMMAND> ...
 ```
 
 - `--config PATH`：個人設定ファイルのパス（既定：`~/.config/labmemo/config.json` または `$LABMEMO_CONFIG`）。
-- `--space NAME`：対象 Vault（`personal`、マウントした共用 Vault 名 `chem-lab` 等、または `personal` と非隔離の共用 Vault を横断検索する `all`。共用 Vault の中では、`all` はその Vault だけを指します）。省略時は現在の作業ディレクトリを含む Vault（該当なしは `personal`）が選ばれます。別の Vault のプロジェクトに記録するときは、`--space NAME` を付けるか `<vault>/<project>` の形で指定します。
+- `--space NAME`：対象 Vault（`personal`、マウントした共用 Vault 名 `chem-lab` 等、または `personal` と非隔離の共用 Vault を横断検索する `all`。共用 Vault の中では、`all` はその Vault だけを指します）。省略時は現在の作業ディレクトリを含む Vault（該当なしは `personal`）が選ばれます。別の Vault のプロジェクトに記録するときは、`--space NAME` を付けるか、`<vault>/<project>` の形またはプロジェクトのディレクトリのパスで指定します。プロジェクト名は alias より優先され、どのプロジェクトにも一致しない名前はエラーになります。
 
 ## 2. コマンド一覧（全10コマンド）
 
@@ -156,7 +156,7 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 
 - `LABMEMO_CONFIG`：個人設定 `config.json` のパスを上書きします。
 - `LABMEMO_USER`：記録者名を上書きします。
-- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`：空間別ローカル SQLite ファイル（`vault-<space>-<hash>-v2.sqlite`、OS ローカル一時領域にディレクトリ `0700`・DB `0600` で作成）の保存先を上書きします。NFS・Lustre・GPFS・SMB 等のネットワークマウントは自動回避されます。自分専用のローカルディレクトリを確保できない場合、コマンドはこの変数を示すエラーで停止します。
+- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`：空間別ローカル SQLite ファイル（`vault-<space>-<hash>-v2.sqlite`、OS ローカル一時領域にディレクトリ `0700`・DB `0600` で作成）の保存先を上書きします。NFS・Lustre・GPFS・SMB 等のネットワークマウントは自動回避されます。ここで指定した既存のディレクトリは権限を変更せず、他のユーザーが書き込めない場合にだけ使います。指定したディレクトリを使わなかった場合は、`check` が警告します。自分専用のローカルディレクトリを確保できない場合、コマンドはこの変数を示すエラーで停止します。
 - `LABMEMO_WORKER`：非空（`1`）のとき、`restricted_lists` に含まれるプロジェクト・ファイルをサブエージェントの検索結果や表示内容に出さないようにします。
 
 ## 4. 空間別 SQLite 索引と参照グラフ

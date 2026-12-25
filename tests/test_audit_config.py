@@ -204,6 +204,64 @@ class ResolutionTests(Base):
         self.assertEqual(ws.active_space, "chem-lab")
         self.assertIsNone(ws.project_for_cwd(self.shared_root))
 
+    def test_a_name_that_matches_nothing_is_never_the_current_project(self) -> None:
+        self.workspace()
+        os.makedirs(os.path.join(self.molprep, "scripts"))
+        nda = os.path.join(self.base, "client-x")
+        init_workspace(shared_dir=nda, isolated=True)
+        mount_shared_space(load_workspace(self.p_cfg), "client-x", nda, apply=True, isolated=True)
+        os.makedirs(os.path.join(nda, "contract"))
+        register_project_in_config(load_workspace(self.p_cfg).shared_spaces["client-x"], "contract", os.path.join(nda, "contract"))
+        ws_in = load_workspace(self.p_cfg, cwd=self.molprep)
+        os.chdir(self.molprep)
+        for target in ("client-x/contract", "chem-lab/mol-perp", "personal/mol-prep", "notes/draft", "scripts", "mol-perp"):
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(ConfigError, "Unknown project"):
+                    ws_in.resolve_project(target, for_write=True)
+        self.assertEqual(ws_in.resolve_project("./scripts", for_write=True).name, "mol-prep")
+        self.assertEqual(ws_in.resolve_project("chem-lab/desalt", for_write=True).name, "mol-prep")
+
+    def test_project_name_wins_over_an_alias(self) -> None:
+        ws = self.workspace()
+        for name, aliases in (("notebook", ["run", "lab"]), ("run", []), ("bench", ["lab"])):
+            root = os.path.join(self.base, "work", name)
+            os.makedirs(root)
+            entry = {"path": root, "aliases": aliases}
+            with open(self.p_cfg, encoding="utf-8") as fh:
+                data = json.load(fh)
+            data["projects"][name] = entry
+            with open(self.p_cfg, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+        ws = load_workspace(self.p_cfg, cwd=self.qsar)
+        self.assertEqual(ws.resolve_project("run", for_write=True).name, "run")
+        self.assertEqual(ws.resolve_project("RUN").name, "run")
+        with self.assertRaisesRegex(ConfigError, "more than one project"):
+            ws.resolve_project("lab", for_write=True)
+
+    def test_personal_project_inside_a_shared_vault_is_ignored(self) -> None:
+        self.workspace()
+        with open(self.p_cfg, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["projects"]["localcopy"] = self.molprep
+        with open(self.p_cfg, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        ws = load_workspace(self.p_cfg, cwd=self.molprep)
+        self.assertNotIn("localcopy", ws.personal.projects)
+        self.assertTrue(any("localcopy" in w and "--space chem-lab" in w for w in ws.warnings))
+        self.assertEqual(ws.active_space, "chem-lab")
+        self.assertEqual(ws.project_for_cwd(self.molprep).qualified, "chem-lab/mol-prep")
+
+    def test_record_files_belong_to_their_own_vault(self) -> None:
+        ws = self.workspace()
+        shared = ws.shared_spaces["chem-lab"]
+        os.unlink(os.path.join(self.qsar, "LOG.md"))
+        os.symlink(os.path.join(self.molprep, "LOG.md"), os.path.join(self.qsar, "LOG.md"))
+        os.symlink(self.qsar, os.path.join(self.molprep, "log"))
+        self.assertFalse(ws.owns_path(ws.personal, os.path.join(self.qsar, "LOG.md")))
+        self.assertFalse(ws.owns_path(shared, os.path.join(self.molprep, "log", "2026-11.md")))
+        self.assertTrue(ws.owns_path(ws.personal, os.path.join(self.qsar, "DECISIONS.md")))
+        self.assertTrue(ws.owns_path(shared, os.path.join(self.molprep, "DECISIONS.md")))
+
     def test_shared_symlink_out_of_the_vault_is_not_indexed(self) -> None:
         ws = self.workspace()
         link = os.path.join(self.shared_root, "knowledge", "notes.md")
@@ -265,7 +323,67 @@ class SharedConfigTests(Base):
         self.assertTrue(any("invalid JSON" in w for w in ws.warnings))
 
 
+class DiscoveryTests(Base):
+    def test_standard_directory_linked_out_of_the_vault_is_not_discovered(self) -> None:
+        self.workspace()
+        outside = os.path.join(self.base, "elsewhere")
+        os.makedirs(outside)
+        with open(os.path.join(outside, "RULES.md"), "w", encoding="utf-8") as fh:
+            fh.write("# rules\n")
+        os.rmdir(os.path.join(self.shared_root, "knowledge"))
+        os.symlink(outside, os.path.join(self.shared_root, "knowledge"))
+        os.symlink(os.path.join(outside, "RULES.md"), os.path.join(self.shared_root, "RULES.md"))
+        ws = load_workspace(self.p_cfg, cwd=self.qsar)
+        shared = ws.shared_spaces["chem-lab"]
+        self.assertEqual([k for k in shared.knowledge if k not in shared.skills_dirs], [])
+        self.assertEqual(shared.rules_files, [])
+        self.assertTrue(any("knowledge" in w and "outside the vault root" in w for w in ws.warnings))
+
+
 class PersonalConfigTests(Base):
+    def test_default_store_named_in_the_configuration_is_read_like_the_default(self) -> None:
+        home = os.path.join(self.base, "home")
+        os.makedirs(os.path.join(home, ".labmemo", "solubility-qsar"))
+        os.makedirs(os.path.join(home, ".labmemo", "cache", "junk"))
+        for cfg_dir in (os.path.join(home, ".config", "labmemo"), os.path.join(self.base, "custom")):
+            os.makedirs(cfg_dir)
+            with open(os.path.join(cfg_dir, "config.json"), "w", encoding="utf-8") as fh:
+                json.dump({"projects": {}, "store": "~/.labmemo"}, fh)
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            for p_cfg in (None, os.path.join(self.base, "custom", "config.json")):
+                with self.subTest(config=p_cfg):
+                    sp = load_workspace(p_cfg, cwd=self.base).personal
+                    self.assertIn(os.path.join(home, ".labmemo", "solubility-qsar"), sp.knowledge)
+                    self.assertNotIn(os.path.join(home, ".labmemo", "cache"), sp.knowledge)
+                    self.assertNotIn(os.path.join(home, ".labmemo"), sp.knowledge)
+
+    def test_legacy_hook_setting_of_another_type_is_ignored(self) -> None:
+        p_cfg = os.path.join(self.base, "custom", "config.json")
+        os.makedirs(os.path.dirname(p_cfg))
+        with open(p_cfg, "w", encoding="utf-8") as fh:
+            json.dump({"projects": {}, "hook": True}, fh)
+        self.assertEqual(load_workspace(p_cfg, cwd=self.base).max_chars, cfg.DEFAULT_MAX_CHARS)
+
+    def test_named_index_directory_keeps_its_mode(self) -> None:
+        p_cfg = os.path.join(self.base, "personal", "config.json")
+        init_workspace(config_path=p_cfg, user="alice")
+        os.environ.pop("LABMEMO_CACHE_DIR", None)
+        mine = self.mkdir("my-data", 0o755)
+        open_dir = self.mkdir("open-data", 0o777)
+        with open(p_cfg, encoding="utf-8") as fh:
+            data = json.load(fh)
+        for index_dir, used in ((mine, True), (open_dir, False), ("fresh-index", True)):
+            with self.subTest(index_dir=index_dir):
+                data["index_dir"] = index_dir
+                with open(p_cfg, "w", encoding="utf-8") as fh:
+                    json.dump(data, fh)
+                ws = load_workspace(p_cfg, cwd=self.base)
+                wanted = os.path.join(os.path.dirname(p_cfg), index_dir)
+                self.assertEqual(ws.local_index_dir() == wanted, used)
+                self.assertEqual(any("index directory" in w for w in ws.warnings), not used)
+        self.assertEqual((mode_of(mine), mode_of(open_dir)), (0o755, 0o777))
+        self.assertEqual(mode_of(os.path.join(os.path.dirname(p_cfg), "fresh-index")), 0o700)
+
     def test_default_write_directories_are_indexed_for_any_config_path(self) -> None:
         p_cfg = os.path.join(self.base, "custom", "config.json")
         os.makedirs(os.path.dirname(p_cfg))

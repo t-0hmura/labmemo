@@ -9,7 +9,7 @@ labmemo [--version | -V] [--config PATH] [--space NAME] <COMMAND> ...
 ```
 
 - `--config PATH`: path to personal configuration file (default: `~/.config/labmemo/config.json` or `$LABMEMO_CONFIG`).
-- `--space NAME`: target vault (`personal`, a mounted vault name such as `chem-lab`, or `all` for searches across personal and non-isolated shared vaults; inside a shared vault, `all` is that vault alone). When omitted, `labmemo` selects the vault containing the current working directory (`personal` by default). A project in another vault is written only with `--space NAME` or as `<vault>/<project>`.
+- `--space NAME`: target vault (`personal`, a mounted vault name such as `chem-lab`, or `all` for searches across personal and non-isolated shared vaults; inside a shared vault, `all` is that vault alone). When omitted, `labmemo` selects the vault containing the current working directory (`personal` by default). A project in another vault is written only with `--space NAME`, as `<vault>/<project>`, or by the path of its directory. A project name takes precedence over an alias, and a name that matches no project is an error.
 
 ## 2. Primary commands (10 commands)
 
@@ -156,7 +156,7 @@ Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `sh
 
 - `LABMEMO_CONFIG`: override path to personal `config.json`.
 - `LABMEMO_USER`: override recorder name.
-- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`: override host-local directory holding per-vault SQLite files (`vault-<space>-<hash>-v2.sqlite`, `0700` dir / `0600` DB in OS local temp directory; network mounts such as NFS, Lustre, GPFS, and SMB are skipped automatically so SQLite WAL never runs over a network filesystem). When no private local directory is available, commands stop with an error that names this variable.
+- `LABMEMO_CACHE_DIR` / `LABMEMO_INDEX_DIR`: override host-local directory holding per-vault SQLite files (`vault-<space>-<hash>-v2.sqlite`, `0700` dir / `0600` DB in OS local temp directory; network mounts such as NFS, Lustre, GPFS, and SMB are skipped automatically so SQLite WAL never runs over a network filesystem). An existing directory named here keeps its mode and is used only when no other user can write to it; `check` warns when the named directory is not used. When no private local directory is available, commands stop with an error that names this variable.
 - `LABMEMO_WORKER`: when non-empty (`1`), hides paths listed in `restricted_lists` from worker subagents.
 
 ## 4. Per-vault SQLite graph & FTS5 model

@@ -317,7 +317,11 @@ def is_network_fs(path: str) -> bool:
 
 
 def local_index_dir(explicit: str | None = None) -> str:
-    """Return a private (`0700`) host-local directory for per-vault SQLite WAL files, never on NFS."""
+    """Return a private host-local directory for per-vault SQLite WAL files, never on NFS.
+
+    A directory labmemo creates, and its own ``labmemo-<uid>`` under the temporary directory, are `0700`. An existing
+    directory named by the configuration or the environment keeps its mode and is used only when nobody else can
+    write to it."""
     uid = os.getuid()
     candidates: list[str] = []
     env_dir = os.environ.get("LABMEMO_CACHE_DIR") or os.environ.get("LABMEMO_INDEX_DIR")
@@ -326,6 +330,7 @@ def local_index_dir(explicit: str | None = None) -> str:
     if env_dir:
         candidates.append(expand(env_dir))
     sys_tmp = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp"
+    named = set(candidates)  # directories the user chose: their mode is the user's
     candidates.append(os.path.join(sys_tmp, f"labmemo-{uid}"))
     candidates.append(f"/tmp/labmemo-{uid}")
 
@@ -334,11 +339,17 @@ def local_index_dir(explicit: str | None = None) -> str:
         if is_network_fs(probe):
             continue
         try:
+            existed = os.path.isdir(cand)
             os.makedirs(cand, mode=0o700, exist_ok=True)
             st = os.lstat(cand)
-            if stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode) and st.st_uid == uid:
+            if not (stat.S_ISDIR(st.st_mode) and st.st_uid == uid):
+                continue
+            if existed and cand in named:
+                if stat.S_IMODE(st.st_mode) & 0o022:
+                    continue  # others can write there: not a place for a private index
+            else:
                 os.chmod(cand, 0o700)
-                return cand
+            return cand
         except OSError:
             continue
     raise ConfigError(
@@ -570,9 +581,10 @@ class Workspace:
     def resolve_project(self, name_or_path: str, *, space: str | None = None, for_write: bool = False) -> ProjectSpec:
         """Resolve a project among the vaults this session may see (:meth:`visible_spaces`).
 
-        ``<space>/<project>`` and a filesystem path select any visible vault. A bare name or alias selects any
-        visible vault for reading, and only the active vault with ``for_write``. A project hidden from the caller
-        resolves as unknown.
+        ``<space>/<project>`` and an existing filesystem path (written with a separator or a leading ``.`` or ``~``)
+        select any visible vault. A bare name or alias selects any visible vault for reading, and only the active
+        vault with ``for_write``; a project name wins over an alias. A name that matches nothing is unknown: it is
+        never read as a path below the current directory. A project hidden from the caller resolves as unknown.
         """
         target = name_or_path.strip()
         if space and space != "all":
@@ -580,26 +592,42 @@ class Workspace:
         else:
             cand_spaces = self.visible_spaces()
         found: ProjectSpec | None = None
+        path_form = target.startswith((".", "~", os.sep))
 
-        if "/" in target and not target.startswith((".", "~", "/")):
+        def in_vault(sp: Space, name: str) -> ProjectSpec | None:
+            """The project of ``sp`` called ``name``: every exact name before any alias."""
+            low_name = name.lower()
+            for p in sp.projects.values():
+                if p.name.lower() == low_name:
+                    return p
+            return next((p for p in sp.projects.values() if low_name in (a.lower() for a in p.aliases)), None)
+
+        # `<vault>/<project>`: the vault name decides. It never falls back to a name elsewhere or to a path.
+        if "/" in target and not path_form:
             sp_name, _, pr_name = target.partition("/")
-            for sp in cand_spaces:
-                if sp.name == sp_name and pr_name in sp.projects:
-                    found = sp.projects[pr_name]
-                    break
+            if sp_name in self.spaces:
+                owner = next((sp for sp in cand_spaces if sp.name == sp_name), None)
+                found = in_vault(owner, pr_name) if owner is not None else None
+                if found is None or self.is_hidden_for_caller(found.root):
+                    raise ConfigError(f"Unknown project: {name_or_path!r}")
+                return found
 
-        if found is None:
+        # A bare name: exact project names of every candidate vault before aliases
+        if not path_form and os.sep not in target:
             low = target.lower()
             named = [sp for sp in cand_spaces if sp.name == self.active_space] if for_write and not space else cand_spaces
-            for sp in named:
-                for p in sp.projects.values():
-                    if p.name.lower() == low or low in (a.lower() for a in p.aliases):
-                        found = p
-                        break
-                if found is not None:
-                    break
+            found = next((p for sp in named for p in sp.projects.values() if p.name.lower() == low), None)
+            if found is None:
+                by_alias = [p for sp in named for p in sp.projects.values() if low in (a.lower() for a in p.aliases)]
+                if for_write and len(by_alias) > 1:
+                    raise ConfigError(
+                        f"Alias {name_or_path!r} names more than one project "
+                        f"({', '.join(p.qualified for p in by_alias)}): use the project name"
+                    )
+                found = by_alias[0] if by_alias else None
 
-        if found is None and (os.sep in target or target.startswith(("~", ".")) or os.path.exists(expand(target))):
+        # A path (written as one: it holds a separator or starts with `.` or `~`) that exists inside a project
+        elif os.path.exists(expand(target)):
             abs_p = expand(target)
             for sp in cand_spaces:
                 for p in sp.projects.values():
@@ -649,7 +677,23 @@ class Workspace:
 
     def local_index_dir(self) -> str:
         """The host-local index directory, honoring the ``index_dir`` / ``cache_dir`` configuration keys."""
-        return local_index_dir(self.index_dir or None)
+        chosen = local_index_dir(self.index_dir or None)
+        wanted = self.index_dir or os.environ.get("LABMEMO_CACHE_DIR") or os.environ.get("LABMEMO_INDEX_DIR")
+        if wanted and os.path.realpath(expand(wanted)) != os.path.realpath(chosen):
+            note = (
+                f"index directory {expand(wanted)} is on a network filesystem or open to other users; "
+                f"the index is kept in {chosen}"
+            )
+            if note not in self.warnings:
+                self.warnings.append(note)
+        return chosen
+
+    def owns_path(self, space: Space, path: str) -> bool:
+        """Whether a record file at ``path`` (symlinks resolved, the file may not exist yet) belongs to ``space``:
+        inside the root of a shared or isolated vault; for the personal vault, outside every mounted vault."""
+        if space.shared:
+            return is_within(path, space.root)
+        return not any(is_within(path, sp.root) for sp in self.shared_spaces.values())
 
     def index_db_path(self) -> str:
         return self.space_db_path(self.active_space if self.active_space in self.spaces else "personal")
@@ -900,10 +944,16 @@ def _populate_space_sources(
         ):
             cand_d = os.path.join(sp.root, sub_name)
             if os.path.isdir(cand_d) and cand_d not in dest:
-                dest.append(cand_d)
+                if is_within(cand_d, sp.root):
+                    dest.append(cand_d)
+                else:
+                    sp.warnings.append(f"{sp.config_path}: ignored directory {sub_name!r} resolving outside the vault root")
         rules_md = os.path.join(sp.root, "RULES.md")
         if os.path.isfile(rules_md) and rules_md not in sp.rules_files:
-            sp.rules_files.append(rules_md)
+            if is_within(rules_md, sp.root):
+                sp.rules_files.append(rules_md)
+            else:
+                sp.warnings.append(f"{sp.config_path}: ignored 'RULES.md' resolving outside the vault root")
 
     for sdir in sp.skills_dirs:
         if sdir not in sp.knowledge:
@@ -936,10 +986,11 @@ def _populate_space_sources(
                     sp.excludes.append(p)
 
     # Note: NEVER walk ~/.labmemo directly (v0.1 stored thousands of cache files under ~/.labmemo/cache)!
-    if isinstance(raw.get("store"), str):
-        p = accept_path(raw["store"], "store")
-        if p and os.path.isdir(p) and os.path.basename(p.rstrip(os.sep)) != ".labmemo" and p not in sp.knowledge:
-            sp.knowledge.append(p)
+    store = accept_path(raw["store"], "store") if isinstance(raw.get("store"), str) else None
+    default_store = store is not None and os.path.realpath(store) == os.path.realpath(expand("~/.labmemo"))
+    if store is not None and not default_store:
+        if os.path.isdir(store) and os.path.basename(store.rstrip(os.sep)) != ".labmemo" and store not in sp.knowledge:
+            sp.knowledge.append(store)
     elif not sp.shared:
         # The directories `record note` / `record shelf` write to by default (Space.default_*_dir)
         is_default = os.path.realpath(sp.config_path) == os.path.realpath(expand(DEFAULT_CONFIG))
@@ -950,14 +1001,15 @@ def _populate_space_sources(
         cand_bs = os.path.join(home_dir, "bookshelf")
         if os.path.isdir(cand_bs) and cand_bs not in sp.bookshelves:
             sp.bookshelves.append(cand_bs)
-        if is_default:
+        if is_default or default_store:
             # Records of labmemo 0.1 live in <store>/<project or _shared>/<id>.md under the default store ~/.labmemo
+            legacy_root = expand("~/.labmemo")
             try:
-                legacy = sorted(os.listdir(home_dir))
+                legacy = sorted(os.listdir(legacy_root))
             except OSError:
                 legacy = []
             for name in legacy:
-                cand = os.path.join(home_dir, name)
+                cand = os.path.join(legacy_root, name)
                 if name.startswith(".") or name in LEGACY_STORE_SKIP or not os.path.isdir(cand):
                     continue
                 if cand not in sp.knowledge:
@@ -1141,7 +1193,7 @@ def load_workspace(
     max_chars = DEFAULT_MAX_CHARS
     if isinstance(raw.get("max_chars"), int) and raw["max_chars"] > 0:
         max_chars = raw["max_chars"]
-    elif isinstance((raw.get("hook") or {}).get("total_max"), int) and raw["hook"]["total_max"] > 0:
+    elif isinstance(raw.get("hook"), dict) and isinstance(raw["hook"].get("total_max"), int) and raw["hook"]["total_max"] > 0:
         max_chars = raw["hook"]["total_max"]
 
     state_dir = expand(
@@ -1198,10 +1250,16 @@ def load_workspace(
                         isolated_override=bool(entry.get("isolated", False)),
                     )
 
+    # A directory inside a mounted vault belongs to that vault: a personal registration there would put personal
+    # records into the vault's files and open the personal vault to sessions working in it.
     for pname in list(personal.projects):
         for sp in shared_spaces.values():
-            if sp.isolated and is_within(personal.projects[pname].root, sp.root):
-                warnings.append(f"{cfg_file}: ignored personal project {pname!r} inside isolated vault {sp.name!r}")
+            if is_within(personal.projects[pname].root, sp.root):
+                kind = "isolated vault" if sp.isolated else "vault"
+                warnings.append(
+                    f"{cfg_file}: ignored personal project {pname!r} inside {kind} {sp.name!r}; "
+                    f"register it there with `labmemo --space {sp.name} project add`"
+                )
                 del personal.projects[pname]
                 break
 
@@ -1244,6 +1302,6 @@ def load_workspace(
         restricted_files=r_files,
         path_aliases=path_aliases,
         warnings=warnings,
-        index_dir=str(raw.get("index_dir") or raw.get("cache_dir") or ""),
+        index_dir=expand(str(raw.get("index_dir") or raw.get("cache_dir")), base) if (raw.get("index_dir") or raw.get("cache_dir")) else "",
         restricted_unreadable=bool(r_unreadable),
     )
