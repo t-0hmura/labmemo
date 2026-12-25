@@ -6,6 +6,7 @@ import contextlib
 import os
 import re
 import sqlite3
+import stat
 import threading
 import time
 
@@ -1189,32 +1190,78 @@ class MemoDB:
         }
 
 
+# Index files labmemo writes: the name, the ``meta`` key that states the version, and tables that must be there.
+# First :meth:`Workspace.space_db_path`, then the single index per configuration of labmemo 0.1.
+_INDEX_SCHEMES = (
+    (re.compile(r"vault-[A-Za-z0-9_-]{1,24}-[0-9a-f]{10}-v2\.sqlite"), "schema_version", {"files", "records", "records_fts"}),
+    (re.compile(r"index-[0-9a-f]{6}-v\d+\.sqlite"), "version", {"src", "rec", "term"}),
+)
+
+
+def _connect_existing(path: str, options: str) -> sqlite3.Connection:
+    from urllib.parse import quote
+
+    return sqlite3.connect(f"file:{quote(path)}?{options}", uri=True, timeout=0)
+
+
+def _is_own_index(path: str) -> bool:
+    """Whether ``path`` is an index file labmemo wrote, by its exact name and its content.
+
+    The file is read as immutable: SQLite takes no lock and creates no ``-wal`` / ``-shm`` beside it."""
+    for name_re, key, tables in _INDEX_SCHEMES:
+        if name_re.fullmatch(os.path.basename(path)):
+            break
+    else:
+        return False
+    try:
+        with contextlib.closing(_connect_existing(path, "mode=ro&immutable=1")) as conn:
+            present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            row = conn.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
+    except sqlite3.Error:
+        return False
+    return tables <= present and row is not None and re.match(r"\d+(?: |$)", str(row[0])) is not None
+
+
+def _remove_unused_index(path: str) -> bool:
+    """Delete one of labmemo's own index files unless a connection to it is open anywhere."""
+    with contextlib.closing(_connect_existing(path, "mode=rw")) as conn:
+        try:
+            # SQLite leaves WAL mode only when no other connection has the file open
+            if conn.execute("PRAGMA journal_mode = DELETE").fetchone()[0] != "delete":
+                return False
+            conn.execute("BEGIN EXCLUSIVE")
+        except sqlite3.Error:
+            return False
+        _discard_sqlite_files(path)
+    return not os.path.lexists(path)
+
+
 def prune_stale_dbs(ws: Workspace, max_age_days: int = STALE_DB_DAYS) -> list[str]:
-    """Remove index files unused for ``max_age_days``, never those of the current configuration."""
+    """Remove labmemo's index files unused for ``max_age_days``, never those of the current configuration.
+
+    Files of other programs, symbolic links and indexes that are open stay as they are."""
     idx_dir = ws.local_index_dir()
     current = {ws.space_db_path(name) for name in ws.spaces}
     cutoff = time.time() - max_age_days * 86400
 
-    def last_use(path: str) -> float:
+    def is_stale(path: str) -> bool:
         # An open WAL database keeps its -wal and -shm files, which change while the main file does not
-        return max(os.path.getmtime(path + sfx) for sfx in ("", "-wal", "-shm") if os.path.exists(path + sfx))
+        companions = [path + sfx for sfx in ("-wal", "-shm") if os.path.lexists(path + sfx)]
+        return all(stat.S_ISREG(st.st_mode) and st.st_mtime < cutoff for st in map(os.lstat, (path, *companions)))
 
     removed: list[str] = []
     try:
-        names = os.listdir(idx_dir)
+        names = sorted(os.listdir(idx_dir))
     except OSError:
         return removed
     for fn in names:
         full = os.path.join(idx_dir, fn)
-        if not (fn.startswith(("index-", "vault-")) and fn.endswith(".sqlite")) or full in current:
-            continue
         try:
-            if last_use(full) >= cutoff:
+            if full in current or not is_stale(full) or not _is_own_index(full):
                 continue
             with _index_lock(full):
-                if last_use(full) < cutoff:
-                    _discard_sqlite_files(full)
+                if is_stale(full) and _remove_unused_index(full):
                     removed.append(full)
-        except (OSError, ValueError):
+        except (OSError, ValueError, sqlite3.Error):
             pass
     return removed

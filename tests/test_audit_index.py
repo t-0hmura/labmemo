@@ -7,6 +7,8 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -524,30 +526,142 @@ class DatabaseFileTests(IndexCase):
             db_mod._open_single_vault_db(path)
         self.assertEqual(os.stat(path).st_ino, inode)
 
+    def index_file(self, name: str, directory: str = "", days: int = 30) -> str:
+        """A labmemo index file last used ``days`` ago."""
+        path = os.path.join(directory or self.cache, name)
+        db_mod._open_single_vault_db(path).close()
+        self.age(path, days)
+        return path
+
+    def foreign_file(self, name: str, *statements: str, days: int = 30) -> str:
+        """A SQLite file of another program, in WAL mode, last used ``days`` ago."""
+        path = os.path.join(self.cache, name)
+        os.makedirs(self.cache, exist_ok=True)
+        conn = sqlite3.connect(path)
+        conn.execute("PRAGMA journal_mode = WAL")
+        for sql in statements or ("CREATE TABLE user_data(label TEXT)", "INSERT INTO user_data VALUES ('field notes')"):
+            conn.execute(sql)
+        conn.commit()
+        conn.close()
+        self.age(path, days)
+        return path
+
+    def age(self, path: str, days: int) -> None:
+        stamp = time.time() - days * 86400
+        for p in (path, path + "-wal", path + "-shm"):
+            if os.path.exists(p):
+                os.utime(p, (stamp, stamp))
+
     def test_prune_keeps_current_and_recently_used_files(self) -> None:
         ws = self.workspace()
         with MemoDB(ws) as db:
             db.refresh()
-            current = ws.space_db_path("personal")
-            old = os.path.join(self.cache, "vault-old-0-v2.sqlite")
-            in_use = os.path.join(self.cache, "vault-busy-0-v2.sqlite")
-            for p in (old, in_use, in_use + "-wal"):
-                atomic_write(p, "x")
-            stamp = time.time() - 30 * 86400
-            for p in (current, old, in_use):
-                os.utime(p, (stamp, stamp))
-            self.assertEqual(prune_stale_dbs(ws), [old])
-            self.assertTrue(os.path.exists(current))
-            self.assertTrue(os.path.exists(in_use))
+        current = ws.space_db_path("personal")
+        self.age(current, 30)
+        old = self.index_file("vault-chem-lab-0123456789-v2.sqlite")
+        recent = self.index_file("vault-chem-lab-1123456789-v2.sqlite", days=1)
+        in_use = self.index_file("vault-chem-lab-2123456789-v2.sqlite")
+        atomic_write(in_use + "-wal", "")
+        self.assertEqual(prune_stale_dbs(ws), [old])
+        self.assertEqual([os.path.exists(p) for p in (current, old, recent, in_use)], [True, False, True, True])
 
     def test_prune_uses_the_configured_directory(self) -> None:
         own = os.path.join(self.base, "own-index")
         ws = self.workspace(index_dir=own)
-        old = os.path.join(own, "vault-old-0-v2.sqlite")
-        atomic_write(old, "x")
-        stamp = time.time() - 30 * 86400
-        os.utime(old, (stamp, stamp))
+        old = self.index_file("vault-personal-0123456789-v2.sqlite", own)
         self.assertEqual(prune_stale_dbs(ws), [old])
+
+    def test_prune_removes_companions_and_v01_indexes(self) -> None:
+        ws = self.workspace()
+        old = self.index_file("vault-chem-lab-0123456789-v2.sqlite")
+        for sfx in ("-wal", "-shm"):
+            atomic_write(old + sfx, "")
+        self.age(old, 30)
+        v01 = self.foreign_file(
+            "index-0a1b2c-v13.sqlite",
+            "CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT)",
+            "CREATE TABLE src(path TEXT, label TEXT, sig TEXT)",
+            "CREATE TABLE rec(n INTEGER PRIMARY KEY, id TEXT)",
+            "CREATE TABLE term(u TEXT, n INTEGER)",
+            "INSERT INTO meta VALUES ('version', '13 en')",
+        )
+        self.assertEqual(sorted(prune_stale_dbs(ws)), sorted([old, v01]))
+        self.assertEqual([n for n in os.listdir(self.cache) if not n.endswith(".lock")], [])
+
+    def test_prune_leaves_files_of_other_programs_untouched(self) -> None:
+        ws = self.workspace()
+        meta = ("CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT)", "INSERT INTO meta VALUES ('schema_version', '5')")
+        for name, sql in (
+            ("vault-survey.sqlite", ()),
+            ("index-archive.sqlite", ()),
+            ("index-results.sqlite", ()),
+            # The exact name of an index with other content
+            ("vault-survey-0123456789-v2.sqlite", ()),
+            ("vault-assays-0123456789-v2.sqlite", meta),
+            ("index-0a1b2c-v13.sqlite", meta),
+        ):
+            self.foreign_file(name, *sql)
+        # Index content under other names, and a file that is no database
+        self.index_file("vault-copy.sqlite")
+        self.index_file("vault-personal-0123456789-v2.sqlite.bak.sqlite")
+        text = os.path.join(self.cache, "vault-text-0123456789-v2.sqlite")
+        atomic_write(text, "x" * 5000)
+        self.age(text, 30)
+
+        def snapshot() -> dict[str, tuple[bytes, int, int]]:
+            out = {}
+            for n in sorted(os.listdir(self.cache)):
+                p = os.path.join(self.cache, n)
+                with open(p, "rb") as fh:
+                    out[n] = (fh.read(), os.stat(p).st_mtime_ns, os.stat(p).st_ino)
+            return out
+
+        before = snapshot()
+        self.assertEqual(prune_stale_dbs(ws), [])
+        self.assertEqual(snapshot(), before)
+
+    def test_prune_does_not_follow_symbolic_links(self) -> None:
+        ws = self.workspace()
+        outside = os.path.join(self.base, "outside")
+        target = self.index_file("vault-chem-lab-0123456789-v2.sqlite", outside)
+        os.makedirs(self.cache, exist_ok=True)
+        link = os.path.join(self.cache, "vault-chem-lab-0123456789-v2.sqlite")
+        os.symlink(target, link)
+        # An index whose companion is a link
+        half = self.index_file("vault-chem-lab-1123456789-v2.sqlite")
+        note = self.write("outside", "notes.txt", text="field notes")
+        os.symlink(note, half + "-wal")
+        self.age(note, 30)
+        listing = sorted(os.listdir(outside))
+        self.assertEqual(prune_stale_dbs(ws), [])
+        self.assertTrue(os.path.islink(link) and os.path.islink(half + "-wal"))
+        with open(target, "rb") as fh:
+            self.assertEqual(fh.read(16), b"SQLite format 3\x00")
+        with open(note, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "field notes")
+        self.assertEqual(sorted(os.listdir(outside)), listing)
+
+    def test_prune_keeps_an_index_open_in_another_process(self) -> None:
+        ws = self.workspace()
+        path = self.index_file("vault-chem-lab-0123456789-v2.sqlite")
+        code = (
+            "import sqlite3, sys\n"
+            "conn = sqlite3.connect(sys.argv[1])\n"
+            "print(conn.execute('SELECT v FROM meta').fetchone()[0], flush=True)\n"
+            "sys.stdin.read()\n"
+            "print(conn.execute('SELECT COUNT(*) FROM records').fetchone()[0], flush=True)\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", code, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as holder:
+            self.assertEqual(holder.stdout.readline().strip(), db_mod.SCHEMA_VERSION)
+            self.age(path, 30)
+            self.assertEqual(prune_stale_dbs(ws), [])
+            self.assertTrue(os.path.exists(path))
+            out, _ = holder.communicate()
+            self.assertEqual((out.strip(), holder.returncode), ("0", 0))
+        self.age(path, 30)
+        self.assertEqual(prune_stale_dbs(ws), [path])
 
 
 class LogIdTests(IndexCase):
