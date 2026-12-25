@@ -10,7 +10,7 @@ Plain Markdown files (`AGENTS.md`, `DECISIONS.md`, `LOG.md`, `knowledge/*.md`, `
 ## Passive hook blocks (`labmemo · …`)
 - Project brief (on session start, entering a project, or after compaction): obey all listed `Constraints`; when `Check premise` appears, inspect both decisions with `labmemo show` before relying on the dependent decision.
 - User prompts before compaction: excerpts of the last user prompts (at most 8, the first 400 characters each, credentials redacted); where a summary paraphrases them differently, follow the user's words.
-- Relevant references (when a prompt names a project, ID, DOI, bookshelf document, or keyword pair): one-line `file:line` pointers; read the target file or run `labmemo show` before relying on it.
+- Relevant references (when a prompt names a project, a record ID, a DOI or arXiv ID, a bookshelf folder name, or two keywords of a decision): one-line `file:line` pointers; read the target file or run `labmemo show` before relying on it.
 - Past-failure rules and task rules (before editing or running matching paths/commands): follow every rule in the current and subsequent calls. On `agy` they arrive at the next model invocation, so run `labmemo show PATH` before editing there.
 
 ## Lookup before deciding, editing, or asking

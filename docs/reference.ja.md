@@ -14,7 +14,7 @@ labmemo [--version | -V] [--config PATH] [--space NAME] <COMMAND> ...
 ## 2. コマンド一覧（全10コマンド）
 
 ### `labmemo init`
-個人設定（`0600`）を初期化します。`--shared` を付けると共用 Vault（ディレクトリ `02775`、sticky `03775` の `inbox/`、設定 `0664`）を初期化します。`--isolated` は `--shared` と併せて指定し、グループ外のユーザーから読めない NDA Vault（`02770`、`03770`）を作ります。初期化の後、`labmemo` は既存のファイルとディレクトリの権限を変更しません。新規のファイルとディレクトリは umask に従い、setgid かつグループ書き込み可のディレクトリの中ではグループ書き込み可になり、親ディレクトリより広い権限にはなりません。
+個人設定（`0600`）を初期化します。`--shared` を付けると共用 Vault（ディレクトリ `02775`、sticky `03775` の `inbox/`、設定 `0664`）を初期化します。`--isolated` は `--shared` と併せて指定し、グループ外のユーザーから読めない NDA Vault（`02770`、`03770`）を作ります。Vault に `.gitignore` が無い場合は、`labmemo` の lock ファイルを除外する `.gitignore` を作成します。初期化の後、`labmemo` は既存のファイルとディレクトリの権限を変更しません。新規のファイルとディレクトリは umask に従い、setgid かつグループ書き込み可のディレクトリの中ではグループ書き込み可になり、親ディレクトリより広い権限にはなりません。
 
 ```bash
 labmemo init [--shared DIR] [--isolated] [--language {en,ja}] [--user NAME] [--json]
@@ -28,7 +28,7 @@ labmemo join <DIRECTORY> [--name NAME] [--isolated] [--language {en,ja}] [--user
 ```
 
 ### `labmemo setup`
-各クライアントへの 3 受動 hook、`skills/labmemo/SKILL.md`、および共用・個人の独自 `skills/` の登録内容を確認・適用・解除します。既定は dry-run です。`--apply` は、クライアントの設定ファイルを初めて変更する前の内容を `.bak` に残します。hook は `labmemo` を絶対パスで呼び出すため、`labmemo` を別の場所に入れ直した後は `labmemo setup all --apply` を再実行します（Codex では `/hooks` で変更後の hook を信頼し直します）。`--uninstall` は、`setup` が登録した hook・skill ファイル・リンクだけを削除します。
+各クライアントへの 3 受動 hook、`skills/labmemo/SKILL.md`、および共用・個人の独自 `skills/` の登録内容を確認・適用・解除します。既定は dry-run です。`--apply` は、クライアントの設定ファイルを初めて変更する前の内容を `.bak` に残します。hook は `labmemo` を絶対パスで呼び出すため、`labmemo` を別の場所に入れ直した後は `labmemo setup all --apply` を再実行します（Codex では `/hooks` で変更後の hook を信頼し直します）。`--config` または `LABMEMO_CONFIG` で選んだ設定ファイルは、hook のコマンドにも書き込まれます。`--uninstall` は、`setup` が登録した hook・skill ファイル・リンクだけを削除し、Claude Code の `AGENTS.md` 読み込みオプションを元の値に戻します。
 
 ```bash
 labmemo setup {claude,codex,agy,all} [--apply] [--uninstall] [--json]
@@ -49,6 +49,8 @@ labmemo project list [--json]
 labmemo project space [list] [--json]
 labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
 ```
+
+- `project add` は、別のディレクトリで登録済みの名前を拒否します（`--name` で指定）。同じディレクトリを再登録すると、既存の alias と domain を残して新しいものを追加します。`projects` が `projects.tsv` 台帳を指す場合は、その表に行を手で追加します。
 
 ### `labmemo search`
 クリアランス範囲内の Vault にわたり、決定・却下・制約・現状・今後の作業・履歴・incident・ノート・知見・規則・本棚資料を BM25 全文検索します。本棚資料の抽出本文に一致した結果は、`.pages/*.txt` の該当行を指します。
@@ -90,6 +92,7 @@ labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
 ```
 
 - `--replaces`・`--corrects`・`record retract` に渡せるのは、対象プロジェクトの決定 ID だけです。
+- `--keywords` には、その決定を呼び出す語を渡します。プロンプトにそのうち 2 語が含まれると、hook が決定を 1 行で示します。語は、`keywords` を設定していなければ `knowledge/keywords.tsv` に保存されます。
 - UTF-8 でない記録ファイルへの書き込みは拒否し、ファイルを変更しません。`--json` の `write_warnings` には、記録の保存後に失敗したキーワードや索引の更新が入ります（終了コードは `0` のまま）。
 - `--minor` を付けない `record incident` には `--rule` と `--on` が必要です（複数のパスには `--on` を繰り返し、該当するパスが無ければ `--on none`）。
 - `record note --on` の相対パスは、`--project` のルート（`--project` 省略時は現在のディレクトリ）から解決します。
@@ -160,8 +163,10 @@ labmemo hook {claude,codex,agy} [--dry-run] [--prompt TEXT] [--cwd DIR] [--path 
 
 各 Vault のローカル SQLite 索引は使い捨て可能な派生キャッシュであり、正本 Markdown と抽出本文の `mtime_ns` と `size` の変化から自動更新されます（`files`, `records`, `records_fts`, `pages`, `edges`, `rules`, `names`, `keywords`, `scenes`, `duplicates`）。`edges(src_id, rel, dst_id)` の関係種別：
 
-- `replaces`, `corrects`：対象の旧決定を `superseded`（置換済み）にします（`pending` の決定は置き換えを行いません）。
+- `replaces`, `corrects`：対象の旧決定を `superseded`（置換済み）にします（`pending` の決定は置き換えを行いません）。関係は字下げした属性から読み取ります。旧来の 1 行書式では決まった位置だけを読み、本文や引用の中の `D1 を置き換え` のような語句は関係として扱いません。
 - `depends`：同一 Vault またはマウント済み共用 Vault 上の依存先が欠落した場合、または `pending`・`superseded`・`retracted` になった際、依存元の決定に `stale_premise = 1`（表示は `check-premise`）を付けます。
 - `mentions`：本文中の記録参照（`mol-prep:D2`、`D3`）。化学表記・学年表記（`DFT-D3`、`D3(BJ)`、`vitamin D3` 等）は誤検出防止フィルタで除外します。
 - `cites_doi`：本文中の DOI（`10.xxxx/...`）および `arxiv:...` 識別子。
 - `rule_on`：incident の記録と、`On:`（`対象:`）にプロジェクト相対パスで指定されたファイル／ディレクトリを結びます。規則ノートは、`on:` に Vault ルートからの相対パスまたは絶対パスで指定された対象と結びます。
+
+履歴の項目と incident の ID（`solubility-qsar:log:2026-12-25:f93ad6`）は、日付・見出し・本文から決まります。項目の追記や `log/YYYY-MM.md` への移動では変わらず、項目を編集すると変わります。

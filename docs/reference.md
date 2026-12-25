@@ -14,7 +14,7 @@ labmemo [--version | -V] [--config PATH] [--space NAME] <COMMAND> ...
 ## 2. Primary commands (10 commands)
 
 ### `labmemo init`
-Initialize a personal configuration (`0600`) or, with `--shared`, a team vault (`02775` directories, a sticky `03775` `inbox/`, and a `0664` config). `--isolated` requires `--shared` and creates an NDA vault closed to users outside its group (`02770`, `03770`). Afterwards `labmemo` keeps the mode of every existing file and directory; a new one follows the umask, becomes group-writable inside a setgid group-writable directory, and is never more open than its parent directory.
+Initialize a personal configuration (`0600`) or, with `--shared`, a team vault (`02775` directories, a sticky `03775` `inbox/`, and a `0664` config). `--isolated` requires `--shared` and creates an NDA vault closed to users outside its group (`02770`, `03770`). A vault without a `.gitignore` gets one that lists the lock files of `labmemo`. Afterwards `labmemo` keeps the mode of every existing file and directory; a new one follows the umask, becomes group-writable inside a setgid group-writable directory, and is never more open than its parent directory.
 
 ```bash
 labmemo init [--shared DIR] [--isolated] [--language {en,ja}] [--user NAME] [--json]
@@ -28,7 +28,7 @@ labmemo join <DIRECTORY> [--name NAME] [--isolated] [--language {en,ja}] [--user
 ```
 
 ### `labmemo setup`
-Preview, apply, or uninstall passive three-event hooks, `skills/labmemo/SKILL.md`, and custom `skills/` links for coding agent clients. Dry-run by default. `--apply` keeps a `.bak` copy of a client file from before its first change. The hooks call `labmemo` by absolute path, so run `labmemo setup all --apply` again after reinstalling `labmemo` in another location (Codex then asks to trust the changed hooks in `/hooks`). `--uninstall` removes only the hooks, skill file, and links that `setup` installed.
+Preview, apply, or uninstall passive three-event hooks, `skills/labmemo/SKILL.md`, and custom `skills/` links for coding agent clients. Dry-run by default. `--apply` keeps a `.bak` copy of a client file from before its first change. The hooks call `labmemo` by absolute path, so run `labmemo setup all --apply` again after reinstalling `labmemo` in another location (Codex then asks to trust the changed hooks in `/hooks`). A configuration chosen with `--config` or `LABMEMO_CONFIG` is written into the hook command. `--uninstall` removes only the hooks, skill file, and links that `setup` installed, and restores the earlier value of the Claude Code option for loading `AGENTS.md`.
 
 ```bash
 labmemo setup {claude,codex,agy,all} [--apply] [--uninstall] [--json]
@@ -49,6 +49,8 @@ labmemo project list [--json]
 labmemo project space [list] [--json]
 labmemo project space add <NAME> <DIRECTORY> [--isolated] [--dry-run] [--json]
 ```
+
+- `project add` refuses a name already registered for another directory (pass `--name`); adding the same directory again keeps its aliases and domains and adds the new ones. When `projects` names a `projects.tsv` registry, add the row to that table by hand.
 
 ### `labmemo search`
 BM25 full-text search across decisions, rejections, constraints, statuses, open work, logs, incidents, notes, know-how, rules, and bookshelves within clearance-visible vaults. A hit in the extracted text of a bookshelf document points to its line in `.pages/*.txt`.
@@ -90,6 +92,7 @@ labmemo record shelf <FILE> [--type TYPE] [--title TITLE] [--slug SLUG] \
 ```
 
 - `--replaces`, `--corrects`, and `record retract` take decision IDs of the target project only.
+- `--keywords` stores words that recall the decision: when a prompt contains two of them, the hook points to the decision in one line. They are kept in `knowledge/keywords.tsv` unless `keywords` is configured.
 - A record file that is not UTF-8 is refused and left unchanged. With `--json`, `write_warnings` lists a keyword or index update that failed after the record was saved; the exit code stays `0`.
 - `record incident` without `--minor` requires `--rule` and `--on` (repeat `--on` for several paths; `--on none` when no path applies).
 - `record note --on` reads a relative path from the `--project` root, or from the current directory when `--project` is omitted.
@@ -160,8 +163,10 @@ Permitted keys: `language`, `isolated`, `projects`, `skills`, `bookshelves`, `sh
 
 Each vault's local SQLite file is disposable and rebuilt automatically from Markdown and extracted page text on `mtime_ns` / `size` change (`files`, `records`, `records_fts`, `pages`, `edges`, `rules`, `names`, `keywords`, `scenes`, `duplicates`). Typed edges in `edges(src_id, rel, dst_id)`:
 
-- `replaces`, `corrects`: marks the target decision `superseded` (a `pending` decision replaces nothing).
+- `replaces`, `corrects`: marks the target decision `superseded` (a `pending` decision replaces nothing). They are read from the indented attributes, and in the older one-line syntax only from its fixed positions; a phrase such as `replaces D1` in the text or in a quotation is no relation.
 - `depends`: marks the source decision `stale_premise = 1` whenever its target (within the same vault or a mounted shared vault) is missing, `pending`, `superseded`, or `retracted`.
 - `mentions`: explicit record references (`mol-prep:D2`, `D3`), filtering out chemical and grade tokens (`DFT-D3`, `D3(BJ)`, `vitamin D3`).
 - `cites_doi`: extracted DOIs (`10.xxxx/...`) and `arxiv:...` identifiers.
 - `rule_on`: links an incident to its project-relative `On:` file or directory, and a rule note to its `on:` path (relative to the vault root, or absolute).
+
+The ID of a log entry or incident (`solubility-qsar:log:2026-12-25:f93ad6`) is derived from its date, heading, and text: it stays the same when entries are appended or rotated into `log/YYYY-MM.md` and changes when the entry is edited.
