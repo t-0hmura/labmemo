@@ -30,7 +30,8 @@ DECISION_LINE_RE = re.compile(
 )
 REJECT_LINE_RE = re.compile(r"^(?:-\s+)?[×xX]\s+(\d{4}-\d{2}-\d{2})\s*(?:[·・:：]\s*|\s+)(.+)$")
 CONSTR_LINE_RE = re.compile(r"^(?:-\s+)?(S\d+)\b[:：.\s]+(.+)$")
-LOG_H2_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})(?:\s+(.+?))?\s*$")
+# "## 2026-12-25 title", also "## 2026-12-25：title"
+LOG_H2_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})(?![\d-])\s*[:：]?\s*(.*?)\s*$")
 IND_ATTR_RE = re.compile(r"^[ \t]{2,}[-*]\s+([A-Za-z_\u3040-\u9FFF ]+?)\s*[:：]\s*(.+?)\s*$")
 RULE_BULLET_RE = re.compile(r"^\s*[-*]\s*(?:Rule|指示)\s*[:：]\s*(.*?)\s*$", re.I)
 ON_BULLET_RE = re.compile(r"^\s*[-*]\s*(?:On|対象)\s*[:：]\s*(.*?)\s*$", re.I)
@@ -239,6 +240,27 @@ def _join_wrapped(parts: list[str]) -> str:
     return out
 
 
+def fenced_lines(lines: list[str]) -> set[int]:
+    """Indices of the lines of closed code fences (``` or ~~~), whose headings and labels are text.
+
+    A fence that is never closed counts as plain text."""
+    fenced: set[int] = set()
+    i = 0
+    while i < len(lines):
+        end = i
+        if m := re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})", lines[i]):
+            closing = re.compile(rf"\s*{m.group(1)[0]}{{{len(m.group(1))},}}\s*")
+            end = next((k for k in range(i + 1, len(lines)) if closing.fullmatch(lines[k])), i)
+            if end > i:
+                fenced.update(range(i, end + 1))
+        i = end + 1
+    return fenced
+
+
+def _shorten(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 def _qualify_id(space: str, project: str, local_id: str) -> str:
     prefix = f"{space}/{project}" if space != "personal" and project else project
     return f"{prefix}:{local_id}" if prefix else local_id
@@ -357,12 +379,12 @@ def normalize_rule_target(raw_target: str, project_root: str, space_root: str) -
 def _project_label(title: str, sections: list[tuple[str, int, int, list[str]]]) -> str:
     """What a project is about: the description in its first heading, else the first bullet of its purpose section."""
     if m := H1_DESCRIPTION_RE.match(title):
-        return m.group(1).strip()[:120]
+        return _shorten(m.group(1).strip(), 120)
     for head, _, _, body in sections:
         if PURPOSE_HEAD_RE.match(head):
             for parts in _bullets(body):
                 text = _join_wrapped([parts[0].strip()[2:].strip(), *parts[1:]])
-                return "" if text == PURPOSE_PLACEHOLDER else text[:120]
+                return "" if text == PURPOSE_PLACEHOLDER else _shorten(text, 120)
     return ""
 
 
@@ -836,38 +858,27 @@ def parse_log_file(
     if not lines:
         return pf
 
-    entries: list[tuple[str, str, int, int, list[str]]] = []
-    cur_dt = ""
-    cur_title = ""
-    cur_start = 1
-    cur_body: list[str] = []
-
-    for idx, line in enumerate(lines, start=1):
-        mh = LOG_H2_RE.match(line)
-        if mh:
-            if cur_dt:
-                entries.append((cur_dt, cur_title, cur_start, idx - 1, cur_body))
-            cur_dt = mh.group(1)
-            cur_title = (mh.group(2) or "").strip()
-            cur_start = idx
-            cur_body = []
-        elif cur_dt:
-            cur_body.append(line)
-    if cur_dt:
-        entries.append((cur_dt, cur_title, cur_start, len(lines), cur_body))
-
+    # An entry ends at the next ``## `` heading outside a code fence, dated or not, as in the monthly rotation
+    fenced = fenced_lines(lines)
+    heads = [(i, m.group(1).strip()) for i, ln in enumerate(lines) if i not in fenced and (m := H2_RE.match(ln))]
     counts: dict[str, int] = {}
-    for dt, head_rest, s_line, e_line, body_lines in entries:
+    for (start, head), (end, _) in zip(heads, [*heads[1:], (len(lines), "")]):
+        dated = LOG_H2_RE.match(lines[start])
+        dt, head_rest = (dated.group(1), (dated.group(2) or "").strip()) if dated else ("", head)
+        body_lines = lines[start + 1 : end]
+        s_line, e_line = start + 1, end
         low_head = head_rest.lower()
         is_inc = low_head.startswith(("incident", "失敗"))
         kind = "incident" if is_inc else "log"
         body_str = "\n".join(l for l in body_lines if l.strip()).strip()
         digest = short_hash(f"{head_rest}\n{body_str}", 6)
-        rid = _nth_id(_qualify_id(space, proj.name, f"log:{dt}:{digest}"), counts)
+        if not dt and not body_str:
+            continue
+        rid = _nth_id(_qualify_id(space, proj.name, f"log:{dt}:{digest}" if dt else f"log:{digest}"), counts)
 
         rule_text = ""
         on_targets: list[str] = []
-        for first, *below in _bullets(body_lines):
+        for first, *below in _bullets([ln for i, ln in enumerate(lines[start + 1 : end], start + 1) if i not in fenced]):
             if mr := RULE_BULLET_RE.match(first):
                 rule_text = _join_wrapped([mr.group(1).strip(), *below])
             if mo := ON_BULLET_RE.match(first):
@@ -1046,7 +1057,7 @@ def parse_knowledge_markdown(
             spec = (projects or {}).get(proj)
             target = expand(on_val, space_root) + ("/" if on_val.endswith("/") else "")
             rel_p, abs_p, is_dir = normalize_rule_target(target, spec.root if spec else "", space_root)
-            instruction = re.sub(r"\s+", " ", " ".join(text_lines)).strip()[:RULE_TEXT_CHARS]
+            instruction = _shorten(re.sub(r"\s+", " ", " ".join(text_lines)).strip(), RULE_TEXT_CHARS)
             rule_text = f"{title}: {instruction}" if instruction else title
             pf.rules.append(RuleRow(rid, space, proj, rel_p, abs_p, is_dir, rule_text))
             pf.edges.append(EdgeRow(rid, "rule_on", rel_p or abs_p))

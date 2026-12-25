@@ -972,6 +972,45 @@ class LogIdTests(IndexCase):
         rotated = self.write("work", "solubility-qsar", "log", "2026-11.md", text=f"# 2026-11\n\n{entry}\n\n{twin}\n{twin}")
         self.assertEqual(ids(rotated), before)
 
+    def test_headings_inside_code_fences_are_text(self) -> None:
+        proj = ProjectSpec("solubility-qsar", "personal", self.qsar)
+        entry = (
+            "## 2026-11-10 incident: Log format\n- Problem: the sample below\n\n{f}markdown\n## 2026-11-01 Not an entry\n"
+            "- Rule: Not a rule.\n- On: scripts/none.py\n{f}\n- Rule: Quote samples.\n- On: scripts/log.py\n"
+        )
+        for fence in ("```", "~~~", "````"):
+            text = f"# Log\n\n## 2026-12-25 Today\n- x\n\n{entry.format(f=fence)}\n## 2026-11-09 Older\n- y\n"
+            path = self.write("work", "solubility-qsar", "LOG.md", text=text)
+            with self.subTest(fence=fence):
+                pf = parse_log_file("personal", proj, path, self.base)
+                self.assertEqual([r.title for r in pf.records], ["Today", "incident: Log format", "Older"])
+                self.assertIn("Not an entry", pf.records[1].body)
+                self.assertEqual((pf.records[1].line, pf.records[1].end_line), (6, 16))
+                self.assertEqual([(r.rel_path, r.rule_text) for r in pf.rules], [("scripts/log.py", "Quote samples.")])
+        # A fence that is never closed hides nothing
+        self.write("work", "solubility-qsar", "LOG.md", text="# Log\n\n## 2026-12-25 One\n```\n\n## 2026-12-24 Two\n- y\n")
+        self.assertEqual([r.title for r in parse_log_file("personal", proj, path, self.base).records], ["One", "Two"])
+        # A colon may follow the date
+        self.write("work", "solubility-qsar", "LOG.md", text="# Log\n\n## 2026-12-25：塩の除去\n- x\n\n## 2026-12-24: Split\n- y\n\n## 2026-12-23\n- z\n")
+        self.assertEqual(
+            [(r.date, r.title) for r in parse_log_file("personal", proj, path, self.base).records],
+            [("2026-12-25", "塩の除去"), ("2026-12-24", "Split"), ("2026-12-23", "2026-12-23")],
+        )
+        # An undated section is an entry of its own, so the dated one above keeps its extent and ID
+        text = text.replace("## 2026-11-09 Older", "## 2026-11-09：Older")
+        undated = "\n## Notes\n- open questions about logP\n"
+        self.write("work", "solubility-qsar", "LOG.md", text=text + undated)
+        pf = parse_log_file("personal", proj, path, self.base)
+        self.assertEqual([(r.title, r.date) for r in pf.records[2:]], [("Older", "2026-11-09"), ("Notes", "")])
+        text += undated
+        # `check --tidy` moves the entry to its month as the index reads it, so its ID stays
+        self.write("work", "solubility-qsar", "LOG.md", text=text)
+        before = {r.id for r in parse_log_file("personal", proj, path, self.base).records}
+        self.assertTrue(check_workspace(self.workspace(), tidy=True)["ok"])
+        month = os.path.join(self.qsar, "log", "2026-11.md")
+        after = [r.id for p in (path, month) for r in parse_log_file("personal", proj, p, self.base).records]
+        self.assertEqual((len(after), set(after)), (4, before))
+
     def test_rejection_ids_do_not_depend_on_order(self) -> None:
         first, second = "× 2026-12-20 · Random split · leaks\n", "× 2026-12-21 · Time split · no dates\n"
         p = self.write("work", "solubility-qsar", "DECISIONS.md", text=f"# d\n\n## Rejected\n{first}{second}")
@@ -1146,6 +1185,18 @@ class GraphAndRuleTests(IndexCase):
             self.assertIn("Pass --scaler train-scaler.json", rules[0]["rule_text"])
             out = db.refs_of("doc:rule-1")["outgoing"]
             self.assertEqual([(o["rel"], o["dst_id"]) for o in out], [("rule_on", "scripts/featurize.py")])
+
+    def test_a_shortened_rule_text_shows_its_cut(self) -> None:
+        for words, cut in ((60, False), (120, True)):
+            self.write(
+                "k", "rule-3.md",
+                text=f"---\nid: doc:rule-3\nkind: rule\non: {self.qsar}/a.py\n---\n\n# Order\n\n" + "check " * words + "end\n",
+            )
+            with MemoDB(self.workspace(knowledge=[os.path.join(self.base, "k")])) as db:
+                db.refresh()
+                text = db.rules_for_paths([os.path.join(self.qsar, "a.py")])[0]["rule_text"]
+                self.assertEqual((text.endswith("…"), text.endswith("end")), (cut, not cut))
+                self.assertLessEqual(len(text), len("Order: ") + parse_mod.RULE_TEXT_CHARS)
 
     def test_shared_rule_note_target_is_relative_to_the_vault(self) -> None:
         lab = self.vault("chem-lab", "mol-prep", knowledge=["knowledge"])
