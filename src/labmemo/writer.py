@@ -43,10 +43,10 @@ from .parse import (
     STATUS_FIELD_RE,
     TODO_HEAD_RE,
     _parse_front_matter,
+    _rel_inside,
     _resolve_ref_target,
     entry_status,
     extract_text_edges,
-    normalize_rule_target,
 )
 from .shelf import (
     EXTRACTABLE_EXTS,
@@ -166,6 +166,26 @@ def _project_lock(ws: Workspace, sp: Space, proj: ProjectSpec, *paths: str) -> I
     with _record_lock(proj.root, shared=sp.shared):
         _require_own(ws, sp, *paths, home=proj.root)
         yield
+
+
+def _rel_below_link(path: str, root: str) -> str | None:
+    """``path`` relative to ``root`` through a link in ``root`` or in one of its direct subdirectories, else None."""
+    real = os.path.realpath(path)
+    best: tuple[int, str] | None = None
+    dirs = [root]
+    for depth in range(2):
+        below: list[str] = []
+        for top in dirs:
+            with contextlib.suppress(OSError), os.scandir(top) as entries:
+                for ent in entries:
+                    if ent.is_symlink():
+                        place = os.path.realpath(ent.path)
+                        if is_within(real, place) and (best is None or len(place) > best[0]):
+                            best = len(place), os.path.join(ent.path, os.path.relpath(real, place))
+                    elif depth == 0 and not ent.name.startswith(".") and ent.is_dir():
+                        below.append(ent.path)
+        dirs = below
+    return os.path.relpath(best[1], root).replace(os.sep, "/") if best else None
 
 
 def _is_status_word(title: str) -> bool:
@@ -592,12 +612,15 @@ class Writer:
             if rt.lower() in ("none", "なし"):
                 rel_targets.append("none")
             else:
-                rel_p, abs_p, _ = normalize_rule_target(rt, proj.root, sp.root)
-                if is_within(abs_p, proj.root):
-                    stored = rel_p or "."
-                elif is_within(abs_p, sp.root):
+                path = expand(rt, proj.root)
+                inside = _rel_inside(path, proj.root)
+                if inside is None:
+                    inside = _rel_below_link(path, proj.root)
+                if inside is not None:
+                    stored = inside or "."
+                elif sp.shared and is_within(path, sp.root):
                     # `On:` targets are read relative to the project root
-                    stored = os.path.relpath(abs_p, os.path.realpath(proj.root)).replace(os.sep, "/")
+                    stored = os.path.relpath(os.path.realpath(path), os.path.realpath(proj.root)).replace(os.sep, "/")
                 else:
                     stored = rt
                 # The slash marks a directory that may not exist yet
@@ -746,8 +769,9 @@ class Writer:
         if not os.path.exists(expand(target, base)) and os.path.exists(expand(target, sp.root)):
             base = sp.root
         path = expand(target, base)
-        if is_within(path, sp.root):
-            path = os.path.relpath(os.path.realpath(path), os.path.realpath(sp.root)).replace(os.sep, "/")
+        inside = _rel_inside(path, sp.root)
+        if inside is not None:
+            path = inside or "."
         return f"{path}/" if target.endswith("/") and not path.endswith("/") else path
 
     def record_shelf(

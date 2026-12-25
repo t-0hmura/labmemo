@@ -438,6 +438,30 @@ class NoteTests(WriterTestBase):
                     hits = self.db.rules_for_paths([os.path.join(root, below)], space="all")
                     self.assertEqual([h["rule_text"] for h in hits], ["Never write there."])
 
+    def test_target_below_a_linked_directory_is_stored_as_the_project_sees_it(self) -> None:
+        for project, root, space in (("solubility-qsar", self.qsar, None), ("mol-prep", self.prep, "chem-lab")):
+            scratch = os.path.join(self.base, "scratch", project)
+            for link, place in (("scripts", "scripts"), (os.path.join("data", "raw"), "raw")):
+                os.makedirs(os.path.join(scratch, place))
+                os.makedirs(os.path.dirname(os.path.join(root, link)), exist_ok=True)
+                os.symlink(os.path.join(scratch, place), os.path.join(root, link))
+                stored = f"{link}/f.py"
+                for n, typed in enumerate((stored, os.path.join(root, stored), os.path.join(scratch, place, "f.py"))):
+                    with self.subTest(project=project, typed=typed):
+                        rule = f"Rule {n} for {stored}."
+                        inc = self.w.incident(project, "Overwritten", ["Problem: lost"], rule=rule, on=[typed], space=space)
+                        self.assertIn(f"- On: {stored}\n", inc["entry"] + "\n")
+                        hits = self.db.rules_for_paths([os.path.join(root, stored)], space="all")
+                        self.assertIn(rule, [h["rule_text"] for h in hits])
+        note = self.w.note("rule", "Script rule", "Keep it.", project="mol-prep", on="scripts/f.py", space="chem-lab")
+        self.assertIn("on: mol-prep/scripts/f.py\n", _read(note["path"]))
+
+        # A path that no link of the project leads to stays as typed
+        for typed in (os.path.join(self.base, "scratch", "other.py"), os.path.join(self.base, "personal", "RULES.md")):
+            with self.subTest(typed=typed):
+                inc = self.w.incident("solubility-qsar", "Overwritten", ["Problem: lost"], rule="Keep it.", on=[typed])
+                self.assertIn(f"- On: {typed}\n", inc["entry"] + "\n")
+
     def test_incident_target_in_another_project_of_the_vault_round_trips(self) -> None:
         target = os.path.join(self.lab, "assay", "plates.csv")
         os.makedirs(os.path.dirname(target))
