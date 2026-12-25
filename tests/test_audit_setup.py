@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import grp
+import hashlib
 import io
 import json
 import os
@@ -196,6 +198,37 @@ class HookFileTests(AuditSetupBase):
         setup_client("claude", ws=load_workspace(), apply=True)
         self.assertEqual(read_json(self.settings + ".bak"), {"model": "opus"})
 
+    def test_backup_beside_an_older_bak_file_gets_a_free_name_and_is_printed(self) -> None:
+        init_workspace()
+        write(self.settings, '{\n  "model": "opus"\n}\n')
+        write(self.settings + ".bak", "of another tool")
+        rc, out, _ = self.run_cli("setup", "claude", "--apply")
+        self.assertEqual(rc, 0)
+        self.assertEqual(read_text(self.settings + ".bak"), "of another tool")
+        self.assertEqual(read_json(self.settings + ".2.bak"), {"model": "opus"})
+        self.assertIn(self.settings + ".2.bak", out)
+        self.assertNotIn(".bak", self.run_cli("setup", "claude", "--apply")[1])
+        self.assertEqual(self.run_cli("setup", "claude", "--uninstall", "--apply")[0], 0)
+        self.assertEqual(self.run_cli("setup", "claude", "--apply")[0], 0)
+        self.assertFalse(os.path.exists(self.settings + ".3.bak"), "the same content is backed up once")
+
+    def test_every_client_is_checked_before_the_first_write(self) -> None:
+        init_workspace()
+        write(self.settings, {"model": "opus"})
+        for client, path in (
+            ("all", os.path.join(self.codex_dir, "config.toml")),
+            ("all", os.path.join(self.agy_dir, "skills.json")),
+            ("claude", os.path.join(self.claude_dir, "skills", setup_mod.MANAGED_SKILLS_MANIFEST)),
+        ):
+            write(path, "[broken")
+            for mode in ([], ["--uninstall"]) if path.endswith(".json") else ([],):
+                before = tree(self.home)
+                rc, _, err = self.run_cli("setup", client, *mode, "--apply")
+                self.assertEqual(rc, 2, path)
+                self.assertIn(path, err)
+                self.assertEqual(tree(self.home), before, (path, mode))
+            os.unlink(path)
+
     def test_repeated_apply_changes_nothing(self) -> None:
         init_workspace()
         join_shared_vault(self.lab_with_skill())
@@ -313,12 +346,42 @@ class SkillFileTests(AuditSetupBase):
     def test_skill_of_an_earlier_release_is_updated(self) -> None:
         init_workspace()
         path = write(self.skill_paths()["claude"], "# earlier release\n")
-        import hashlib
-
         released = hashlib.sha256(b"# earlier release\n").hexdigest()
         with mock.patch.object(setup_mod, "RELEASED_SKILL_SHA256", (released,)):
             setup_client("claude", ws=load_workspace(), apply=True)
         self.assertIn("name: labmemo", read_text(path))
+
+    def test_skill_left_by_an_earlier_release_is_removed(self) -> None:
+        init_workspace()
+        text = "# earlier release\n"
+        old_codex = os.path.join(self.codex_dir, "skills", "labmemo", "SKILL.md")
+        released = hashlib.sha256(text.encode()).hexdigest()
+        with mock.patch.object(setup_mod, "RELEASED_SKILL_SHA256", (released,)):
+            for uninstall in (False, True):
+                write(old_codex, text)
+                preview = setup_client("codex", ws=load_workspace(), uninstall=uninstall)
+                self.assertTrue(any(old_codex in a and a.startswith("Remove") for a in preview["actions"]), preview)
+                self.assertTrue(os.path.isfile(old_codex))
+                setup_client("codex", ws=load_workspace(), apply=True, uninstall=uninstall)
+                self.assertFalse(os.path.exists(os.path.dirname(old_codex)))
+            for client, path in self.skill_paths().items():
+                write(path, text)
+                setup_client(client, apply=True, uninstall=True)
+                self.assertFalse(os.path.exists(os.path.dirname(path)), client)
+
+            write(old_codex, text + "- lab addition\n")
+            for uninstall in (False, True):
+                res = setup_client("codex", ws=load_workspace(), apply=True, uninstall=uninstall)
+                self.assertTrue(any(old_codex in a and "kept" in a.lower() for a in res["actions"]), res["actions"])
+                self.assertTrue(os.path.isfile(old_codex))
+
+            shared = write(os.path.join(self.base, "team-skills", "labmemo", "SKILL.md"), text)
+            for client_dir in (self.claude_dir, self.codex_dir):
+                shutil.rmtree(os.path.join(client_dir, "skills"), ignore_errors=True)
+                os.symlink(os.path.dirname(os.path.dirname(shared)), os.path.join(client_dir, "skills"))
+            for client in ("claude", "codex"):
+                setup_client(client, apply=True, uninstall=True)
+            self.assertTrue(os.path.isfile(shared), "a linked skills directory may belong to others")
 
     def test_manual_symlink_is_not_adopted(self) -> None:
         init_workspace()
@@ -737,6 +800,62 @@ class RegistrationTests(AuditSetupBase):
             self.assertEqual({n: p.aliases for n, p in projects.items()}, {"mol-prep": ("desalt",), "solubility-qsar": ()})
             self.assertEqual(add("mol-prep", "desalt", "salts")[0], 0)
 
+    def test_project_names_that_break_record_ids_are_refused(self) -> None:
+        init_workspace()
+        work = os.path.join(self.home, "work")
+        before = read_json(self.cfg)
+        for name, suggested in (
+            ("My Project", "My-Project"),
+            ("chem-lab/mol-prep", "chem-lab-mol-prep"),
+            ("mol:prep", "mol-prep"),
+            (".mol-prep", "mol-prep"),
+            ("~mol-prep", "mol-prep"),
+            ("mol\u3000prep", "mol-prep"),
+        ):
+            for argv in ((os.path.join(work, "x"), "--name", name), (os.path.join(work, "y"), "--alias", name)):
+                rc, _, err = self.run_cli("project", "add", *argv)
+                self.assertEqual(rc, 2, argv)
+                self.assertIn(f"`{suggested}`", err)
+                self.assertIn(argv[1], err)
+        self.assertEqual(self.run_cli("project", "add", os.path.join(work, "My Project"))[0], 2)
+        self.assertEqual(self.run_cli("project", "add", "/")[0], 2)
+        self.assertEqual(read_json(self.cfg), before)
+        self.assertFalse(os.path.exists(work))
+        self.assertEqual(self.run_cli("project", "add", os.path.join(work, "My Project"), "--name", "溶解度")[0], 0)
+
+    def test_vault_name_without_ascii_letters_or_digits_is_refused(self) -> None:
+        first, second = self.lab_with_skill(os.path.join("shared", "生物研")), self.lab_with_skill("化学研")
+        for argv in (("join", first), ("join", first, "--dry-run"), ("join", second, "--name", "生物研"), ("join", first, "--name", "__")):
+            rc, _, err = self.run_cli(*argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("--name", err)
+        self.assertFalse(os.path.exists(self.cfg))
+        init_workspace()
+        for name in ("生物研", "bio lab", "bio:lab"):
+            self.assertEqual(self.run_cli("project", "space", "add", name, first)[0], 2, name)
+        self.assertEqual(read_json(self.cfg).get("spaces"), None)
+        self.assertEqual(self.run_cli("join", first, "--name", "bio-lab")[0], 0)
+        self.assertEqual(set(load_workspace().shared_spaces), {"bio-lab"})
+
+    def test_directory_that_is_no_vault_is_refused(self) -> None:
+        init_workspace()
+        research = os.path.join(self.home, "research")
+        write(os.path.join(research, "notes.md"), "mine\n")
+        before = tree(self.home)
+        for argv in (("join", research), ("join", research, "--dry-run"), ("join", research, "--isolated")):
+            rc, _, err = self.run_cli(*argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn(f"labmemo init --shared {research}{' --isolated' if '--isolated' in argv else ''}`", err)
+        for target in (research, os.path.join(self.home, "missing")):
+            for extra in ((), ("--dry-run",)):
+                rc, _, err = self.run_cli("project", "space", "add", "research", target, *extra)
+                self.assertEqual(rc, 2, (target, extra))
+                self.assertIn("labmemo init --shared", err)
+        self.assertEqual(tree(self.home), before)
+        os.unlink(self.cfg)
+        self.assertEqual(self.run_cli("join", research)[0], 2)
+        self.assertFalse(os.path.exists(self.cfg))
+
     def test_check_reports_colliding_names_of_a_handwritten_config(self) -> None:
         init_workspace()
         dirs = {n: os.path.join(self.home, "work", n) for n in ("mol-prep", "desalt", "solubility-qsar", "private-screen")}
@@ -911,6 +1030,61 @@ class IsolationTests(AuditSetupBase):
         self.assertTrue(load_workspace().shared_spaces["partner-again"].isolated)
         mount_shared_space(load_workspace(), "partner", plain)
         self.assertTrue(load_workspace().shared_spaces["partner"].isolated)
+
+    def test_project_inside_an_isolated_vault_that_is_not_joined_is_refused(self) -> None:
+        init_workspace()
+        lab = self.lab_with_skill()
+        join_shared_vault(lab)
+        nested = os.path.join(lab, "client-y")
+        for root in (self.nda(joined=False), nested):
+            init_workspace(shared_dir=root, isolated=True)
+            pdir = os.path.join(root, "series-q")
+            for argv in (["project", "add", pdir], ["--space", "chem-lab", "project", "add", pdir]):
+                if root != nested and "--space" in argv:
+                    continue
+                rc, _, err = self.run_cli(*argv)
+                self.assertEqual(rc, 2, argv)
+                self.assertIn(f"labmemo join {root}", err)
+            os.chdir(root)
+            self.assertEqual(self.run_cli("project", "add", pdir)[0], 2)
+            os.chdir(self.home)
+            self.assertFalse(os.path.exists(pdir))
+            self.assertEqual(self.run_cli("join", root)[0], 0)
+            self.assertEqual(self.run_cli("--space", os.path.basename(root), "project", "add", pdir)[0], 0)
+
+    def test_init_shared_names_the_group_and_the_next_step(self) -> None:
+        lab, root = os.path.join(self.base, "chem-lab"), os.path.join(self.base, "client x")
+        for argv, isolated in ((("init", "--shared", lab), False), (("init", "--shared", root, "--isolated"), True)):
+            rc, out, _ = self.run_cli(*argv)
+            self.assertEqual(rc, 0)
+            quoted = f"'{argv[2]}'" if " " in argv[2] else argv[2]
+            self.assertIn(f"`labmemo join {quoted}`", out)
+            self.assertIn(grp.getgrgid(os.stat(argv[2]).st_gid).gr_name, out)
+            self.assertIn(f"`chgrp -R GROUP {quoted}`", out)
+            self.assertEqual("once the vault is joined" in out, isolated, out)
+        data = json.loads(self.run_cli("init", "--shared", lab, "--json")[1])
+        self.assertEqual(data["next_step"], f"labmemo join {lab}")
+        self.assertNotIn("chgrp", self.run_cli("init")[1])
+
+    def test_init_says_that_an_existing_configuration_was_kept(self) -> None:
+        rc, out, _ = self.run_cli("init", "--user", "alice")
+        self.assertTrue(out.startswith("Initialized config"), out)
+        before = read_text(self.cfg)
+        rc, out, _ = self.run_cli("init", "--language", "ja", "--user", "bob")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Initialized", out)
+        for part in ("Kept", self.cfg, "--language ja", "--user bob"):
+            self.assertIn(part, out)
+        self.assertEqual(read_text(self.cfg), before)
+        out = self.run_cli("init", "--user", "alice")[1]
+        self.assertIn("Kept", out)
+        self.assertNotIn("--", out)
+
+        lab = self.lab_with_skill()
+        out = self.run_cli("init", "--shared", lab, "--language", "ja")[1]
+        self.assertNotIn("Initialized", out)
+        self.assertIn("--language ja", out)
+        self.assertEqual(read_json(os.path.join(lab, ".labmemo", "config.json"))["language"], "en")
 
     def test_init_isolated_on_an_ordinary_vault_is_refused(self) -> None:
         lab = self.lab_with_skill()

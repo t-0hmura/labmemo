@@ -15,6 +15,7 @@ from .db import MemoDB
 from .hook import build_project_brief, run_hook_cli, split_global_options, visible_scenes
 from .setup import (
     check_workspace,
+    describe_init,
     init_workspace,
     join_shared_vault,
     mount_shared_space,
@@ -377,7 +378,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         _emit(
             res,
             as_json=args.json,
-            formatter=lambda r: f"Initialized {'isolated vault' if r.get('isolated') else ('shared vault' if r['shared'] else 'config')}: {r['config_path']}",
+            formatter=describe_init,
         )
         return 0
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import grp
 import hashlib
 import json
 import os
@@ -47,6 +48,7 @@ RELEASED_SKILL_SHA256 = (
     "8e7f58eb3c8c7eb6d44d5a4152806ff3aaf454b83bba0294ffbe641b731362bd",
     "ce6b472c87368acf9858ec7ec83602ef4ba24d4c96bd848099717e5c7cf52149",
 )
+VAULT_NAME_RULE = "ASCII letters, digits, '-' or '_', at least one letter or digit"
 CLAUDE_INSTRUCTION_FILES = "claude-md-and-agents-md"
 # Lock files that labmemo leaves in a vault
 VAULT_GITIGNORE = ".record.lock\n.config.lock\n.inbox.lock\n.keywords.lock\n"
@@ -94,6 +96,7 @@ def init_workspace(
     if shared_dir:
         root = expand(shared_dir)
         cfg_file = os.path.join(root, SHARED_CONFIG_REL)
+        created = False
         if os.path.isfile(cfg_file):
             isolated = _stored_isolation(cfg_file, isolated)
         dir_mode = 0o2770 if isolated else 0o2775
@@ -113,6 +116,7 @@ def init_workspace(
             with locked_dir(os.path.dirname(cfg_file), lock_name=".config.lock", shared=True):
                 if not os.path.isfile(cfg_file):
                     atomic_write(cfg_file, json.dumps(data, ensure_ascii=False, indent=2) + "\n", shared=True)
+                    created = True
             isolated = _stored_isolation(cfg_file, isolated)
         gitignore = os.path.join(root, ".gitignore")
         if not os.path.lexists(gitignore) and os.access(root, os.W_OK):
@@ -122,6 +126,10 @@ def init_workspace(
             "isolated": isolated,
             "root": root,
             "config_path": cfg_file,
+            "created": created,
+            "ignored_options": _ignored_options(cfg_file, lang, user),
+            "group": _group_name(root),
+            "next_step": f"labmemo join {shlex.quote(root)}",
             "write_warnings": _open_to_others(root) if isolated else [],
         }
 
@@ -139,6 +147,7 @@ def init_workspace(
         def_kn = os.path.join(parent, "knowledge")
         os.makedirs(def_bs, mode=0o700, exist_ok=True)
         os.makedirs(def_kn, mode=0o700, exist_ok=True)
+    created = False
     if not os.path.isfile(cfg_file):
         data = {
             "user": user.strip() or default_user(),
@@ -150,7 +159,47 @@ def init_workspace(
         with locked_dir(parent, lock_name=".config.lock", shared=False):
             if not os.path.isfile(cfg_file):
                 atomic_write(cfg_file, json.dumps(data, ensure_ascii=False, indent=2) + "\n", private=True)
-    return {"shared": False, "config_path": cfg_file}
+                created = True
+    return {
+        "shared": False,
+        "config_path": cfg_file,
+        "created": created,
+        "ignored_options": _ignored_options(cfg_file, lang, user),
+    }
+
+
+def describe_init(res: dict[str, Any]) -> str:
+    """The text that ``labmemo init`` prints for the result of :func:`init_workspace`."""
+    kind = ("isolated vault" if res["isolated"] else "shared vault") if res["shared"] else "config"
+    lines = [f"{'Initialized' if res['created'] else 'Kept the existing'} {kind}: {res['config_path']}"]
+    if res["ignored_options"]:
+        lines.append(f"Without effect: {', '.join(res['ignored_options'])} (edit the file to change its settings)")
+    if res["shared"]:
+        root = shlex.quote(res["root"])
+        lines.append(f"Group: {res['group']} (another group gets access with `chgrp -R GROUP {root}`)")
+        if res["isolated"]:
+            lines.append("The isolation applies, for each member, once the vault is joined")
+        lines.append(f"Next: `{res['next_step']}`")
+    return "\n".join(lines)
+
+
+def _ignored_options(cfg_file: str, language: str, user: str) -> list[str]:
+    """The ``init`` options whose value differs from the configuration on disk. ``en`` is the default, not a request."""
+    stored = _read_json_dict(cfg_file)
+    ignored = []
+    if language == "ja" and not str(stored.get("language") or "en").lower().startswith("ja"):
+        ignored.append("--language ja")
+    if user.strip() and user.strip() != stored.get("user"):
+        ignored.append(f"--user {user.strip()}")
+    return ignored
+
+
+def _group_name(path: str) -> str:
+    gid = os.stat(path).st_gid
+    try:
+        return grp.getgrgid(gid).gr_name
+    except KeyError:
+        return str(gid)
 
 
 def _open_to_others(root: str) -> list[str]:
@@ -181,6 +230,17 @@ def _stored_isolation(cfg_file: str, requested: bool) -> bool:
             'Set "isolated": true in it, or join it with `labmemo join <DIR> --isolated`'
         )
     return stored
+
+
+def _check_project_word(word: str, option: str) -> None:
+    """Refuse a project name or alias that a record ID, a list of IDs or a path argument would split or misread."""
+    if word and not re.search(r"[/:\s]", word) and word[0] not in ".~":
+        return
+    suggested = re.sub(r"[/:\s]+", "-", word).strip("-").lstrip(".~")
+    raise ConfigError(
+        f"{word!r} cannot be a project name or alias (no '/', ':' or white space, no leading '.' or '~'): "
+        f"pass {f'`{suggested}`' if suggested else 'a name'} with `{option}`"
+    )
 
 
 def _word_holders(projects: dict[str, Iterable[str]]) -> dict[str, dict[str, str]]:
@@ -218,6 +278,12 @@ def register_project_in_config(
         stored_path = os.path.relpath(abs_proj, sp.root).replace(os.sep, "/")
     else:
         stored_path = abs_proj
+    unjoined = ws.unjoined_isolated_root(abs_proj) if ws is not None else ""
+    if unjoined:
+        raise ConfigError(
+            f"Clearance boundary: '{abs_proj}' lies inside an isolated vault that is not joined: "
+            f"run `labmemo join {shlex.quote(unjoined)}` first"
+        )
     owner = ws.isolated_space_containing(abs_proj) if ws is not None else None
     if owner is None and ws is not None and not sp.shared:
         mounted = [v for v in ws.shared_spaces.values() if is_within(abs_proj, v.root)]
@@ -254,6 +320,7 @@ def register_project_in_config(
         others.pop(name, None)
         holders = _word_holders(others)
         for word, option in [*([] if known else [(name, "--name")]), *((a, "--alias") for a in new_aliases)]:
+            _check_project_word(word, option)
             held = holders.get(word.lower())
             if held:
                 holder, use = next(iter(held.items()))
@@ -299,9 +366,12 @@ def mount_shared_space(
     the same directory; joining again never clears it. A name mounted with another path is refused.
     """
     sname = space_name.strip()
-    if not sname or sname in ("personal", "all") or "/" in sname:
+    if sname in ("personal", "all"):
         raise ConfigError(f"Invalid shared vault name: {space_name!r}")
+    if sname not in ws.shared_spaces and not re.fullmatch(r"[_-]*[A-Za-z0-9][A-Za-z0-9_-]*", sname):
+        raise ConfigError(f"Invalid shared vault name: {space_name!r} ({VAULT_NAME_RULE})")
     root = expand(space_dir)
+    _require_vault(root, isolated)
     shared_cfg = os.path.join(root, SHARED_CONFIG_REL)
     isolated = isolated or _vault_isolation(shared_cfg) or ws.isolated_space_containing(root) is not None
     if sname in ws.shared_spaces:
@@ -323,10 +393,6 @@ def mount_shared_space(
     }
     if not apply:
         return plan
-
-    # Only initialize shared directory metadata if missing AND directory is writable by caller
-    if not os.path.isfile(shared_cfg) and (not os.path.exists(root) or os.access(root, os.W_OK)):
-        init_workspace(shared_dir=root, language=ws.language, isolated=isolated)
 
     cfg_dir = os.path.dirname(ws.config_path)
     os.makedirs(cfg_dir, mode=0o700, exist_ok=True)
@@ -356,6 +422,14 @@ def mount_shared_space(
     return plan
 
 
+def _require_vault(root: str, isolated: bool) -> None:
+    if not os.path.isfile(os.path.join(root, SHARED_CONFIG_REL)):
+        raise ConfigError(
+            f"{root} is no labmemo vault: it has no readable {SHARED_CONFIG_REL}. Its maintainer creates one with "
+            f"`labmemo init --shared {shlex.quote(root)}{' --isolated' if isolated else ''}`"
+        )
+
+
 def _check_same_mount(name: str, mounted: str, root: str) -> None:
     if os.path.realpath(mounted) != os.path.realpath(root):
         raise ConfigError(
@@ -377,8 +451,11 @@ def join_shared_vault(
     root = expand(space_dir)
     if not os.path.isdir(root):
         raise ConfigError(f"Shared vault directory does not exist: {root}")
+    _require_vault(root, isolated)
     raw_name = name.strip() or os.path.basename(root.rstrip(os.sep))
-    sname = re.sub(r"[^A-Za-z0-9_-]+", "-", raw_name).strip("-") or "lab"
+    sname = re.sub(r"[^A-Za-z0-9_-]+", "-", raw_name).strip("-")
+    if not re.search(r"[A-Za-z0-9]", sname):
+        raise ConfigError(f"{raw_name!r} cannot name the vault in record IDs: pass `--name` ({VAULT_NAME_RULE})")
     if apply:
         init_workspace(config_path=config_path, language=language, user=user)
     ws = load_workspace(config_path)
@@ -434,10 +511,16 @@ def setup_client(
     uninstall: bool = False,
     home_dir: str | None = None,
 ) -> dict[str, Any]:
+    """Preview, install or uninstall the integration of one client or of ``all``.
+
+    Before the first write, a preview reads every file of every client concerned, so an invalid one changes nothing.
+    """
+    if client != "all" and client not in CLIENTS:
+        raise ConfigError(f"Unsupported client: {client!r} (expected claude, codex, agy, or all)")
+    clients = CLIENTS if client == "all" else (client,)
+    for write in (False, True) if apply else (False,):
+        sub_results = [_setup_one_client(c, ws=ws, apply=write, uninstall=uninstall, home_dir=home_dir) for c in clients]
     if client == "all":
-        sub_results = [
-            setup_client(c, ws=ws, apply=apply, uninstall=uninstall, home_dir=home_dir) for c in CLIENTS
-        ]
         return {
             "client": "all",
             "applied": apply,
@@ -447,9 +530,12 @@ def setup_client(
             "clients": sub_results,
         }
 
-    if client not in CLIENTS:
-        raise ConfigError(f"Unsupported client: {client!r} (expected claude, codex, agy, or all)")
+    return sub_results[0]
 
+
+def _setup_one_client(
+    client: str, *, ws: Workspace | None, apply: bool, uninstall: bool, home_dir: str | None
+) -> dict[str, Any]:
     home = os.path.abspath(home_dir or os.path.expanduser("~"))
     use_env_dirs = home_dir is None
     skills_dirs = ws.all_skills_dirs() if ws is not None else []
@@ -507,6 +593,7 @@ def setup_client(
             changed = _merge_hooks_json(hooks_p, {}, backups, apply=apply)
             actions.append(f"{'Remove labmemo hooks from' if changed else 'Found no labmemo hooks in'} {hooks_p}")
             actions.extend(_sync_skills_dir(skills_root, {}, apply=apply, uninstall=True))
+            actions.extend(_remove_old_codex_skill(codex_dir, skills_root, apply=apply))
         else:
             hook_spec = {
                 "SessionStart": [
@@ -527,6 +614,7 @@ def setup_client(
             actions.append(f"Configure 3 passive hook events in {hooks_p}")
             actions.append(activation)
             actions.extend(_plan_or_sync_skills_dir(skills_root, custom_skills, skills_dirs, apply=apply))
+            actions.extend(_remove_old_codex_skill(codex_dir, skills_root, apply=apply))
             actions.extend(not_linked)
 
     elif client == "agy":
@@ -568,6 +656,7 @@ def setup_client(
             )
             actions.extend(_sync_skills_dir(skills_root, {}, apply=apply))
 
+    actions.extend(f"Saved the content from before this change as {bak}" for bak in backups)
     return {
         "client": client,
         "applied": apply,
@@ -694,12 +783,16 @@ def _read_client_json(path: str) -> dict[str, Any]:
 
 
 def _write_client_json(path: str, data: dict[str, Any], backups: list[str], *, has_own: bool) -> None:
-    """Write a client configuration file. ``.bak`` keeps the content from before labmemo's first change: it is written
-    once, and only while the file holds nothing of labmemo (``has_own``)."""
-    bak = path + ".bak"
-    if os.path.isfile(path) and not has_own and not os.path.lexists(bak):
-        shutil.copy2(path, bak)
-        backups.append(bak)
+    """Write a client configuration file. A file that holds nothing of labmemo yet (not ``has_own``) is first copied to
+    ``<path>.bak``, or to the next free ``<path>.<n>.bak`` when an earlier backup has another content."""
+    if os.path.isfile(path) and not has_own:
+        bak, n = path + ".bak", 1
+        while os.path.lexists(bak) and _file_sha256(bak) != _file_sha256(path):
+            n += 1
+            bak = f"{path}.{n}.bak"
+        if not os.path.lexists(bak):
+            shutil.copy2(path, bak)
+            backups.append(bak)
     atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", mode=0o600)
 
 
@@ -942,9 +1035,14 @@ def _install_skill(dst: str, manifest: dict[str, Any], *, apply: bool) -> str:
 def _remove_skill(dst: str, manifest: dict[str, Any], *, apply: bool) -> str:
     recorded = manifest.get("skill_sha256")
     if not recorded:
-        return f"Found no installed labmemo skill at {dst}"
+        if _is_released_skill(dst):
+            recorded = _file_sha256(dst)
+        elif os.path.isfile(dst):
+            return f"Keep {dst}: labmemo did not install it, or it was edited since"
+        else:
+            return f"Found no installed labmemo skill at {dst}"
     if apply:
-        del manifest["skill_sha256"]
+        manifest.pop("skill_sha256", None)
     if os.path.islink(dst) or _file_sha256(dst) != recorded:
         return f"Keep {dst}: it changed since labmemo installed it"
     if apply:
@@ -952,6 +1050,24 @@ def _remove_skill(dst: str, manifest: dict[str, Any], *, apply: bool) -> str:
         if not os.listdir(os.path.dirname(dst)):
             os.rmdir(os.path.dirname(dst))
     return f"Remove labmemo skill {dst}"
+
+
+def _is_released_skill(path: str) -> bool:
+    """Whether ``path`` is an unmodified SKILL.md of 0.1, which kept no manifest. Not below a linked skills directory,
+    which may belong to others."""
+    skill_dir = os.path.dirname(path)
+    linked = any(map(os.path.islink, (path, skill_dir, os.path.dirname(skill_dir))))
+    return not linked and _file_sha256(path) in RELEASED_SKILL_SHA256
+
+
+def _remove_old_codex_skill(codex_dir: str, skills_root: str, *, apply: bool) -> list[str]:
+    """Remove the skill that 0.1 installed below the Codex directory, where this version installs none."""
+    old = os.path.join(codex_dir, "skills", "labmemo", "SKILL.md")
+    if not os.path.isfile(old) or is_within(old, skills_root):
+        return []
+    if _is_released_skill(old):
+        return [_remove_skill(old, {}, apply=apply)]
+    return [f"WARNING: kept {old}: it is not an unmodified skill of labmemo 0.1; remove it yourself if it is outdated"]
 
 
 # --- Diagnostics & integrity verification (`labmemo check`) -----------------------------------------
