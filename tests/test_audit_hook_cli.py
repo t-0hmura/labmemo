@@ -94,7 +94,11 @@ class AuditCase(unittest.TestCase):
         old = os.getcwd()
         os.chdir(cwd or self.base)
         try:
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with (
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+                mock.patch.object(sys, "stdin", io.StringIO()),
+            ):
                 try:
                     rc = main(list(args))
                 except SystemExit as exc:
@@ -866,6 +870,56 @@ class CommandLineTests(AuditCase):
         self.assertEqual(rc, 0)
         self.assertIn("Salt stripping", out)
 
+    def test_repeated_search_filters_are_refused(self) -> None:
+        for args, option in (
+            (("search", "x", "-p", "solubility-qsar", "-p", "mol-prep"), "--project"),
+            (("search", "x", "--project=solubility-qsar", "-p", "solubility-qsar"), "--project"),
+            (("search", "x", "-k", "decision", "--kind", "log"), "--kind"),
+            (("search", "x", "-s", "active", "-s", "all"), "--status"),
+            (("decisions", "solubility-qsar", "-p", "mol-prep"), "--project"),
+        ):
+            with self.subTest(args=args):
+                rc, out, err = self.cli(*args)
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn(option, err)
+                self.assertIn("more than once", err)
+        for args in (("search", "x", "-p", "solubility-qsar", "-k", "log", "-s", "all"), ("papers", "-k", "slides")):
+            self.assertEqual(self.cli(*args)[0], 0, args)
+
+    def test_unknown_search_kinds_are_refused(self) -> None:
+        lab, nda = self.add_vault("chem-lab"), self.add_vault("nda", isolated=True, project="virtual-screen")
+        for pdir, kind in ((lab, "protocol"), (nda, "contract")):
+            item = os.path.join(os.path.dirname(pdir), "bookshelf", kind, "doc-1")
+            os.makedirs(item)
+            atomic_write(os.path.join(item, "SUMMARY.md"), f"---\ntype: {kind}\n---\n# Salt stripping\n", shared=True)
+        for kind in ("knowledge", "skill", "state", "archive", "contract"):
+            with self.subTest(kind=kind):
+                rc, out, err = self.cli("search", "salt", "-k", kind)
+                self.assertEqual((rc, out), (2, ""))
+                for listed in (repr(kind), "decision", "constraint", "slides", "shelf", "protocol"):
+                    self.assertIn(listed, err)
+                self.assertEqual("contract" in err, kind == "contract")
+        for kind in ("Decision", "todo", "shelf", "poster", "protocol"):
+            self.assertEqual(self.cli("search", "no-such-word", "-k", kind)[0], 0, kind)
+        self.assertEqual(self.cli("search", "salt", "-k", "contract", cwd=nda)[0], 0)
+
+    def test_abbreviated_options_are_refused(self) -> None:
+        for args, named in (
+            (("--conf", self.cfg, "decisions", "solubility-qsar"), "--conf"),
+            ((f"--conf={self.cfg}", "hook", "claude"), "--conf"),
+            (("--spa", "personal", "check"), "--spa"),
+            (("search", "x", "--proj", "solubility-qsar"), "--proj"),
+            (("record", "decide", "solubility-qsar", "S", "q", "--titl", "T"), "--titl"),
+            (("record", "incident", "solubility-qsar", "T", "--minor", "--jso"), "--jso"),
+            (("project", "space", "list", "--jso"), "--jso"),
+        ):
+            with self.subTest(args=args):
+                rc, out, err = self.cli(*args)
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn(named, err)
+        for args in (("--version",), ("--help",), ("search", "-psolubility-qsar", "-klog", "x")):
+            self.assertEqual(self.cli(*args)[0], 0, args)
+
     def test_tidy_reports_what_it_changed(self) -> None:
         with open(os.path.join(self.proj, "LOG.md"), "a", encoding="utf-8") as fh:
             fh.write("\n## 2020-01-15 Baseline\n- RMSE 0.61\n")
@@ -934,6 +988,31 @@ class ShowOutputTests(AuditCase):
                 w.decide("solubility-qsar", f"Variant {i}", "yes", title=f"Variant {i}", depends=["solubility-qsar:D1"])
         out = self.cli("show", "solubility-qsar:D1", "--refs")[1]
         self.assertIn("5 more", out)
+
+    def test_task_rules_are_printed_with_their_text(self) -> None:
+        config_dir = os.path.dirname(self.cfg)
+        rules = os.path.join(config_dir, "RULES.md")
+        atomic_write(
+            os.path.join(config_dir, "scenes.tsv"),
+            "scene\tprompt_re\tcmd_re\tpath_globs\tscope\tsource\n"
+            "split\tscaffold\t\t\t*\tRULES.md#Splitting\nseeds\tscaffold\t\t\t*\tRULES.md#Seeds\n",
+        )
+        self.edit_config(scenes=["scenes.tsv"])
+        for count, cut in ((3, False), (60, True)):
+            split = [f"- Rule {i}: " + "fit the scaler on the training fold " * 2 + f"end{i}." for i in range(count)]
+            atomic_write(rules, "# Rules\n\n## Splitting\n" + "\n".join(split) + "\n\n## Seeds\n- Report five seeds.\n")
+            for command in ("show", "recall"):
+                with self.subTest(count=count, command=command):
+                    out = self.cli(command, "solubility-qsar", "--task", "scaffold split")[1]
+                    out = out[out.index("Matching task rules:"):]
+                    self.assertIn(f"- split: {rules}", out.splitlines())
+                    self.assertIn("- Report five seeds.", out.splitlines())
+                    shown = out.count("end")
+                    self.assertEqual(shown < count, cut)
+                    self.assertEqual(f"… {count - shown} more lines: section 'Splitting' of {rules}" in out, cut)
+                    self.assertLess(len(out), 2700)
+            item = json.loads(self.cli("show", "solubility-qsar", "--task", "scaffold split", "--json")[1])[0]
+            self.assertEqual([r["text"].count("end") for r in item["task_rules"]], [count, 0])
 
     def test_task_rules_are_in_json(self) -> None:
         atomic_write(os.path.join(self.base, "config", "RULES.md"), "# Rules\n\n## Splitting\n- Use scaffold split.\n")

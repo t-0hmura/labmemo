@@ -13,7 +13,14 @@ from typing import Any
 from . import __version__
 from .config import ConfigError, ProjectSpec, Space, Workspace, expand, load_workspace
 from .db import MemoDB
-from .hook import build_project_brief, run_hook_cli, split_global_options, visible_scenes
+from .hook import (
+    build_project_brief,
+    fit_scene,
+    run_hook_cli,
+    scene_text,
+    split_global_options,
+    visible_scenes,
+)
 from .setup import (
     check_workspace,
     describe_init,
@@ -23,7 +30,7 @@ from .setup import (
     register_project_in_config,
     setup_client,
 )
-from .shelf import CUSTOM_SHELF_RE, SHELF_TYPES
+from .shelf import RESERVED_NON_SHELF_KINDS, SHELF_TYPES
 from .writer import WriteError, Writer
 
 # A record ID: anything with a colon, or a bare decision / constraint number
@@ -102,14 +109,33 @@ def _rewrite_legacy_argv(argv: list[str]) -> list[str]:
             "`labmemo record shelf FILE` extracts the text of one document; `labmemo check --tidy` extracts all documents "
             "of the vault of the working directory (or of `--space NAME`), and also rotates logs and trims AGENTS.md",
         )
-        return [*prefix, "search", "-k", "shelf", *tail]
+        kind = [] if any(tok.startswith(("-k", "--kind")) for tok in tail) else ["-k", "shelf"]
+        return [*prefix, "search", *kind, *tail]
     if cmd == "note":
         return [*prefix, "record", "note", *tail]
     return argv
 
 
+class _Parser(argparse.ArgumentParser):
+    """A parser, and sub-parsers, that take option names only in full, as :func:`split_global_options` does."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**{"allow_abbrev": False, **kwargs})
+
+
+class _Once(argparse.Action):
+    """An option with one value that is refused when it is given again: only the last value would count."""
+
+    def __call__(self, parser: Any, namespace: Any, values: Any, option_string: str | None = None) -> None:
+        given = vars(namespace).setdefault("given_once", set())
+        if self.dest in given:
+            parser.error(f"argument {'/'.join(self.option_strings)}: given more than once")
+        given.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    p = _Parser(
         prog="labmemo",
         description="Portable Markdown memory infrastructure for researchers, university labs, and R&D teams.",
     )
@@ -169,10 +195,11 @@ def build_parser() -> argparse.ArgumentParser:
     # 5. search
     s_search = sub.add_parser("search", help="Full-text BM25 search across decisions, logs, notes, rules, and bookshelves")
     s_search.add_argument("query", nargs="*", help="Search words, chemical terms, DOIs, or record IDs")
-    s_search.add_argument("-p", "--project", default="", help="Filter by project")
+    s_search.add_argument("-p", "--project", action=_Once, default="", help="Filter by project")
     s_search.add_argument(
         "-k",
         "--kind",
+        action=_Once,
         default="",
         metavar="KIND",
         help=(
@@ -183,6 +210,7 @@ def build_parser() -> argparse.ArgumentParser:
     s_search.add_argument(
         "-s",
         "--status",
+        action=_Once,
         default="active",
         choices=("active", "pending", "superseded", "retracted", "all"),
         help="Record status filter (default: active)",
@@ -313,6 +341,9 @@ def build_parser() -> argparse.ArgumentParser:
 def _parse_args(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
     """Parse ``argv``; the body lines of ``record incident`` may stand before, between, or after its options."""
     i = split_global_options(argv)[0]
+    first = argv[i] if i < len(argv) else ""
+    if first.startswith("-") and first not in ("-h", "--help", "-V", "--version", "--config", "--space"):
+        parser.error(f"unrecognized option before the command: {first.split('=', 1)[0]}")
     if argv[i : i + 2] != ["record", "incident"]:
         return parser.parse_args(argv)
     args = parser.parse_args(argv[:i])
@@ -529,10 +560,10 @@ def _dispatch(args: argparse.Namespace) -> int:
     if cmd == "search":
         q = " ".join(args.query or ()).strip()
         k_flt = (args.kind or "").strip().lower()
-        if k_flt and not CUSTOM_SHELF_RE.match(k_flt):
-            raise ConfigError(f"Invalid --kind filter: {args.kind!r}")
         with MemoDB(ws, allow_stale=True) as db:
             db.refresh(space=args.space)
+            if k_flt:
+                _check_kind(ws, db, k_flt, args.space)
             hits = db.search(
                 q,
                 project=args.project or None,
@@ -643,6 +674,20 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0 if res["ok"] else 1
 
     return 0
+
+
+def _check_kind(ws: Workspace, db: MemoDB, kind: str, space: str | None) -> None:
+    """Refuse a ``--kind`` that is neither a record kind nor a bookshelf category of the visible vaults."""
+    spaces = ws.visible_spaces(space)
+    shelves = {t for sp in spaces for t in sp.shelf_types}
+    if kind in RESERVED_NON_SHELF_KINDS or kind in shelves:
+        return
+    for sp in spaces:
+        rows = db.connect(sp.name).execute("SELECT DISTINCT kind, path FROM records WHERE space = ?", (sp.name,))
+        shelves |= {r["kind"] for r in rows if not ws.is_hidden_for_caller(r["path"])}
+    if kind not in shelves:
+        kinds = [*sorted(RESERVED_NON_SHELF_KINDS), *sorted(shelves - RESERVED_NON_SHELF_KINDS)]
+        raise ConfigError(f"Unknown --kind {kind!r}; the kinds are: {', '.join(kinds)}")
 
 
 def _tidy_lines(ws: Workspace, report: dict[str, Any]) -> list[str]:
@@ -766,11 +811,14 @@ def _cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
                     scenes = visible_scenes(
                         ws, db, prompt=args.task, command=args.cmd_match, active_project=proj_match
                     )
-                    item_p["task_rules"] = scenes
+                    item_p["task_rules"] = [{**sc, "text": scene_text(sc)} for sc in scenes]
                     if scenes:
                         t_lines.append("\nMatching task rules:")
-                        for sc in scenes:
-                            t_lines.append(f"- {sc['name']}: {sc['display_source']}")
+                        room = ws.max_chars
+                        for sc in item_p["task_rules"]:
+                            block = [f"- {sc['name']}: {sc['display_source']}", *fit_scene(sc, sc["text"], room)]
+                            t_lines += block
+                            room -= sum(len(ln) + 1 for ln in block)
                 results.append(item_p)
                 text_blocks.append("\n".join(t_lines))
                 continue

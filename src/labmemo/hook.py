@@ -486,6 +486,17 @@ def _prompt_replay(prompts: list[str], room: int) -> str:
     return text
 
 
+def scene_text(sc: dict[str, Any]) -> str:
+    """The complete section of a matching task rule."""
+    return _read_must_section(sc["source_path"], sc["section_name"])
+
+
+def fit_scene(sc: dict[str, Any], text: str, room: int) -> list[str]:
+    """The lines of a task-rule section that fit into ``room`` characters, with a visible mark when it is cut."""
+    rest = (f"section '{sc['section_name']}' of " if sc["section_name"] else "") + sc["display_source"]
+    return _fit(text.splitlines(), room, rest, unit=" lines")
+
+
 def visible_scenes(ws: Workspace, db: MemoDB, **query: Any) -> list[dict[str, Any]]:
     """Matching task rules whose source file the caller may see."""
     return [sc for sc in db.match_scenes(**query) if not ws.is_hidden_for_caller(sc["source_path"])]
@@ -641,11 +652,10 @@ def _handle_event(
 
     def add_scenes(**query: Any) -> None:
         for sc in visible_scenes(ws, db, active_project=proj, **query):
-            must_txt = "" if sc["name"] in st["shown_scenes"] else _read_must_section(sc["source_path"], sc["section_name"])
+            must_txt = "" if sc["name"] in st["shown_scenes"] else scene_text(sc)
             if must_txt:
                 head = f"labmemo · Task rules ({sc['name']} — {sc['display_source']}):"
-                rest = (f"section '{sc['section_name']}' of " if sc["section_name"] else "") + sc["display_source"]
-                text = "\n".join([head, *_fit(must_txt.splitlines(), room() - len(head) - 1, rest, unit=" lines")])
+                text = "\n".join([head, *fit_scene(sc, must_txt, room() - len(head) - 1)])
                 # A section that had the whole budget counts as shown even when it was cut
                 marks.append(("shown_scenes", sc["name"], f"{head}\n{must_txt}" if blocks else head))
                 blocks.append(text)
