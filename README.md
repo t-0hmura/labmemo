@@ -4,7 +4,7 @@
 
 English | [日本語](README.ja.md)
 
-This **skill** lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules and know-how** **across projects**. An agent working on one project can look up what was decided, tried or read in another. It works for a single researcher, and for a laboratory or a team of up to about ten people who share a vault.
+This **skill** lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules, know-how and documents** **across projects**. An agent working on one project can look up what was decided, tried or read in another. It works for a single researcher, and for a laboratory or a team of up to about ten people who share a vault.
 
 For running research projects autonomously, labmemo provides:
 
