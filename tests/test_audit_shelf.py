@@ -755,10 +755,22 @@ class ShelfItemTests(ShelfAndPromotionBase):
         for name in ("cache", "state", "pages", "sessions", "inbox", "venv", "node_modules", "decision", "shelf"):
             with self.subTest(name), self.assertRaises(REFUSED):
                 w.record_shelf(src, doc_type=name)
-        with self.assertRaises(REFUSED):
-            w.record_shelf(src, doc_type="form", slug="cache")
         res = w.record_shelf(src, doc_type="grant")
         self.assertIsNotNone(w.db.get_record(res["id"]))
+
+    def test_document_named_like_a_skipped_directory_is_reachable(self) -> None:
+        w = self.writer()
+        for name in ("cache", "state", "pages", "sessions", "inbox"):
+            with self.subTest(name):
+                src = self.doc(f"{name}.md", f"Weigh salts for {name}\n")
+                rec = w.record_shelf(src, doc_type="form")
+                self.assertEqual(rec["id"], f"form:form/{name}_doc")
+                self.assertIsNotNone(w.db.get_record(rec["id"]))
+                self.assertEqual(w.record_shelf(rec["copied_file"], doc_type="form")["id"], rec["id"])
+                res = w.promote(rec["id"], "chem-lab", direct=True, apply=True)
+                self.assertIsNotNone(w.db.get_record(res["promoted_id"], space="chem-lab"))
+        rec = w.record_shelf(self.doc("sop.md", "Dry salts\n"), doc_type="form", slug="venv")
+        self.assertIsNotNone(w.db.get_record(rec["id"]))
 
     def test_isolated_file_is_not_copied_into_another_vault(self) -> None:
         secret = os.path.join(self.nda, "assay.md")

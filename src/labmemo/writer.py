@@ -1604,9 +1604,8 @@ def _shelf_slug(raw: str) -> str:
 
     name = unicodedata.normalize("NFC", raw)
     slug = re.sub(r"[^\w-]+", "_", name).strip("_")[:48] or f"doc-{short_hash(name, 6)}"
-    if slug in UNINDEXED_DIR_NAMES:
-        raise WriteError(f"Shelf folder {slug!r} is never indexed: pass another name with `--slug`")
-    return slug
+    # Record discovery does not enter directories with these names
+    return f"{slug}_doc" if slug in UNINDEXED_DIR_NAMES else slug
 
 
 def _shelf_item_files(item_dir: str) -> list[str]:
@@ -1710,7 +1709,8 @@ def _same_source_item(item_dir: str, src: str, digest: str) -> tuple[str, str, s
         return meta_name, meta_text, "", False
     raise WriteError(
         f"{item_dir} already holds another document: pass `--slug <name>` to file this one separately. "
-        f"To update that item, replace the original stored there and file the stored file"
+        f"To update that item, replace the original stored there and file the stored file "
+        f"with `--slug {os.path.basename(item_dir)}`"
     )
 
 
