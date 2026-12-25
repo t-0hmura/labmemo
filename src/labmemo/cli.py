@@ -531,7 +531,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         k_flt = (args.kind or "").strip().lower()
         if k_flt and not CUSTOM_SHELF_RE.match(k_flt):
             raise ConfigError(f"Invalid --kind filter: {args.kind!r}")
-        with MemoDB(ws) as db:
+        with MemoDB(ws, allow_stale=True) as db:
             db.refresh(space=args.space)
             hits = db.search(
                 q,
@@ -685,7 +685,7 @@ def _capped(lines: list[str], limit: int = 20) -> list[str]:
 
 def _cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
     targets = list(args.targets or ())
-    with MemoDB(ws) as db:
+    with MemoDB(ws, allow_stale=True) as db:
         db.refresh(space=args.space)
         if not targets:
             proj = ws.project_for_cwd()

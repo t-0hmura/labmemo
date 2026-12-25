@@ -201,6 +201,7 @@ class ParsedFile:
     pages: list[PageRow] = field(default_factory=list)
     duplicates: list[tuple[str, int]] = field(default_factory=list)  # (rec_id, line) of entries left out of ``records``
     undecodable: bool = False  # the file is not valid UTF-8
+    original: str = ""  # the document outside its folder that a bookshelf entry was made from
 
     def claim_id(self, seen: dict[str, RecordRow], rid: str, status: str, line: int) -> bool:
         """Whether the entry at ``line`` may use ``rid``. A repeated ID goes to the first entry of the highest
@@ -1245,6 +1246,7 @@ def parse_paper_abstract(
             body = f"{body}\n{name}: {meta[key]}".strip()
     ext_src = meta.get("source_path") or ""
     if ext_src:
+        pf.original = expand(ext_src, paper_dir)
         body = (body + f"\nSource file: {ext_src}").strip()
 
     for page_path in pages:

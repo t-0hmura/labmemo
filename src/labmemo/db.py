@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import os
 import re
 import sqlite3
 import stat
+import sys
 import threading
 import time
 
-from .config import ProjectSpec, Space, Workspace, locked_dir
+from .config import ConfigError, ProjectSpec, Space, Workspace, locked_dir
+from .shelf import SHELF_META_NAMES
 from .text import fts_query, fts_tokens, normalize, short_hash, snippet
 
 TYPE_CHECKING = False
@@ -18,7 +21,7 @@ if TYPE_CHECKING:
     from typing import Any, Iterator
     from .parse import ParsedFile
 
-SCHEMA_VERSION = "10"
+SCHEMA_VERSION = "11"
 STALE_DB_DAYS = 7
 
 # Search order: BM25, with this factor for the kinds that state what to do, so that they win near ties only
@@ -44,6 +47,7 @@ CREATE TABLE IF NOT EXISTS files (
     size      INTEGER NOT NULL,
     sig       TEXT NOT NULL,
     not_utf8  INTEGER NOT NULL DEFAULT 0,
+    original  TEXT NOT NULL DEFAULT '',
     UNIQUE(space, path)
 );
 
@@ -65,22 +69,24 @@ CREATE TABLE IF NOT EXISTS records (
     stale_premise INTEGER NOT NULL DEFAULT 0,
     body          TEXT NOT NULL,
     evidence      TEXT NOT NULL,
-    reopen_when   TEXT NOT NULL,
-    keywords      TEXT NOT NULL DEFAULT ''
+    reopen_when   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_records_filter ON records(space, project, kind, status);
 CREATE INDEX IF NOT EXISTS idx_records_file ON records(file_id);
 
--- Pieces of the extracted text of a bookshelf record or of a long note; piece N is the records_fts row -N
+-- Pieces of the extracted text of a bookshelf record or of a long note, and the words that a keyword table (path)
+-- gives a record (is_words); piece N is the records_fts row -N
 CREATE TABLE IF NOT EXISTS pages (
     page_num INTEGER PRIMARY KEY,
     rec_num  INTEGER NOT NULL REFERENCES records(rec_num) ON DELETE CASCADE,
+    is_words INTEGER NOT NULL DEFAULT 0,
     label    TEXT NOT NULL,
     path     TEXT NOT NULL,
     line     INTEGER NOT NULL,
     body     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pages_rec ON pages(rec_num);
+CREATE INDEX IF NOT EXISTS idx_pages_words ON pages(is_words) WHERE is_words = 1;
 
 -- Entries left out of records because another entry uses the same ID; is_copy: a log entry with the same text
 CREATE TABLE IF NOT EXISTS duplicates (
@@ -214,6 +220,28 @@ def _open_current_db(db_path: str) -> sqlite3.Connection | None:
     return None
 
 
+def _open_read_only(db_path: str) -> sqlite3.Connection | None:
+    """Open a filled index of the current schema without writing beside it; None if there is none.
+
+    A WAL database without its -wal and -shm files can be read in a directory that cannot be written only as an
+    immutable file; with them, a plain read-only connection also sees what they hold."""
+    for options in ("mode=ro", "mode=ro&immutable=1"):
+        if not os.path.isfile(db_path):
+            return None
+        try:
+            conn = _connect_existing(db_path, options)
+        except sqlite3.Error:
+            continue
+        try:
+            conn.row_factory = sqlite3.Row
+            if _schema_version(conn) == SCHEMA_VERSION and _meta(conn, "last_sync"):
+                return conn
+        except sqlite3.Error:
+            pass
+        conn.close()
+    return None
+
+
 def _open_single_vault_db(db_path: str) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(db_path), mode=0o700, exist_ok=True)
 
@@ -267,11 +295,17 @@ def _set_meta(conn: sqlite3.Connection, **values: str) -> None:
 class MemoDB:
     """Clearance-isolated per-Vault SQLite WAL + FTS5 + graph index coordinator."""
 
-    def __init__(self, ws: Workspace, db_path: str | None = None) -> None:
+    def __init__(self, ws: Workspace, db_path: str | None = None, *, allow_stale: bool = False) -> None:
+        """``allow_stale``: for commands that only read. An index that cannot be written is then used as it is."""
         self.ws = ws
         self._override_path = db_path
-        self.path = db_path or ws.index_db_path()
+        self._allow_stale = allow_stale
+        self._read_only: set[str] = set()  # vaults whose index is used without an update
         self._conns: dict[str, tuple[str, str, sqlite3.Connection]] = {}  # vault: (signature, index path, connection)
+
+    @property
+    def path(self) -> str:
+        return self._override_path or self.ws.index_db_path()
 
     def _db_path_for(self, sp_name: str) -> str:
         if self._override_path:
@@ -293,9 +327,37 @@ class MemoDB:
         if cached is not None:
             del self._conns[name]
             cached[2].close()
-        path = self._db_path_for(name)
-        self._conns[name] = (signature, path, _open_single_vault_db(path))
-        return path, self._conns[name][2]
+        try:
+            path = self._db_path_for(name)
+            conn = _open_single_vault_db(path)
+        except (ConfigError, OSError, sqlite3.Error):
+            found = self._open_as_it_is(name) if self._allow_stale and not self._override_path else None
+            if found is None:
+                raise
+            path, conn = found
+            self._use_as_it_is(name, path, conn)
+        self._conns[name] = (signature, path, conn)
+        return path, conn
+
+    def _open_as_it_is(self, name: str) -> tuple[str, sqlite3.Connection] | None:
+        """The index of a vault in a directory that can be read but not written."""
+        view = copy.copy(self.ws)
+        try:
+            readable = self.ws.local_index_dir(need_write=False)
+        except ConfigError:
+            return None
+        view.local_index_dir = lambda **_: readable  # type: ignore[method-assign]
+        path = view.space_db_path(name)
+        conn = _open_read_only(path)
+        return None if conn is None else (path, conn)
+
+    def _use_as_it_is(self, name: str, path: str, conn: sqlite3.Connection) -> None:
+        if not self._read_only:
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(_meta(conn, "last_sync"))))
+            sys.stderr.write(
+                f"labmemo: the index {path} cannot be updated here; results may be out of date (last update {when})\n"
+            )
+        self._read_only.add(name)
 
     def connect(self, space_name: str | None = None) -> sqlite3.Connection:
         return self._open(space_name)[1]
@@ -349,11 +411,19 @@ class MemoDB:
 
         for sp in target_spaces:
             db_p, conn = self._open(sp.name)
-            st = self._refresh_vault_group([sp], conn, db_p, min_interval_sec)
+            if sp.name in self._read_only:
+                continue
+            try:
+                st = self._refresh_vault_group([sp], conn, db_p, min_interval_sec)
+            except (ConfigError, OSError, sqlite3.Error):
+                if not (self._allow_stale and _meta(conn, "last_sync")):
+                    raise
+                self._use_as_it_is(sp.name, db_p, conn)
+                continue
             for k in totals:
                 totals[k] += st[k]
 
-        if any(sp.name == "personal" for sp in target_spaces):
+        if any(sp.name == "personal" for sp in target_spaces) and not self._read_only:
             self._reconcile_cross_vault_premises()
         return totals
 
@@ -440,8 +510,9 @@ class MemoDB:
                     self._delete_file_rows(conn, fid)
                 for pf, stamp in parsed:
                     cur = conn.execute(
-                        "INSERT INTO files(space, project, role, path, mtime_ns, size, sig, not_utf8) VALUES (?,?,?,?,?,?,?,?)",
-                        (pf.space, pf.project, pf.role, pf.path, *stamp, int(pf.undecodable)),
+                        "INSERT INTO files(space, project, role, path, mtime_ns, size, sig, not_utf8, original) "
+                        "VALUES (?,?,?,?,?,?,?,?,?)",
+                        (pf.space, pf.project, pf.role, pf.path, *stamp, int(pf.undecodable), pf.original),
                     )
                     self._insert_parsed_file(conn, int(cur.lastrowid), pf)
                 if parsed or old_ids:
@@ -627,16 +698,31 @@ class MemoDB:
             )
 
     def _attach_keywords(self, conn: sqlite3.Connection) -> None:
-        """Make the words of the keyword tables part of the searchable text of their records."""
-        words: dict[int, set[str]] = {
-            r["rec_num"]: set() for r in conn.execute("SELECT rec_num FROM records WHERE keywords != ''").fetchall()
-        }
-        for r in conn.execute("SELECT r.rec_num, k.kw_raw FROM keywords k JOIN records r ON r.id = k.rec_id").fetchall():
-            words.setdefault(r["rec_num"], set()).add(r["kw_raw"])
-        for rec_num, found in words.items():
-            text = ", ".join(sorted(found))
-            if conn.execute("UPDATE records SET keywords = ? WHERE rec_num = ? AND keywords != ?", (text, rec_num, text)).rowcount:
-                conn.execute("UPDATE records_fts SET kw_tok = ? WHERE rowid = ?", (fts_tokens(text), rec_num))
+        """Make the words of the keyword tables find their records: one piece per record and table.
+
+        A piece keeps the path of its table, so that a query leaves out the words of a table hidden from its caller."""
+        words: dict[tuple[int, str], set[str]] = {}
+        for r in conn.execute(
+            "SELECT r.rec_num, f.path, k.kw_raw FROM keywords k JOIN files f ON f.file_id = k.file_id "
+            "JOIN records r ON r.id = k.rec_id"
+        ).fetchall():
+            words.setdefault((r["rec_num"], r["path"]), set()).add(r["kw_raw"])
+        wanted = {key: ", ".join(sorted(found)) for key, found in words.items()}
+        for r in conn.execute("SELECT page_num, rec_num, path, body FROM pages WHERE is_words = 1").fetchall():
+            key = (r["rec_num"], r["path"])
+            if wanted.get(key) == r["body"]:
+                del wanted[key]
+                continue
+            conn.execute("DELETE FROM records_fts WHERE rowid = ?", (-r["page_num"],))
+            conn.execute("DELETE FROM pages WHERE page_num = ?", (r["page_num"],))
+        for (rec_num, path), text in wanted.items():
+            cur = conn.execute(
+                "INSERT INTO pages(rec_num, is_words, label, path, line, body) VALUES (?,1,'',?,1,?)", (rec_num, path, text)
+            )
+            conn.execute(
+                "INSERT INTO records_fts(rowid, id_tok, title_tok, kw_tok, body_tok) VALUES (?,'','',?,'')",
+                (-int(cur.lastrowid), fts_tokens(text)),
+            )
 
     def _recompute_graph_statuses(self, conn: sqlite3.Connection) -> None:
         conn.execute(
@@ -672,8 +758,25 @@ class MemoDB:
         )
 
     # --- unified retrieval across clearance-visible vaults ------------------------------------------
+    def _is_hidden(self, path: str, space: str) -> bool:
+        """Whether a record of ``path`` is hidden from the caller. A bookshelf entry is hidden together with its
+        folder and with its original, which lies in that folder or where ``source_path`` points."""
+        if self.ws.is_hidden_for_caller(path):
+            return True
+        if os.path.basename(path) not in SHELF_META_NAMES:
+            return False
+        row = self.connect(space).execute("SELECT role, original FROM files WHERE space = ? AND path = ?", (space, path)).fetchone()
+        if row is None or row["role"] != "paper":
+            return False
+        folder = os.path.dirname(path)
+        try:
+            related = [folder, *(os.path.join(folder, name) for name in os.listdir(folder))]
+        except OSError:
+            related = [folder]
+        return any(self.ws.is_hidden_for_caller(p) for p in (*related, *filter(None, [row["original"]])))
+
     def _filter_hidden(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [r for r in rows if not self.ws.is_hidden_for_caller(r.get("path", ""))]
+        return [r for r in rows if not self._is_hidden(r["path"], r["space"])]
 
     def _best_rows(
         self,
@@ -693,7 +796,7 @@ class MemoDB:
         conn.execute("BEGIN")  # one snapshot for the hits and the rows read for them
         try:
             for hit in conn.execute(sql, params):
-                if hit["rec_num"] in taken or hit["space"] not in spaces or self.ws.is_hidden_for_caller(hit["path"]):
+                if hit["rec_num"] in taken or hit["space"] not in spaces or self._is_hidden(hit["path"], hit["space"]):
                     continue
                 page = None
                 if hit["page_num"] is not None:
@@ -702,13 +805,13 @@ class MemoDB:
                         continue
                 rec = dict(conn.execute("SELECT * FROM records WHERE rec_num = ?", (hit["rec_num"],)).fetchone())
                 if must_hold is not None:
-                    fields = ("id", "title", "keywords", "body", "evidence", "reopen_when")
+                    fields = ("id", "title", "body", "evidence", "reopen_when")
                     if not must_hold.search(normalize(page["body"] if page is not None else "\n".join(rec[k] for k in fields))):
                         continue
                 taken.add(hit["rec_num"])
                 rec["score"] = hit["score"]
                 rec["match_text"] = rec["body"]
-                if page is not None:
+                if page is not None and not page["is_words"]:
                     rec.update(path=page["path"], line=page["line"], end_line=page["line"], page=page["label"])
                     rec["match_text"] = page["body"]
                 out.append(rec)
@@ -823,7 +926,7 @@ class MemoDB:
             row = conn.execute("SELECT * FROM records WHERE id = ?", (cand,)).fetchone()
             if row is not None and row["space"] in space_names:
                 d = dict(row)
-                if self.ws.is_hidden_for_caller(d.get("path", "")):
+                if self._is_hidden(d["path"], d["space"]):
                     return None
                 d["display_path"] = self.ws.display_path(d.get("path", ""))
                 return d
@@ -905,7 +1008,7 @@ class MemoDB:
                     seen_c2.add(id(conn))
                     rows = conn.execute(
                         """
-                        SELECT r.id, r.project, r.kind, r.status, r.title, r.path, r.line
+                        SELECT r.id, r.space, r.project, r.kind, r.status, r.title, r.path, r.line
                         FROM edges e
                         JOIN records r ON r.id = e.src_id
                         WHERE e.dst_id = ? AND e.rel = 'depends' AND r.status = 'active'
@@ -1011,8 +1114,8 @@ class MemoDB:
         pointers: list[dict[str, Any]] = []
         seen_targets: set[str] = set()
 
-        def add_ptr(kind: str, target_id: str, label: str, path: str, line: int = 1) -> None:
-            if len(pointers) >= limit or target_id in seen_targets or self.ws.is_hidden_for_caller(path):
+        def add_ptr(kind: str, target_id: str, label: str, path: str, line: int = 1, *, space_name: str) -> None:
+            if len(pointers) >= limit or target_id in seen_targets or self._is_hidden(path, space_name):
                 return
             seen_targets.add(target_id)
             pointers.append({"kind": kind, "id": target_id, "label": label, "path": self.ws.display_path(path), "line": line})
@@ -1038,18 +1141,18 @@ class MemoDB:
                 owner = "" if is_chem_or_grade_token(text, *m.span()) else current_project
             rec = self.get_record(f"{owner}:{m.group(1)}", space=space) if owner else None
             if rec:
-                add_ptr(rec["kind"], rec["id"], rec["title"], rec["path"], rec["line"])
+                add_ptr(rec["kind"], rec["id"], rec["title"], rec["path"], rec["line"], space_name=rec["space"])
 
         for m in re.finditer(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)", text):
             doi = m.group(1).rstrip(".,;:)]}>\"'").lower()
             for _, conn in conns:
                 for r in conn.execute("SELECT * FROM names WHERE norm_key = ?", (doi,)).fetchall():
-                    add_ptr("paper", r["target_id"], r["label"], r["path"])
+                    add_ptr("paper", r["target_id"], r["label"], r["path"], space_name=r["space"])
 
         for m in re.finditer(r"\barxiv\s*[:/]\s*(\d{4}\.\d{4,5})", text, re.I):
             for _, conn in conns:
                 for r in conn.execute("SELECT * FROM names WHERE norm_key GLOB ?", (f"arxiv:{m.group(1)}*",)).fetchall():
-                    add_ptr("paper", r["target_id"], r["label"], r["path"])
+                    add_ptr("paper", r["target_id"], r["label"], r["path"], space_name=r["space"])
 
         tokens = set(re.findall(r"[a-z0-9]+(?:[-_][a-z0-9]+)*", norm_text))
         # Bookshelf entries by folder name; a plain word ("review") is no reference
@@ -1058,7 +1161,7 @@ class MemoDB:
                 for r in conn.execute(
                     "SELECT * FROM names WHERE norm_key = ? AND kind NOT IN ('project', 'decision', 'knowledge')", (tok,)
                 ).fetchall():
-                    add_ptr(r["kind"], r["target_id"], r["label"], r["path"])
+                    add_ptr(r["kind"], r["target_id"], r["label"], r["path"], space_name=r["space"])
 
         for p_sp, _ in conns:
             for p in p_sp.projects.values():
@@ -1074,7 +1177,7 @@ class MemoDB:
                             "SELECT label FROM names WHERE norm_key = ? AND kind = 'project' AND target_id = ?",
                             (normalize(p.name), p.qualified),
                         ).fetchone()
-                        add_ptr("project", p.qualified, p.summary or (row["label"] if row else p.name), p.status_path, 1)
+                        add_ptr("project", p.qualified, p.summary or (row["label"] if row else p.name), p.status_path, 1, space_name=p.space)
                         break
 
         hits_by_rec: dict[str, set[str]] = {}
@@ -1083,9 +1186,16 @@ class MemoDB:
             if id(conn) in seen_c:
                 continue
             seen_c.add(id(conn))
-            for kr in conn.execute("SELECT rec_id, kw_norm FROM keywords").fetchall():
+            hidden_tables = {
+                r["path"]
+                for r in conn.execute("SELECT path FROM files WHERE role = 'keywords'").fetchall()
+                if self.ws.is_hidden_for_caller(r["path"])
+            }
+            for kr in conn.execute(
+                "SELECT k.rec_id, k.kw_norm, f.path FROM keywords k JOIN files f ON f.file_id = k.file_id"
+            ).fetchall():
                 kn = kr["kw_norm"]
-                if not kn:
+                if not kn or kr["path"] in hidden_tables:
                     continue
                 ok = (kn in tokens) if re.fullmatch(r"[a-z0-9_.-]+", kn) else (kn in norm_text)
                 if ok:
@@ -1094,7 +1204,7 @@ class MemoDB:
             if len(matched_kws) >= 2:
                 rec = self.get_record(rid, space=space)
                 if rec and rec["status"] == "active":
-                    add_ptr(rec["kind"], rec["id"], rec["title"], rec["path"], rec["line"])
+                    add_ptr(rec["kind"], rec["id"], rec["title"], rec["path"], rec["line"], space_name=rec["space"])
 
         return pointers
 
@@ -1227,8 +1337,8 @@ class MemoDB:
                 if rl["abs_path"] and not os.path.exists(rl["abs_path"]) and not self.ws.is_hidden_for_caller(rl["path"]):
                     broken_rules.append(f"{rl['rec_id']}: rule target does not exist: {rl['rel_path'] or rl['abs_path']}")
 
-            for (path,) in conn.execute("SELECT path FROM files WHERE not_utf8 = 1 ORDER BY path").fetchall():
-                if not self.ws.is_hidden_for_caller(path):
+            for path, space_name in conn.execute("SELECT path, space FROM files WHERE not_utf8 = 1 ORDER BY path").fetchall():
+                if not self._is_hidden(path, space_name):
                     undecodable.append(
                         f"{self.ws.display_path(path)} is not valid UTF-8, so its records may not be found: convert it to UTF-8"
                     )
@@ -1236,11 +1346,11 @@ class MemoDB:
             # An interrupted rotation leaves copies of log entries; a catalog row may repeat the ID of an entry with
             # its own folder, but not that of another row
             for d in conn.execute(
-                "SELECT d.rec_id, d.line, f.path, r.path AS used_path, r.line AS used_line "
+                "SELECT d.rec_id, d.line, f.space, f.path, r.path AS used_path, r.line AS used_line "
                 "FROM duplicates d JOIN files f ON f.file_id = d.file_id JOIN records r ON r.id = d.rec_id "
                 "WHERE d.is_copy = 0 AND (f.role != 'catalog' OR r.file_id = d.file_id) ORDER BY f.path, d.line"
             ).fetchall():
-                if self.ws.is_hidden_for_caller(d["path"]) or self.ws.is_hidden_for_caller(d["used_path"]):
+                if self._is_hidden(d["path"], d["space"]) or self._is_hidden(d["used_path"], d["space"]):
                     continue
                 duplicate_ids.append(
                     f"Duplicate ID {d['rec_id']}: {self.ws.display_path(d['path'])}:{d['line']} is not indexed because "

@@ -19,7 +19,7 @@ from unittest import mock
 from labmemo import db as db_mod
 from labmemo import parse as parse_mod
 from labmemo.cli import main as cli_main
-from labmemo.config import ProjectSpec, atomic_write, load_workspace, locked_dir
+from labmemo.config import ConfigError, ProjectSpec, Workspace, atomic_write, load_workspace, locked_dir
 from labmemo.db import MemoDB, prune_stale_dbs
 from labmemo.parse import discover_candidate_files, parse_decisions_file, parse_log_file
 from labmemo.hook import redact_secrets
@@ -454,6 +454,33 @@ class PageTextTests(IndexCase):
         atomic_write(path, text)
         return path
 
+    def test_an_entry_is_hidden_together_with_its_original(self) -> None:
+        original = os.path.join(self.item, "thesis.pdf")
+        atomic_write(original, "%PDF")
+        outside = self.write("nas", "deck.pptx", text="PK")
+        deck = os.path.join(self.base, "shelf", "slides", "deck")
+        atomic_write(os.path.join(deck, "SUMMARY.md"), f"---\ntype: slides\nsource_path: {outside}\n---\n\n# Vole deck\nsummary words DOI 10.1000/deck\n")
+        atomic_write(os.path.join(deck, ".pages", "deck.txt"), "[Slide 1] volepage barrier\n")
+        self.pages("thesis.txt", "[Page 1] volepage transfer\n")
+        self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD1 2026-12-01 · Cites 10.1000/deck · "a"\n')
+        entries = ("thesis:thesis/smith2026", "slides:slides/deck")
+        for hidden, gone in (
+            (original, {entries[0]}), (self.item, {entries[0]}), (outside, {entries[1]}), (deck, {entries[1]}),
+            (os.path.join(self.base, "shelf"), set(entries)), (os.path.join(self.base, "elsewhere"), set()),
+        ):
+            restricted = self.write("restricted.tsv", text=f"path\n{hidden}\n")
+            ws = self.workspace(bookshelves=[os.path.join(self.base, "shelf")], restricted_lists=[restricted])
+            with MemoDB(ws) as db, self.subTest(hidden=hidden):
+                db.refresh()
+                shown = lambda q: {h["id"] for h in db.search(q, kind="shelf")}  # noqa: E731
+                self.assertEqual((shown("volepage"), shown("")), (set(entries), set(entries)))
+                with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
+                    left = set(entries) - gone
+                    self.assertEqual((shown("volepage"), shown("")), (left, left))
+                    self.assertEqual({e for e in entries if db.get_record(e)}, left)
+                    named = {p["id"] for p in db.match_prompt_references("see smith2026 and 10.1000/deck")}
+                    self.assertEqual(named, left)
+
     def test_late_pages_are_searchable_with_provenance(self) -> None:
         body = "\n".join(f"[Page {n}] " + "filler words about assays " * 100 for n in range(1, 60))
         path = self.pages("thesis.txt", body + "\n[Page 60] The macrocycle outlier appears here.\n")
@@ -744,6 +771,43 @@ class SearchTests(IndexCase):
             db.refresh()
             self.assertEqual(ids("murcko"), [])
 
+    def test_words_of_a_hidden_keyword_table(self) -> None:
+        self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD1 2026-12-01 · Use scaffolds · "a"\nD2 2026-12-02 · Use DMSO · "b"\n')
+        common = self.write("kw.tsv", text="solubility-qsar:D1\tbemis, shared\n")
+        secret = self.write("kw_restricted.tsv", text="solubility-qsar:D1\tkoalakey, koalaother, shared\nsolubility-qsar:D2\tkoalaonly, koalatwo\n")
+        ws = self.workspace(keywords=[common, secret], restricted_lists=[self.write("restricted.tsv", text=f"path\n{secret}\n")])
+
+        def output(*argv: str) -> str:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                cli_main(["--config", self.cfg, *argv])
+            return out.getvalue() + err.getvalue()
+
+        def ids(db: MemoDB, q: str) -> list[str]:
+            return [h["id"][-2:] for h in db.search(q)]
+
+        def pointers(db: MemoDB, prompt: str) -> list[str]:
+            return [p["id"][-2:] for p in db.match_prompt_references(prompt)]
+
+        with MemoDB(ws) as db:
+            db.refresh()
+            self.assertEqual((ids(db, "bemis"), ids(db, "koalakey"), ids(db, "koalaonly")), (["D1"], ["D1"], ["D2"]))
+            self.assertEqual((pointers(db, "koalakey koalaother"), pointers(db, "bemis koalakey")), (["D1"], ["D1"]))
+            with mock.patch.dict(os.environ, {"LABMEMO_WORKER": "1"}):
+                self.assertEqual((ids(db, "bemis"), ids(db, "shared")), (["D1"], ["D1"]))
+                for word in ("koalakey", "koalaonly"):
+                    self.assertEqual(ids(db, word), [], word)
+                self.assertEqual((pointers(db, "koalakey koalaother"), pointers(db, "bemis koalakey"), pointers(db, "bemis shared")), ([], [], ["D1"]))
+        # No output prints the words of any table, whoever asks
+        for env in ({}, {"LABMEMO_WORKER": "1"}):
+            with mock.patch.dict(os.environ, env):
+                for argv in (
+                    ("search", "scaffolds", "--json"), ("search", "", "--json"), ("show", "solubility-qsar:D1", "--json", "--history", "--refs"),
+                    ("show", "solubility-qsar", "--task", "scaffolds", "--json"), ("check", "--json"),
+                    ("hook", "claude", "--dry-run", "--prompt", "koalakey koalaother", "--cwd", self.qsar),
+                ):
+                    self.assertNotIn("koalak", output(*argv).replace("koalakey koalaother", ""), (env, argv))
+
     def test_a_doi_query_needs_the_whole_doi(self) -> None:
         for name, text in {
             "a": "see https://doi.org/10.1021/acs.jcim.9b00237.",
@@ -932,6 +996,64 @@ class DatabaseFileTests(IndexCase):
         atomic_write(in_use + "-wal", "")
         self.assertEqual(prune_stale_dbs(ws), [old])
         self.assertEqual([os.path.exists(p) for p in (current, old, recent, in_use)], [True, False, True, True])
+
+    @contextlib.contextmanager
+    def read_only_sandbox(self):
+        """No index directory can be written; the one that exists can be read."""
+
+        def local_index_dir(ws, *, need_write: bool = True) -> str:
+            if need_write:
+                raise ConfigError("No private local directory for the index")
+            return self.cache
+
+        os.chmod(self.cache, 0o500)
+        try:
+            with mock.patch.object(Workspace, "local_index_dir", local_index_dir):
+                yield
+        finally:
+            os.chmod(self.cache, 0o700)
+
+    def run_cli(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli_main(["--config", self.cfg, *argv])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_read_commands_use_an_index_that_cannot_be_written(self) -> None:
+        lab = self.vault("chem-lab", "virtual-screen")
+        atomic_write(os.path.join(lab, "virtual-screen", "DECISIONS.md"), '# d\n\n## P\nD1 2026-12-01 · Dock the library · "a"\n')
+        dec = self.write("work", "solubility-qsar", "DECISIONS.md", text='# d\n\n## P\nD1 2026-12-01 · Use scaffolds · "a"\n')
+        for held in (False, True):
+            ws = self.workspace()
+            db = MemoDB(ws)
+            db.refresh()
+            if not held:
+                db.close()
+            before = sorted(os.listdir(self.cache))
+            with self.read_only_sandbox(), self.subTest(held=held):
+                atomic_write(dec, '# d\n\n## P\nD1 2026-12-01 · Use scaffolds · "a"\nD2 2026-12-02 · Newer · "b"\n')
+                for argv, want in (
+                    (("search", "scaffolds"), "solubility-qsar:D1"), (("search", "library"), "chem-lab/virtual-screen:D1"),
+                    (("show", "solubility-qsar:D1"), "Use scaffolds"),
+                    (("hook", "claude", "--dry-run", "--prompt", "see solubility-qsar:D1"), "Use scaffolds"),
+                ):
+                    rc, out, err = self.run_cli(*argv)
+                    self.assertEqual((rc, want in out), (0, True), (argv, out, err))
+                    self.assertEqual(len(err.strip().splitlines()), 1, err)
+                    self.assertIn("may be out of date", err)
+                self.assertEqual(sorted(os.listdir(self.cache)), before)
+                # Commands that write keep the error
+                rc, _, err = self.run_cli("record", "log", "solubility-qsar", "T", "x")
+                self.assertNotEqual(rc, 0)
+            db.close()
+            atomic_write(dec, '# d\n\n## P\nD1 2026-12-01 · Use scaffolds · "a"\n')
+
+    def test_without_an_index_the_error_stays_one_line(self) -> None:
+        self.workspace()
+        os.makedirs(self.cache)
+        with self.read_only_sandbox():
+            rc, out, err = self.run_cli("search", "scaffolds")
+        self.assertEqual((rc != 0, out, len(err.strip().splitlines())), (True, "", 1))
 
     def test_prune_uses_the_configured_directory(self) -> None:
         own = os.path.join(self.base, "own-index")

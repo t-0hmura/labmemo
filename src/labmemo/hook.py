@@ -829,7 +829,7 @@ def run_hook_cli(
         _utf8_stdio()
         if dry_run:
             ws = load_workspace(config_path, space=space, cwd=cwd)
-            with MemoDB(ws) as db:
+            with MemoDB(ws, allow_stale=True) as db:
                 db.refresh()
                 proj = ws.project_for_cwd(cwd)
                 parts: list[str] = []
@@ -862,7 +862,7 @@ def run_hook_cli(
         ws = load_workspace(config_path, space=space, cwd=ev["cwd"])
         if not os.path.isfile(ws.config_path) and not ws.personal.projects and not ws.shared_spaces:
             return 0
-        with MemoDB(ws) as db:
+        with MemoDB(ws, allow_stale=True) as db:
             plain, json_resp = handle_hook_event(ws, db, ev)
         if json_resp is not None:
             sys.stdout.write(json.dumps(json_resp, ensure_ascii=False) + "\n")
