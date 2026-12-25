@@ -657,7 +657,7 @@ class ShelfTidyTests(ShelfAndPromotionBase):
         return item
 
     def tidy(self) -> dict:
-        return check_workspace(load_workspace(self.cfg, cwd=self.home), tidy=True)
+        return check_workspace(load_workspace(self.cfg, cwd=self.home), tidy=True, space="all")
 
     def test_shared_source_path_outside_the_vault_is_not_read(self) -> None:
         private = os.path.join(self.home, "private", "referee.md")

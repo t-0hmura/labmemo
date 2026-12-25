@@ -18,6 +18,7 @@ from labmemo import writer as writer_mod
 from labmemo.cli import main
 from labmemo.config import ConfigError, atomic_write, load_workspace
 from labmemo.db import MemoDB
+from labmemo.hook import SessionState
 from labmemo.setup import check_workspace, init_workspace, mount_shared_space, register_project_in_config
 from labmemo.writer import WriteError, Writer, scaffold_project_files, tidy_workspace
 
@@ -182,6 +183,18 @@ class QualifiedIdTests(WriterTestBase):
         self.w.retract("chem-lab/mol-prep", "chem-lab/mol-prep:D1", "Not needed")
         self.assertEqual(self.db.get_record("chem-lab/mol-prep:D1")["status"], "retracted")
 
+    def test_ids_match_without_regard_to_case(self) -> None:
+        w = self.w
+        w.decide("solubility-qsar", "Use ECFP4 features", "ecfp4")
+        res = w.decide("solubility-qsar", "Use a scaffold split", "scaffold", replaces=["d1"], corrects=["Solubility-QSAR:d2"])
+        self.assertIn("  - replaces: D1\n  - corrects: D2\n", res["entry"])
+        self.assertEqual(w.retract("solubility-qsar", "d3", "No longer used")["id"], "solubility-qsar:D3")
+        shared = w.decide("chem-lab/mol-prep", "Neutralize after stripping", "neutralize", author_override="Bob")["id"]
+        self.assertIn("-Bob-", shared)
+        self.assertEqual(w.retract("chem-lab/mol-prep", shared.lower(), "No longer used")["id"], shared)
+        for rid in ("solubility-qsar:D1", "solubility-qsar:D2", "solubility-qsar:D3", shared):
+            self.assertNotEqual(self.db.get_record(rid)["status"], "active")
+
     def test_same_vault_dependency_is_written_without_the_mount_name(self) -> None:
         res = self.w.decide("chem-lab/mol-prep", "Neutralize after stripping", "neutralize", depends=[self.shared_id])
         self.assertIn("  - depends: mol-prep:D1\n", res["entry"] + "\n")
@@ -266,6 +279,13 @@ class DistributedIdTests(WriterTestBase):
         for rid in (first, second, third):
             self.assertRegex(rid, r"^chem-lab/mol-prep:D-20261225-alice-[0-9a-f]{4}$")
             self.assertIsNotNone(self.db.get_record(rid))
+
+
+    def test_recorders_that_differ_in_case_get_distinct_ids(self) -> None:
+        with mock.patch.object(writer_mod, "short_hash", side_effect=["ab12", "ab12", "cd34"]):
+            first = self.w.decide("chem-lab/mol-prep", "Strip salts", "strip", author_override="Bob")["id"]
+            second = self.w.decide("chem-lab/mol-prep", "Keep zwitterions", "keep", author_override="bob")["id"]
+        self.assertEqual((first[-8:], second[-8:]), ("Bob-ab12", "bob-cd34"))
 
 
 class NoteTests(WriterTestBase):
@@ -503,7 +523,7 @@ class ForeignLinkTests(WriterTestBase):
             self.assertEqual(new, old)
 
     def assert_skipped(self, project: str) -> None:
-        res = tidy_workspace(self.ws, self.db, today=TODAY)
+        res = tidy_workspace(self.ws, self.db, today=TODAY, space="all")
         self.assertEqual([s for s in res["skipped"] if f"'{project}'" in s], res["skipped"])
         self.assertEqual(len(res["skipped"]), 1)
         self.assertEqual((res["rotated_logs"], res["trimmed_tracks"]), ([], []))
@@ -687,12 +707,36 @@ class TidyTests(WriterTestBase):
         self.assertGreater(os.path.getsize(path), 8192)
         return path
 
-    def test_space_filter_limits_the_projects(self) -> None:
-        personal, shared = self.put_old_log(self.qsar), self.put_old_log(self.prep)
-        rc, _, _ = self.run_cli("--space", "personal", "check", "--tidy")
-        self.assertEqual(rc, 0)
-        self.assertNotIn("Salt stripping", _read(personal))
-        self.assertEqual(_read(shared), self.OLD_LOG)
+    def test_tidy_changes_only_the_selected_vaults(self) -> None:
+        lead = os.path.join(self.nda, "lead-opt")
+        register_project_in_config(self.ws.shared_spaces["nda-vault"], "lead-opt", lead)
+        roots = {"personal": self.qsar, "chem-lab": self.prep, "nda-vault": lead}
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        for cwd, option, tidied in (
+            (self.qsar, (), {"personal"}),
+            (self.base, (), {"personal"}),
+            (self.prep, (), {"chem-lab"}),
+            (lead, (), {"nda-vault"}),
+            (self.qsar, ("--space", "personal"), {"personal"}),
+            (self.qsar, ("--space", "chem-lab"), {"chem-lab"}),
+            (self.qsar, ("--space", "all"), {"personal", "chem-lab"}),
+        ):
+            with self.subTest(cwd=os.path.relpath(cwd, self.base), option=option):
+                logs = {name: self.put_old_log(root) for name, root in roots.items()}
+                os.chdir(cwd)
+                rc, out, _ = self.run_cli(*option, "check", "--tidy", "--json")
+                self.assertEqual(rc, 0)
+                self.assertEqual({name for name, path in logs.items() if _read(path) != self.OLD_LOG}, tidied)
+                self.assertEqual(len(json.loads(out)["tidy"]["rotated_logs"]), len(tidied))
+
+    def test_check_without_a_scope_still_reads_every_visible_vault(self) -> None:
+        self.w.decide("chem-lab/mol-prep", "Strip salts", "strip")
+        for tidy in (False, True):
+            with self.subTest(tidy=tidy):
+                res = check_workspace(self.ws, tidy=tidy)
+                self.assertEqual(set(res["vault_dbs"]), {"personal", "chem-lab"})
+                self.assertEqual(res["records"], self.db.total_counts()[0])
 
     def test_one_failing_project_does_not_stop_the_rest(self) -> None:
         first, second = self.put_old_log(self.qsar), self.put_old_log(self.screen)
@@ -748,16 +792,23 @@ class TidyTests(WriterTestBase):
         sess = os.path.join(self.ws.state_dir, "sessions")
         os.makedirs(sess, exist_ok=True)
         flat = json.dumps({"shown_projects": [], "shown_rules": [], "shown_scenes": [], "prompts": [], "agy_queue": []})
-        nested = json.dumps({"buckets": {"personal|/vault|": {"shown_projects": [], "prompts": []}}})
-        idle, live, gone, fresh = (f"{c}-s1-{k * 12}.json" for c, k in zip(("claude", "codex", "agy", "agy"), "abcd"))
+        written: list[str] = []
+        for client in ("claude", "codex"):
+            state = SessionState(self.ws, client, "s1", "")
+            with state.locked() as bucket:
+                bucket["prompts"].append("strip the salts")
+                state.save()
+            written.append(os.path.basename(state.path))
+        idle, live = written
+        gone, fresh = (f"agy-s1-{k * 12}.json" for k in "cd")
         day = 86400
-        files = {  # name: (content, age in days, kept)
+        files = {  # name: (content, or None for a file the hook wrote; age in days; kept)
             "old-session.json": (flat, 40, False),
             "new-session.json": (flat, 1, True),
-            idle: (nested, 40, False),
-            f".{idle}.lock": ("", 90, False),
-            live: (nested, 1, True),
-            f".{live}.lock": ("", 90, True),
+            idle: (None, 40, False),
+            f".{idle}.lock": (None, 90, False),
+            live: (None, 1, True),
+            f".{live}.lock": (None, 90, True),
             f".{gone}.lock": ("", 40, False),
             f".{fresh}.lock": ("", 1, True),
             ".session.lock": ("", 40, True),
@@ -767,7 +818,8 @@ class TidyTests(WriterTestBase):
             "broken.json": ("{", 40, True),
         }
         for fn, (txt, age, _) in files.items():
-            atomic_write(os.path.join(sess, fn), txt)
+            if txt is not None:
+                atomic_write(os.path.join(sess, fn), txt)
             os.utime(os.path.join(sess, fn), (time.time() - age * day,) * 2)
         res = tidy_workspace(self.ws, self.db, today=TODAY)
         self.assertEqual(set(os.listdir(sess)), {fn for fn, (_, _, kept) in files.items() if kept})

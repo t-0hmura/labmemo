@@ -196,10 +196,11 @@ def _next_sequential_d(*texts: str) -> int:
     return best + 1
 
 
-def _extract_entry_span(lines: list[str], target_did: str) -> tuple[int, int] | None:
-    pat = re.compile(rf"^(?:-\s+)?{re.escape(target_did)}\s+\d{{4}}-\d{{2}}-\d{{2}}\b")
+def _extract_entry_span(lines: list[str], target_did: str) -> tuple[int, int, str] | None:
+    """Return ``(start, end, ID as written there)`` of a decision entry; the ID matches without regard to case."""
+    pat = re.compile(rf"^(?:-\s+)?((?=D)(?i:{re.escape(target_did)}))\s+\d{{4}}-\d{{2}}-\d{{2}}\b")
     for idx, ln in enumerate(lines):
-        if pat.match(ln.strip()):
+        if m := pat.match(ln.strip()):
             end = idx + 1
             while end < len(lines):
                 nxt = lines[end]
@@ -209,7 +210,7 @@ def _extract_entry_span(lines: list[str], target_did: str) -> tuple[int, int] | 
                     end += 1
                 else:
                     break
-            return idx, end
+            return idx, end, m.group(1)
     return None
 
 
@@ -346,7 +347,7 @@ class Writer:
                 for attempt in itertools.count():
                     seed = short_hash(f"{dt}:{recorder}:{summary_1}:{time.time_ns()}:{attempt}", 4)
                     local_did = f"D-{dt.replace('-', '')}-{safe_u}-{seed}"
-                    if local_did not in cur_text and local_did not in arch_text:
+                    if local_did.lower() not in f"{cur_text}\n{arch_text}".lower():
                         break
             else:
                 num = _next_sequential_d(cur_text, arch_text)
@@ -355,14 +356,15 @@ class Writer:
             lines = cur_text.splitlines()
             moved_blocks: list[str] = []
             arch_out = arch_text if arch_text.strip() else f"# {proj.name} — Replaced\n"
-            for old_id in [*rep_ids, *cor_ids]:
-                span = _extract_entry_span(lines, old_id)
-                if span is None:
-                    raise WriteError(f"{old_id} was not found as an active decision in {dec_path}")
-                s_i, e_i = span
-                arch_out = _archive_entry(arch_out, lines[s_i:e_i], lines[s_i:e_i])
-                moved_blocks.append("\n".join(lines[s_i:e_i]))
-                del lines[s_i:e_i]
+            for ids in (rep_ids, cor_ids):
+                for k, old_id in enumerate(ids):
+                    span = _extract_entry_span(lines, old_id)
+                    if span is None:
+                        raise WriteError(f"{old_id} was not found as an active decision in {dec_path}")
+                    s_i, e_i, ids[k] = span
+                    arch_out = _archive_entry(arch_out, lines[s_i:e_i], lines[s_i:e_i])
+                    moved_blocks.append("\n".join(lines[s_i:e_i]))
+                    del lines[s_i:e_i]
 
             entry_lines = [f"{local_did} {dt} · {entry_text}"]
             if rep_ids:
@@ -463,7 +465,7 @@ class Writer:
             span = _extract_entry_span(lines, short_did)
             if span is None:
                 raise WriteError(f"{short_did} was not found in {dec_path}")
-            s_i, e_i = span
+            s_i, e_i, short_did = span
             original = lines[s_i:e_i]
             entry = [f"{original[0].rstrip()} [retracted {dt}: {reas_1}]", *original[1:], "  - status: retracted"]
             del lines[s_i:e_i]
@@ -1774,7 +1776,7 @@ def pending_proposals(sp: Space) -> list[str]:
 def tidy_workspace(
     ws: Workspace, db: MemoDB, *, today: str | None = None, space: str | None = None
 ) -> dict[str, Any]:
-    """Tidy the vaults selected by ``space`` (default: every visible vault).
+    """Tidy the active vault, the vault ``space``, or with ``all`` every visible vault.
 
     A project or shelf that cannot be tidied is left as it is and listed in ``skipped``.
     """
@@ -1785,7 +1787,7 @@ def tidy_workspace(
     skipped: list[str] = []
     shelf_failures: list[str] = []
 
-    for sp in ws.visible_spaces(space):
+    for sp in ws.visible_spaces(space or ws.active_space):
         for proj in sp.projects.values():
             if not os.path.isdir(proj.root) or ws.is_excluded(proj.root) or ws.is_hidden_for_caller(proj.root):
                 continue
