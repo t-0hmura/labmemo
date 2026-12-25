@@ -1049,11 +1049,15 @@ class GraphAndRuleTests(IndexCase):
 
     def test_ids_that_differ_in_case_only(self) -> None:
         self.write("k", "Setup.md", text="# One\n\n## Install\nECFP radius\n\n## install\nD-MPNN depth\n")
-        self.write("k", "setup.md", text="# Two\n\n## Install\nsalt stripping\n")
+        queries = ["ECFP radius", "MPNN depth"]
+        if not os.path.exists(os.path.join(self.base, "k", "SETUP.MD")):
+            # Two file names that differ in case only exist side by side on a case-sensitive filesystem
+            self.write("k", "setup.md", text="# Two\n\n## Install\nsalt stripping\n")
+            queries.append("salt stripping")
         with MemoDB(self.workspace(knowledge=[os.path.join(self.base, "k")])) as db:
             db.refresh()
-            ids = {db.search(q)[0]["id"].lower() for q in ("ECFP radius", "MPNN depth", "salt stripping")}
-            self.assertEqual(len(ids), 3)
+            ids = {db.search(q)[0]["id"].lower() for q in queries}
+            self.assertEqual(len(ids), len(queries))
 
     def test_check_leaves_out_records_hidden_from_the_caller(self) -> None:
         self.write(
