@@ -40,13 +40,11 @@ from .parse import (
     REJECT_HEAD_RE,
     RESTS_INLINE_RE,
     STATE_HEAD_RE,
-    STATUS_END_RE,
     STATUS_FIELD_RE,
-    STATUS_WORDS,
     TODO_HEAD_RE,
-    _own_text,
     _parse_front_matter,
-    _take_legacy_relations,
+    _resolve_ref_target,
+    entry_status,
     extract_text_edges,
     normalize_rule_target,
 )
@@ -170,11 +168,14 @@ def _project_lock(ws: Workspace, sp: Space, proj: ProjectSpec, *paths: str) -> I
         yield
 
 
-def _entry_status(text: str) -> str:
-    """Status that the decision parser reads from ``text``, the part of a decision line after its date."""
-    own, _, _ = _take_legacy_relations(_own_text(text))
-    mark = STATUS_END_RE.search(text) or STATUS_FIELD_RE.search(own)
-    return STATUS_WORDS.get(next(g for g in mark.groups() if g).lower(), "superseded") if mark else "active"
+def _is_status_word(title: str) -> bool:
+    """Whether ``title`` in brackets is a status mark of the decision parser, in either language, dated or not."""
+    for left, right in ("[]", "【】", "〔〕"):
+        mark = STATUS_FIELD_RE.fullmatch(f"{left}{title}{right}")
+        # 〔保留中の化合物〕 is a mark as well, but as a title it is no status word
+        if mark and (left != "〔" or title in mark.groups()):
+            return True
+    return False
 
 
 def _ensure_log_dir(proj_root: str, *, shared: bool) -> str:
@@ -352,13 +353,21 @@ class Writer:
         if sec := detect_secret(origin):
             raise WriteError(f"Refusing write containing {sec}")
 
-        attr_tail = "(agent)" if by_agent and not quote_1 else f'"{quote_1}"'
-        entry_text = f"{_title_prefix(title_1)}{summary_1} · {attr_tail}"
-        if (rep_ids or cor_ids) and (status := _entry_status(entry_text)) != "active":
+        if _is_status_word(title_1):
             raise WriteError(
-                f"The new entry reads as {status}, so it cannot take the place of {', '.join([*rep_ids, *cor_ids])}: "
-                f"record it without `--replaces` / `--corrects`, and replace the old decision when the new one is decided"
+                f"{title_1!r} is a status word: with this title the decision would not be listed as active. Pass another "
+                f"title; to hold a decision, start its summary with `[Pending]` or `〔保留〕`"
             )
+        attr_tail = " ".join(x for x in ("(agent)" if by_agent else "", f'"{quote_1}"' if quote_1 else "") if x)
+        untitled = f"{summary_1} · {attr_tail}"
+        entry_text = f"{_title_prefix(title_1)}{untitled}"
+        if rep_ids or cor_ids:
+            status = next((st for st in map(entry_status, (untitled, entry_text)) if st != "active"), "")
+            if status:
+                raise WriteError(
+                    f"The new entry reads as {status}, so it cannot take the place of {', '.join([*rep_ids, *cor_ids])}: "
+                    f"record it without `--replaces` / `--corrects`, and replace the old decision when the new one is decided"
+                )
         if kw_list:
             self._keyword_table(sp)
 
@@ -434,6 +443,12 @@ class Writer:
         with _after_commit(res, "the index refresh"):
             self.db.refresh(space=sp.name)
             self.db.refresh()
+            for target in (_resolve_ref_target(x, sp.name, proj.name) for x in dep_ids):
+                found = self.db.get_record(target, space=sp.name) or self.db.get_record(target)
+                if found is None or found["id"].lower() != target.lower():
+                    res.setdefault("write_warnings", []).append(
+                        f"The decision is saved, but its premise {target} was not found: check the ID in `depends:`"
+                    )
             for old_id in [*rep_ids, *cor_ids]:
                 for dep in self.db.refs_of(f"{proj.qualified}:{old_id}")["active_impact"]:
                     if dep["id"] != full_id and all(x["id"] != dep["id"] for x in impacted):
@@ -559,6 +574,10 @@ class Writer:
         if not t1:
             raise WriteError("Incident title is required")
         if minor:
+            if rule.strip() or any(x.strip().lower() not in ("", "none", "なし") for x in on or ()):
+                raise WriteError(
+                    "`--minor` records one line without a prevention rule: drop `--minor` to keep `--rule` and `--on`"
+                )
             prefix = "incident（軽微）：" if sp.language == "ja" else "incident (minor): "
             head = t1 if t1.lower().startswith("incident") else f"{prefix}{t1}"
             return self.log(project, head, body_lines or [t1], space=space)
@@ -607,7 +626,12 @@ class Writer:
                 raise WriteError(f"Open-work section not found in {track_path}")
 
             pat = re.compile(rf"^{item_number}\.\s+(.+)$")
-            hits = [(k, end) for start, end in sections for k in range(start + 1, end) if pat.match(lines[k].strip())]
+            hits = [
+                (k, end)
+                for start, end in sections
+                for k in range(start + 1, end)
+                if not lines[k].startswith(("  ", "\t")) and pat.match(lines[k].strip())
+            ]
             if not hits:
                 raise WriteError(f"Item #{item_number} not found in {track_path}")
             if len(hits) > 1:
@@ -2148,34 +2172,36 @@ def tidy_workspace(
     }
 
 
-def _rotate_project_log(ws: Workspace, sp: Space, proj: ProjectSpec, log_path: str, cur_month: str) -> list[str]:
-    lines = _split_lines(_read_for_update(log_path))
-    header: list[str] = []
-    entries: list[tuple[str, list[str]]] = []
-    cur_m = ""
-    cur_blk: list[str] = []
+def _fenced_lines(lines: list[str]) -> set[int]:
+    """Indices of the lines of closed code fences. A fence that is never closed counts as plain text."""
+    fenced: set[int] = set()
+    i = 0
+    while i < len(lines):
+        end = i
+        if m := re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})", lines[i]):
+            closing = re.compile(rf"\s*{m.group(1)[0]}{{{len(m.group(1))},}}\s*")
+            end = next((k for k in range(i + 1, len(lines)) if closing.fullmatch(lines[k])), i)
+            if end > i:
+                fenced.update(range(i, end + 1))
+        i = end + 1
+    return fenced
 
-    for ln in lines:
-        mh = LOG_H2_RE.match(ln)
-        if mh:
-            if cur_m:
-                entries.append((cur_m, cur_blk))
-            cur_m = mh.group(1)[:7]
-            cur_blk = [ln]
-        elif cur_m:
-            cur_blk.append(ln)
-        else:
-            header.append(ln)
-    if cur_m:
-        entries.append((cur_m, cur_blk))
+
+def _rotate_project_log(ws: Workspace, sp: Space, proj: ProjectSpec, log_path: str, cur_month: str) -> list[str]:
+    """Move the dated entries of earlier months to ``log/YYYY-MM.md``; sections without a date stay in place."""
+    lines = _split_lines(_read_for_update(log_path))
+    fenced = _fenced_lines(lines)
+    heads = [i for i, ln in enumerate(lines) if i not in fenced and H2_RE.match(ln)]
+    header = lines[: heads[0]] if heads else lines
 
     keep: list[list[str]] = []
     by_month: dict[str, list[list[str]]] = {}
-    for ym, blk in entries:
-        if ym < cur_month:
-            by_month.setdefault(ym, []).append(blk)
+    for start, end in zip(heads, [*heads[1:], len(lines)]):
+        dated = LOG_H2_RE.match(lines[start])
+        if dated and dated.group(1)[:7] < cur_month:
+            by_month.setdefault(dated.group(1)[:7], []).append(lines[start:end])
         else:
-            keep.append(blk)
+            keep.append(lines[start:end])
     if not by_month:
         return []
 
@@ -2346,11 +2372,7 @@ def _insert_under_topic(
 
     target_idx = -1
     if topic:
-        t_low = topic.strip().lower()
-        for i, h in non_rej:
-            if h.lower() == t_low or t_low in h.lower():
-                target_idx = i
-                break
+        target_idx = next((i for i, h in non_rej if normalize(h) == normalize(topic)), -1)
         if target_idx < 0:
             rej_i, _ = _find_h2_bounds(out, REJECT_HEAD_RE)
             ins = rej_i if rej_i >= 0 else len(out)

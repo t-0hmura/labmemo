@@ -737,49 +737,104 @@ class ForeignLinkTests(WriterTestBase):
 
 class HeldEntryTests(WriterTestBase):
     HELD = (
-        {"title": "Pending"},
-        {"title": "On hold"},
-        {"title": "pending 2026-12-25 waiting for assay data"},
         {"summary": "[Pending] Use a scaffold split"},
+        {"summary": "[on hold 2026-12-25 waiting for assay data] Use a scaffold split"},
         {"summary": "〔保留〕Use a scaffold split"},
         {"summary": "【保留】Use a scaffold split"},
         {"summary": "Use a scaffold split · [on hold]"},
         {"summary": "replaces D9: [Pending] Use a scaffold split"},
-        {"title": "Retracted"},
+        {"summary": "[Retracted] Use a scaffold split"},
+    )
+    TITLED = (
+        {"title": "Scaffold split", "summary": "[Pending] Use a scaffold split"},
+        {"title": "Scaffold split", "summary": "〔保留〕Use a scaffold split"},
+        {"title": "SMARTS [OH] filter", "summary": "[On hold] Use the filter"},
+        {"title": "骨格分割", "summary": "〔保留〕骨格で分割する"},
     )
 
     def test_a_held_entry_replaces_and_corrects_nothing(self) -> None:
         self.w.decide("solubility-qsar", "Use a random split", "random")
         before = self.decisions(self.qsar)
-        for held in self.HELD:
+        for held in (*self.HELD, *self.TITLED):
             for field in ("replaces", "corrects"):
                 with self.subTest(held=held, field=field), self.assertRaisesRegex(WriteError, "without `--replaces`"):
-                    self.w.decide(
-                        "solubility-qsar", held.get("summary", "Use a scaffold split"), "scaffold",
-                        title=held.get("title", ""), **{field: ["D1"]},
-                    )
+                    self.w.decide("solubility-qsar", quote="hold it for now", **held, **{field: ["D1"]})
         self.assertEqual(self.decisions(self.qsar), before)
         self.assertEqual(self.archive(self.qsar), "")
         self.assertEqual(self.db.get_record("solubility-qsar:D1")["status"], "active")
 
-    def test_the_writer_and_the_parser_agree_on_the_status(self) -> None:
-        cases = [
-            *self.HELD,
-            {"title": "Pending assays"},
-            {"title": "保留"},
+    def test_unmarked_entries_are_recorded_as_active(self) -> None:
+        for case in (
+            {"title": "Pending assays", "summary": "Use a scaffold split"},
+            {"title": "保留中の化合物", "summary": "Keep them in the pool"},
             {"summary": "Keep pending compounds in the pool"},
             {"summary": "Use the split [Pending] in the plan"},
             {"summary": "Drop [2+2] products"},
-        ]
-        for case in cases:
+        ):
+            for quote in ("the user said 〔保留〕", "[Pending]"):
+                with self.subTest(case=case, quote=quote):
+                    res = self.w.decide("solubility-qsar", quote=quote, **case)
+                    self.assertEqual(self.db.get_record(res["id"])["status"], "active")
+        for case in self.HELD:
             with self.subTest(case=case):
-                summary, title = case.get("summary", "Use a scaffold split"), case.get("title", "")
-                for quote in ("the user said 〔保留〕", "[Pending]"):
-                    res = self.w.decide("solubility-qsar", summary, quote, title=title)
-                    status = self.db.get_record(res["id"])["status"]
-                    text = res["entry"].splitlines()[0].split(" · ", 1)[1]
-                    self.assertEqual(writer_mod._entry_status(text), status)
-                    self.assertEqual(status == "active", case not in self.HELD)
+                res = self.w.decide("solubility-qsar", quote="hold it", **case)
+                self.assertNotEqual(self.db.get_record(res["id"])["status"], "active")
+
+    def test_a_status_word_is_no_title(self) -> None:
+        before = self.decisions(self.qsar)
+        for title in (
+            "Corrected", "Replaced", "superseded", "PENDING", "On hold", "on-hold", "Retracted",
+            "Pending 2026-12-25 waiting for assay data", "保留", "撤回", "訂正", "置き換え", "置換済み",
+        ):
+            with self.subTest(title=title), self.assertRaisesRegex(WriteError, "status word"):
+                self.w.decide("solubility-qsar", "Use a scaffold split", "scaffold", title=title)
+        self.assertEqual(self.decisions(self.qsar), before)
+
+
+class RecordOptionTests(WriterTestBase):
+    def test_an_agent_choice_with_a_quote_stays_marked(self) -> None:
+        res = self.w.decide("solubility-qsar", "Use a scaffold split", "smaller leak", by_agent=True)
+        self.assertIn('Use a scaffold split · (agent) "smaller leak"', res["entry"])
+        self.assertEqual(
+            writer_mod._split_attribution(self.db.get_record(res["id"])["body"]),
+            ('Use a scaffold split "smaller leak"', "", True),
+        )
+
+    def test_a_minor_incident_refuses_a_rule_and_targets(self) -> None:
+        log = os.path.join(self.qsar, "LOG.md")
+        before = _read(log)
+        for kw in ({"rule": "Never fit on test data."}, {"on": ["scripts/train.py"]}):
+            with self.subTest(kw=kw), self.assertRaisesRegex(WriteError, "`--minor`"):
+                self.w.incident("solubility-qsar", "Scaler refit", [], minor=True, **kw)
+        self.assertEqual(_read(log), before)
+        self.w.incident("solubility-qsar", "Scaler refit", [], minor=True, on=["none"])
+        self.assertIn("incident (minor): Scaler refit", _read(log))
+
+    def test_topic_matches_a_whole_heading(self) -> None:
+        dec = os.path.join(self.qsar, "DECISIONS.md")
+        atomic_write(dec, "# Q\n\n## Metadata handling\n\n## Splits\n\n## Rejected\n")
+        self.w.decide("solubility-qsar", "Use the 2026 assay set", "2026 set", topic="data")
+        self.w.decide("solubility-qsar", "Use a scaffold split", "scaffold", topic="splits")
+        sections = {x.split("\n", 1)[0]: x for x in _read(dec).split("\n## ")[1:]}
+        self.assertEqual(list(sections), ["Metadata handling", "Splits", "data", "Rejected"])
+        self.assertIn("2026 assay set", sections["data"])
+        self.assertIn("scaffold split", sections["Splits"])
+
+    def test_a_missing_premise_is_named(self) -> None:
+        self.w.decide("solubility-qsar", "Use a random split", "random")
+        self.w.decide("virtual-screen", "Dock with rigid receptors", "rigid")
+        shared = self.w.decide("chem-lab/mol-prep", "Strip salts", "strip")["id"]
+        res = self.w.decide(
+            "solubility-qsar", "Use ECFP4 features", "ecfp4",
+            depends=["d1", "virtual-screen:D1", shared, "D77", shared.removeprefix("chem-lab/")],
+        )
+        self.assertEqual(self.db.get_record(res["id"])["status"], "active")
+        self.assertEqual(len(res["write_warnings"]), 2)
+        self.assertIn("solubility-qsar:D77", res["write_warnings"][0])
+        self.assertIn(f"premise {shared.removeprefix('chem-lab/')} was", res["write_warnings"][1])
+        own = self.w.decide("chem-lab/mol-prep", "Neutralize", "neutralize", depends=[shared, "mol-prep:D88"])
+        self.assertEqual(len(own["write_warnings"]), 1)
+        self.assertIn("chem-lab/mol-prep:D88", own["write_warnings"][0])
 
 
 class TidyTests(WriterTestBase):
@@ -957,6 +1012,37 @@ class TidyTests(WriterTestBase):
         self.assertEqual(self.w.done("solubility-qsar", 2)["moved"], ["2. Split by scaffold"])
         self.assertIn("1. Strip salts\n\n## State", _read(track))
         self.assertTrue(_read(track).endswith("## Future work\n1. Train a D-MPNN\n"))
+
+    def test_done_counts_top_level_items_only(self) -> None:
+        track = os.path.join(self.qsar, "AGENTS.md")
+        item1 = "1. Strip salts\n   1. List counterions\n   2. Run the script\n   3. Compare\n"
+        head = "# solubility-qsar\n\n## Open work\n"
+        atomic_write(track, f"{head}{item1}2. Split by scaffold\n4. Plot\n")
+        with self.assertRaisesRegex(WriteError, "#3 not found"):
+            self.w.done("solubility-qsar", 3)
+        self.assertEqual(self.w.done("solubility-qsar", 2)["moved"], ["2. Split by scaffold"])
+        self.assertEqual(_read(track), f"{head}{item1}4. Plot\n")
+        self.assertEqual(len(self.w.done("solubility-qsar", 1)["moved"]), 4)
+        self.assertEqual(_read(track), f"{head}4. Plot\n")
+
+    def test_rotation_moves_only_dated_entries_with_their_text(self) -> None:
+        old = "## 2026-11-10 Salt list\n- see\n```\n## 2026-10-01 copied heading\n## Plain heading\n```\n- 1204 salts\n"
+        older = "## 2026-10-02 Plate map\n~~~text\n```\n## 2026-09-01 quoted\n~~~\n- shifted rows\n"
+        notes, new = "## Permanent notes\n- Plate reader: room 3\n", "## 2026-12-20 Docking\n- done\n"
+        log = os.path.join(self.qsar, "LOG.md")
+        atomic_write(log, f"# Log\n\n{new}\n{old}\n{notes}\n{older}")
+        tidy_workspace(self.ws, self.db, today=TODAY)
+        self.assertEqual(_read(log), f"# Log\n\n{new}\n{notes}")
+        logs = os.path.join(self.qsar, "log")
+        self.assertEqual(sorted(os.listdir(logs)), ["2026-10.md", "2026-11.md"])
+        self.assertEqual(_read(os.path.join(logs, "2026-11.md")), f"# 2026-11\n\n{old}")
+        self.assertEqual(_read(os.path.join(logs, "2026-10.md")), f"# 2026-10\n\n{older}")
+
+    def test_an_unclosed_fence_does_not_hide_later_entries(self) -> None:
+        log = os.path.join(self.qsar, "LOG.md")
+        atomic_write(log, "# Log\n\n## 2026-11-10 Salt list\n```\n- 1204 salts\n\n## 2026-12-20 Docking\n- done\n")
+        tidy_workspace(self.ws, self.db, today=TODAY)
+        self.assertEqual(_read(log), "# Log\n\n## 2026-12-20 Docking\n- done\n")
 
     def test_done_keeps_an_item_that_extends_a_logged_one(self) -> None:
         track = os.path.join(self.qsar, "AGENTS.md")
