@@ -4,21 +4,23 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "labmemo"
-version = "0.2.1"
+version = "0.3.0"
 description = "Shared memory for AI agents across research projects"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{name = "Takuto Ohmura"}]
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "PyYAML>=6.0",
+]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: POSIX",
 ]
 
 [project.optional-dependencies]
-pdf = ["pypdf>=4.0"]                     # page text extraction for bookshelves (`labmemo check --tidy`)
+pdf = ["pypdf>=4.0"]
 
 [project.urls]
 Repository = "https://github.com/t-0hmura/labmemo"

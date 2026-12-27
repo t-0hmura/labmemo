@@ -1,34 +1,23 @@
 {
-  "user": "alice",
   "language": "en",
-  "projects": {
-    "solubility-qsar": {
-      "path": "~/work/solubility-qsar",
-      "aliases": ["qsar"],
-      "domains": ["cheminfo"]
+  "user": "alice",
+  "bundles": [
+    {
+      "name": "personal",
+      "path": "~/.labmemo"
+    },
+    {
+      "name": "chem-lab",
+      "path": "~/shared/chem-lab-memory",
+      "readonly": true
     }
-  },
-  "skills": [
-    "~/work/custom-skills"
   ],
-  "bookshelves": [
-    "~/.labmemo/bookshelf"
-  ],
-  "shelf_types": [
-    "grant",
-    "protocol"
-  ],
-  "knowledge": [
-    "~/.labmemo/knowledge"
-  ],
-  "rules": [
-    "~/work/RULES.md"
-  ],
-  "scenes": [
-    "~/work/scenes.tsv"
-  ],
-  "excludes": [
-    "~/work/solubility-qsar/proprietary-series"
-  ],
-  "max_chars": 2400
+  "projects": [
+    {
+      "name": "solubility-qsar",
+      "bundle": "personal",
+      "root": "~/work/solubility-qsar",
+      "aliases": ["qsar"]
+    }
+  ]
 }

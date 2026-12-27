@@ -6,7 +6,7 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/bin/labmemo\" hook codex",
-            "additionalContextLimit": 4000
+            "additionalContextLimit": 2800
           }
         ],
         "matcher": "startup|clear|compact|resume"
@@ -18,7 +18,7 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/bin/labmemo\" hook codex",
-            "additionalContextLimit": 4000
+            "additionalContextLimit": 0
           }
         ]
       }
@@ -31,7 +31,7 @@
             "command": "\"${PLUGIN_ROOT}/bin/labmemo\" hook codex"
           }
         ],
-        "matcher": "Bash|exec_command|apply_patch"
+        "matcher": "apply_patch|edit_file|write_file"
       }
     ]
   }

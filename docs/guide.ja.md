@@ -1,155 +1,117 @@
-# 利用・研究室・チーム共有ガイド
+# labmemo ガイド
 
-[English](guide.md) | 日本語 · [README](../README.ja.md) · [参照資料](reference.ja.md)
+[English](guide.md) | 日本語
 
-`labmemo` は、プロジェクトごとの決定・制約・過去の失敗を踏まえた再発防止の指示・拡張可能な本棚・横断知見をプレーンな Markdown ファイルに保ち、ホストローカルの SQLite で高速に索引化します。個人の研究者による単独利用（クリアランス設定不要）から、大学の研究室や企業の研究チーム（10 人規模まで）での共同利用まで、**Claude Code**・**Codex CLI**・**Antigravity（`agy`）** を併用する運用に対応します。
-
-## 1. 個人環境の導入（4コマンド・クリアランス設定不要）
-
-個人単独で使う場合、Vault 分離やクリアランスに関する設定は一切不要です。`labmemo init` は最小限の個人設定（`~/.config/labmemo/config.json`）を作成し、単一のローカル SQLite 索引だけで動作します。
+## 1. クイックスタート（個人）
 
 ```bash
-uv tool install labmemo
+pip install "labmemo[pdf]"
 labmemo init --language ja
-labmemo project add ~/work/solubility-qsar --alias qsar --domain cheminfo
-labmemo setup all --apply
+labmemo project add solubility-qsar --dir ~/work/solubility-qsar --purpose "水溶解度 QSAR 解析"
+labmemo record rule solubility-qsar "テストデータに特徴量スケーラーを fit しない" --label "スケーラー" --verified
+labmemo record decide solubility-qsar \
+  "テスト評価にはランダム分割でなく Bemis-Murcko 骨格分割を使う。" \
+  "評価は Bemis-Murcko の骨格分割で統一して" \
+  --topic eval --title "骨格分割での評価" --verified
+labmemo status solubility-qsar
+labmemo search "Bemis-Murcko"
+labmemo check
 ```
 
-- `labmemo project add` は対象ディレクトリに `AGENTS.md`・`DECISIONS.md`・`LOG.md` が無い場合のみ雛形を作成し、既存ファイルは上書きしません。記録はプロジェクトのディレクトリに置く lock ファイル `.record.lock` の下で書き込むため、プロジェクトが Git リポジトリの場合は `.gitignore` に加えます。
-- `labmemo setup <claude|codex|agy|all>` は既定で変更内容の事前表示（dry-run）を行います。`--apply` を付けると既存設定の `.bak` 控えを作った上で hook と skill を登録します。
-- `labmemo check` は空間別 SQLite 索引を差分同期し、設定と参照グラフの整合を検査します。
+既定では `~/.labmemo/` にバンドルを作成します。環境変数 `LABMEMO_HOME` または `labmemo init DIR` で任意のフォルダや Git リポジトリを指定できます。
 
-## 2. 研究室・研究チームの統一 Vault 構成
+## 2. チーム共有と閲覧境界の考え方
 
-研究室や企業チームでは、メンバーごとに使うクライアントや個人の LLM 契約・端末が異なります。チーム全体で共有する対象は **`labmemo` 本体** と、相対パスだけで完結する **統一 Vault ディレクトリ** の 2 つだけです。学内 NFS 共有でも社内 Git リポジトリでも、同じディレクトリ構造のまま設定を変更せずに利用できます。
+研究室やチームでは、共有 Git リポジトリや共有ディレクトリに OKF v0.3 バンドルを置いて共有します。
+
+```bash
+# 管理者：共有 Git リポジトリ内にバンドルを作成
+labmemo init ~/shared/chem-lab-memory --title "chem-lab memory" --language ja --no-register
+
+# 各メンバー：個人の ~/.labmemo/ に加えて共有バンドルを登録
+labmemo bundle add ~/shared/chem-lab-memory --name chem-lab
+# PR 経由で更新したい場合は読み取り専用で登録
+labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
+```
+
+閲覧の分離は OS の権限・別ディレクトリ・別マシン・クライアント側の設定に委ねます。labmemo は `~/.config/labmemo/config.json` に登録されたバンドル（または作業ディレクトリ配下と `~/.labmemo/`）だけを読みます。外部モデルや別メンバーから隔離したい案件は別ディレクトリにバンドルを分け、その環境の設定に載せないことで分離します。
+
+## 3. バンドル構造と中身の書き方
 
 ```text
-/shared/chem-lab/               # NFS 共用フォルダでも Git クローンでも同一構造
-├── .labmemo/config.json        # Vault ルートからの相対パスのみ（個人パス・秘密情報なし）
-├── RULES.md                    # 研究分野・チームの共通規則（任意）
-├── skills/                     # Claude / Codex / agy の 3 種へ一括同期する独自 skill 群
-│   ├── qsar-split/SKILL.md
-│   └── mol-standardize/SKILL.md
-├── bookshelf/                  # 本棚（paper / thesis / slides / poster / document / form ＋ 任意区分）
-├── knowledge/                  # プロジェクト横断の知見・ノート（*.md）
-├── inbox/                      # 昇格提案の受付フォルダ（sticky 権限 03775）
-├── mol-prep/                   # 共用プロジェクト（AGENTS.md, DECISIONS.md, LOG.md）
-└── virtual-screen/             # 共用プロジェクト（AGENTS.md, DECISIONS.md, LOG.md）
+~/.labmemo/
+├── index.md                    # バンドル全体の地図（唯一フロントマターを持つ index.md）
+├── log.md                      # 全体の時系列履歴（最新順、フロントマターなし）
+├── rules/                      # 全プロジェクト共通の絶対制約（話題別 1〜3 ファイル）
+├── notes/                      # プロジェクト横断のノウハウ・ツールや計算機の知見
+├── incidents/                  # 共通の再発防止メモ
+├── bookshelf/                  # 資料の要約・抽出本文（<topic>/<slug>.md + <slug>/pages.txt）
+└── projects/
+    └── <project>/
+        ├── index.md            # プロジェクト再開の 1 枚（30〜60 行、現在形へ上書き更新）
+        ├── log.md              # プロジェクト履歴（前月以前は log/YYYY-MM.md へ月次退避）
+        ├── rules/constraints.md # プロジェクト固有の絶対制約（1 ファイルに箇条書き）
+        ├── decisions/<topic>/  # 決定（置換済みは deprecated）と却下（rejected/）
+        ├── incidents/          # パスまたはエラー一致で 1 行警告する失敗記録
+        └── notes/              # プロジェクト固有の長い手順書（必要なときだけ作成）
 ```
 
-| 区分 | チームで共有するか | 内容 |
-|---|---|---|
-| 記憶エンジン・配線 CLI | 共有する（PyPI / Git） | `labmemo`（3 受動 hook、空間別 SQLite FTS5＋参照グラフ、アトミック書込） |
-| 独自 skill・Vault 記録 | 共有する（Git / NFS） | `skills/*/SKILL.md`、`RULES.md`、`bookshelf/`、`knowledge/`、`inbox/`、共用プロジェクト |
-| LLM 契約・クライアント設定 | 個人ごとに分離 | Claude / Codex / `agy` のログイン・API キー・利用枠・サブエージェント起動スクリプト |
-| 個人試行・ローカル SQLite | 個人ごとに分離 | 個人の試行プロジェクト（`~/work/*`）、`~/.config/labmemo/config.json`、ローカル `vault-*.sqlite` |
+### 記録漏れとコンテキスト汚染の両方を防ぐ運用
 
-### 共用 Vault の初期化と 2 コマンド参加
+- `decisions/` は Pull 専用：hook で自動注入されないため、迷ったときは `decisions/` に書く側に倒します。複数案からの選択・手法やパラメータの固定・ユーザーの方針指定は必ず記録し、1 話題が 20 件を超えたらサブフォルダへ分割します（`labmemo check` が通知します）。
+- `log.md` も全文検索対象：単発の実行合図や軽微な操作ミスは `log.md` の 1 行に留めます。`labmemo search` は `log.md` も含めて横断検索するため情報が消えません。
+- 未確認と人間確認済みの区別：OKF の `generated` と `verified` により、AI の下書きや原本未読の本棚項目は `unverified` として区別されます。原本を確認したら `labmemo shelf verify` で確定します。
 
-管理者（PI やチームリーダー）が共用 Vault を 1 回初期化します（企業 NDA 案件など完全隔離が必要な場合は `--isolated` を付与）。
+## 4. 本棚の使い方
 
 ```bash
-labmemo init --shared /shared/chem-lab --language ja
-labmemo join /shared/chem-lab
-labmemo --space chem-lab project add /shared/chem-lab/mol-prep
-labmemo --space chem-lab project add /shared/chem-lab/virtual-screen
+labmemo shelf add ~/papers/best2005.pdf --topic path-sampling --type paper \
+  --title "Best & Hummer 2005" \
+  --summary "反応座標の妥当性を committor 分布で検証する原典。" \
+  --doi 10.1073/pnas.0408098102
+labmemo shelf search "committor"
+labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 ```
 
-各メンバーは NFS パスまたは `git clone` 先を指定して 2 コマンドを実行するだけで参加できます。
+大きい PDF やスライドを Git に入れたくない場合は `--external-only` を付けると、原本をコピーせず外部参照と抽出テキスト `pages.txt` のみを保存します。`--type grant`・`--type protocol` など任意の区分名もそのまま使えます。
+
+## 5. 任意の極小 hook 設定
+
+hook を登録しなくても CLI だけで運用できます。圧縮後の制約・発言原文復元と、対象ファイル編集前・エラー一致時の 1 行警告（操作拒否なし）を有効にしたい場合は、利用クライアントの設定へ追加します。
+
+### Claude Code（`~/.claude/settings.json`）
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook claude" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook claude" }] }],
+    "PreToolUse": [{ "matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "labmemo hook claude" }] }],
+    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "labmemo hook claude" }] }]
+  }
+}
+```
+
+### Codex CLI（`~/.codex/hooks.json`）
+
+同梱の `hooks/codex.json` を使うか、`SessionStart`・`UserPromptSubmit`・`PreToolUse`（`apply_patch|edit_file|write_file`）から `labmemo hook codex` を呼び出します。
+
+## 6. 旧形式（v0.1 / v0.2）からの非破壊移行
+
+元のディレクトリには書き込まず、OKF v0.3 バンドルへ変換します。
 
 ```bash
-labmemo join /shared/chem-lab --language ja
-labmemo setup all --apply
+labmemo migrate ~/work/legacy-project --to ~/.labmemo --project legacy-project \
+  --bookshelf ~/legacy-bookshelf --dry-run
+labmemo migrate ~/work/legacy-project --to ~/.labmemo --project legacy-project \
+  --bookshelf ~/legacy-bookshelf
+labmemo check
 ```
 
-Claude Code（`~/.claude/skills/`）・Codex CLI（`~/.agents/skills/`）・Antigravity（`~/.gemini/config/skills.json`）はいずれも `skills/<name>/SKILL.md` 形式を読み込みます。`labmemo setup` は個人設定と非隔離の共用 Vault にある独自 skill を一括リンクし、メンバーが手で作った既存 skill は保護します。複数アカウントの切り替えには `CLAUDE_CONFIG_DIR`・`CODEX_HOME`・`GEMINI_CONFIG_DIR` が利用できます。
-
-## 3. 3 段クリアランス・権限管理・記録の 2 モード昇格
-
-### 空間別 SQLite 分離とクリアランス境界（共用・NDA 利用時）
-
-個人単独利用ではローカル SQLite は 1 つだけで、本節の設定は不要です。`labmemo join` 等で共用または NDA Vault を追加したときのみ、各 Vault の索引が別々のローカル SQLite ファイル（`vault-<space>-<hash>-v2.sqlite`、権限 `0600`）に自動分離され、次の 3 段クリアランスに従って参照範囲を制御します。
-
-1. 個人セッション（`~/work/...`）：`personal` に加え、非隔離の共用 Vault（`chem-lab`）を読み取り専用で横断検索できます。`--depends "chem-lab/mol-prep:D-..."` の依存指定も可能で、`isolated` な NDA Vault の DB は開かれません。共用プロジェクトへ記録するのは、`--space chem-lab` または `chem-lab/mol-prep` の形で Vault を明示したときだけです。
-2. 共用チームセッション（`/shared/chem-lab/...` または `--space chem-lab`）：`chem-lab` のみを検索・更新し、個人の未整理メモが混入しません。共用 Vault の決定 ID は分散 ID（`D-20261225-alice-9f1a`）が既定で、Git ブランチで並行して記録しても連番の取り合いが起きません。
-3. 完全隔離 NDA Vault（`labmemo init --shared /nda/client-x --isolated` で作成し、各メンバーが `labmemo join /nda/client-x` で参加。隔離は参加したアカウントで有効になります）：他空間との双方向の検索・参照・`promote` を遮断し、共同研究データや顧客 NDA データの漏洩を構造的に防ぎます。
-
-### POSIX / Git 権限と 2 モードの `labmemo promote`
-
-権限管理には独自の序列ファイルを作らず、OS の POSIX 権限と Git の PR レビューを使います。個人領域は `0700`、フラットなチームは `02775`/`0664`、管理者承認制の研究室は正本 `02755` ＋ sticky `03775` の `inbox/` で運用できます。`labmemo init --shared` が Vault の初期権限を設定し、その後 `labmemo` は既存のファイルとディレクトリの権限を変更しません。新規のファイルとディレクトリは親ディレクトリの権限に従うため、管理者は `chmod -R g-w <project>` でプロジェクトごとに書き込みを絞れます。Vault のグループは、親ディレクトリに setgid が無ければ作成したアカウントのグループになるため、`chgrp -R <group> /shared/chem-lab` でチームのグループに変更します。
-
-個人で検証した決定・知見・本棚資料・プロジェクトを共用 Vault へ移す際、`promote` はプロジェクト内の絶対パスを相対パスへ変換し、API キー等の秘密情報・私的ホームパス・クリアランス違反を検査します。
+## 7. 保守とアンインストール
 
 ```bash
-# モード 1（既定）：共用 Vault の inbox/ へ提案バンドルを出力（まず確認、--apply で出力）
-labmemo promote solubility-qsar:D3 --to chem-lab --project virtual-screen
-labmemo promote solubility-qsar:D3 --to chem-lab --project virtual-screen --apply
-
-# 管理者が保留中の提案一覧を確認し、承認して正本へ反映
-labmemo promote --to chem-lab --list
-labmemo promote --to chem-lab --accept 20261225_alice_Scaffold-split_4f2a91c03b7d5e68 --apply
-
-# モード 2（--direct）：書込権限を持つメンバーやフラットなチームで正本へ即時反映
-labmemo promote solubility-qsar --to chem-lab --direct --apply
+labmemo check --tidy           # 前月以前の log.md 退避予定を表示
+labmemo check --tidy --apply   # 実際に log/YYYY-MM.md へ移動
+pip uninstall labmemo          # Markdown バンドルはプレーンファイルのまま残ります
 ```
-
-## 4. 正本 Markdown 書式と拡張可能な本棚
-
-### `AGENTS.md`・`DECISIONS.md`・`LOG.md` の構成
-
-各プロジェクトは 3 つの Markdown ファイルで構成されます（日英どちらの見出しも自動認識します）。
-
-```markdown
-# solubility-qsar — 決定
-
-## 評価プロトコル
-D3 2026-12-25 · [骨格分割での評価] テスト評価には Bemis-Murcko 骨格分割を使う · "評価は骨格分割で統一して"
-  - replaces: D1
-  - depends: chem-lab/mol-prep:D-20261220-bob-4c1e
-  - evidence: runs/split-check/README.md 表1（random RMSE 0.48 vs scaffold RMSE 0.61 logS; 10.1021/jm9602928）
-  - reopen_when: 単一骨格内の SAR 補間のみを評価する場合
-  - by: alice
-```
-
-属性はインデント箇条書きで保持されるため、化学式（`DFT-D3(BJ)`）や括弧・セミコロンをそのまま記述できます。項目の続きは、字下げした行に書けます。`AGENTS.md` は `##` の見出しで読み分けます。目的（`目的`、`概要`、`Purpose`）、現状（`現状`、`State`、`Status`）、今後の作業（`今後の作業`、`課題`、`Open work`、`To-do`）、制約（`制約`、`Constraints`、`Rules`）です。最初の見出しのダッシュより後ろ（`# mol-prep — SMILES の標準化と脱塩`）は、参照の行に表示する説明になります。`LOG.md` の項目は `## <日付>` の見出しで始まり、次の見出しで終わります。コードブロックの中の見出しは本文として扱います。置き換えた旧決定は `log/decisions_replaced.md` へ移動し、前提が失効した決定には `check-premise` が付きます。`〔保留〕`（`[Pending]`）を付けた決定は保留として扱い、有効な決定の一覧に含めず、置き換えも行いません。`LOG.md` の incident に記録する `対象:`（`On:`）はプロジェクト相対パス（`scripts/featurize.py`）で保存されるため、別メンバーの環境でも同じファイルを編集・実行する直前に指示が出ます。
-
-### 本棚の既定 6 区分と任意のカスタム区分追加
-
-`labmemo record shelf` は次の既定 6 区分を備えるほか、`--type <任意の区分名>`（英小文字・数字・ハイフン・アンダースコア）を渡すだけで新しい区分を自由に追加できます。
-
-| 区分 | 想定する資料 |
-|---|---|
-| `paper` | 学術論文・プレプリント |
-| `thesis` | 博論・修論・卒論（学位論文） |
-| `slides` | 学会発表・講演・進捗報告のスライド |
-| `poster` | 学会ポスター（A0 `.pptx`・`.pdf` 等） |
-| `document` | レポート・ゼミ資料・短めの報告書 |
-| `form` | 事務資料・各種申請書・奨学金や研究費（科研費・学振等）の申請書・実験 SOP・機器マニュアル |
-| `<任意の区分>` | `--type grant`・`--type protocol`・`--type patent` など任意の区分名（`config.json` の `"shelf_types"` への記載も可） |
-
-```bash
-labmemo record shelf ~/talks/qsar-seminar.pptx --type slides --title "QSAR分割ゼミ発表" --summary "スライド4で骨格リークを比較"
-labmemo record shelf ~/posters/icbbs-a0.pptx --type poster --title "ICBBS学会ポスター"
-labmemo record shelf ~/grants/jsps-dc2.docx --type grant --title "学振DC2申請書"
-labmemo --space chem-lab record shelf /nas/theses/smith-phd-2026.pdf --type thesis --title "Smith博論" --external-only
-labmemo search "骨格リーク" -k shelf
-```
-
-登録時に標準ライブラリだけで `.pptx`（スライド番号と発表ノート）・`.docx`・`.xlsx`（シート名とセル）・`.html`・`.md` の本文を `.pages/<stem>.txt` へ自動抽出します（`pypdf` 導入時は `.pdf` も抽出）。Git で Vault を共有する場合、`--external-only` を付けると重い PDF や PPTX 原本を NAS 等に置いたまま、軽量な `SUMMARY.md` と抽出テキストだけをリポジトリで共有できます。
-
-### 場面別規則（`scenes.tsv`）
-
-6 列の `scenes.tsv`（`場面名`・`prompt正規表現`・`コマンド正規表現`・`対象glob`・`対象範囲`・`規則ファイル.md#節名`）を置くと、該当する作業に入った時点で、最後の列が指す節（`#節名` を省いた場合は `## 必須`／`## Required` の節）を hook が提示します（見本は [../examples/RULES.md](../examples/RULES.md) と [../examples/config.example.json](../examples/config.example.json)）。
-
-## 5. 定期保守と安全な解除手順
-
-`labmemo check --tidy` を実行すると、前月以前の `LOG.md` 項目の `log/YYYY-MM.md` への月次移動、8 KB を超えた `AGENTS.md` の古い未参照 `現状` 行の移動、本棚に追加された資料の本文抽出、7 日以上未参照のローカル SQLite ファイルの掃除を一括で行います。
-
-個人や共用 Vault の Markdown 記録を一切消さずに、クライアントの hook 登録と `labmemo` 管理下の skill リンクだけを解除するには次を実行します。
-
-```bash
-labmemo setup all --uninstall --apply
-uv tool uninstall labmemo
-```
-
-解除の後も、`labmemo` のディレクトリが 2 つ残ります。索引した記録の写しであるローカルの索引ファイル（`LABMEMO_CACHE_DIR`、または一時ディレクトリの `labmemo-<uid>`）と、セッションの状態ファイル（`~/.local/state/labmemo`）です。写しも消す場合は、この 2 つを削除します。

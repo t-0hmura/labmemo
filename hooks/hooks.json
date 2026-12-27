@@ -29,7 +29,17 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/labmemo\" hook claude"
           }
         ],
-        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit"
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit"
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/labmemo\" hook claude"
+          }
+        ]
       }
     ]
   }

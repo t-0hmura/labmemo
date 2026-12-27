@@ -1,0 +1,509 @@
+"""Single local SQLite (WAL + FTS5 + logs + edges + path_rules + bookshelf assets) cache for OKF bundles."""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import fnmatch
+import os
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any, Iterator
+
+from .config import BundleConfig, LabmemoConfig, ensure_private_dir
+from .okf import infer_project_from_rel, parse_concept_file, parse_log_entries, resolve_okf_path
+from .text import ARXIV_RE, DOI_RE, fts_query, fts_tokens, short_hash, snippet
+
+SCHEMA_VERSION = 3
+
+_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS files (
+    bundle TEXT NOT NULL, rel_path TEXT NOT NULL, mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL,
+    PRIMARY KEY (bundle, rel_path)
+);
+CREATE TABLE IF NOT EXISTS concepts (
+    uid TEXT PRIMARY KEY, bundle TEXT NOT NULL, project TEXT NOT NULL, concept_id TEXT NOT NULL,
+    rel_path TEXT NOT NULL, abs_path TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
+    description TEXT NOT NULL, resource TEXT NOT NULL, tags TEXT NOT NULL, status TEXT NOT NULL,
+    superseded_by TEXT NOT NULL, stale_after TEXT NOT NULL, trust_tier TEXT NOT NULL,
+    is_stale INTEGER NOT NULL, quote TEXT NOT NULL, reopen_when TEXT NOT NULL,
+    rule TEXT NOT NULL, error_substr TEXT NOT NULL, body TEXT NOT NULL, mtime_ns INTEGER NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS concepts_fts USING fts5(
+    uid UNINDEXED, title_tok, body_tok, tokenize='unicode61'
+);
+CREATE TABLE IF NOT EXISTS assets (
+    uid TEXT PRIMARY KEY, bundle TEXT NOT NULL, concept_uid TEXT NOT NULL, rel_path TEXT NOT NULL,
+    abs_path TEXT NOT NULL, content TEXT NOT NULL, mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(uid UNINDEXED, tokens, tokenize='unicode61');
+CREATE TABLE IF NOT EXISTS log_entries (
+    uid TEXT PRIMARY KEY, bundle TEXT NOT NULL, project TEXT NOT NULL, rel_path TEXT NOT NULL,
+    abs_path TEXT NOT NULL, date_str TEXT NOT NULL, kind TEXT NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS log_entries_fts USING fts5(uid UNINDEXED, tokens, tokenize='unicode61');
+CREATE TABLE IF NOT EXISTS edges (src_uid TEXT NOT NULL, dst_ref TEXT NOT NULL, kind TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_edges_src ON edges(src_uid);
+CREATE INDEX IF NOT EXISTS idx_edges_dst ON edges(dst_ref);
+CREATE TABLE IF NOT EXISTS path_rules (
+    concept_uid TEXT NOT NULL, bundle TEXT NOT NULL, project TEXT NOT NULL, type TEXT NOT NULL,
+    pattern TEXT NOT NULL, rule TEXT NOT NULL, error_substr TEXT NOT NULL, title TEXT NOT NULL, abs_path TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_concepts_proj ON concepts(bundle, project, type, status);
+CREATE INDEX IF NOT EXISTS idx_logs_file ON log_entries(bundle, rel_path);
+"""
+
+
+def _is_log_file(rel_parts: tuple[str, ...]) -> bool:
+    if not rel_parts:
+        return False
+    name = rel_parts[-1]
+    if name == "log.md":
+        return True
+    return len(rel_parts) >= 2 and rel_parts[-2] == "log" and bool(re.match(r"^\d{4}-\d{2}\.md$", name))
+
+
+class MemoIndex:
+    """Host-local disposable SQLite index built strictly from OKF bundles."""
+
+    def __init__(self, cfg: LabmemoConfig) -> None:
+        self.cfg = cfg
+        ensure_private_dir(cfg.cache_dir)
+        key = "|".join(sorted(f"{b.name}:{b.path}" for b in cfg.bundles)) or "empty"
+        self.db_path = cfg.cache_dir / f"okf-{short_hash(key, 12)}-v{SCHEMA_VERSION}.sqlite"
+        self._lock_path = cfg.cache_dir / f"okf-{short_hash(key, 12)}-v{SCHEMA_VERSION}.lock"
+        self.conn = self._open()
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        with open(self._lock_path, "a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    def _open(self) -> sqlite3.Connection:
+        with self._locked():
+            conn = sqlite3.connect(str(self.db_path), timeout=15.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=15000")
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            with contextlib.suppress(OSError):
+                os.chmod(self.db_path, 0o600)
+            try:
+                ver = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+                if not ver or ver["value"] != str(SCHEMA_VERSION):
+                    raise sqlite3.DatabaseError("schema mismatch")
+            except sqlite3.DatabaseError:
+                conn.close()
+                for suffix in ("", "-wal", "-shm"):
+                    with contextlib.suppress(OSError):
+                        Path(str(self.db_path) + suffix).unlink()
+                conn = sqlite3.connect(str(self.db_path), timeout=15.0)
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA busy_timeout=15000")
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                conn.executescript(_SCHEMA_SQL)
+                conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)", (str(SCHEMA_VERSION),))
+                conn.commit()
+            return conn
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def __enter__(self) -> MemoIndex:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
+    def sync(self) -> dict[str, int]:
+        with self._locked():
+            return self._sync_locked()
+
+    def _sync_locked(self) -> dict[str, int]:
+        updated = removed = 0
+        active_bundles = {b.name: b for b in self.cfg.bundles}
+        existing = {r["bundle"] for r in self.conn.execute("SELECT DISTINCT bundle FROM files")}
+        for gone in existing - set(active_bundles):
+            self._purge_bundle(gone)
+
+        for bundle in self.cfg.bundles:
+            if not bundle.path.is_dir():
+                continue
+            cached = {
+                r["rel_path"]: (r["mtime_ns"], r["size"])
+                for r in self.conn.execute("SELECT rel_path, mtime_ns, size FROM files WHERE bundle=?", (bundle.name,))
+            }
+            seen: set[str] = set()
+            for p in sorted(bundle.path.rglob("*")):
+                if p.is_dir():
+                    continue
+                rel_obj = p.relative_to(bundle.path)
+                if any(part.startswith(".") for part in rel_obj.parts):
+                    continue
+                rel = rel_obj.as_posix()
+                is_log = _is_log_file(rel_obj.parts)
+                is_md = p.suffix.lower() == ".md" and p.name != "index.md" and not is_log
+                is_asset = p.name == "pages.txt" or (p.suffix.lower() == ".txt" and rel.startswith("bookshelf/"))
+                if not is_md and not is_asset and not is_log:
+                    continue
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                seen.add(rel)
+                if cached.get(rel) == (st.st_mtime_ns, st.st_size):
+                    continue
+                if is_log:
+                    self._upsert_log(bundle, p, rel, st.st_mtime_ns, st.st_size)
+                elif is_md:
+                    self._upsert_concept(bundle, p, rel, st.st_mtime_ns, st.st_size)
+                else:
+                    self._upsert_asset(bundle, p, rel, st.st_mtime_ns, st.st_size)
+                updated += 1
+            for stale_rel in set(cached) - seen:
+                self._delete_file(bundle.name, stale_rel)
+                removed += 1
+        self.conn.commit()
+        return {"updated": updated, "removed": removed}
+
+    def _purge_bundle(self, bname: str) -> None:
+        for (u,) in self.conn.execute("SELECT uid FROM concepts WHERE bundle=?", (bname,)).fetchall():
+            self.conn.execute("DELETE FROM concepts_fts WHERE uid=?", (u,))
+            self.conn.execute("DELETE FROM edges WHERE src_uid=?", (u,))
+            self.conn.execute("DELETE FROM path_rules WHERE concept_uid=?", (u,))
+        for (u,) in self.conn.execute("SELECT uid FROM assets WHERE bundle=?", (bname,)).fetchall():
+            self.conn.execute("DELETE FROM assets_fts WHERE uid=?", (u,))
+        for (u,) in self.conn.execute("SELECT uid FROM log_entries WHERE bundle=?", (bname,)).fetchall():
+            self.conn.execute("DELETE FROM log_entries_fts WHERE uid=?", (u,))
+        for tbl in ("concepts", "assets", "log_entries", "files"):
+            self.conn.execute(f"DELETE FROM {tbl} WHERE bundle=?", (bname,))
+
+    def _delete_file(self, bname: str, rel: str) -> None:
+        for (lu,) in self.conn.execute("SELECT uid FROM log_entries WHERE bundle=? AND rel_path=?", (bname, rel)).fetchall():
+            self.conn.execute("DELETE FROM log_entries_fts WHERE uid=?", (lu,))
+        self.conn.execute("DELETE FROM log_entries WHERE bundle=? AND rel_path=?", (bname, rel))
+        uid = f"{bname}:{rel[:-3]}" if rel.endswith(".md") else f"{bname}:asset:{rel}"
+        for sql in (
+            "DELETE FROM concepts WHERE uid=?",
+            "DELETE FROM concepts_fts WHERE uid=?",
+            "DELETE FROM edges WHERE src_uid=?",
+            "DELETE FROM path_rules WHERE concept_uid=?",
+            "DELETE FROM assets WHERE uid=?",
+            "DELETE FROM assets_fts WHERE uid=?",
+        ):
+            self.conn.execute(sql, (uid,))
+        self.conn.execute("DELETE FROM files WHERE bundle=? AND rel_path=?", (bname, rel))
+
+    def _upsert_log(self, bundle: BundleConfig, path: Path, rel: str, mtime_ns: int, size: int) -> None:
+        self._delete_file(bundle.name, rel)
+        self.conn.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (bundle.name, rel, mtime_ns, size))
+        proj = infer_project_from_rel(rel)
+        for item in parse_log_entries(path):
+            uid = f"{bundle.name}:log:{rel}:{item['line_no']}"
+            self.conn.execute(
+                "INSERT INTO log_entries VALUES(?,?,?,?,?,?,?,?,?)",
+                (uid, bundle.name, proj, rel, str(path), item["date"], item["kind"], item["line_no"], item["text"]),
+            )
+            self.conn.execute(
+                "INSERT INTO log_entries_fts VALUES(?,?)",
+                (uid, fts_tokens(f"{proj} {item['date']} {item['kind']} {item['text']}")),
+            )
+
+    def _upsert_concept(self, bundle: BundleConfig, path: Path, rel: str, mtime_ns: int, size: int) -> None:
+        doc = parse_concept_file(bundle.name, bundle.path, path)
+        uid = f"{bundle.name}:{rel[:-3]}"
+        self._delete_file(bundle.name, rel)
+        self.conn.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (bundle.name, rel, mtime_ns, size))
+        if doc is None:
+            return
+        self.conn.execute(
+            "INSERT INTO concepts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                uid, doc.bundle, doc.project, doc.concept_id, doc.rel_path, str(doc.path),
+                doc.type, doc.title, doc.description, doc.resource, ",".join(doc.tags),
+                doc.status, doc.superseded_by, doc.stale_after, doc.trust_tier,
+                1 if doc.is_stale else 0, doc.quote, doc.reopen_when, doc.rule, doc.error_substr,
+                doc.body, mtime_ns,
+            ),
+        )
+        title_tok = fts_tokens(" ".join([doc.title, doc.description, doc.project, doc.concept_id, " ".join(doc.tags), doc.resource]))
+        body_tok = fts_tokens(" ".join([doc.body, doc.quote, doc.rule, doc.reopen_when]))
+        self.conn.execute("INSERT INTO concepts_fts VALUES(?,?,?)", (uid, title_tok, body_tok))
+
+        edges: set[tuple[str, str]] = set()
+        for lk in doc.links:
+            if dst := self._normalize_ref(bundle, path, lk):
+                edges.add((dst, "link"))
+        for dep in doc.depends:
+            if dst := self._normalize_ref(bundle, path, dep):
+                edges.add((dst, "depends"))
+        if doc.superseded_by:
+            if dst := self._normalize_ref(bundle, path, doc.superseded_by):
+                edges.add((dst, "supersedes"))
+        for src in doc.sources:
+            if res := str(src.get("resource") or "").strip():
+                edges.add((self._normalize_ref(bundle, path, res) or res, "source"))
+        if doc.resource:
+            edges.add((doc.resource, "resource"))
+        full = f"{doc.resource} {doc.body} " + " ".join(str(s.get("resource", "")) for s in doc.sources)
+        for m in DOI_RE.finditer(full):
+            edges.add((m.group(0).rstrip(".,;)"), "doi"))
+        for m in ARXIV_RE.finditer(full):
+            edges.add((f"arxiv:{m.group(1)}", "arxiv"))
+        for dst, kind in edges:
+            self.conn.execute("INSERT INTO edges VALUES(?,?,?)", (uid, dst, kind))
+
+        if doc.status != "deprecated" and (doc.on_paths or doc.error_substr):
+            rule_text = doc.rule or doc.description or doc.title
+            for pat in doc.on_paths or [""]:
+                self.conn.execute(
+                    "INSERT INTO path_rules VALUES(?,?,?,?,?,?,?,?,?)",
+                    (uid, doc.bundle, doc.project, doc.type, pat, rule_text, doc.error_substr, doc.title, str(doc.path)),
+                )
+
+    def _upsert_asset(self, bundle: BundleConfig, path: Path, rel: str, mtime_ns: int, size: int) -> None:
+        uid = f"{bundle.name}:asset:{rel}"
+        self._delete_file(bundle.name, rel)
+        self.conn.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (bundle.name, rel, mtime_ns, size))
+        content = path.read_text(encoding="utf-8", errors="replace")
+        parent_concept = path.parent.with_suffix(".md")
+        concept_uid = (
+            f"{bundle.name}:{parent_concept.relative_to(bundle.path).as_posix()[:-3]}"
+            if parent_concept.is_file()
+            else f"{bundle.name}:{path.parent.relative_to(bundle.path).as_posix()}"
+        )
+        self.conn.execute(
+            "INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)",
+            (uid, bundle.name, concept_uid, rel, str(path), content, mtime_ns, size),
+        )
+        self.conn.execute("INSERT INTO assets_fts VALUES(?,?)", (uid, fts_tokens(content)))
+
+    def _normalize_ref(self, bundle: BundleConfig, src_file: Path, raw: str) -> str:
+        s = raw.strip()
+        if not s:
+            return ""
+        if ":" in s and not re.match(r"^(?:https?|file|mailto):", s, re.I):
+            bname, rest = s.split(":", 1)
+            rc = rest.strip().lstrip("/")
+            return f"{bname.strip()}:{rc[:-3] if rc.endswith('.md') else rc}"
+        resolved, kind = resolve_okf_path(bundle.path, src_file, s)
+        if kind == "in-bundle" and resolved is not None:
+            rel = resolved.relative_to(bundle.path).as_posix()
+            return f"{bundle.name}:{rel[:-3] if rel.endswith('.md') else rel}"
+        return s
+
+    def search(
+        self,
+        query: str,
+        *,
+        bundle: str = "",
+        project: str = "",
+        types: list[str] | None = None,
+        status: str = "active",
+        shelf_only: bool = False,
+        include_logs: bool = True,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        where = ["1=1"]
+        params: list[Any] = []
+        if bundle:
+            where.append("c.bundle = ?")
+            params.append(bundle)
+        if project:
+            where.append("c.project = ?")
+            params.append(project)
+        if shelf_only:
+            where.append("c.rel_path LIKE 'bookshelf/%'")
+        if types:
+            low = [t.lower() for t in types]
+            where.append(f"lower(c.type) IN ({','.join('?' for _ in low)})")
+            params.extend(low)
+        if status == "active":
+            where.append("c.status != 'deprecated'")
+        elif status != "all":
+            where.append("c.status = ?")
+            params.append(status)
+
+        expr = fts_query(query, require_all=True) or fts_query(query, require_all=False)
+        results: list[dict[str, Any]] = []
+        if expr:
+            sql = (
+                f"SELECT c.*, bm25(concepts_fts, 2.0, 1.0) AS score FROM concepts_fts "
+                f"JOIN concepts c ON c.uid = concepts_fts.uid WHERE concepts_fts MATCH ? AND {' AND '.join(where)} "
+                f"ORDER BY score ASC LIMIT ?"
+            )
+            rows = self.conn.execute(sql, [expr, *params, limit]).fetchall()
+            if not rows and " AND " in expr:
+                rows = self.conn.execute(sql, [fts_query(query, require_all=False), *params, limit]).fetchall()
+            for r in rows:
+                d = dict(r)
+                d["snippet"] = d["description"] or snippet(r["body"], query)
+                if query and d["description"] and query.lower() not in d["description"].lower():
+                    d["snippet"] = snippet(r["body"] or d["description"], query)
+                d["match_source"] = "concept"
+                results.append(d)
+
+            # Bookshelf extracted text (pages.txt)
+            if len(results) < limit and not project:
+                aw = ["1=1"]
+                ap: list[Any] = [expr]
+                if bundle:
+                    aw.append("a.bundle = ?")
+                    ap.append(bundle)
+                if types:
+                    low = [t.lower() for t in types]
+                    aw.append(f"(c.type IS NULL OR lower(c.type) IN ({','.join('?' for _ in low)}))")
+                    ap.extend(low)
+                asql = (
+                    f"SELECT a.*, c.title AS c_title, c.type AS c_type, c.abs_path AS c_abs, c.trust_tier AS c_trust, "
+                    f"bm25(assets_fts) AS score FROM assets_fts JOIN assets a ON a.uid = assets_fts.uid "
+                    f"LEFT JOIN concepts c ON c.uid = a.concept_uid WHERE assets_fts MATCH ? AND {' AND '.join(aw)} "
+                    f"ORDER BY score ASC LIMIT ?"
+                )
+                arows = self.conn.execute(asql, [*ap, limit]).fetchall()
+                if not arows and " AND " in expr:
+                    arows = self.conn.execute(asql, [fts_query(query, require_all=False), *ap[1:], limit]).fetchall()
+                seen = {r["uid"] for r in results}
+                for ar in arows:
+                    if ar["concept_uid"] in seen:
+                        continue
+                    snip = snippet(ar["content"], query)
+                    page = None
+                    if m_pg := re.search(r"(?:\[Page (\d+)\]|\[Slide (\d+)\]|=== Page (\d+) ===)", snip):
+                        page = int(m_pg.group(1) or m_pg.group(2) or m_pg.group(3))
+                    results.append(
+                        {
+                            "uid": ar["concept_uid"], "bundle": ar["bundle"], "project": "",
+                            "rel_path": ar["rel_path"], "type": ar["c_type"] or "Paper",
+                            "title": ar["c_title"] or Path(ar["rel_path"]).parent.name,
+                            "description": "", "abs_path": ar["c_abs"] or ar["abs_path"],
+                            "asset_path": ar["abs_path"], "status": "stable",
+                            "trust_tier": ar["c_trust"] or "unverified", "page": page,
+                            "snippet": snip, "match_source": "asset", "score": ar["score"],
+                        }
+                    )
+
+            # Log entries (zero-loss safety net for items kept in log.md)
+            if include_logs and not shelf_only and not types and len(results) < limit:
+                lw = ["1=1"]
+                lp: list[Any] = [expr]
+                if bundle:
+                    lw.append("l.bundle = ?")
+                    lp.append(bundle)
+                if project:
+                    lw.append("l.project = ?")
+                    lp.append(project)
+                lsql = (
+                    f"SELECT l.*, bm25(log_entries_fts) AS score FROM log_entries_fts "
+                    f"JOIN log_entries l ON l.uid = log_entries_fts.uid WHERE log_entries_fts MATCH ? AND {' AND '.join(lw)} "
+                    f"ORDER BY l.date_str DESC, score ASC LIMIT ?"
+                )
+                lrows = self.conn.execute(lsql, [*lp, limit]).fetchall()
+                if not lrows and " AND " in expr:
+                    lrows = self.conn.execute(lsql, [fts_query(query, require_all=False), *lp[1:], limit]).fetchall()
+                for lr in lrows:
+                    results.append(
+                        {
+                            "uid": lr["uid"], "bundle": lr["bundle"], "project": lr["project"],
+                            "rel_path": f"{lr['rel_path']}:{lr['line_no']}", "type": f"Log:{lr['kind']}",
+                            "title": f"{lr['date_str']} {lr['kind']}", "description": lr["text"],
+                            "abs_path": f"{lr['abs_path']}:{lr['line_no']}", "status": "stable",
+                            "trust_tier": "log", "snippet": snippet(lr["text"], query),
+                            "match_source": "log", "score": lr["score"],
+                        }
+                    )
+        else:
+            sql = f"SELECT c.* FROM concepts c WHERE {' AND '.join(where)} ORDER BY c.mtime_ns DESC LIMIT ?"
+            for r in self.conn.execute(sql, [*params, limit]).fetchall():
+                d = dict(r)
+                d["snippet"] = snippet(r["description"] or r["body"], "")
+                d["match_source"] = "concept"
+                results.append(d)
+        return results[:limit]
+
+    def get_concept(self, ref: str) -> dict[str, Any] | None:
+        clean = ref.strip().lstrip("/")
+        if clean.endswith(".md"):
+            clean = clean[:-3]
+        row = self.conn.execute(
+            "SELECT * FROM concepts WHERE uid=? OR concept_id=? OR abs_path=? OR rel_path=? LIMIT 1",
+            (clean, clean, ref.strip(), ref.strip().lstrip("/")),
+        ).fetchone()
+        if row:
+            return dict(row)
+        row2 = self.conn.execute(
+            "SELECT * FROM concepts WHERE concept_id LIKE ? ORDER BY status='deprecated', mtime_ns DESC LIMIT 1",
+            (f"%/{Path(clean).name}",),
+        ).fetchone()
+        return dict(row2) if row2 else None
+
+    def dependents(self, ref: str) -> list[dict[str, Any]]:
+        cur = self.get_concept(ref)
+        target = cur["uid"] if cur else ref.strip()
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.* FROM edges e JOIN concepts c ON c.uid=e.src_uid "
+            "WHERE e.dst_ref=? AND e.kind IN ('depends','link') AND c.status!='deprecated' ORDER BY c.uid",
+            (target,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def broken_premises(self, bundle: str = "") -> list[dict[str, Any]]:
+        where = ["e.kind='depends'", "src.status!='deprecated'", "dst.status='deprecated'"]
+        params: list[Any] = []
+        if bundle:
+            where.append("src.bundle=?")
+            params.append(bundle)
+        rows = self.conn.execute(
+            f"SELECT src.uid AS dependent_uid, src.title AS dependent_title, src.abs_path AS dependent_path, "
+            f"dst.uid AS premise_uid, dst.superseded_by AS superseded_by "
+            f"FROM edges e JOIN concepts src ON src.uid=e.src_uid JOIN concepts dst ON dst.uid=e.dst_ref "
+            f"WHERE {' AND '.join(where)}",
+            params,
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def refs_cites(self, ref: str) -> list[dict[str, Any]]:
+        cur = self.get_concept(ref)
+        if not cur:
+            return []
+        return [
+            dict(r)
+            for r in self.conn.execute("SELECT dst_ref, kind FROM edges WHERE src_uid=? ORDER BY kind, dst_ref", (cur["uid"],)).fetchall()
+        ]
+
+    def rules_for_path(self, target_path: str, *, bundle: str = "", error_text: str = "") -> list[dict[str, Any]]:
+        norm = target_path.replace("\\", "/").strip()
+        name = Path(norm).name if norm else ""
+        where = ["1=1"]
+        params: list[Any] = []
+        if bundle:
+            where.append("bundle = ?")
+            params.append(bundle)
+        matched: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for r in self.conn.execute(f"SELECT * FROM path_rules WHERE {' AND '.join(where)}", params).fetchall():
+            pat = (r["pattern"] or "").replace("\\", "/").strip()
+            err_sub = (r["error_substr"] or "").strip()
+            hit = False
+            if pat and norm and (
+                norm == pat
+                or norm.endswith("/" + pat)
+                or norm.startswith(pat.rstrip("/") + "/")
+                or pat in norm
+                or fnmatch.fnmatch(norm, pat)
+                or (name and fnmatch.fnmatch(name, pat))
+            ):
+                hit = True
+            if err_sub and error_text and err_sub.lower() in error_text.lower():
+                hit = True
+            if hit and r["concept_uid"] not in seen:
+                seen.add(r["concept_uid"])
+                matched.append(dict(r))
+        return matched

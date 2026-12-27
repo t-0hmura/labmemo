@@ -1,21 +1,26 @@
-"""Entry point for ``python -m labmemo`` with zero-overhead fast hook dispatch."""
+"""Fast CLI entrypoint: dispatches ``labmemo hook`` without loading full CLI modules."""
 
 from __future__ import annotations
 
 import sys
 
 
-def _fast_main() -> int:
-    from .hook import run_hook_cli, split_global_options
+def _fast_main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "hook" and not any(a in ("-h", "--help") for a in args[1:]):
+        from .hook import fast_hook_main
 
-    argv = sys.argv[1:]
-    i, cfg, sp = split_global_options(argv)
-    rest = argv[i:]
-    if len(rest) == 2 and rest[0] == "hook" and rest[1] in ("claude", "codex", "agy"):
-        return run_hook_cli(rest[1], config_path=cfg, space=sp)
+        rc = fast_hook_main(args[1:])
+        if argv is None:
+            raise SystemExit(rc)
+        return rc
+
     from .cli import main
 
-    return main(argv)
+    rc = main(args)
+    if argv is None:
+        raise SystemExit(rc)
+    return rc
 
 
 if __name__ == "__main__":
