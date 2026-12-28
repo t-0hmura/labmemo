@@ -1,10 +1,10 @@
-# `labmemo` skill v0.3.1
+# `labmemo` skill v0.3.2
 
 [![License](https://img.shields.io/github/license/t-0hmura/labmemo)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest)
 
 [English](README.md) | 日本語
 
-研究チームで運用されている**AIエージェント**が、共用の、**プロジェクトをまたぐメモリ**（決定・規則・ノウハウ・資料）を**記録・想起**するための**skill**です。あるプロジェクトで作業するエージェントが、ほかのプロジェクトで決めたこと、試したこと、読んだ資料を調べられます。個人でも、研究室や10人規模までの研究チームでOpen Knowledge Format（OKF v0.3）のMarkdownバンドルを共有しても使えます。
+研究チームで運用されている**AIエージェント**が、共用の、**プロジェクトをまたぐメモリ**（決定・規則・ノウハウ・資料）を**記録・想起**するための**skill**です。あるプロジェクトで作業するエージェントが、ほかのプロジェクトで決めたこと、試したこと、読んだ資料を調べられます。個人で使うことも、研究室や10人規模までの研究チームで[Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/okf)のMarkdownバンドルを共有して使うこともできます。
 
 研究プロジェクトの自律実行に向けて、次の3つの柱を備えます。
 
@@ -21,33 +21,33 @@ labmemoは、CLI、skill、およびClaude Code・Codex CLI・Antigravity（`agy
 
 方針やパラメータを選ぶ前に、エージェントがプロジェクト・本棚本文・作業履歴を横断検索し、ファイル全文ではなく2行の要約一覧で要否を判断します。
 
-> ほかのプロジェクトではデータ分割をどう決めましたか？
+> ほかのプロジェクトでは反応溶媒をどう決めましたか？
 
 ```bash
-labmemo search "Bemis-Murcko scaffold"
+labmemo search "water solvent 298 K"
 ```
 
 ```text
-[Decision] /home/alice/.labmemo/projects/solubility-qsar/decisions/eval/use-bemis-murcko-scaffold-split.md | Use Bemis-Murcko scaffold split (stable, human-reviewed)
-  Use Bemis-Murcko scaffold split rather than random split for test evaluation.
+[Decision] /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/measure-reaction-rates-in-water-at-298-k.md | Measure reaction rates in water at 298 K (stable, human-reviewed)
+  Measure reaction rates in water at 298 K rather than ethanol.
 ```
 
 ---
 
 何かを決めると、エージェントがユーザーの言葉の原文・前提・根拠とともにOKF v0.3のMarkdownファイルへ記録し、`index.md` と `log.md` を更新します。既存の決定を置き換えたときは、前提として依存している別の有効な決定を知らせます。
 
-> 評価は Bemis-Murcko の骨格分割で統一して
+> 反応速度の測定は 298 K の水溶媒で統一して
 
 ```bash
-labmemo record decide solubility-qsar \
-  "テスト評価にはランダム分割でなく Bemis-Murcko 骨格分割を使う。" \
-  "評価は Bemis-Murcko の骨格分割で統一して" \
-  --topic eval --title "骨格分割での評価" \
-  --evidence "runs/split-check/README.md 表1（RMSE 0.48 vs 0.61 logS）" --verified
+labmemo record decide catalyst-study \
+  "反応速度の測定はエタノールではなく 298 K の水溶媒で行う。" \
+  "反応速度の測定は 298 K の水溶媒で統一して" \
+  --topic conditions --title "298 K 水溶媒での測定" \
+  --evidence "runs/solvent-check/README.md 表1（収率 92% vs 64%）" --verified
 ```
 
 ```text
-Recorded decision: /home/alice/.labmemo/projects/solubility-qsar/decisions/eval/decision-1a2b3c.md
+Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/298-k.md
 ```
 
 
@@ -65,7 +65,7 @@ pip install "labmemo[pdf]"    # PDF の頁テキスト抽出を追加（pypdf）
 ```bash
 labmemo init --language ja
 mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md
-labmemo project add solubility-qsar --dir ~/work/solubility-qsar --purpose "水溶解度 QSAR 解析"
+labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "触媒反応の速度解析"
 ```
 
 Codex CLI（`~/.agents/skills/labmemo/SKILL.md`）・Antigravity・プラグイン導入、チーム共有（`labmemo init DIR` と `labmemo bundle add DIR`）、極小 hook 設定、旧形式からの移行は[ガイド](docs/guide.ja.md)を参照してください。
@@ -75,9 +75,9 @@ Codex CLI（`~/.agents/skills/labmemo/SKILL.md`）・Antigravity・プラグイ�
 
 エージェントには、たとえば次のように依頼します。
 
-> solubility-qsar の決定として、Bemis-Murcko 骨格で評価することを記録してください。
+> catalyst-study の決定として、反応速度の測定を 298 K の水溶媒で行うことを記録してください。
 
-> ほかのプロジェクトでは、データ分割についてどう決めましたか？
+> ほかのプロジェクトでは、反応溶媒についてどう決めましたか？
 
 > この PDF を本棚に保存して、このプロジェクトとの関わりをメモしてください。
 

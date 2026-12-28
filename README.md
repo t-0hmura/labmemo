@@ -1,10 +1,10 @@
-# `labmemo` skill v0.3.1
+# `labmemo` skill v0.3.2
 
 [![License](https://img.shields.io/github/license/t-0hmura/labmemo)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest)
 
 English | [日本語](README.ja.md)
 
-This **skill** lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules, know-how and documents** **across projects**. An agent working on one project can look up what was decided, tried, or read in another. It works for a single researcher, and for a laboratory or a team of up to about ten people who share an Open Knowledge Format (OKF v0.3) Markdown bundle.
+This **skill** lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules, know-how and documents** **across projects**. An agent working on one project can look up what was decided, tried, or read in another. It works for a single researcher, and for a laboratory or a team of up to about ten people who share an [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/okf) Markdown bundle.
 
 For running research projects autonomously, labmemo provides three pillars:
 
@@ -21,33 +21,33 @@ labmemo includes a CLI, a skill, and minimal read-only hooks for Claude Code, Co
 
 Before choosing a method or parameter, the agent searches across projects, bookshelf pages, and logs and receives compact two-line results instead of whole files.
 
-> What did the other projects decide about data splits?
+> What did the other projects decide about reaction solvents?
 
 ```bash
-labmemo search "Bemis-Murcko scaffold"
+labmemo search "water solvent 298 K"
 ```
 
 ```text
-[Decision] /home/alice/.labmemo/projects/solubility-qsar/decisions/eval/use-bemis-murcko-scaffold-split.md | Use Bemis-Murcko scaffold split (stable, human-reviewed)
-  Use Bemis-Murcko scaffold split rather than random split for test evaluation.
+[Decision] /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/measure-reaction-rates-in-water-at-298-k.md | Measure reaction rates in water at 298 K (stable, human-reviewed)
+  Measure reaction rates in water at 298 K rather than ethanol.
 ```
 
 ---
 
 When you make a decision, the agent records it as an OKF v0.3 Markdown concept with your exact words, premises, and evidence, updates `index.md` and `log.md`, and warns about dependent records when superseding an earlier choice.
 
-> Evaluate generalization on Bemis-Murcko scaffolds.
+> Measure reaction rates in water at 298 K.
 
 ```bash
-labmemo record decide solubility-qsar \
-  "Use Bemis-Murcko scaffold split rather than random split for test evaluation." \
-  "Evaluate generalization on Bemis-Murcko scaffolds." \
-  --topic eval --title "Use Bemis-Murcko scaffold split" \
-  --evidence "runs/split-check/README.md Table 1 (RMSE 0.48 vs 0.61 logS)" --verified
+labmemo record decide catalyst-study \
+  "Measure reaction rates in water at 298 K rather than ethanol." \
+  "Measure reaction rates in water at 298 K." \
+  --topic conditions --title "Measure reaction rates in water at 298 K" \
+  --evidence "runs/solvent-check/README.md Table 1 (yield 92% vs 64%)" --verified
 ```
 
 ```text
-Recorded decision: /home/alice/.labmemo/projects/solubility-qsar/decisions/eval/use-bemis-murcko-scaffold-split.md
+Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/measure-reaction-rates-in-water-at-298-k.md
 ```
 
 
@@ -65,7 +65,7 @@ Initialize your personal bundle (`~/.labmemo/`), link the bundled `SKILL.md` int
 ```bash
 labmemo init
 mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md
-labmemo project add solubility-qsar --dir ~/work/solubility-qsar --purpose "Aqueous solubility QSAR"
+labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "Catalyst reaction kinetics"
 ```
 
 For Codex CLI (`~/.agents/skills/labmemo/SKILL.md`), Antigravity, plugin installation, team sharing (`labmemo init DIR` + `labmemo bundle add DIR`), minimal hooks, and migration, see the [guide](docs/guide.md).
@@ -75,9 +75,9 @@ For Codex CLI (`~/.agents/skills/labmemo/SKILL.md`), Antigravity, plugin install
 
 Ask the agent, for example:
 
-> Record this as a decision of solubility-qsar: evaluate on Bemis-Murcko scaffolds.
+> Record this as a decision of catalyst-study: measure reaction rates in water at 298 K.
 
-> What did the other projects decide about data splits?
+> What did the other projects decide about reaction solvents?
 
 > File this PDF on the bookshelf and note how it bears on this project.
 

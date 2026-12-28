@@ -25,10 +25,10 @@ Plain Open Knowledge Format (OKF v0.3) Markdown files under `~/.labmemo/` (or an
 ## Pull-first recall (run before deciding, editing, or asking)
 ```bash
 labmemo map                                        # list bundles and projects
-labmemo status solubility-qsar                     # 1-screen project index, constraints, recent log
-labmemo search "Bemis-Murcko scaffold"             # 2-line staged results across concepts, bookshelf pages, and logs
-labmemo show projects/solubility-qsar/decisions/eval/scaffold-split.md
-labmemo for-path scripts/featurize.py              # incident prevention rules for a file
+labmemo status catalyst-study                      # 1-screen project index, constraints, recent log
+labmemo search "water solvent 298 K"               # 2-line staged results across concepts, bookshelf pages, and logs
+labmemo show projects/catalyst-study/decisions/conditions/measure-reaction-rates-in-water-at-298-k.md
+labmemo for-path scripts/fit_kinetics.py           # incident prevention rules for a file
 labmemo shelf search "committor" --topic path-sampling
 ```
 Write clear 20-40 char `title` conclusions and searchable `description` lines so search listings work without opening every file.
@@ -36,14 +36,14 @@ Write clear 20-40 char `title` conclusions and searchable `description` lines so
 ## Recording (run in the same turn)
 Ensure the project exists (`labmemo project add <name>`), or target a specific bundle with `--bundle <bundle>` or `<bundle>/<project>`.
 ```bash
-labmemo record decide solubility-qsar "Use Bemis-Murcko scaffold split for test evaluation" "Evaluate on Bemis-Murcko scaffolds" --topic eval --title "Use Bemis-Murcko scaffold split" --evidence "Table 1 (RMSE 0.48 vs 0.61 logS)" --verified
-labmemo record reject solubility-qsar "Random 80/20 split" "Shared scaffolds leak analogs" --reopen-when "evaluating within one congeneric series"
-labmemo record rule solubility-qsar "Never fit feature scalers on test data" --label "Scaler fit" --verified
-labmemo record incident solubility-qsar "Test featurization overwrote training scaler" "--fit ran on test CSV" --on scripts/featurize.py --rule "Pass --scaler train-scaler.json on val/test; never pass --fit." --error "scaler overwrite"
+labmemo record decide catalyst-study "Measure reaction rates in water at 298 K rather than ethanol" "Measure reaction rates in water at 298 K" --topic conditions --title "Measure reaction rates in water at 298 K" --evidence "Table 1 (yield 92% vs 64%)" --verified
+labmemo record reject catalyst-study "Run assays at 310 K" "Catalyst degrades above 305 K" --reopen-when "testing thermostable variants"
+labmemo record rule catalyst-study "Keep raw spectroscopy CSV files read-only; write processed data to derived/" --label "Raw data" --verified
+labmemo record incident catalyst-study "Baseline subtraction overwrote raw absorbance CSV" "--inplace ran on raw_uv.csv" --on scripts/fit_kinetics.py --rule "Write baseline-corrected output to derived/; never pass --inplace on raw/." --error "raw overwrite"
 labmemo record note common "PBS GPU queue tips" "Use select=1:ngpus=1 on gpu queue."
-labmemo record log solubility-qsar Done "Completed scaffold baseline run (RMSE 0.61 logS)"
+labmemo record log catalyst-study Done "Completed 298 K water baseline runs (yield 92%)"
 labmemo record retract common notes/pbs-gpu-queue-tips.md "Queue retired"
-labmemo verify projects/solubility-qsar/decisions/eval/use-bemis-murcko-scaffold-split.md
+labmemo verify projects/catalyst-study/decisions/conditions/measure-reaction-rates-in-water-at-298-k.md
 labmemo shelf add ~/papers/best2005.pdf --topic path-sampling --type paper --title "Best & Hummer 2005" --summary "Committor test for reaction coordinates"
 labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 ```

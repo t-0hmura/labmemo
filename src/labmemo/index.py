@@ -11,11 +11,30 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Iterator
 
-from .config import BundleConfig, LabmemoConfig, ensure_private_dir
-from .okf import MD_LINK_RE, infer_project_from_rel, parse_concept_file, parse_log_entries, resolve_okf_path
-from .text import ARXIV_RE, DOI_RE, fold_accents, fts_query, fts_tokens, normalize, short_hash, slugify, snippet
+from .config import BundleConfig, LabmemoConfig, ensure_private_dir, is_safe_bundle_path
+from .okf import (
+    MD_LINK_RE,
+    infer_project_from_rel,
+    is_bookshelf_asset_file,
+    parse_concept_file,
+    parse_log_entries,
+    resolve_okf_path,
+)
+from .text import (
+    ARXIV_RE,
+    DOI_RE,
+    fold_accents,
+    fts_query,
+    fts_tokens,
+    normalize,
+    shelf_topic_slug,
+    short_hash,
+    slugify,
+    snippet,
+    units,
+)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _PAGE_MARKER_RE = re.compile(r"(?:\[page (\d+)\]|\[slide (\d+)\]|=== page (\d+) ===)", re.I)
 
 
@@ -27,11 +46,15 @@ def _find_page_at(content: str, query: str) -> int | None:
     q_norm = fold_accents(normalize(query))
     pos = -1
     if q_norm:
-        for cand in [q_norm] + [t for t in re.split(r"\s+", q_norm) if t]:
+        cands = [q_norm] + [t for t in re.split(r"\s+", q_norm) if t]
+        cands.extend(sorted((u for u in units(query, include_unigrams=False) if len(u) >= 2), key=len, reverse=True))
+        for cand in dict.fromkeys(cands):
             pos = c_norm.find(cand)
             if pos >= 0:
                 break
-    prefix = c_norm if pos < 0 else c_norm[: pos + 1]
+    if pos < 0:
+        return None
+    prefix = c_norm[: pos + 1]
     last_page: int | None = None
     for m in _PAGE_MARKER_RE.finditer(prefix):
         last_page = int(m.group(1) or m.group(2) or m.group(3))
@@ -107,19 +130,22 @@ class MemoIndex:
 
     def _open(self) -> sqlite3.Connection:
         with self._locked():
-            conn = sqlite3.connect(str(self.db_path), timeout=15.0)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA busy_timeout=15000")
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            with contextlib.suppress(OSError):
-                os.chmod(self.db_path, 0o600)
+            conn: sqlite3.Connection | None = None
             try:
+                conn = sqlite3.connect(str(self.db_path), timeout=15.0)
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA busy_timeout=15000")
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                with contextlib.suppress(OSError):
+                    os.chmod(self.db_path, 0o600)
                 ver = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
                 if not ver or ver["value"] != str(SCHEMA_VERSION):
                     raise sqlite3.DatabaseError("schema mismatch")
             except sqlite3.DatabaseError:
-                conn.close()
+                if conn is not None:
+                    with contextlib.suppress(Exception):
+                        conn.close()
                 for suffix in ("", "-wal", "-shm"):
                     with contextlib.suppress(OSError):
                         Path(str(self.db_path) + suffix).unlink()
@@ -131,6 +157,8 @@ class MemoIndex:
                 conn.executescript(_SCHEMA_SQL)
                 conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)", (str(SCHEMA_VERSION),))
                 conn.commit()
+                with contextlib.suppress(OSError):
+                    os.chmod(self.db_path, 0o600)
             return conn
 
     def close(self) -> None:
@@ -142,12 +170,18 @@ class MemoIndex:
     def __exit__(self, *_: Any) -> None:
         self.close()
 
-    def sync(self) -> dict[str, int]:
+    def sync(self, *, force: bool = False) -> dict[str, int]:
         with self._locked():
-            return self._sync_locked()
+            return self._sync_locked(force=force)
 
-    def _sync_locked(self) -> dict[str, int]:
+    def _sync_locked(self, *, force: bool = False) -> dict[str, int]:
         updated = removed = 0
+        if force:
+            for tbl in (
+                "concepts", "concepts_fts", "assets", "assets_fts",
+                "log_entries", "log_entries_fts", "edges", "path_rules", "files",
+            ):
+                self.conn.execute(f"DELETE FROM {tbl}")
         active_bundles = {b.name: b for b in self.cfg.bundles}
         existing = {r["bundle"] for r in self.conn.execute("SELECT DISTINCT bundle FROM files")}
         for gone in existing - set(active_bundles):
@@ -155,38 +189,54 @@ class MemoIndex:
 
         for bundle in self.cfg.bundles:
             if not bundle.path.is_dir():
+                self._purge_bundle(bundle.name)
                 continue
             cached = {
                 r["rel_path"]: (r["mtime_ns"], r["size"])
                 for r in self.conn.execute("SELECT rel_path, mtime_ns, size FROM files WHERE bundle=?", (bundle.name,))
             }
             seen: set[str] = set()
-            for p in sorted(bundle.path.rglob("*")):
-                if p.is_dir():
-                    continue
-                rel_obj = p.relative_to(bundle.path)
-                if any(part.startswith(".") for part in rel_obj.parts):
-                    continue
-                rel = rel_obj.as_posix()
-                is_log = _is_log_file(rel_obj.parts)
-                is_md = p.suffix.lower() == ".md" and p.name != "index.md" and not is_log
-                is_asset = p.name == "pages.txt" and rel.startswith("bookshelf/")
-                if not is_md and not is_asset and not is_log:
-                    continue
-                try:
-                    st = p.stat()
-                except OSError:
-                    continue
-                seen.add(rel)
-                if cached.get(rel) == (st.st_mtime_ns, st.st_size):
-                    continue
-                if is_log:
-                    self._upsert_log(bundle, p, rel, st.st_mtime_ns, st.st_size)
-                elif is_md:
-                    self._upsert_concept(bundle, p, rel, st.st_mtime_ns, st.st_size)
-                else:
-                    self._upsert_asset(bundle, p, rel, st.st_mtime_ns, st.st_size)
-                updated += 1
+            for root_s, dirnames, filenames in os.walk(bundle.path, followlinks=False):
+                rp = Path(root_s)
+                dirnames[:] = sorted(
+                    dn for dn in dirnames if not dn.startswith(".") and not (rp / dn).is_symlink()
+                )
+                for fn in sorted(filenames):
+                    if fn.startswith("."):
+                        continue
+                    p = rp / fn
+                    if not is_safe_bundle_path(p, bundle.path):
+                        continue
+                    rel_obj = p.relative_to(bundle.path)
+                    rel = rel_obj.as_posix()
+                    in_shelf_asset = is_bookshelf_asset_file(bundle.path, p)
+                    if in_shelf_asset:
+                        is_log = False
+                        is_md = False
+                        is_asset = p.name == "pages.txt"
+                    else:
+                        is_log = _is_log_file(rel_obj.parts)
+                        is_md = p.suffix.lower() == ".md" and p.name != "index.md" and not is_log
+                        is_asset = p.name == "pages.txt" and rel.startswith("bookshelf/")
+                    if not is_md and not is_asset and not is_log:
+                        continue
+                    try:
+                        st = p.stat()
+                    except OSError:
+                        continue
+                    seen.add(rel)
+                    if not force and cached.get(rel) == (st.st_mtime_ns, st.st_size):
+                        continue
+                    try:
+                        if is_log:
+                            self._upsert_log(bundle, p, rel, st.st_mtime_ns, st.st_size)
+                        elif is_md:
+                            self._upsert_concept(bundle, p, rel, st.st_mtime_ns, st.st_size)
+                        else:
+                            self._upsert_asset(bundle, p, rel, st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        continue
+                    updated += 1
             for stale_rel in set(cached) - seen:
                 self._delete_file(bundle.name, stale_rel)
                 removed += 1
@@ -254,7 +304,7 @@ class MemoIndex:
             ),
         )
         title_tok = fts_tokens(" ".join([doc.title, doc.description, doc.project, doc.concept_id, " ".join(doc.tags), doc.resource]))
-        body_tok = fts_tokens(" ".join([doc.body, doc.quote, doc.rule, doc.reopen_when]))
+        body_tok = fts_tokens(" ".join([doc.body, doc.quote, doc.rule, doc.error_substr, doc.reopen_when]))
         self.conn.execute("INSERT INTO concepts_fts VALUES(?,?,?)", (uid, title_tok, body_tok))
 
         edges: set[tuple[str, str]] = set()
@@ -266,7 +316,7 @@ class MemoIndex:
                 edges.add((dst, "depends"))
         if doc.superseded_by:
             if dst := self._normalize_ref(bundle, path, doc.superseded_by):
-                edges.add((dst, "supersedes"))
+                edges.add((dst, "superseded_by"))
         for src in doc.sources:
             if res := str(src.get("resource") or "").strip():
                 edges.add((self._normalize_ref(bundle, path, res) or res, "source"))
@@ -280,7 +330,7 @@ class MemoIndex:
         for dst, kind in edges:
             self.conn.execute("INSERT INTO edges VALUES(?,?,?)", (uid, dst, kind))
 
-        if doc.status != "deprecated" and (doc.on_paths or doc.error_substr):
+        if doc.type.lower() == "incident" and doc.status != "deprecated" and (doc.on_paths or doc.error_substr):
             rule_text = doc.rule or doc.description or doc.title
             for pat in doc.on_paths or [""]:
                 self.conn.execute(
@@ -334,7 +384,11 @@ class MemoIndex:
     ) -> list[dict[str, Any]]:
         where = ["1=1"]
         params: list[Any] = []
-        topic_slug = slugify(topic, fallback="topic", max_len=36) if topic.strip() else ""
+        topic_slug = (
+            (shelf_topic_slug(topic) if shelf_only else slugify(topic, fallback="topic", max_len=36))
+            if topic.strip()
+            else ""
+        )
         if bundle:
             where.append("c.bundle = ?")
             params.append(bundle)
@@ -359,29 +413,49 @@ class MemoIndex:
             where.append("c.status = ?")
             params.append(status)
 
-        expr = fts_query(query, require_all=True) or fts_query(query, require_all=False)
-        results: list[dict[str, Any]] = []
-        if expr:
-            sql = (
+        if not query.strip():
+            sql = f"SELECT c.* FROM concepts c WHERE {' AND '.join(where)} ORDER BY c.mtime_ns DESC LIMIT ?"
+            results: list[dict[str, Any]] = []
+            for r in self.conn.execute(sql, [*params, limit]).fetchall():
+                d = dict(r)
+                d["snippet"] = snippet(r["description"] or r["body"], "")
+                d["match_source"] = "concept"
+                results.append(d)
+            return results[:limit]
+
+        expr_and = fts_query(query, require_all=True)
+        expr_or = fts_query(query, require_all=False)
+        if not expr_and and not expr_or:
+            return []
+
+        results = []
+        by_uid: dict[str, dict[str, Any]] = {}
+
+        def _collect_pass(match_expr: str) -> None:
+            if not match_expr or len(results) >= limit:
+                return
+            csql = (
                 f"SELECT c.*, bm25(concepts_fts, 2.0, 1.0) AS score FROM concepts_fts "
                 f"JOIN concepts c ON c.uid = concepts_fts.uid WHERE concepts_fts MATCH ? AND {' AND '.join(where)} "
                 f"ORDER BY score ASC LIMIT ?"
             )
-            rows = self.conn.execute(sql, [expr, *params, limit]).fetchall()
-            if not rows and " AND " in expr:
-                rows = self.conn.execute(sql, [fts_query(query, require_all=False), *params, limit]).fetchall()
-            for r in rows:
+            for r in self.conn.execute(csql, [match_expr, *params, limit]).fetchall():
+                if len(results) >= limit:
+                    break
+                if r["uid"] in by_uid:
+                    continue
                 d = dict(r)
                 d["snippet"] = d["description"] or snippet(r["body"], query)
                 if query and d["description"] and query.lower() not in d["description"].lower():
                     d["snippet"] = snippet(r["body"] or d["description"], query)
                 d["match_source"] = "concept"
+                by_uid[d["uid"]] = d
                 results.append(d)
 
             # Bookshelf extracted text (pages.txt)
             if not project:
                 aw = ["1=1"]
-                ap: list[Any] = [expr]
+                ap: list[Any] = [match_expr]
                 if bundle:
                     aw.append("a.bundle = ?")
                     ap.append(bundle)
@@ -404,12 +478,7 @@ class MemoIndex:
                     f"LEFT JOIN concepts c ON c.uid = a.concept_uid WHERE assets_fts MATCH ? AND {' AND '.join(aw)} "
                     f"ORDER BY score ASC LIMIT ?"
                 )
-                arows = self.conn.execute(asql, [*ap, limit]).fetchall()
-                if not arows and " AND " in expr:
-                    arows = self.conn.execute(asql, [fts_query(query, require_all=False), *ap[1:], limit]).fetchall()
-                by_uid = {r["uid"]: r for r in results}
-                seen = set(by_uid)
-                for ar in arows:
+                for ar in self.conn.execute(asql, [*ap, limit]).fetchall():
                     cuid = ar["concept_uid"]
                     page = _find_page_at(ar["content"], query)
                     snip = snippet(ar["content"], query)
@@ -417,25 +486,24 @@ class MemoIndex:
                         if page and not by_uid[cuid].get("page"):
                             by_uid[cuid]["page"] = page
                         continue
-                    if cuid in seen or len(results) >= limit:
-                        continue
-                    seen.add(cuid)
-                    results.append(
-                        {
-                            "uid": cuid, "bundle": ar["bundle"], "project": "",
-                            "rel_path": ar["rel_path"], "type": ar["c_type"] or "Paper",
-                            "title": ar["c_title"] or Path(ar["rel_path"]).parent.name,
-                            "description": "", "abs_path": ar["c_abs"] or ar["abs_path"],
-                            "asset_path": ar["abs_path"], "status": ar["c_status"] or "stable",
-                            "trust_tier": ar["c_trust"] or "unverified", "page": page,
-                            "snippet": snip, "match_source": "asset", "score": ar["score"],
-                        }
-                    )
+                    if len(results) >= limit:
+                        break
+                    item = {
+                        "uid": cuid, "bundle": ar["bundle"], "project": "",
+                        "rel_path": ar["rel_path"], "type": ar["c_type"] or "Paper",
+                        "title": ar["c_title"] or Path(ar["rel_path"]).parent.name,
+                        "description": "", "abs_path": ar["c_abs"] or ar["abs_path"],
+                        "asset_path": ar["abs_path"], "status": ar["c_status"] or "stable",
+                        "trust_tier": ar["c_trust"] or "unverified", "page": page,
+                        "snippet": snip, "match_source": "asset", "score": ar["score"],
+                    }
+                    by_uid[cuid] = item
+                    results.append(item)
 
             # Log entries (zero-loss safety net for items kept in log.md; deduplicate auto-linked concepts)
             if include_logs and not shelf_only and not types and len(results) < limit:
                 lw = ["1=1"]
-                lp: list[Any] = [expr]
+                lp: list[Any] = [match_expr]
                 if bundle:
                     lw.append("l.bundle = ?")
                     lp.append(bundle)
@@ -445,59 +513,67 @@ class MemoIndex:
                 lsql = (
                     f"SELECT l.*, bm25(log_entries_fts) AS score FROM log_entries_fts "
                     f"JOIN log_entries l ON l.uid = log_entries_fts.uid WHERE log_entries_fts MATCH ? AND {' AND '.join(lw)} "
-                    f"ORDER BY l.date_str DESC, score ASC LIMIT ?"
+                    f"ORDER BY score ASC, l.date_str DESC LIMIT ?"
                 )
-                lrows = self.conn.execute(lsql, [*lp, limit * 2]).fetchall()
-                if not lrows and " AND " in expr:
-                    lrows = self.conn.execute(lsql, [fts_query(query, require_all=False), *lp[1:], limit * 2]).fetchall()
-                seen_uids = {r["uid"] for r in results}
-                for lr in lrows:
+                for lr in self.conn.execute(lsql, [*lp, limit * 2]).fetchall():
                     if len(results) >= limit:
                         break
-                    # Skip auto-generated single-link log lines whose target concept is already shown or deprecated
+                    if lr["uid"] in by_uid:
+                        continue
                     if m_lk := MD_LINK_RE.fullmatch(lr["text"].strip()):
                         tgt = m_lk.group(1).strip().lstrip("/")
                         tgt_uid = f"{lr['bundle']}:{tgt[:-3] if tgt.endswith('.md') else tgt}"
-                        if tgt_uid in seen_uids:
+                        if tgt_uid in by_uid:
                             continue
                         if status == "active":
                             row_c = self.conn.execute("SELECT status FROM concepts WHERE uid=?", (tgt_uid,)).fetchone()
                             if row_c and row_c["status"] == "deprecated":
                                 continue
-                    results.append(
-                        {
-                            "uid": lr["uid"], "bundle": lr["bundle"], "project": lr["project"],
-                            "rel_path": f"{lr['rel_path']}:{lr['line_no']}", "type": f"Log:{lr['kind']}",
-                            "title": f"{lr['date_str']} {lr['kind']}", "description": lr["text"],
-                            "abs_path": f"{lr['abs_path']}:{lr['line_no']}", "status": "stable",
-                            "trust_tier": "log", "snippet": snippet(lr["text"], query),
-                            "match_source": "log", "score": lr["score"],
-                        }
-                    )
-        else:
-            sql = f"SELECT c.* FROM concepts c WHERE {' AND '.join(where)} ORDER BY c.mtime_ns DESC LIMIT ?"
-            for r in self.conn.execute(sql, [*params, limit]).fetchall():
-                d = dict(r)
-                d["snippet"] = snippet(r["description"] or r["body"], "")
-                d["match_source"] = "concept"
-                results.append(d)
+                    entry = {
+                        "uid": lr["uid"], "bundle": lr["bundle"], "project": lr["project"],
+                        "rel_path": f"{lr['rel_path']}:{lr['line_no']}", "type": f"Log:{lr['kind']}",
+                        "title": f"{lr['date_str']} {lr['kind']}", "description": lr["text"],
+                        "abs_path": f"{lr['abs_path']}:{lr['line_no']}", "status": "stable",
+                        "trust_tier": "log", "snippet": snippet(lr["text"], query),
+                        "match_source": "log", "score": lr["score"],
+                    }
+                    by_uid[lr["uid"]] = entry
+                    results.append(entry)
+
+        # First pass: strict AND across all 3 tables (concepts, assets, logs)
+        _collect_pass(expr_and)
+        # Second pass: OR fallback only if strict AND returned fewer than limit
+        if len(results) < limit and expr_or and expr_or != expr_and:
+            _collect_pass(expr_or)
         return results[:limit]
 
     def get_concept(self, ref: str) -> dict[str, Any] | None:
-        clean = ref.strip().lstrip("/")
+        raw = ref.strip()
+        clean = raw.lstrip("/")
         if clean.endswith(".md"):
             clean = clean[:-3]
+        resolved_abs = str(Path(raw).resolve()) if Path(raw).is_absolute() else raw
         row = self.conn.execute(
-            "SELECT * FROM concepts WHERE uid=? OR concept_id=? OR abs_path=? OR rel_path=? LIMIT 1",
-            (clean, clean, ref.strip(), ref.strip().lstrip("/")),
+            "SELECT * FROM concepts WHERE uid=? OR concept_id=? OR abs_path=? OR abs_path=? OR rel_path=? LIMIT 1",
+            (clean, clean, raw, resolved_abs, raw.lstrip("/")),
         ).fetchone()
         if row:
             return dict(row)
-        row2 = self.conn.execute(
+        if ":" in raw:
+            return None
+        if "/" in raw:
+            if raw.startswith("/"):
+                return None
+            row2 = self.conn.execute(
+                "SELECT * FROM concepts WHERE concept_id LIKE ? ORDER BY status='deprecated', mtime_ns DESC LIMIT 1",
+                (f"%/{clean}",),
+            ).fetchone()
+            return dict(row2) if row2 else None
+        row3 = self.conn.execute(
             "SELECT * FROM concepts WHERE concept_id LIKE ? ORDER BY status='deprecated', mtime_ns DESC LIMIT 1",
-            (f"%/{Path(clean).name}",),
+            (f"%/{clean}",),
         ).fetchone()
-        return dict(row2) if row2 else None
+        return dict(row3) if row3 else None
 
     def dependents(self, ref: str) -> list[dict[str, Any]]:
         cur = self.get_concept(ref)
@@ -540,8 +616,11 @@ class MemoIndex:
         bundle: str = "",
         project: str = "",
         error_text: str = "",
+        shared_only: bool = False,
     ) -> list[dict[str, Any]]:
         norm = target_path.replace("\\", "/").strip().rstrip("/")
+        while norm.startswith("./"):
+            norm = norm[2:]
         name = Path(norm).name if norm else ""
         where = ["1=1"]
         params: list[Any] = []
@@ -551,10 +630,14 @@ class MemoIndex:
         if project:
             where.append("(project = '' OR project = ?)")
             params.append(project)
+        elif shared_only:
+            where.append("project = ''")
         matched: list[dict[str, Any]] = []
         seen: set[str] = set()
         for r in self.conn.execute(f"SELECT * FROM path_rules WHERE {' AND '.join(where)}", params).fetchall():
             pat = (r["pattern"] or "").replace("\\", "/").strip().rstrip("/")
+            while pat.startswith("./"):
+                pat = pat[2:]
             err_sub = (r["error_substr"] or "").strip()
             hit = False
             if pat and norm:
@@ -568,11 +651,19 @@ class MemoIndex:
                 ):
                     hit = True
                 elif has_glob:
-                    if has_slash:
-                        if fnmatch.fnmatch(norm, pat) or fnmatch.fnmatch(norm, "*/" + pat):
+                    variants = [pat]
+                    if "/**/" in pat:
+                        variants.append(pat.replace("/**/", "/"))
+                    if pat.startswith("**/"):
+                        variants.append(pat[3:])
+                    for vpat in dict.fromkeys(variants):
+                        if "/" in vpat:
+                            if fnmatch.fnmatch(norm, vpat) or fnmatch.fnmatch(norm, "*/" + vpat):
+                                hit = True
+                                break
+                        elif name and fnmatch.fnmatch(name, vpat):
                             hit = True
-                    elif name and fnmatch.fnmatch(name, pat):
-                        hit = True
+                            break
             if err_sub and error_text and err_sub.lower() in error_text.lower():
                 hit = True
             if hit and r["concept_uid"] not in seen:

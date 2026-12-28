@@ -45,7 +45,7 @@ EXPECTED_DOCS = (
 NOT_SHIPPED = (".git", "__pycache__", "*.pyc", "*.egg-info", "build", "dist", ".venv", "state", ".DS_Store")
 LINK_RE = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)|<img\s+[^>]*src=\"([^\"]+)\"")
 HOME_PATH_RE = re.compile(r"(?<![\w}.~-])/(?:home|Users|localhome|data\d+)/(?!(?:alice|bob|carol|user)\b)[A-Za-z0-9_][\w.-]*")
-SECRET_RE = re.compile(r"(?:\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|\bhf_[A-Za-z0-9]{20,}|\bgh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)")
+SECRET_RE = re.compile(r"(?:(?<![A-Za-z0-9_-])(?:sk-(?:ant-|proj-|live-|test-|svcacct-)[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])|\bhf_[A-Za-z0-9]{20,}|\bgh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)")
 
 
 def _copy_clean_tree(dst: str) -> None:

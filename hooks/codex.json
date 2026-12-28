@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT}/bin/labmemo\" hook codex",
+            "command": "\"${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT}}/bin/labmemo\" hook codex",
             "additionalContextLimit": 4000
           }
         ],
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT}/bin/labmemo\" hook codex",
+            "command": "\"${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT}}/bin/labmemo\" hook codex",
             "additionalContextLimit": 2200
           }
         ]
@@ -28,7 +28,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT}/bin/labmemo\" hook codex"
+            "command": "\"${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT}}/bin/labmemo\" hook codex",
+            "additionalContextLimit": 500
           }
         ],
         "matcher": "apply_patch|edit_file|write_file"

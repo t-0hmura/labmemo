@@ -15,17 +15,31 @@ _ACCENTED = re.compile(r"[\u00c0-\u03ff\u1e00-\u1fff]")
 _UNDECOMPOSED = {"ø": "o", "æ": "ae", "œ": "oe", "ł": "l", "đ": "d", "ß": "ss"}
 
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("OpenAI/Anthropic key", re.compile(r"\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b")),
-    ("Hugging Face credential", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
-    ("GitHub credential", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
-    ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
-    ("Slack credential", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{20,}\b")),
-    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
-    ("Private key block", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")),
+    (
+        "OpenAI/Anthropic key",
+        re.compile(
+            r"(?<![A-Za-z0-9_-])(?:sk-(?:ant-|proj-|live-|test-|svcacct-)[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])"
+        ),
+    ),
+    ("Hugging Face credential", re.compile(r"(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{20,}(?![A-Za-z0-9_])")),
+    (
+        "GitHub credential",
+        re.compile(r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?![A-Za-z0-9_])"),
+    ),
+    ("AWS access key", re.compile(r"(?<![A-Za-z0-9_])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9_])")),
+    ("Slack credential", re.compile(r"(?<![A-Za-z0-9_])xox[baprs]-[A-Za-z0-9-]{20,}(?![A-Za-z0-9_-])")),
+    ("Google API key", re.compile(r"(?<![A-Za-z0-9_])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])")),
+    (
+        "Private key block",
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
+            re.DOTALL,
+        ),
+    ),
 )
 
-DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b")
-ARXIV_RE = re.compile(r"\b(?:arXiv:)?(\d{4}\.\d{4,5}(?:v\d+)?)\b", re.I)
+DOI_RE = re.compile(r"(?<![A-Za-z0-9_])10\.\d{4,9}/[-._;()/:A-Za-z0-9]+(?![A-Za-z0-9_])")
+ARXIV_RE = re.compile(r"(?<![A-Za-z0-9_])arXiv:(\d{4}\.\d{4,5}(?:v\d+)?)(?![A-Za-z0-9_])", re.I)
 
 
 def normalize(text: str) -> str:
@@ -74,6 +88,10 @@ def slugify(text: str, fallback: str = "item", max_len: int = 48) -> str:
     return f"{fallback}-{short_hash(text or fallback, 6)}"
 
 
+def shelf_topic_slug(topic: str) -> str:
+    return slugify(topic or "general", fallback="general", max_len=36)
+
+
 def units(text: str, *, include_unigrams: bool = True) -> list[str]:
     norm = fold_accents(normalize(text))
     if not norm:
@@ -84,12 +102,24 @@ def units(text: str, *, include_unigrams: bool = True) -> list[str]:
         clean_whole = _FTS_SAFE.sub("_", whole).strip("_")
         if clean_whole:
             out.append(clean_whole)
+        if "/" in whole or ":" in whole:
+            for seg in re.split(r"[/:]+", whole):
+                clean_seg = _FTS_SAFE.sub("_", seg).strip("_")
+                if len(clean_seg) > 1 and clean_seg != clean_whole:
+                    out.append(clean_seg)
         if any(ch in whole for ch in "-_./:"):
             for part in re.split(r"[-_./:]+", whole):
                 if len(part) > 1 and part != clean_whole:
                     out.append(part)
     for m in _KANJI_OKU.finditer(norm):
-        out.append(m.group(0))
+        tok = m.group(0)
+        if include_unigrams:
+            for k in range(2, len(tok) + 1):
+                out.append(tok[:k])
+        else:
+            out.append(tok)
+            if len(tok) > 2:
+                out.append(tok[:2])
     for m in _CJK_RUN.finditer(norm):
         run = m.group(0)
         if len(run) == 1:

@@ -11,50 +11,50 @@ All commands except `hook` support `--json` for machine-readable output.
   Initialize an OKF v0.3 bundle (default `~/.labmemo/`), including `.gitignore` and `.gitattributes`.
 - `labmemo skill-path`
   Print the installed path of the bundled `SKILL.md`.
-- `labmemo project add <name> [--dir PATH] [--alias ALIAS ...] [--purpose TEXT] [--bundle BUNDLE]`
-  Create `projects/<name>/` (`index.md`, `rules/constraints.md`, `decisions/`, `incidents/`, `log.md`) and bind its working directory in `~/.config/labmemo/config.json`. If the project already exists in the bundle, only the local binding is updated (works with `--readonly` bundles).
-- `labmemo project list` / `labmemo project remove <name>`
+- `labmemo project add <name> [--dir PATH] [--alias ALIAS]... [--purpose TEXT] [--bundle BUNDLE]`
+  Create `projects/<name>/` (`index.md`, `rules/constraints.md`, `decisions/`, `incidents/`, `log.md`) and bind its working directory in `~/.config/labmemo/config.json`. If the project already exists in the bundle, only the local binding is updated while preserving omitted `--dir` or `--alias` values (works with `--readonly` bundles).
+- `labmemo project list` / `labmemo project remove <name> [--bundle BUNDLE]`
   List or unregister project bindings without deleting Markdown files.
 - `labmemo bundle add <path> [--name NAME] [--readonly]` / `labmemo bundle list` / `labmemo bundle remove <name>`
   Manage additional OKF v0.3 bundles such as shared laboratory repositories.
 
-When two bundles contain a project of the same name, disambiguate with `--bundle BUNDLE` or `<bundle>/<project>` (for example, `chem-lab/solubility-qsar`).
+When two bundles contain a project of the same name, disambiguate with `--bundle BUNDLE` or `<bundle>/<project>` (for example, `chem-lab/catalyst-study`).
 
 ### Record
-- `labmemo record decide <project> <decision> [quote] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF ...] [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG ...] [--bundle BUNDLE] [--by agent|user] [--verified]`
+- `labmemo record decide <project> <decision> [quote] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--by agent|user] [--verified]`
   Write `decisions/<topic>/<slug>.md` (defaults to `--by agent`, `unverified` unless `--verified` is passed), normalize `--depends` to bundle-root paths, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records.
-- `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG ...] [--bundle BUNDLE] [--verified]`
+- `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   Write `decisions/rejected/<slug>.md`.
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
   Append one invariant constraint bullet to `projects/<project>/rules/constraints.md` (or shared `rules/<topic>.md`).
-- `labmemo record incident <project|common> <title> <what> [--cause TEXT] [--resolution TEXT] [--on PATTERN ...] [--rule TEXT] [--error SUBSTR] [--tags TAG ...] [--bundle BUNDLE]`
+- `labmemo record incident <project|common> <title> <what> [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
   Write `incidents/<slug>.md` for structural failures with path or error prevention rules.
-- `labmemo record note <project|common> <title> <summary> [--details TEXT] [--topic TOPIC] [--tags TAG ...] [--bundle BUNDLE]`
+- `labmemo record note <project|common> <title> <summary> [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE]`
   Write cross-project know-how under root `notes/` or project protocol notes under `projects/<project>/notes/`.
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   Append one newest-first bullet to `log.md`.
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   Mark a concept `status: deprecated` with `x-labmemo-retracted-reason` without deleting it.
 - `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
-  Mark any concept human-reviewed (`verified: {by: human:<user>, at: ...}`).
+  Append a human-review entry (`{by: human:<user>, at: ...}`) to the concept's `verified` list.
 
 ### Recall (pull-first)
 - `labmemo map` — overview of configured bundles, projects, record counts, and directory bindings.
 - `labmemo status [project]` — show `projects/<name>/index.md`, `rules/constraints.md` body, and recent `log.md` items.
-- `labmemo search <query> [--project P] [--bundle B] [--type T ...] [--include-deprecated] [--no-logs] [--limit N]` — cross-bundle SQLite FTS5 search over concepts, bookshelf `pages.txt`, and `log.md` (two-line staged results).
+- `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — cross-bundle SQLite FTS5 search over concepts, bookshelf `pages.txt`, and `log.md` (two-line staged results).
 - `labmemo show <ref>` — display full record, trust tier, outgoing references, and incoming dependents; also accepts `<path>:<line>` returned by log search hits.
 - `labmemo for-path <path> [--error TEXT] [--project P] [--bundle B]` — list active incident prevention rules matching a path or error substring.
 
 ### Bookshelf
-- `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG ...] [--external-only] [--verified] [--bundle B]`
+- `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--verified] [--bundle B]`
   Extract text from `.pptx`, `.docx`, `.xlsx`, `.html`, `.md`, or `.pdf` (requires `pypdf`) into `<slug>/pages.txt` and create `bookshelf/<topic>/<slug>.md`. Default types: `paper`, `thesis`, `slides`, `poster`, `document`, `form`, plus any lowercase slug.
-- `labmemo shelf search <query> [--topic TOPIC] [--type T ...] [--bundle B] [--limit N]` — search bookshelf summaries and page-numbered extracted text.
-- `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — add human `verified` metadata after reading the original document.
+- `labmemo shelf search <query> [--topic TOPIC] [--type T]... [--bundle B] [--limit N]` — search bookshelf summaries and page-numbered extracted text.
+- `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — append human `verified` metadata to a bookshelf record after reading the original document.
 
 ### Check, migrate, and hook
-- `labmemo check [--bundle B] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — validate OKF v0.3 rules, root `okf_version`, relative links and `sources`, deprecated premises, topic folder sizes (> 20), refresh SQLite cache, and optionally archive prior months of `log.md` to `log/YYYY-MM.md`.
-- `labmemo migrate <old_root> [--to DIR] [--project NAME] [--bookshelf DIR] [--knowledge DIR] [--copy-assets] [--language en|ja] [--register] [--dry-run]` — read-only migration from legacy `AGENTS.md`, `DECISIONS.md`, `LOG.md`, `bookshelf`, and `knowledge`.
-- `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude] [--cwd DIR]` — run the minimal read-only hook (exits 0 on valid events; exits non-zero on unknown events or invalid flags).
+- `labmemo check [--bundle B] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — validate OKF v0.3 rules, root `okf_version`, relative links and `sources`, deprecated premises, topic folder sizes (> 20), refresh SQLite cache (`--reindex` forces a full rebuild), and optionally archive prior months of `log.md` to `log/YYYY-MM.md`.
+- `labmemo migrate <old_root> [--to DIR] [--project NAME] [--bookshelf DIR] [--knowledge DIR] [--copy-assets] [--language en|ja] [--register] [--force] [--dry-run]` — read-only migration from legacy `AGENTS.md`, `DECISIONS.md`, `LOG.md`, `bookshelf`, and `knowledge` (refuses to overwrite an existing migrated project unless `--force` is passed).
+- `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude|codex|agy] [--cwd DIR]` — run the minimal read-only hook (exits 0 on valid events; exits 1 on unknown events or invalid flags so clients never interpret it as a block).
 
 ## 2. OKF v0.3 schema and `x-labmemo-*` extensions
 
@@ -78,16 +78,17 @@ Optional labmemo extension keys (6 keys; `x-labmemo-retracted-reason` is added a
 | `start` (`startup` / `resume`, inside project) | Active project overview (`index.md` summary), `rules/constraints.md` + shared `rules/*.md`, and O(1) OKF Level-1 memory index (human-readable decision topic headings, rejected count, project notes, incident count) | `2,200` |
 | `start` (`startup` / `resume`, parent/other dir) | Shared constraints + full list of registered projects (names, aliases, one-line purposes) + shared notes and bookshelf topic index | `2,500` |
 | `start` (`compact`) | Active or previously surfaced project context(s) + verbatim pre-compaction user prompts (<= 1,600) | `4,000` |
-| `prompt` | Normally `0` chars (silently logs redacted prompt to state dir). Emits a project's overview, constraints, and Level-1 index once per session on the first mention of an unshown project name or alias | `0` / `2,200` |
-| `pretool` | Up to 3 matching incident rules for edited `file_path` / `path`, emitted at most once per session per incident (no shell parsing, never blocks) | `500` |
+| `prompt` | Normally `0` chars (silently logs redacted prompt to state dir; each stored prompt is capped at `500` chars, keeping the latest `40` turns). Emits a project's overview, constraints, and Level-1 index once per session on the first mention of an unshown project name or alias | `0` / `2,200` |
+| `pretool` | Up to 3 matching incident rules for edited `file_path` / `path` / `apply_patch` targets, emitted at most once per session per incident (no shell parsing, never blocks) | `500` |
 | `posttool` | Up to 2 matching incident rules on tool error output | `400` |
 
-Hook stdin JSON fields read by `labmemo hook`:
-- Client wrappers (`claude`, `codex`, `agy`) dispatch by `hook_event_name` or `event` (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`).
+Hook stdin JSON fields and client output formats:
+- `claude` and `codex` dispatch by `hook_event_name` or `event` (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`) and output `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` JSON.
+- `agy` reads camelCase Antigravity payloads (`hookEventName`: `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`; `conversationId`, `rootConversationId`, `cwd`, `transcriptPath`, `lastUserInput`, `invocationNum`, `toolCall: {name, args}`, `result`), queues `PreToolUse` / `PostToolUse` warnings for the next `PreInvocation`, detects `CHECKPOINT` compaction in `transcriptPath`, and emits `{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` JSON.
 - `start`: `cwd`, `source` or `reason` (`compact` restores saved prompts), `session_id` (falls back to a hash of `cwd`).
-- `prompt`: `cwd`, `session_id`, and `prompt` (or `user_prompt` / `message`).
-- `pretool`: `cwd` and `tool_input.{file_path|path|target_file|TargetFile|Path|notebook_path|AbsolutePath}` (or top-level equivalents).
-- `posttool`: `cwd` and `error` / `stderr` / `tool_response.{exit_code,is_error,error,stderr,output,stdout}`.
+- `prompt`: `cwd`, `session_id`, and `prompt` (or `user_prompt` / `message` / `lastUserInput`).
+- `pretool`: `cwd`, `tool_name` (non-edit tools are ignored when specified), `tool_input.{file_path|path|target_file|TargetFile|Path|FilePath|notebook_path|AbsolutePath}`, or `apply_patch` file headers (`*** Update File:` / `*** Add File:` / `*** Delete File:` / `*** Move to:`).
+- `posttool`: `cwd` and `error` / `stderr` / `tool_response.{exit_code,is_error,error,stderr,output,stdout}` (or `result`).
 
 ## 4. Configuration and environment variables
 
@@ -99,4 +100,5 @@ Config file: `~/.config/labmemo/config.json` (JSON keys: `language`, `user`, `bu
 | `LABMEMO_CONFIG` | Override config JSON path |
 | `LABMEMO_CACHE_DIR` | Override disposable local SQLite cache directory |
 | `LABMEMO_STATE_DIR` | Override local hook prompt-history state directory |
-| `LABMEMO_USER` | Override actor name used in `verified: human:<user>` |
+| `LABMEMO_USER` | Override actor name used in `verified: human:<user>` (takes precedence over `config.json`) |
+| `LABMEMO_PYTHON` | Override Python 3.11+ interpreter path used by the plugin launcher `bin/labmemo` |

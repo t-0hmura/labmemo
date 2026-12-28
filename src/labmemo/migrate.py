@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import re
 import shutil
 from pathlib import Path
 from typing import Any
 
-from .config import ConfigError, atomic_write
+from .config import ConfigError, _default_file_mode, atomic_write, is_within, locked_bundle, validate_project_name
 from .okf import (
     MD_LINK_RE,
+    RESERVED_STEMS,
     dump_frontmatter,
     format_decision_body,
     format_incident_body,
@@ -24,15 +27,23 @@ from .okf import (
     validate_bundle,
 )
 from .shelf import format_shelf_body, normalize_shelf_type
-from .text import short_hash, slugify, split_lines
+from .text import shelf_topic_slug, short_hash, slugify, split_lines
 
 _DEC_LINE_RE = re.compile(r"^(D\d+)\s+(\d{4}-\d{2}-\d{2})\s+(.*)$")
 _REJ_LINE_RE = re.compile(r"^×\s+(\d{4}-\d{2}-\d{2})(?:〜\d{2})?\s*(?:·\s*)?(.*)$")
-_REP_HEAD_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s+(D\d+)\s*(?:で置き換え|replaced by)", re.I)
-_RULE_LINE_RE = re.compile(r"^(S\d+)\s+(.+)$")
+_REP_HEAD_JA_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s+(D\d+)(?:[・,、/\s]+D\d+)*\s*で置き換え")
+_REP_HEAD_EN_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s+replaced\s+by\s+(D\d+)\b", re.I)
+_RULE_LINE_RE = re.compile(r"^(?:[-*]\s+)?(S\d+)(?:[:：]|\s+)\s*(.+)$")
 _LOG_HEAD_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s*(.*)$")
-_LEGACY_ID_RE = re.compile(r"\bD\d+\b")
+_LEGACY_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])D\d+(?![A-Za-z0-9_])")
 _UNREAD_RE = re.compile(r"(?:未読|abstract\s*only|unread|要本文確認)", re.I)
+_PAGE_NUM_RE = re.compile(r"(\d+)")
+
+
+def _copy_shared_file(src: Path, dst: Path) -> None:
+    shutil.copyfile(src, dst)
+    with contextlib.suppress(OSError):
+        os.chmod(dst, _default_file_mode())
 
 
 def _extract_quote(rest: str) -> tuple[str, str, str]:
@@ -55,7 +66,7 @@ def _extract_quote(rest: str) -> tuple[str, str, str]:
         title = m_t2.group(1).strip()
         text = m_t2.group(2).strip() or title
     if not title:
-        first = re.split(r"[。.\n]", text, maxsplit=1)[0].strip()
+        first = re.split(r"(?:。|\.(?:\s|$)|\n)", text, maxsplit=1)[0].strip()
         title = first[:60].rstrip("、,・ ")
     return title, text, quote
 
@@ -64,30 +75,46 @@ def _parse_legacy_agents(path: Path) -> dict[str, Any]:
     """Parse legacy AGENTS.md into purpose, status, open_work, constraints, references."""
     if not path.is_file():
         return {"purpose": "", "status": [], "open_work": [], "constraints": [], "references": []}
-    sections: dict[str, list[str]] = {}
-    cur = "header"
+    sections: list[tuple[str, list[str]]] = []
+    cur_name = "header"
+    cur_lines: list[str] = []
     for ln in split_lines(path.read_text(encoding="utf-8", errors="replace")):
         if ln.startswith("## "):
-            cur = ln[3:].strip()
-            sections.setdefault(cur, [])
+            sections.append((cur_name, cur_lines))
+            cur_name = ln[3:].strip()
+            cur_lines = []
         else:
-            sections.setdefault(cur, []).append(ln)
+            cur_lines.append(ln)
+    sections.append((cur_name, cur_lines))
 
-    def _get(*names: str) -> list[str]:
-        for k, v in sections.items():
-            if any(n.lower() in k.lower() for n in names):
+    def _match_heading(heading: str, patterns: tuple[str, ...]) -> bool:
+        h = heading.strip().lower()
+        return any(re.search(pat, h) for pat in patterns)
+
+    def _get_first(patterns: tuple[str, ...]) -> list[str]:
+        for k, v in sections:
+            if _match_heading(k, patterns):
                 return [x for x in v if x.strip()]
         return []
 
-    purpose = "\n".join(_get("目的", "purpose")).strip()
+    def _get_all(patterns: tuple[str, ...]) -> list[str]:
+        out: list[str] = []
+        for k, v in sections:
+            if _match_heading(k, patterns):
+                out.extend(x for x in v if x.strip())
+        return out
+
+    purpose = "\n".join(_get_first((r"目的", r"\bpurpose\b", r"\bgoal\b"))).strip()
     status_lines = [
-        ln for ln in _get("現状", "status") if not ln.startswith("各項目は先頭の 1 文")
+        ln
+        for ln in _get_first((r"現状", r"現在の状態", r"\bcurrent\s+state\b", r"\bstatus\b"))
+        if not ln.startswith("各項目は先頭の 1 文")
     ]
-    open_lines = _get("今後の作業", "open", "todo")
-    ref_lines = _get("参照先", "正本", "reference", "source")
+    open_lines = _get_first((r"今後の作業", r"残課題", r"\bopen\s+work\b", r"\bopen\s+items\b", r"\btodo\b"))
+    ref_lines = _get_all((r"参照先", r"正本", r"\breferences?\b", r"\bsources?\b"))
 
     constraints: list[tuple[str, str]] = []
-    for ln in _get("固有の制約", "制約", "constraint"):
+    for ln in _get_all((r"固有の制約", r"制約", r"\bconstraints?\b")):
         s = ln.strip()
         if m := _RULE_LINE_RE.match(s):
             constraints.append((m.group(1), m.group(2).strip()))
@@ -121,13 +148,12 @@ def _parse_legacy_decisions(dec_path: Path, rep_path: Path) -> tuple[list[dict[s
             if line.startswith("## "):
                 topic = line[3:].strip()
                 continue
-            if topic in ("却下", "Rejected"):
-                if m := _REJ_LINE_RE.match(line):
-                    rest = m.group(2).strip()
-                    parts = [p.strip() for p in rest.split("·", 1)]
-                    proposal = parts[0].rstrip("：:")
-                    reason = parts[1] if len(parts) > 1 else rest
-                    rejected.append({"date": m.group(1), "proposal": proposal, "reason": reason})
+            if m_rej := _REJ_LINE_RE.match(line):
+                rest = m_rej.group(2).strip()
+                parts = [p.strip() for p in rest.split("·", 1)]
+                proposal = parts[0].rstrip("：:")
+                reason = parts[1] if len(parts) > 1 else rest
+                rejected.append({"date": m_rej.group(1), "proposal": proposal, "reason": reason})
             elif m := _DEC_LINE_RE.match(line):
                 title, body, quote = _extract_quote(m.group(3))
                 active.append(
@@ -147,8 +173,13 @@ def _parse_legacy_decisions(dec_path: Path, rep_path: Path) -> tuple[list[dict[s
         cur_replacer = ""
         for raw in split_lines(rep_path.read_text(encoding="utf-8", errors="replace")):
             line = raw.strip()
-            if m_h := _REP_HEAD_RE.match(line):
-                cur_replacer = m_h.group(2)
+            if line.startswith("## "):
+                if m_ja := _REP_HEAD_JA_RE.match(line):
+                    cur_replacer = m_ja.group(2)
+                elif m_en := _REP_HEAD_EN_RE.match(line):
+                    cur_replacer = m_en.group(2)
+                else:
+                    cur_replacer = ""
                 continue
             if m := _DEC_LINE_RE.match(line):
                 title, body, quote = _extract_quote(m.group(3))
@@ -168,7 +199,7 @@ def _parse_legacy_decisions(dec_path: Path, rep_path: Path) -> tuple[list[dict[s
 
 
 def _parse_legacy_logs(log_files: list[Path]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Extract (log_items, incidents) from LOG.md and log/YYYY-MM.md."""
+    """Extract (log_items, incidents) from LOG.md and log/YYYY-MM.md preserving full multi-line entries."""
     log_items: list[dict[str, Any]] = []
     incidents: list[dict[str, Any]] = []
 
@@ -189,7 +220,8 @@ def _parse_legacy_logs(log_files: list[Path]) -> tuple[list[dict[str, Any]], lis
             blocks.append((cur_date, cur_head, cur_lines))
 
         for day, head, body_lines in blocks:
-            body_text = "\n".join(x.strip() for x in body_lines if x.strip()).strip()
+            non_empty = [x.strip() for x in body_lines if x.strip()]
+            body_text = "\n".join(non_empty).strip()
             is_minor = "軽微" in head or "minor" in head.lower()
             is_inc = head.lower().startswith("incident") and not is_minor
             rule = ""
@@ -215,13 +247,44 @@ def _parse_legacy_logs(log_files: list[Path]) -> tuple[list[dict[str, Any]], lis
                 )
             else:
                 kind = "Incident" if head.lower().startswith("incident") else ("Done" if "完了" in head else "Note")
-                summary = head or (body_text[:140] if body_text else "Entry")
-                if body_text and len(summary) < 80:
-                    first_b = body_text.splitlines()[0].lstrip("-* ").strip()
-                    if first_b and first_b not in summary:
-                        summary = f"{summary}: {first_b[:140]}"
+                cleaned_parts = [ln.lstrip("-* ").strip() for ln in non_empty if ln.lstrip("-* ").strip()]
+                if head and cleaned_parts:
+                    joined = " / ".join(p for p in cleaned_parts if p != head)
+                    summary = f"{head}: {joined}" if joined else head
+                elif head:
+                    summary = head
+                elif cleaned_parts:
+                    summary = " / ".join(cleaned_parts)
+                else:
+                    summary = "Entry"
                 log_items.append({"date": day, "kind": kind, "summary": summary})
     return log_items, incidents
+
+
+def _read_legacy_pages(item_dir: Path) -> str:
+    direct = item_dir / "pages.txt"
+    if direct.is_file():
+        return direct.read_text(encoding="utf-8", errors="replace").strip()
+    pages_dir = item_dir / ".pages"
+    if not pages_dir.is_dir():
+        return ""
+
+    def _page_sort_key(p: Path) -> tuple[int, str]:
+        m = _PAGE_NUM_RE.search(p.stem)
+        return (int(m.group(1)) if m else 10**9, p.name)
+
+    parts: list[str] = []
+    for idx_p, pf in enumerate(sorted(pages_dir.glob("*.txt"), key=_page_sort_key), start=1):
+        txt = pf.read_text(encoding="utf-8", errors="replace").strip()
+        if not txt:
+            continue
+        if re.match(r"^(?:\[Page \d+\]|\[Slide \d+\]|=== Page \d+ ===)", txt, re.I):
+            parts.append(txt)
+        else:
+            m = _PAGE_NUM_RE.search(pf.stem)
+            pnum = int(m.group(1)) if m else idx_p
+            parts.append(f"[Page {pnum}] {txt}")
+    return "\n".join(parts)
 
 
 def _migrate_bookshelf(
@@ -232,10 +295,11 @@ def _migrate_bookshelf(
     user: str,
     language: str = "ja",
     dry_run: bool,
+    force: bool = False,
 ) -> dict[str, int]:
-    count = verified_cnt = unverified_cnt = pages_cnt = 0
+    count = verified_cnt = unverified_cnt = pages_cnt = skipped_cnt = 0
     if not shelf_src.is_dir():
-        return {"items": 0, "verified": 0, "unverified": 0, "pages": 0}
+        return {"items": 0, "verified": 0, "unverified": 0, "pages": 0, "skipped": 0}
     seen_slugs: set[tuple[str, str]] = set()
     for meta in sorted(shelf_src.rglob("*.md")):
         if meta.name not in ("ABSTRACT.md", "SUMMARY.md"):
@@ -243,18 +307,27 @@ def _migrate_bookshelf(
         item_dir = meta.parent
         rel_dir = item_dir.relative_to(shelf_src)
         parts = rel_dir.parts
-        topic = slugify(parts[0] if len(parts) >= 2 else shelf_src.name, fallback="general", max_len=36)
+        topic = shelf_topic_slug(parts[0] if len(parts) >= 2 else shelf_src.name)
         item_slug = slugify(item_dir.name, fallback="item", max_len=48)
-        while (topic, item_slug) in seen_slugs:
+        while item_slug.lower() in RESERVED_STEMS or (topic, item_slug) in seen_slugs:
             item_slug = f"{item_slug}-{short_hash(str(rel_dir), 4)}"
         seen_slugs.add((topic, item_slug))
+
+        out_dir = bundle_root / "bookshelf" / topic
+        out_md = out_dir / f"{item_slug}.md"
+        if not force and out_md.exists():
+            skipped_cnt += 1
+            continue
 
         raw_text = meta.read_text(encoding="utf-8", errors="replace")
         fm_old, body_old, _ = split_frontmatter(raw_text)
         fm_old = fm_old or {}
         first_h1 = next((ln[2:].strip() for ln in split_lines(body_old) if ln.startswith("# ")), "")
         title = str(fm_old.get("title") or first_h1 or item_dir.name).strip()
-        stype = normalize_shelf_type(str(fm_old.get("type") or fm_old.get("category") or "paper"))
+        try:
+            stype = normalize_shelf_type(str(fm_old.get("type") or fm_old.get("category") or "paper"))
+        except ConfigError:
+            stype = "Paper"
         is_unread = bool(_UNREAD_RE.search(raw_text))
         count += 1
         if is_unread:
@@ -262,16 +335,12 @@ def _migrate_bookshelf(
         else:
             verified_cnt += 1
 
-        pages_cands = [item_dir / "pages.txt"]
-        if (item_dir / ".pages").is_dir():
-            pages_cands.extend(sorted((item_dir / ".pages").glob("*.txt")))
-        pages_src = next((p for p in pages_cands if p.is_file()), None)
-        if pages_src:
+        pages_text = _read_legacy_pages(item_dir)
+        if pages_text:
             pages_cnt += 1
         if dry_run:
             continue
 
-        out_dir = bundle_root / "bookshelf" / topic
         out_dir.mkdir(parents=True, exist_ok=True)
         sources: list[dict[str, Any]] = []
         resource = str(fm_old.get("doi") or fm_old.get("resource") or fm_old.get("url") or "").strip()
@@ -280,15 +349,15 @@ def _migrate_bookshelf(
         if resource:
             sources.append({"id": "source", "resource": resource, "title": title})
         asset_dir = out_dir / item_slug
-        if pages_src:
+        if pages_text:
             asset_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(pages_src, asset_dir / "pages.txt")
+            atomic_write(asset_dir / "pages.txt", pages_text.rstrip() + "\n")
             sources.append({"id": "pages", "resource": f"./{item_slug}/pages.txt", "title": "Extracted text"})
         if copy_assets:
             for bin_f in sorted(item_dir.iterdir()):
                 if bin_f.is_file() and bin_f.suffix.lower() in (".pdf", ".pptx", ".docx", ".xlsx"):
                     asset_dir.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(bin_f, asset_dir / bin_f.name)
+                    _copy_shared_file(bin_f, asset_dir / bin_f.name)
                     sources.append({"id": "file", "resource": f"./{item_slug}/{bin_f.name}", "title": bin_f.name})
 
         now_iso = utc_now_iso()
@@ -303,11 +372,10 @@ def _migrate_bookshelf(
         if resource:
             fm_new["resource"] = resource
         if not is_unread:
-            fm_new["verified"] = {"by": f"human:{user}", "at": now_iso}
+            fm_new["verified"] = [{"by": f"human:{user}", "at": now_iso}]
         if sources:
             fm_new["sources"] = sources
         body_clean = body_old.strip() or format_shelf_body(title, language=language)
-        out_md = out_dir / f"{item_slug}.md"
 
         def _sanitize_link(m: re.Match[str]) -> str:
             target = m.group(1).strip()
@@ -319,15 +387,30 @@ def _migrate_bookshelf(
 
         body_clean = MD_LINK_RE.sub(_sanitize_link, body_clean)
         atomic_write(out_md, dump_frontmatter(fm_new, body_clean))
-    return {"items": count, "verified": verified_cnt, "unverified": unverified_cnt, "pages": pages_cnt}
+    return {"items": count, "verified": verified_cnt, "unverified": unverified_cnt, "pages": pages_cnt, "skipped": skipped_cnt}
 
 
-def _migrate_knowledge(know_src: Path, bundle_root: Path, *, dry_run: bool) -> int:
+def _migrate_knowledge(know_src: Path, bundle_root: Path, *, dry_run: bool, force: bool = False) -> tuple[int, int]:
     if not know_src.is_dir():
-        return 0
-    cnt = 0
+        return 0, 0
+    cnt = skipped = 0
+    used_paths: set[Path] = set()
     for md in sorted(know_src.rglob("*.md")):
         if md.name.upper() == "INDEX.MD" or any(p.startswith(".") for p in md.relative_to(know_src).parts):
+            continue
+        rel_parts = md.relative_to(know_src).parts
+        sub = slugify(rel_parts[0], fallback="general", max_len=36) if len(rel_parts) >= 2 else ""
+        base_slug = slugify(md.stem, fallback="note", max_len=48)
+        out_dir = (bundle_root / "notes" / sub) if sub else (bundle_root / "notes")
+        slug = base_slug
+        i = 2
+        while slug.lower() in RESERVED_STEMS or (out_dir / f"{slug}.md") in used_paths:
+            slug = f"{base_slug}-{i}"
+            i += 1
+        out_md = out_dir / f"{slug}.md"
+        used_paths.add(out_md)
+        if not force and out_md.exists():
+            skipped += 1
             continue
         cnt += 1
         if dry_run:
@@ -336,10 +419,6 @@ def _migrate_knowledge(know_src: Path, bundle_root: Path, *, dry_run: bool) -> i
         fm_old, body_old, _ = split_frontmatter(raw)
         first_h1 = next((ln[2:].strip() for ln in split_lines(body_old) if ln.startswith("# ")), "")
         title = str((fm_old or {}).get("title") or first_h1 or md.stem).strip()
-        rel_parts = md.relative_to(know_src).parts
-        sub = slugify(rel_parts[0], fallback="general", max_len=36) if len(rel_parts) >= 2 else ""
-        slug = slugify(md.stem, fallback="note", max_len=48)
-        out_dir = (bundle_root / "notes" / sub) if sub else (bundle_root / "notes")
         out_dir.mkdir(parents=True, exist_ok=True)
         fm_new = {
             "type": "Note",
@@ -349,8 +428,8 @@ def _migrate_knowledge(know_src: Path, bundle_root: Path, *, dry_run: bool) -> i
             "status": "stable",
             "generated": {"by": "agent/labmemo-migrate", "at": utc_now_iso()},
         }
-        atomic_write(out_dir / f"{slug}.md", dump_frontmatter(fm_new, body_old.strip() or title))
-    return cnt
+        atomic_write(out_md, dump_frontmatter(fm_new, body_old.strip() or title))
+    return cnt, skipped
 
 
 def migrate_project(
@@ -364,13 +443,20 @@ def migrate_project(
     user: str = "user",
     language: str = "ja",
     dry_run: bool = False,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Read-only migration of one legacy labmemo project into an OKF v0.3 bundle."""
     src = Path(old_root).expanduser().resolve()
     if not src.is_dir():
         raise ConfigError(f"Source project directory not found: {src}")
-    proj = project_name.strip() or src.name
+    proj = validate_project_name(project_name.strip() or src.name)
     bundle_root = Path(dest_bundle).expanduser().resolve()
+    if is_within(bundle_root, src) or is_within(src, bundle_root):
+        raise ConfigError(f"Destination bundle {bundle_root} must not overlap source directory {src}")
+    if not dry_run and not force and (bundle_root / "projects" / proj / "index.md").exists():
+        raise ConfigError(
+            f"Project {proj!r} already exists in {bundle_root}; pass --force to overwrite"
+        )
 
     agents = _parse_legacy_agents(src / "AGENTS.md")
     active_dec, replaced_dec, rejected = _parse_legacy_decisions(
@@ -379,7 +465,7 @@ def migrate_project(
     log_files = [src / "LOG.md"] + sorted((src / "log").glob("20??-??.md")) if (src / "log").is_dir() else [src / "LOG.md"]
     log_items, incidents = _parse_legacy_logs(log_files)
 
-    # Pre-assign deterministic relative paths for every decision ID (active + replaced)
+    # Pre-assign deterministic relative paths per item (active IDs take precedence in id_to_rel)
     id_to_topic: dict[str, str] = {}
     id_to_rel: dict[str, str] = {}
     used_paths: set[str] = set()
@@ -388,7 +474,7 @@ def migrate_project(
         base = slugify(f"{item['id'].lower()}-{item['title']}", fallback=item["id"].lower(), max_len=48)
         cand = f"projects/{proj}/decisions/{topic_slug}/{base}.md"
         i = 2
-        while cand in used_paths:
+        while base.lower() in RESERVED_STEMS or cand in used_paths:
             cand = f"projects/{proj}/decisions/{topic_slug}/{base}-{i}.md"
             i += 1
         used_paths.add(cand)
@@ -397,12 +483,14 @@ def migrate_project(
     topic_titles: dict[str, str] = {}
     for item in active_dec:
         tslug = slugify(item["topic"], fallback="general", max_len=36)
-        id_to_topic[item["id"]] = tslug
-        id_to_rel[item["id"]] = _assign_slug(tslug, item)
+        rel = _assign_slug(tslug, item)
+        item["topic_slug"] = tslug
+        item["rel"] = rel
+        id_to_topic.setdefault(item["id"], tslug)
+        id_to_rel.setdefault(item["id"], rel)
         if item["topic"] and item["topic"] != "general":
             topic_titles.setdefault(tslug, item["topic"])
 
-    # Resolve replaced decisions' topics by walking replacement chain to active decision
     rep_map = {r["id"]: r for r in replaced_dec}
     for item in replaced_dec:
         cur_id = item["replaced_by"]
@@ -415,28 +503,280 @@ def migrate_project(
                 break
             nxt = rep_map.get(cur_id)
             cur_id = nxt["replaced_by"] if nxt else ""
-        id_to_topic[item["id"]] = resolved_topic
-        id_to_rel[item["id"]] = _assign_slug(resolved_topic, item)
+        rel = _assign_slug(resolved_topic, item)
+        item["topic_slug"] = resolved_topic
+        item["rel"] = rel
+        id_to_topic.setdefault(item["id"], resolved_topic)
+        id_to_rel.setdefault(item["id"], rel)
 
-    shelf_stats = _migrate_bookshelf(
-        Path(bookshelf_dir).expanduser().resolve() if bookshelf_dir else Path("__nonexistent__"),
-        bundle_root,
-        copy_assets=copy_assets,
-        user=user,
-        language=language,
-        dry_run=dry_run,
-    )
-    know_count = _migrate_knowledge(
-        Path(knowledge_dir).expanduser().resolve() if knowledge_dir else Path("__nonexistent__"),
-        bundle_root,
-        dry_run=dry_run,
-    )
+    def _run_write() -> tuple[dict[str, int], tuple[int, int]]:
+        shelf_stats_inner = _migrate_bookshelf(
+            Path(bookshelf_dir).expanduser().resolve() if bookshelf_dir else Path("__nonexistent__"),
+            bundle_root,
+            copy_assets=copy_assets,
+            user=user,
+            language=language,
+            dry_run=dry_run,
+            force=force,
+        )
+        know_stats_inner = _migrate_knowledge(
+            Path(knowledge_dir).expanduser().resolve() if knowledge_dir else Path("__nonexistent__"),
+            bundle_root,
+            dry_run=dry_run,
+            force=force,
+        )
+        return shelf_stats_inner, know_stats_inner
 
-    report: dict[str, Any] = {
+    if dry_run:
+        shelf_stats, (know_count, know_skipped) = _run_write()
+        return {
+            "project": proj,
+            "source": str(src),
+            "destination": str(bundle_root),
+            "dry_run": True,
+            "counts": {
+                "active_decisions": len(active_dec),
+                "replaced_decisions": len(replaced_dec),
+                "rejected": len(rejected),
+                "constraints": len(agents["constraints"]),
+                "incidents": len(incidents),
+                "log_entries": len(log_items),
+                "bookshelf": shelf_stats,
+                "notes": know_count,
+                "skipped": shelf_stats["skipped"] + know_skipped,
+            },
+            "validation": None,
+        }
+
+    with locked_bundle(bundle_root):
+        init_bundle(bundle_root, language=language)
+        init_project(bundle_root, proj, purpose=agents["purpose"], repo_link="", language=language)
+        shelf_stats, (know_count, know_skipped) = _run_write()
+
+        # Write projects/<proj>/index.md (1-screen summary; older status lines go to searchable log/0000-00.md if > 6)
+        is_ja = language.startswith("ja")
+        status_keep = agents["status"][:6]
+        status_arch = agents["status"][6:]
+        if status_arch:
+            arch_dir = bundle_root / "projects" / proj / "log"
+            arch_dir.mkdir(parents=True, exist_ok=True)
+            arch_bullets = [f"* **Status**: {ln.lstrip('-* ').strip()}" for ln in status_arch if ln.strip()]
+            atomic_write(
+                arch_dir / "0000-00.md",
+                "# Migrated Historical Status\n\n## 0000-00-00\n" + "\n".join(arch_bullets) + "\n",
+            )
+
+        if is_ja:
+            idx_lines = [
+                f"# {proj}",
+                "",
+                "## 目的と結論",
+                "",
+                agents["purpose"] or "（移行元 AGENTS.md から抽出）",
+                "",
+                "## 現在の状態",
+                "",
+                *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in status_keep] or ["- 移行済み。"]),
+                "",
+                "## 残課題",
+                "",
+                *(agents["open_work"] or ["- なし"]),
+                "",
+                "## 正本・関連リンク",
+                "",
+                *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in agents["references"]] or ["- なし"]),
+                "",
+                "## 目次",
+                "",
+            ]
+        else:
+            idx_lines = [
+                f"# {proj}",
+                "",
+                "## Purpose and Conclusion",
+                "",
+                agents["purpose"] or "(Extracted from legacy AGENTS.md)",
+                "",
+                "## Current State",
+                "",
+                *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in status_keep] or ["- Migrated."]),
+                "",
+                "## Open Work",
+                "",
+                *(agents["open_work"] or ["- None"]),
+                "",
+                "## Sources and Links",
+                "",
+                *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in agents["references"]] or ["- None"]),
+                "",
+                "## Contents",
+                "",
+            ]
+        atomic_write(bundle_root / "projects" / proj / "index.md", "\n".join(idx_lines) + "\n")
+
+        # Write projects/<proj>/rules/constraints.md
+        if agents["constraints"]:
+            now_iso = utc_now_iso()
+            c_fm = {
+                "type": "Rule",
+                "title": f"{proj} プロジェクト固有の制約" if is_ja else f"{proj} project constraints",
+                "description": (
+                    f"圧縮後も常に守る {proj} の不変条件（{len(agents['constraints'])} 件）。"
+                    if is_ja
+                    else f"Invariant constraints for {proj} preserved across compaction ({len(agents['constraints'])} items)."
+                ),
+                "status": "stable",
+                "generated": {"by": "agent/labmemo-migrate", "at": now_iso},
+                "verified": [{"by": f"human:{user}", "at": now_iso}],
+            }
+            c_lines = [
+                f"- {txt} <!-- legacy: {sid} -->" if sid else f"- {txt}"
+                for sid, txt in agents["constraints"]
+            ]
+            atomic_write(bundle_root / "projects" / proj / "rules" / "constraints.md", dump_frontmatter(c_fm, "\n".join(c_lines)))
+
+        # Map each replacer ID to the set of legacy IDs it superseded (to avoid false self-dependency)
+        superseded_by_id: dict[str, set[str]] = {}
+        for r_item in replaced_dec:
+            if r_item["replaced_by"]:
+                superseded_by_id.setdefault(r_item["replaced_by"], set()).add(r_item["id"])
+
+        # Write decisions (active + replaced with superseded_by)
+        for item in active_dec + replaced_dec:
+            rel = item["rel"]
+            out_p = bundle_root / rel
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            ts = f"{item['date']}T00:00:00Z"
+            own_replaced = superseded_by_id.get(item["id"], set())
+            depends: list[str] = []
+            for ref_id in dict.fromkeys(_LEGACY_ID_RE.findall(item["body"])):
+                if (
+                    ref_id != item["id"]
+                    and ref_id != item["replaced_by"]
+                    and ref_id not in own_replaced
+                    and ref_id in id_to_rel
+                ):
+                    depends.append("/" + id_to_rel[ref_id])
+            fm: dict[str, Any] = {
+                "type": "Decision",
+                "title": item["title"],
+                "description": item["title"],
+                "tags": [item["topic_slug"], item["id"].lower()],
+                "status": item["status"],
+                "generated": {"by": "agent/labmemo-migrate", "at": ts},
+                "verified": [{"by": f"human:{user}", "at": ts}],
+            }
+            if item["status"] == "deprecated" and item["replaced_by"] in id_to_rel:
+                fm["superseded_by"] = "/" + id_to_rel[item["replaced_by"]]
+            if item["quote"]:
+                fm["x-labmemo-quote"] = item["quote"]
+            if depends:
+                fm["x-labmemo-depends"] = depends[:12]
+            body = format_decision_body(
+                item["body"],
+                depends=depends[:12],
+                quote=item["quote"],
+                language=language,
+            )
+            atomic_write(out_p, dump_frontmatter(fm, body))
+
+        # Write rejected (collision-safe)
+        rej_dir = bundle_root / "projects" / proj / "decisions" / "rejected"
+        if rejected:
+            rej_dir.mkdir(parents=True, exist_ok=True)
+            used_rej: set[Path] = set()
+            for idx_i, item in enumerate(rejected, start=1):
+                base_r = slugify(f"rej-{idx_i}-{item['proposal']}", fallback=f"rejected-{idx_i}", max_len=48)
+                rslug = base_r
+                k = 2
+                while rslug.lower() in RESERVED_STEMS or (rej_dir / f"{rslug}.md") in used_rej:
+                    rslug = f"{base_r}-{k}"
+                    k += 1
+                out_r = rej_dir / f"{rslug}.md"
+                used_rej.add(out_r)
+                ts = f"{item['date']}T00:00:00Z"
+                fm = {
+                    "type": "Rejected",
+                    "title": item["proposal"][:80],
+                    "description": item["proposal"][:120],
+                    "tags": ["rejected"],
+                    "status": "stable",
+                    "generated": {"by": "agent/labmemo-migrate", "at": ts},
+                    "verified": [{"by": f"human:{user}", "at": ts}],
+                }
+                body = format_rejected_body(item["proposal"], item["reason"], language=language)
+                atomic_write(out_r, dump_frontmatter(fm, body))
+
+        # Write incidents (collision-safe for same-day non-ASCII titles)
+        inc_dir = bundle_root / "projects" / proj / "incidents"
+        if incidents:
+            inc_dir.mkdir(parents=True, exist_ok=True)
+            used_inc: set[Path] = set()
+            for idx_i, item in enumerate(incidents, start=1):
+                base_i = slugify(f"{item['date']}-{item['title']}", fallback=f"incident-{idx_i}", max_len=48)
+                if base_i == item["date"]:
+                    base_i = f"{item['date']}-{short_hash(item['title'], 6)}"
+                islug = base_i
+                k = 2
+                while islug.lower() in RESERVED_STEMS or (inc_dir / f"{islug}.md") in used_inc:
+                    islug = f"{base_i}-{k}"
+                    k += 1
+                out_i = inc_dir / f"{islug}.md"
+                used_inc.add(out_i)
+                ts = f"{item['date']}T00:00:00Z"
+                fm = {
+                    "type": "Incident",
+                    "title": item["title"][:80],
+                    "description": item["rule"][:120],
+                    "tags": ["incident"],
+                    "status": "stable",
+                    "generated": {"by": "agent/labmemo-migrate", "at": ts},
+                    "x-labmemo-rule": item["rule"],
+                }
+                if item["on"]:
+                    fm["x-labmemo-on"] = item["on"]
+                body = format_incident_body(item["what"], "", item["rule"], language=language)
+                atomic_write(out_i, dump_frontmatter(fm, body))
+
+        # Write newest-first log.md (current month) + log/YYYY-MM.md (older months)
+        by_day: dict[str, list[dict[str, Any]]] = {}
+        for li in log_items:
+            by_day.setdefault(li["date"], []).append(li)
+        if by_day:
+            latest_ym = max(by_day)[:7]
+            cur_lines = [f"# {proj} Update Log", ""]
+            old_by_ym: dict[str, list[str]] = {}
+            for day in sorted(by_day.keys(), reverse=True):
+                ym = day[:7]
+                block = [f"## {day}"] + [f"* **{x['kind']}**: {x['summary']}" for x in by_day[day]] + [""]
+                if ym == latest_ym:
+                    cur_lines.extend(block)
+                else:
+                    old_by_ym.setdefault(ym, [f"# {proj} Update Log ({ym})", ""]).extend(block)
+            atomic_write(bundle_root / "projects" / proj / "log.md", "\n".join(cur_lines).rstrip() + "\n")
+            if old_by_ym:
+                arch_dir = bundle_root / "projects" / proj / "log"
+                arch_dir.mkdir(parents=True, exist_ok=True)
+                for ym, bl in old_by_ym.items():
+                    atomic_write(arch_dir / f"{ym}.md", "\n".join(bl).rstrip() + "\n")
+
+        # Seed human-readable topic headings before regenerate_indexes so Level-1 TOC preserves them
+        dec_root = bundle_root / "projects" / proj / "decisions"
+        for tslug, orig_title in topic_titles.items():
+            tidx = dec_root / tslug / "index.md"
+            if tidx.parent.is_dir() and not tidx.exists():
+                atomic_write(tidx, f"# {orig_title}\n")
+        if rejected and rej_dir.is_dir() and not (rej_dir / "index.md").exists():
+            atomic_write(rej_dir / "index.md", f"# {'却下した案' if is_ja else 'Rejected proposals'}\n")
+
+        regenerate_indexes(bundle_root, language=language)
+        validation = validate_bundle(bundle_root)
+
+    return {
         "project": proj,
         "source": str(src),
         "destination": str(bundle_root),
-        "dry_run": dry_run,
+        "dry_run": False,
         "counts": {
             "active_decisions": len(active_dec),
             "replaced_decisions": len(replaced_dec),
@@ -446,210 +786,7 @@ def migrate_project(
             "log_entries": len(log_items),
             "bookshelf": shelf_stats,
             "notes": know_count,
-            "skipped": 0,
+            "skipped": shelf_stats["skipped"] + know_skipped,
         },
-        "validation": None,
+        "validation": validation,
     }
-    if dry_run:
-        return report
-
-    init_bundle(bundle_root, language=language)
-    init_project(bundle_root, proj, purpose=agents["purpose"], repo_link="", language=language)
-
-    # Write projects/<proj>/index.md (1-screen summary; older status lines go to log/0000-00.md if > 6)
-    is_ja = language.startswith("ja")
-    status_keep = agents["status"][:6]
-    status_arch = agents["status"][6:]
-    if status_arch:
-        arch_dir = bundle_root / "projects" / proj / "log"
-        arch_dir.mkdir(parents=True, exist_ok=True)
-        atomic_write(arch_dir / "0000-00.md", "# Migrated Historical Status\n\n" + "\n".join(status_arch) + "\n")
-
-    if is_ja:
-        idx_lines = [
-            f"# {proj}",
-            "",
-            "## 目的と結論",
-            "",
-            agents["purpose"] or "（移行元 AGENTS.md から抽出）",
-            "",
-            "## 現在の状態",
-            "",
-            *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in status_keep] or ["- 移行済み。"]),
-            "",
-            "## 残課題",
-            "",
-            *(agents["open_work"] or ["- なし"]),
-            "",
-            "## 正本・関連リンク",
-            "",
-            *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in agents["references"][:8]] or ["- なし"]),
-            "",
-            "## 目次",
-            "",
-        ]
-    else:
-        idx_lines = [
-            f"# {proj}",
-            "",
-            "## Purpose and Conclusion",
-            "",
-            agents["purpose"] or "(Extracted from legacy AGENTS.md)",
-            "",
-            "## Current State",
-            "",
-            *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in status_keep] or ["- Migrated."]),
-            "",
-            "## Open Work",
-            "",
-            *(agents["open_work"] or ["- None"]),
-            "",
-            "## Sources and Links",
-            "",
-            *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in agents["references"][:8]] or ["- None"]),
-            "",
-            "## Contents",
-            "",
-        ]
-    atomic_write(bundle_root / "projects" / proj / "index.md", "\n".join(idx_lines) + "\n")
-
-    # Write projects/<proj>/rules/constraints.md
-    if agents["constraints"]:
-        now_iso = utc_now_iso()
-        c_fm = {
-            "type": "Rule",
-            "title": f"{proj} プロジェクト固有の制約" if is_ja else f"{proj} project constraints",
-            "description": (
-                f"圧縮後も常に守る {proj} の不変条件（{len(agents['constraints'])} 件）。"
-                if is_ja
-                else f"Invariant constraints for {proj} preserved across compaction ({len(agents['constraints'])} items)."
-            ),
-            "status": "stable",
-            "generated": {"by": "agent/labmemo-migrate", "at": now_iso},
-            "verified": {"by": f"human:{user}", "at": now_iso},
-        }
-        c_lines = [
-            f"- {txt} <!-- legacy: {sid} -->" if sid else f"- {txt}"
-            for sid, txt in agents["constraints"]
-        ]
-        atomic_write(bundle_root / "projects" / proj / "rules" / "constraints.md", dump_frontmatter(c_fm, "\n".join(c_lines)))
-
-    # Map each replacer ID to the set of legacy IDs it superseded (to avoid false self-dependency)
-    superseded_by_id: dict[str, set[str]] = {}
-    for r_item in replaced_dec:
-        if r_item["replaced_by"]:
-            superseded_by_id.setdefault(r_item["replaced_by"], set()).add(r_item["id"])
-
-    # Write decisions (active + replaced with superseded_by)
-    for item in active_dec + replaced_dec:
-        rel = id_to_rel[item["id"]]
-        out_p = bundle_root / rel
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        ts = f"{item['date']}T00:00:00Z"
-        own_replaced = superseded_by_id.get(item["id"], set())
-        depends: list[str] = []
-        for ref_id in dict.fromkeys(_LEGACY_ID_RE.findall(item["body"])):
-            if (
-                ref_id != item["id"]
-                and ref_id != item["replaced_by"]
-                and ref_id not in own_replaced
-                and ref_id in id_to_rel
-            ):
-                depends.append("/" + id_to_rel[ref_id])
-        fm: dict[str, Any] = {
-            "type": "Decision",
-            "title": item["title"],
-            "description": item["title"],
-            "tags": [id_to_topic[item["id"]], item["id"].lower()],
-            "status": item["status"],
-            "generated": {"by": "agent/labmemo-migrate", "at": ts},
-            "verified": {"by": f"human:{user}", "at": ts},
-        }
-        if item["status"] == "deprecated" and item["replaced_by"] in id_to_rel:
-            fm["superseded_by"] = "/" + id_to_rel[item["replaced_by"]]
-        if item["quote"]:
-            fm["x-labmemo-quote"] = item["quote"]
-        if depends:
-            fm["x-labmemo-depends"] = depends[:12]
-        body = format_decision_body(
-            item["body"],
-            depends=depends[:12],
-            quote=item["quote"],
-            language=language,
-        )
-        atomic_write(out_p, dump_frontmatter(fm, body))
-
-    # Write rejected
-    rej_dir = bundle_root / "projects" / proj / "decisions" / "rejected"
-    if rejected:
-        rej_dir.mkdir(parents=True, exist_ok=True)
-        for idx_i, item in enumerate(rejected, start=1):
-            rslug = slugify(f"rej-{idx_i}-{item['proposal']}", fallback=f"rejected-{idx_i}", max_len=48)
-            ts = f"{item['date']}T00:00:00Z"
-            fm = {
-                "type": "Rejected",
-                "title": item["proposal"][:80],
-                "description": item["proposal"][:120],
-                "tags": ["rejected"],
-                "status": "stable",
-                "generated": {"by": "agent/labmemo-migrate", "at": ts},
-                "verified": {"by": f"human:{user}", "at": ts},
-            }
-            body = format_rejected_body(item["proposal"], item["reason"], language=language)
-            atomic_write(rej_dir / f"{rslug}.md", dump_frontmatter(fm, body))
-
-    # Write incidents
-    inc_dir = bundle_root / "projects" / proj / "incidents"
-    if incidents:
-        inc_dir.mkdir(parents=True, exist_ok=True)
-        for idx_i, item in enumerate(incidents, start=1):
-            islug = slugify(f"{item['date']}-{item['title']}", fallback=f"incident-{idx_i}", max_len=48)
-            ts = f"{item['date']}T00:00:00Z"
-            fm = {
-                "type": "Incident",
-                "title": item["title"][:80],
-                "description": item["rule"][:120],
-                "tags": ["incident"],
-                "status": "stable",
-                "generated": {"by": "agent/labmemo-migrate", "at": ts},
-                "x-labmemo-rule": item["rule"],
-            }
-            if item["on"]:
-                fm["x-labmemo-on"] = item["on"]
-            body = format_incident_body(item["what"], "", item["rule"], language=language)
-            atomic_write(inc_dir / f"{islug}.md", dump_frontmatter(fm, body))
-
-    # Write newest-first log.md (current month) + log/YYYY-MM.md (older months)
-    by_day: dict[str, list[dict[str, Any]]] = {}
-    for li in log_items:
-        by_day.setdefault(li["date"], []).append(li)
-    if by_day:
-        latest_ym = max(by_day)[:7]
-        cur_lines = [f"# {proj} Update Log", ""]
-        old_by_ym: dict[str, list[str]] = {}
-        for day in sorted(by_day.keys(), reverse=True):
-            ym = day[:7]
-            block = [f"## {day}"] + [f"* **{x['kind']}**: {x['summary']}" for x in by_day[day]] + [""]
-            if ym == latest_ym:
-                cur_lines.extend(block)
-            else:
-                old_by_ym.setdefault(ym, [f"# {proj} Update Log ({ym})", ""]).extend(block)
-        atomic_write(bundle_root / "projects" / proj / "log.md", "\n".join(cur_lines).rstrip() + "\n")
-        if old_by_ym:
-            arch_dir = bundle_root / "projects" / proj / "log"
-            arch_dir.mkdir(parents=True, exist_ok=True)
-            for ym, bl in old_by_ym.items():
-                atomic_write(arch_dir / f"{ym}.md", "\n".join(bl).rstrip() + "\n")
-
-    # Seed human-readable topic headings before regenerate_indexes so Level-1 TOC preserves them
-    dec_root = bundle_root / "projects" / proj / "decisions"
-    for tslug, orig_title in topic_titles.items():
-        tidx = dec_root / tslug / "index.md"
-        if tidx.parent.is_dir() and not tidx.exists():
-            atomic_write(tidx, f"# {orig_title}\n")
-    if rejected and rej_dir.is_dir() and not (rej_dir / "index.md").exists():
-        atomic_write(rej_dir / "index.md", f"# {'却下した案' if is_ja else 'Rejected proposals'}\n")
-
-    regenerate_indexes(bundle_root, language=language)
-    report["validation"] = validate_bundle(bundle_root)
-    return report

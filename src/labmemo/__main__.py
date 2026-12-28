@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 _VALID_HOOK_EVENTS = frozenset({"start", "prompt", "pretool", "posttool", "claude", "codex", "agy"})
-_VALID_FORMATS = frozenset({"plain", "claude"})
+_VALID_FORMATS = frozenset({"plain", "claude", "codex", "agy"})
 
 
 def _is_valid_fast_hook(rest: list[str]) -> bool:

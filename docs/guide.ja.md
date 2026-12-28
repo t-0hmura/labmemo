@@ -7,14 +7,14 @@
 ```bash
 pip install "labmemo[pdf]"
 labmemo init --language ja
-labmemo project add solubility-qsar --dir ~/work/solubility-qsar --purpose "水溶解度 QSAR 解析"
-labmemo record rule solubility-qsar "テストデータに特徴量スケーラーを fit しない" --label "スケーラー" --verified
-labmemo record decide solubility-qsar \
-  "テスト評価にはランダム分割でなく Bemis-Murcko 骨格分割を使う。" \
-  "評価は Bemis-Murcko の骨格分割で統一して" \
-  --topic eval --title "骨格分割での評価" --verified
-labmemo status solubility-qsar
-labmemo search "Bemis-Murcko"
+labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "触媒反応の速度解析"
+labmemo record rule catalyst-study "分光測定の生 CSV ファイルは上書きせず、加工結果は derived/ に保存する" --label "生データ保護" --verified
+labmemo record decide catalyst-study \
+  "反応速度の測定はエタノールではなく 298 K の水溶媒で行う。" \
+  "反応速度の測定は 298 K の水溶媒で統一して" \
+  --topic conditions --title "298 K 水溶媒での測定" --verified
+labmemo status catalyst-study
+labmemo search "298 K 水溶媒"
 labmemo check
 ```
 
@@ -32,8 +32,10 @@ mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/sk
 mkdir -p ~/.agents/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md
 
 # Antigravity (agy) — 利用環境のスキルフォルダへリンク
-mkdir -p ~/.gemini/antigravity/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/antigravity/skills/labmemo/SKILL.md
+mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md
 ```
+
+リポジトリ同梱のプラグイン起動スクリプト（`bin/labmemo`）を使う場合、`PATH` 上の `python3` が 3.11 未満または `PyYAML` 未導入であれば環境変数 `LABMEMO_PYTHON` に実行環境を指定します。
 
 ## 2. チーム共有と閲覧境界の考え方
 
@@ -115,22 +117,21 @@ hook を登録しなくても CLI だけで運用できます。圧縮後の制�
 
 ### Codex CLI（`~/.codex/hooks.json`）
 
-`.codex-plugin/` 経由で導入した場合は同梱の `hooks/codex.json` が読み込まれます。`~/.codex/hooks.json` へ直接書く場合は `labmemo hook codex` を指定します。
+`.codex-plugin/` 経由で導入した場合は同梱の `hooks/codex.json` が読み込まれます。`~/.codex/hooks.json` へ直接書く場合は、対応する 3 イベント（`SessionStart`・`UserPromptSubmit`・`PreToolUse`）に `labmemo hook codex` を指定します。
 
 ```json
 {
   "hooks": {
     "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 4000 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 2200 }] }],
-    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex" }] }],
-    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex" }] }]
+    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 500 }] }]
   }
 }
 ```
 
 ### Antigravity（`agy`）
 
-Antigravity の hook 設定から各イベント JSON を標準入力経由で `labmemo hook agy`（または個別に `labmemo hook start`・`prompt`・`pretool`・`posttool`）へ渡します。受け取る標準入力 JSON の仕様と出力上限は[参照資料](reference.ja.md)を参照してください。
+Antigravity の hook 設定から `SessionStart`・`PreInvocation`・`PreToolUse`・`PostToolUse` のイベント JSON を標準入力経由で `labmemo hook agy` へ渡します。`PreToolUse`・`PostToolUse` の警告は次回の `PreInvocation` でまとめて配信され、`transcriptPath` の `CHECKPOINT` から圧縮復元を検出して `injectSteps` JSON で返します。受け取る標準入力 JSON の仕様と出力上限は[参照資料](reference.ja.md)を参照してください。
 
 ## 6. 旧形式（v0.1 / v0.2）からの非破壊移行
 

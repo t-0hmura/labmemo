@@ -2,25 +2,74 @@
 
 # A valid client hook call (`labmemo hook <start|prompt|pretool|posttool|claude|codex|agy>`)
 # never fails the client: it exits 0 quietly if Python or a bundle is unavailable.
+# Invalid hook flags or --help fall through to the full CLI (exiting 1, never blocking code 2).
 is_hook=
 if [ "${1:-}" = "hook" ]; then
     case "${2:-}" in
         start | prompt | pretool | posttool | claude | codex | agy)
             is_hook=1
-            for arg in "$@"; do
-                case "$arg" in
-                    -h | --help) is_hook= ; break ;;
+            set -- "$@"
+            _i=3
+            _n=$#
+            while [ "$_i" -le "$_n" ]; do
+                eval "_tok=\${$_i}"
+                case "$_tok" in
+                    --format)
+                        _next=$((_i + 1))
+                        if [ "$_next" -gt "$_n" ]; then
+                            is_hook=
+                            break
+                        fi
+                        eval "_val=\${$_next}"
+                        case "$_val" in
+                            plain | claude | codex | agy) _i=$((_i + 2)) ;;
+                            *) is_hook= ; break ;;
+                        esac
+                        ;;
+                    --cwd)
+                        _next=$((_i + 1))
+                        if [ "$_next" -gt "$_n" ]; then
+                            is_hook=
+                            break
+                        fi
+                        _i=$((_i + 2))
+                        ;;
+                    *)
+                        is_hook=
+                        break
+                        ;;
                 esac
             done
             ;;
     esac
 fi
 
+# Resolve symlinks on $0 so symlinking bin/labmemo onto PATH still locates plugin_root/src.
+_resolve_self() {
+    _self=$1
+    _hops=0
+    while [ -L "$_self" ] && [ "$_hops" -lt 20 ]; do
+        _link=$(readlink "$_self" 2>/dev/null) || break
+        case "$_link" in
+            /*) _self=$_link ;;
+            *)
+                case "$_self" in
+                    */*) _self="${_self%/*}/$_link" ;;
+                    *) _self="$_link" ;;
+                esac
+                ;;
+        esac
+        _hops=$((_hops + 1))
+    done
+    printf '%s\n' "$_self"
+}
+
 # LABMEMO_PYTHON names the interpreter when none of the usual names is Python 3.11+ with PyYAML.
 for python in ${LABMEMO_PYTHON:+"$LABMEMO_PYTHON"} python3 python3.15 python3.14 python3.13 python3.12 python3.11; do
     if "$python" -c 'import sys, yaml; sys.exit(sys.version_info < (3, 11))' </dev/null >/dev/null 2>&1; then
-        case "$0" in
-            */*) launcher_dir=${0%/*} ;;
+        _resolved=$(_resolve_self "$0")
+        case "$_resolved" in
+            */*) launcher_dir=${_resolved%/*} ;;
             *) launcher_dir=. ;;
         esac
         plugin_root=$(CDPATH= cd -P -- "$launcher_dir/.." && pwd) || break

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -12,7 +13,15 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
-from .config import BundleConfig, ConfigError, LabmemoConfig, atomic_write, ensure_private_dir, load_config
+from .config import (
+    BundleConfig,
+    ConfigError,
+    LabmemoConfig,
+    atomic_write,
+    ensure_private_dir,
+    is_safe_bundle_path,
+    load_config,
+)
 from .index import MemoIndex
 from .okf import extract_project_one_liner, split_frontmatter
 from .text import SECRET_PATTERNS, short_hash, split_lines
@@ -32,7 +41,24 @@ MAX_STORED_TURNS = 40
 MAX_TURN_CHARS = 500
 
 VALID_HOOK_EVENTS = frozenset({"start", "prompt", "pretool", "posttool", "claude", "codex", "agy"})
-_PATH_KEYS = ("file_path", "path", "target_file", "TargetFile", "Path", "notebook_path", "AbsolutePath")
+_PATH_KEYS = ("file_path", "path", "target_file", "TargetFile", "Path", "FilePath", "notebook_path", "AbsolutePath")
+_EDIT_TOOLS = frozenset(
+    {
+        "edit",
+        "write",
+        "multiedit",
+        "notebookedit",
+        "apply_patch",
+        "edit_file",
+        "write_file",
+        "write_to_file",
+        "create_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+        "str_replace_editor",
+    }
+)
+_PATCH_FILE_RE = re.compile(r"^\*\*\*\s+(?:(?:Update|Add|Delete)\s+File|Move\s+to):\s*(.+?)\s*$", re.M)
 _EVENT_MAP = {
     "sessionstart": "start",
     "userpromptsubmit": "prompt",
@@ -40,10 +66,11 @@ _EVENT_MAP = {
     "posttooluse": "posttool",
     "posttoolusefailure": "posttool",
 }
-_HTML_COMMENT_RE = re.compile(r"\s*<!--.*?-->")
-_INDEX_ITEM_RE = re.compile(r"^\*\s+\[([^\]]+)\]\(([^)]+)\)(?:\s+-\s+(.+))?$")
+_HTML_COMMENT_RE = re.compile(r"\s*<!--.*?-->", re.DOTALL)
+_INDEX_ITEM_RE = re.compile(r"^\*\s+\[(.+?)\]\(([^)\s]+)\)(?:\s+-\s+(.+))?$")
 _COUNT_RE = re.compile(r"\b(\d+)\b")
 _ASCII_WORD_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_AGY_REREAD = 256 << 10
 
 
 def _redact_secrets(text: str) -> str:
@@ -73,24 +100,34 @@ def _session_file(state_dir: Path, session_id: str) -> Path:
 
 
 def _session_key(payload: dict[str, Any], cwd: str) -> str:
-    raw = str(payload.get("session_id") or payload.get("sessionId") or "").strip()
+    raw = str(
+        payload.get("session_id")
+        or payload.get("sessionId")
+        or payload.get("rootConversationId")
+        or payload.get("conversationId")
+        or ""
+    ).strip()
     if raw:
         return _safe_session_id(raw)
     return f"cwd-{short_hash(str(Path(cwd).resolve()), 10)}"
 
 
+def _default_session_state() -> dict[str, Any]:
+    return {"shown_projects": [], "shown_incidents": []}
+
+
 def _load_session_state(state_dir: Path, session_id: str) -> dict[str, Any]:
     sf = _session_file(state_dir, session_id)
     if not sf.is_file():
-        return {"shown_projects": [], "shown_incidents": []}
+        return _default_session_state()
     with contextlib.suppress(OSError, json.JSONDecodeError):
         data = json.loads(sf.read_text(encoding="utf-8", errors="replace"))
         if isinstance(data, dict):
-            return {
-                "shown_projects": [str(x) for x in data.get("shown_projects", []) if str(x).strip()],
-                "shown_incidents": [str(x) for x in data.get("shown_incidents", []) if str(x).strip()],
-            }
-    return {"shown_projects": [], "shown_incidents": []}
+            st = dict(data)
+            st["shown_projects"] = [str(x) for x in data.get("shown_projects", []) if str(x).strip()]
+            st["shown_incidents"] = [str(x) for x in data.get("shown_incidents", []) if str(x).strip()]
+            return st
+    return _default_session_state()
 
 
 def _update_session_state(state_dir: Path, session_id: str, mutator: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
@@ -110,7 +147,8 @@ def _update_session_state(state_dir: Path, session_id: str, mutator: Callable[[d
 
 
 def _record_prompt(state_dir: Path, session_id: str, prompt_text: str) -> None:
-    clean = _redact_secrets(re.sub(r"\s+", " ", prompt_text).strip())
+    redacted = _redact_secrets(prompt_text)
+    clean = re.sub(r"\s+", " ", redacted).strip()
     if not clean:
         return
     if len(clean) > MAX_TURN_CHARS:
@@ -165,21 +203,31 @@ def _read_recent_prompts(state_dir: Path, session_id: str, budget: int = MAX_COM
     return "\n".join(chosen)
 
 
-def _collect_rule_bullets(path: Path) -> list[str]:
+def _collect_rule_bullets(path: Path, bundle_root: Path | None = None) -> list[str]:
     if not path.is_file():
         return []
-    text = path.read_text(encoding="utf-8", errors="replace")
+    if bundle_root is not None and not is_safe_bundle_path(path, bundle_root):
+        return []
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
     fm, body, err = split_frontmatter(text)
     if err or (fm and str(fm.get("status") or "stable").lower() == "deprecated"):
         return []
+    clean_body = _HTML_COMMENT_RE.sub("", body)
     bullets: list[str] = []
-    for ln in split_lines(body):
+    for ln in split_lines(clean_body):
+        stripped = ln.strip()
         if ln.lstrip().startswith(("- ", "* ")):
-            cleaned = _strip_html_comments(ln.strip())
-            if cleaned not in ("-", "*"):
-                bullets.append(cleaned)
+            if stripped not in ("-", "*"):
+                bullets.append(stripped)
+        elif bullets and stripped and ln.startswith(("  ", "\t")) and not stripped.startswith("#"):
+            bullets[-1] = bullets[-1] + " " + stripped
     if not bullets and fm and fm.get("x-labmemo-rule"):
-        bullets.append(f"- {_strip_html_comments(str(fm['x-labmemo-rule']).strip())}")
+        rule_clean = _strip_html_comments(str(fm["x-labmemo-rule"]).strip())
+        if rule_clean:
+            bullets.append(f"- {rule_clean}")
     return bullets
 
 
@@ -193,10 +241,10 @@ def _collect_shared_rules(cfg: LabmemoConfig, primary: BundleConfig | None = Non
             continue
         seen_roots.add(b_cfg.path)
         s_rules_dir = b_cfg.path / "rules"
-        if s_rules_dir.is_dir():
+        if s_rules_dir.is_dir() and is_safe_bundle_path(s_rules_dir, b_cfg.path):
             for rf in sorted(s_rules_dir.glob("*.md")):
                 if rf.name != "index.md":
-                    for bl in _collect_rule_bullets(rf):
+                    for bl in _collect_rule_bullets(rf, b_cfg.path):
                         if bl not in seen_bullets:
                             seen_bullets.add(bl)
                             bullets.append(bl)
@@ -209,14 +257,19 @@ def _trim(text: str, limit: int) -> str:
     return text[: max(0, limit - 1)].rstrip() + "…"
 
 
-def _parse_okf_index(idx_path: Path) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+def _parse_okf_index(idx_path: Path, bundle_root: Path | None = None) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
     """O(1) single-file parser for an OKF subdirectory index.md.
 
     Returns (subdirs, active_items), each as (label, target, extra). Deprecated section is skipped.
     """
     if not idx_path.is_file():
         return [], []
-    text = idx_path.read_text(encoding="utf-8", errors="replace")
+    if bundle_root is not None and not is_safe_bundle_path(idx_path, bundle_root):
+        return [], []
+    try:
+        text = idx_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return [], []
     _, body, _ = split_frontmatter(text)
     subdirs: list[tuple[str, str, str]] = []
     active: list[tuple[str, str, str]] = []
@@ -248,12 +301,18 @@ def _extract_count(extra: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def _parse_project_overview(pidx: Path, budget: int = MAX_START_OVERVIEW_CHARS) -> list[str]:
+def _parse_project_overview(pidx: Path, budget: int = MAX_START_OVERVIEW_CHARS, bundle_root: Path | None = None) -> list[str]:
     """O(1) summary of projects/<name>/index.md (Purpose, Current State, Open Work)."""
     if not pidx.is_file() or budget < 80:
         return []
-    text = pidx.read_text(encoding="utf-8", errors="replace")
+    if bundle_root is not None and not is_safe_bundle_path(pidx, bundle_root):
+        return []
+    try:
+        text = pidx.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
     _, body, _ = split_frontmatter(text)
+    body = _HTML_COMMENT_RE.sub("", body)
     sections: dict[str, list[str]] = {"purpose": [], "state": [], "open": []}
     cur = ""
     for raw in split_lines(body):
@@ -273,35 +332,33 @@ def _parse_project_overview(pidx: Path, budget: int = MAX_START_OVERVIEW_CHARS) 
             continue
         if s.startswith(("出典：", "出典:", "Sources:", "目的を 2〜4 文", "Describe the goal", "（移行元", "(Extracted from")):
             continue
-        cleaned = _strip_html_comments(s)
-        if not cleaned or cleaned in ("- なし", "- None", "- 初期登録済み。", "- Initialized.", "- 移行済み。", "- Migrated."):
+        if s in ("- なし", "- None", "- 初期登録済み。", "- Initialized.", "- 移行済み。", "- Migrated."):
             continue
-        sections[cur].append(cleaned)
+        sections[cur].append(s)
 
+    per_field = max(80, min(240, budget // 3))
     lines: list[str] = []
     if sections["purpose"]:
         p_text = " ".join(x.lstrip("-* ").strip() for x in sections["purpose"][:2])
-        lines.append(f"- purpose: {_trim(p_text, 240)}")
+        lines.append(f"- purpose: {_trim(p_text, per_field)}")
     if sections["state"]:
         st_items = [x.lstrip("-* ").strip() for x in sections["state"][:2]]
-        lines.append(f"- state: {_trim(' / '.join(st_items), 240)}")
+        lines.append(f"- state: {_trim(' / '.join(st_items), per_field)}")
     if sections["open"]:
         op_items = [x.lstrip("-* ").strip() for x in sections["open"][:3]]
-        lines.append(f"- open: {_trim(' / '.join(op_items), 220)}")
+        lines.append(f"- open: {_trim(' / '.join(op_items), per_field)}")
     if not lines:
         return []
-    joined = _trim("\n".join(lines), budget)
-    return joined.splitlines()
+    return _trim("\n".join(lines), budget).splitlines()
 
 
-def _build_project_memory_index(pdir: Path, budget: int = MAX_START_INDEX_CHARS) -> str:
+def _build_project_memory_index(pdir: Path, budget: int = MAX_START_INDEX_CHARS, bundle_root: Path | None = None) -> str:
     """O(1) Level-1 memory index built strictly from pre-generated index.md files (zero rglob)."""
     if budget < 80:
         return ""
     lines: list[str] = []
 
-    # 1. Decisions & rejected (reads only projects/<proj>/decisions/index.md)
-    d_subdirs, d_direct = _parse_okf_index(pdir / "decisions" / "index.md")
+    d_subdirs, d_direct = _parse_okf_index(pdir / "decisions" / "index.md", bundle_root)
     dec_topics: list[tuple[str, int]] = []
     rej_count = 0
     for label, target, extra in d_subdirs:
@@ -320,18 +377,16 @@ def _build_project_memory_index(pdir: Path, budget: int = MAX_START_INDEX_CHARS)
             shown.append(f"+{len(dec_topics) - 6}")
         lines.append(f"- decisions ({total_dec}): " + " / ".join(shown))
     if rej_count:
-        lines.append(f"- rejected ({rej_count}): pull via `labmemo search --type rejected`")
+        lines.append(f'- rejected ({rej_count}): pull via `labmemo search "<query>" --type rejected`')
 
-    # 2. Project notes (reads only projects/<proj>/notes/index.md)
-    n_subdirs, n_items = _parse_okf_index(pdir / "notes" / "index.md")
+    n_subdirs, n_items = _parse_okf_index(pdir / "notes" / "index.md", bundle_root)
     note_labels = [lbl for lbl, _, _ in n_items[:5]] + [
         f"{lbl}({_extract_count(extra)})" for lbl, _, extra in n_subdirs if _extract_count(extra) > 0
     ][:3]
     if note_labels:
         lines.append("- notes: " + " / ".join(note_labels))
 
-    # 3. Project incidents count (reads only projects/<proj>/incidents/index.md)
-    i_subdirs, i_items = _parse_okf_index(pdir / "incidents" / "index.md")
+    i_subdirs, i_items = _parse_okf_index(pdir / "incidents" / "index.md", bundle_root)
     inc_cnt = len(i_items) + sum(_extract_count(extra) for _, _, extra in i_subdirs)
     if inc_cnt:
         lines.append(f"- incidents ({inc_cnt}): prevention rules surface automatically on edit/error")
@@ -350,7 +405,7 @@ def _build_shared_memory_index(cfg: LabmemoConfig, budget: int = 550) -> list[st
         if b_cfg.path in seen_roots or not b_cfg.path.is_dir():
             continue
         seen_roots.add(b_cfg.path)
-        n_sub, n_items = _parse_okf_index(b_cfg.path / "notes" / "index.md")
+        n_sub, n_items = _parse_okf_index(b_cfg.path / "notes" / "index.md", b_cfg.path)
         for lbl, _, _ in n_items:
             if lbl not in note_labels:
                 note_labels.append(lbl)
@@ -360,7 +415,7 @@ def _build_shared_memory_index(cfg: LabmemoConfig, budget: int = 550) -> list[st
                 tag = f"{lbl}({cnt})"
                 if tag not in note_labels:
                     note_labels.append(tag)
-        s_sub, s_items = _parse_okf_index(b_cfg.path / "bookshelf" / "index.md")
+        s_sub, s_items = _parse_okf_index(b_cfg.path / "bookshelf" / "index.md", b_cfg.path)
         for lbl, _, extra in s_sub:
             cnt = _extract_count(extra)
             if cnt > 0:
@@ -398,26 +453,35 @@ def _build_project_context(
 ) -> str:
     pdir = bundle.path / "projects" / project
     pidx = pdir / "index.md"
-    if not pdir.is_dir():
+    if not pdir.is_dir() or not is_safe_bundle_path(pdir, bundle.path):
         return ""
 
     header = f"[labmemo] project: {project} ({pidx})"
     lines = [header]
 
-    overview = _parse_project_overview(pidx, MAX_START_OVERVIEW_CHARS)
+    # Allocate sub-budgets proportionally so memory index & overflow footer never get chopped mid-line
+    avail = max(240, budget - len(header) - 48)
+    idx_budget = min(MAX_START_INDEX_CHARS, max(120, int(avail * 0.28)))
+    mem_idx = _build_project_memory_index(pdir, idx_budget, bundle.path)
+    idx_cost = (len(mem_idx) + 1) if mem_idx else 0
+
+    ov_budget = min(MAX_START_OVERVIEW_CHARS, max(100, int((avail - idx_cost) * 0.38)))
+    overview = _parse_project_overview(pidx, ov_budget, bundle.path)
+    ov_cost = 0
     if overview:
         lines.append("## overview")
         lines.extend(overview)
+        ov_cost = len("## overview\n") + sum(len(x) + 1 for x in overview)
 
     bullets: list[str] = []
     p_rules_dir = pdir / "rules"
-    if p_rules_dir.is_dir():
+    if p_rules_dir.is_dir() and is_safe_bundle_path(p_rules_dir, bundle.path):
         cfile = p_rules_dir / "constraints.md"
         if cfile.is_file():
-            bullets.extend(_collect_rule_bullets(cfile))
+            bullets.extend(_collect_rule_bullets(cfile, bundle.path))
         for rf in sorted(p_rules_dir.glob("*.md")):
             if rf.name not in ("index.md", "constraints.md"):
-                bullets.extend(_collect_rule_bullets(rf))
+                bullets.extend(_collect_rule_bullets(rf, bundle.path))
     if include_shared_rules:
         seen_bullets = set(bullets)
         for bl in _collect_shared_rules(cfg, primary=bundle):
@@ -425,12 +489,15 @@ def _build_project_context(
                 seen_bullets.add(bl)
                 bullets.append(bl)
 
+    rules_budget = min(MAX_START_RULES_CHARS, max(100, avail - idx_cost - ov_cost - 20))
     if bullets:
         lines.append("## constraints")
         used_r = 0
         omitted = 0
+        footer_reserve = len(f"… 99 more (run `labmemo status {project}`)") + 2
+        cap = max(60, rules_budget - footer_reserve)
         for b in bullets:
-            if used_r + len(b) + 1 > MAX_START_RULES_CHARS - 40:
+            if used_r + len(b) + 1 > cap:
                 omitted += 1
                 continue
             lines.append(b)
@@ -438,64 +505,73 @@ def _build_project_context(
         if omitted:
             lines.append(f"… {omitted} more (run `labmemo status {project}`)")
 
-    mem_idx = _build_project_memory_index(pdir, MAX_START_INDEX_CHARS)
     if mem_idx:
         lines.append(mem_idx)
 
     return _trim("\n".join(lines), budget)
 
 
-def _list_all_projects(cfg: LabmemoConfig) -> list[tuple[BundleConfig, str, tuple[str, ...], str]]:
-    """Collect all registered/discovered projects with aliases and one-line summaries (O(1) per bundle)."""
-    aliases_by_name: dict[str, tuple[str, ...]] = {p.name.lower(): p.aliases for p in cfg.projects}
-    found: dict[str, tuple[BundleConfig, str, tuple[str, ...], str]] = {}
+def _list_all_projects(
+    cfg: LabmemoConfig, *, include_summaries: bool = True
+) -> list[tuple[BundleConfig, str, tuple[str, ...], str]]:
+    """Collect all registered/discovered projects with bundle-scoped aliases and optional 1-line summaries."""
+    aliases_by_key: dict[tuple[str, str], tuple[str, ...]] = {
+        (p.bundle.lower(), p.name.lower()): p.aliases for p in cfg.projects
+    }
+    found: dict[tuple[Path, str], tuple[BundleConfig, str, tuple[str, ...], str]] = {}
     seen_roots: set[Path] = set()
     for b_cfg in cfg.bundles:
         if b_cfg.path in seen_roots or not b_cfg.path.is_dir():
             continue
         seen_roots.add(b_cfg.path)
-        root_idx = b_cfg.path / "index.md"
         summaries: dict[str, str] = {}
-        if root_idx.is_file():
-            text = root_idx.read_text(encoding="utf-8", errors="replace")
-            _, body, _ = split_frontmatter(text)
-            for raw in split_lines(body):
-                if m := _INDEX_ITEM_RE.match(raw.strip()):
-                    lbl, target, extra = m.group(1).strip(), m.group(2).strip(), (m.group(3) or "").strip()
-                    if target.startswith("projects/") and target.endswith("/index.md"):
-                        summaries[lbl.lower()] = extra
+        if include_summaries:
+            root_idx = b_cfg.path / "index.md"
+            if root_idx.is_file() and is_safe_bundle_path(root_idx, b_cfg.path):
+                with contextlib.suppress(OSError):
+                    text = root_idx.read_text(encoding="utf-8", errors="replace")
+                    _, body, _ = split_frontmatter(text)
+                    for raw in split_lines(body):
+                        if m := _INDEX_ITEM_RE.match(raw.strip()):
+                            lbl, target, extra = m.group(1).strip(), m.group(2).strip(), (m.group(3) or "").strip()
+                            if target.startswith("projects/") and target.endswith("/index.md"):
+                                summaries[lbl.lower()] = extra
         p_root = b_cfg.path / "projects"
-        if p_root.is_dir():
+        if p_root.is_dir() and is_safe_bundle_path(p_root, b_cfg.path):
             for d in sorted(p_root.iterdir()):
-                if not d.is_dir() or d.name.startswith("."):
+                if not d.is_dir() or d.name.startswith(".") or d.is_symlink():
                     continue
-                key = d.name.lower()
+                key = (b_cfg.path, d.name.lower())
                 if key in found:
                     continue
-                one = summaries.get(key) or extract_project_one_liner(d / "index.md", max_chars=90)
-                found[key] = (b_cfg, d.name, aliases_by_name.get(key, ()), one)
-    return sorted(found.values(), key=lambda x: x[1].lower())
+                one = ""
+                if include_summaries:
+                    one = summaries.get(d.name.lower()) or extract_project_one_liner(d / "index.md", max_chars=90)
+                aliases = aliases_by_key.get((b_cfg.name.lower(), d.name.lower()), ())
+                found[key] = (b_cfg, d.name, aliases, one)
+    return sorted(found.values(), key=lambda x: (x[1].lower(), x[0].name.lower()))
 
 
 def _build_shared_start_context(cfg: LabmemoConfig, budget: int = MAX_START_SHARED_CHARS) -> str:
-    """Shared context emitted when starting in a parent/non-project directory (lists all projects without truncation)."""
+    """Shared context emitted when starting in a parent/non-project directory (lists all projects dynamically)."""
     if not cfg.bundles:
         return ""
     primary = cfg.bundles[0]
     root_idx = primary.path / "index.md"
     shared_rules = _collect_shared_rules(cfg)
-    projects = _list_all_projects(cfg)
-    shared_idx = _build_shared_memory_index(cfg, budget=500)
+    projects = _list_all_projects(cfg, include_summaries=True)
+    shared_idx = _build_shared_memory_index(cfg, budget=min(500, max(160, budget // 4)))
     if not shared_rules and not projects and not shared_idx:
         return ""
 
     lines = [f"[labmemo] shared bundle ({root_idx})"]
     if shared_rules:
         lines.append("## shared constraints")
+        rule_cap = min(650, max(160, budget // 3))
         used_r = 0
         omitted = 0
         for b in shared_rules:
-            if used_r + len(b) + 1 > 650:
+            if used_r + len(b) + 1 > rule_cap:
                 omitted += 1
                 continue
             lines.append(b)
@@ -505,18 +581,32 @@ def _build_shared_start_context(cfg: LabmemoConfig, budget: int = MAX_START_SHAR
 
     if projects:
         lines.append("## projects (mention by name or run `labmemo status <name>`)")
-        # Show ALL projects by default; only truncate as a safety valve if budget would be exceeded
-        proj_budget = max(400, budget - sum(len(x) + 1 for x in lines) - sum(len(x) + 1 for x in shared_idx) - 60)
-        used_p = 0
+        proj_budget = max(300, budget - sum(len(x) + 1 for x in lines) - sum(len(x) + 1 for x in shared_idx) - 48)
+        # Dynamically compress one-line summaries so all project names fit before falling back to truncation
+        chosen_entries: list[str] = []
         omitted_p = 0
-        for _, pname, aliases, one in projects:
-            alias_s = f" ({', '.join(aliases[:4])})" if aliases else ""
-            entry = f"- {pname}{alias_s}" + (f": {one}" if one else "")
-            if used_p + len(entry) + 1 > proj_budget:
-                omitted_p += 1
-                continue
-            lines.append(entry)
-            used_p += len(entry) + 1
+        for one_max in (90, 52, 28, 0):
+            cand: list[str] = []
+            total = 0
+            for _, pname, aliases, one in projects:
+                alias_s = f" ({', '.join(aliases[:4])})" if aliases else ""
+                short_one = _trim(one, one_max) if (one and one_max > 0) else ""
+                entry = f"- {pname}{alias_s}" + (f": {short_one}" if short_one else "")
+                cand.append(entry)
+                total += len(entry) + 1
+            if total <= proj_budget:
+                chosen_entries = cand
+                omitted_p = 0
+                break
+            if one_max == 0:
+                used_p = 0
+                for entry in cand:
+                    if used_p + len(entry) + 1 > proj_budget - 32:
+                        omitted_p += 1
+                        continue
+                    chosen_entries.append(entry)
+                    used_p += len(entry) + 1
+        lines.extend(chosen_entries)
         if omitted_p:
             lines.append(f"… +{omitted_p} more (`labmemo map`)")
 
@@ -525,12 +615,12 @@ def _build_shared_start_context(cfg: LabmemoConfig, budget: int = MAX_START_SHAR
 
 
 def _match_mentioned_projects(cfg: LabmemoConfig, prompt_text: str) -> list[tuple[BundleConfig, str]]:
-    """Return projects whose registered name or alias appears in prompt_text (deterministic word-boundary match)."""
+    """Return projects whose registered name or alias appears in prompt_text (deterministic boundary match)."""
     if not prompt_text.strip():
         return []
     matches: list[tuple[BundleConfig, str]] = []
     low_prompt = prompt_text.lower()
-    for b_cfg, pname, aliases, _ in _list_all_projects(cfg):
+    for b_cfg, pname, aliases, _ in _list_all_projects(cfg, include_summaries=False):
         terms = [pname, *aliases]
         hit = False
         for term in terms:
@@ -538,7 +628,8 @@ def _match_mentioned_projects(cfg: LabmemoConfig, prompt_text: str) -> list[tupl
             if len(t) < 2:
                 continue
             if _ASCII_WORD_RE.match(t):
-                if re.search(rf"(?<![A-Za-z0-9_]){re.escape(t)}(?![A-Za-z0-9_])", prompt_text, re.IGNORECASE):
+                pat = rf"(?<![A-Za-z0-9_.-]){re.escape(t)}(?![A-Za-z0-9_-]|\.[A-Za-z0-9_])"
+                if re.search(pat, prompt_text, re.IGNORECASE):
                     hit = True
                     break
             elif t.lower() in low_prompt:
@@ -557,42 +648,61 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     sid = _session_key(payload, here)
     source = str(payload.get("source") or payload.get("reason") or "").strip().lower()
 
+    prompt_block = ""
+    if source == "compact":
+        prompts = _read_recent_prompts(cfg.state_dir, sid, MAX_COMPACT_PROMPTS_CHARS)
+        if prompts:
+            prompt_block = f"\n## user prompts before compaction\n{prompts}"
+
     bundle: BundleConfig | None = None
     project = ""
     with contextlib.suppress(ConfigError):
         bundle, project = cfg.resolve_project(None, here)
 
+    base = ""
+    used_project = False
     if bundle is not None and project:
-        base = _build_project_context(cfg, bundle, project, include_shared_rules=True, budget=MAX_START_PROJECT_CHARS)
-        if not base:
-            return ""
+        proj_budget = (
+            max(800, MAX_COMPACT_TOTAL_CHARS - len(prompt_block))
+            if source == "compact"
+            else MAX_START_PROJECT_CHARS
+        )
+        base = _build_project_context(cfg, bundle, project, include_shared_rules=True, budget=proj_budget)
+        if base:
+            used_project = True
 
-        def _mark_proj(st: dict[str, Any]) -> None:
-            if source == "compact":
-                st["shown_incidents"] = []
-                if project not in st["shown_projects"]:
-                    st["shown_projects"].append(project)
-            else:
+            def _mark_proj(st: dict[str, Any]) -> None:
                 st["shown_projects"] = [project]
                 st["shown_incidents"] = []
 
-        _update_session_state(cfg.state_dir, sid, _mark_proj)
-    else:
+            _update_session_state(cfg.state_dir, sid, _mark_proj)
+
+    if not used_project:
         prev_state = _load_session_state(cfg.state_dir, sid)
         restored_blocks: list[str] = []
         restored_names: list[str] = []
+        total_base_budget = (
+            max(900, MAX_COMPACT_TOTAL_CHARS - len(prompt_block))
+            if source == "compact"
+            else MAX_START_SHARED_CHARS
+        )
         if source == "compact" and prev_state["shown_projects"]:
-            for pname in prev_state["shown_projects"][-2:]:
+            targets = prev_state["shown_projects"][-2:]
+            shared_cap = min(900, max(500, total_base_budget // 3))
+            per_proj = max(500, (total_base_budget - shared_cap - 16) // max(1, len(targets)))
+            for pname in targets:
                 with contextlib.suppress(ConfigError):
                     b_p, resolved_p = cfg.resolve_project(pname)
-                    blk = _build_project_context(cfg, b_p, resolved_p, include_shared_rules=False, budget=1300)
+                    blk = _build_project_context(cfg, b_p, resolved_p, include_shared_rules=False, budget=per_proj)
                     if blk:
                         restored_blocks.append(blk)
                         restored_names.append(resolved_p)
-        shared_blk = _build_shared_start_context(cfg, budget=MAX_START_SHARED_CHARS if not restored_blocks else 1100)
+            shared_blk = _build_shared_start_context(cfg, budget=shared_cap if restored_blocks else total_base_budget)
+        else:
+            shared_blk = _build_shared_start_context(cfg, budget=total_base_budget)
         parts = [p for p in [shared_blk, *restored_blocks] if p]
-        base = "\n".join(parts)
-        if not base:
+        base = _trim("\n".join(parts), total_base_budget)
+        if not base and not prompt_block:
             return ""
 
         def _mark_shared(st: dict[str, Any]) -> None:
@@ -602,18 +712,19 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
         _update_session_state(cfg.state_dir, sid, _mark_shared)
 
     if source == "compact":
-        prompts = _read_recent_prompts(cfg.state_dir, sid, MAX_COMPACT_PROMPTS_CHARS)
-        if prompts:
-            return _trim(f"{base}\n## user prompts before compaction\n{prompts}", MAX_COMPACT_TOTAL_CHARS)
+        if prompt_block:
+            return f"{base}{prompt_block}" if base else prompt_block.lstrip("\n")
         return _trim(base, MAX_COMPACT_TOTAL_CHARS)
-    return _trim(base, MAX_START_SHARED_CHARS if not project else MAX_START_PROJECT_CHARS)
+    return _trim(base, MAX_START_PROJECT_CHARS if used_project else MAX_START_SHARED_CHARS)
 
 
 def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     """Record prompt silently; emit project context ONLY on first mention of an unshown project name/alias."""
     here = str(payload.get("cwd") or cwd or os.getcwd())
     cfg = load_config(cwd=here)
-    prompt_text = str(payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or "")
+    prompt_text = str(
+        payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or payload.get("lastUserInput") or ""
+    )
     sid = _session_key(payload, here)
     _record_prompt(cfg.state_dir, sid, prompt_text)
     if not prompt_text.strip() or not cfg.bundles:
@@ -631,8 +742,9 @@ def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
 
     blocks: list[str] = []
     newly_shown: list[str] = []
-    per_budget = MAX_PROMPT_PROJECT_CHARS if len(unshown) == 1 else MAX_PROMPT_PROJECT_CHARS // 2
-    for b_cfg, pname in unshown[:2]:
+    chosen = unshown[:2]
+    per_budget = MAX_PROMPT_PROJECT_CHARS if len(chosen) == 1 else (MAX_PROMPT_PROJECT_CHARS - 8) // 2
+    for b_cfg, pname in chosen:
         blk = _build_project_context(cfg, b_cfg, pname, include_shared_rules=False, budget=per_budget)
         if blk:
             blocks.append(blk)
@@ -644,24 +756,51 @@ def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     return _trim("\n".join(blocks), MAX_PROMPT_PROJECT_CHARS)
 
 
+def _extract_patch_paths(text: str) -> list[str]:
+    return [m.group(1).strip() for m in _PATCH_FILE_RE.finditer(text) if m.group(1).strip()]
+
+
 def _extract_target_paths(payload: dict[str, Any]) -> list[str]:
-    ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else payload
-    if not isinstance(ti, dict):
-        return []
+    raw_ti = payload.get("tool_input")
+    if raw_ti is None and isinstance(payload.get("toolCall"), dict):
+        raw_ti = payload["toolCall"].get("args")
     found: list[str] = []
-    for key in _PATH_KEYS:
-        val = ti.get(key)
-        if isinstance(val, str) and val.strip():
-            found.append(val.strip())
+    if isinstance(raw_ti, str):
+        found.extend(_extract_patch_paths(raw_ti))
+    else:
+        ti = raw_ti if isinstance(raw_ti, dict) else payload
+        if isinstance(ti, dict):
+            for key in _PATH_KEYS:
+                val = ti.get(key)
+                if isinstance(val, str) and val.strip():
+                    found.append(val.strip())
+            for pkey in ("patch", "input", "command", "raw"):
+                pval = ti.get(pkey)
+                if isinstance(pval, str) and "*** " in pval:
+                    found.extend(_extract_patch_paths(pval))
     return list(dict.fromkeys(found))
+
+
+def _extract_tool_name(payload: dict[str, Any]) -> str:
+    if isinstance(payload.get("tool_name"), str) and payload["tool_name"].strip():
+        return payload["tool_name"].strip()
+    if isinstance(payload.get("toolCall"), dict):
+        name = payload["toolCall"].get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    return ""
 
 
 def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     """Emit matching incident prevention rules at most once per session per incident."""
+    tname = _extract_tool_name(payload)
+    if tname and tname.lower() not in _EDIT_TOOLS:
+        return ""
     paths = _extract_target_paths(payload)
     if not paths:
         return ""
     here = str(payload.get("cwd") or cwd or os.getcwd())
+    here_path = Path(here).resolve()
     cfg = load_config(cwd=here)
     if not cfg.bundles:
         return ""
@@ -669,29 +808,47 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     st = _load_session_state(cfg.state_dir, sid)
     already_shown = set(st["shown_incidents"])
 
-    active_project = ""
+    cwd_project = ""
     with contextlib.suppress(ConfigError):
-        _, active_project = cfg.resolve_project(None, here)
-    if not active_project:
-        for target in paths:
-            if proj := cfg.project_for_path(Path(target)):
-                active_project = proj.name
-                break
+        _, cwd_project = cfg.resolve_project(None, here)
 
     lines: list[str] = []
     newly_shown: list[str] = []
     seen = set(already_shown)
+    used_chars = 0
     with MemoIndex(cfg) as idx:
         idx.sync()
         for target in paths:
-            for hit in idx.rules_for_path(target, project=active_project):
+            t_path = Path(target)
+            resolved_t = t_path.resolve() if t_path.is_absolute() else (here_path / t_path).resolve()
+            proj_obj = cfg.project_for_path(resolved_t)
+            target_project = proj_obj.name if proj_obj else cwd_project
+            hits = idx.rules_for_path(
+                str(resolved_t),
+                project=target_project,
+                shared_only=not bool(target_project),
+            )
+            if not hits and target != str(resolved_t):
+                hits = idx.rules_for_path(
+                    target,
+                    project=target_project,
+                    shared_only=not bool(target_project),
+                )
+            for hit in hits:
                 uid = hit["concept_uid"]
                 if uid in seen:
                     continue
+                line = f"[labmemo incident] {Path(target).name}: {hit['rule']} ({hit['abs_path']})"
+                cost = len(line) + (1 if lines else 0)
+                if lines and used_chars + cost > MAX_PRETOOL_CHARS:
+                    continue
+                if not lines and len(line) > MAX_PRETOOL_CHARS:
+                    line = _trim(line, MAX_PRETOOL_CHARS)
+                    cost = len(line)
                 seen.add(uid)
                 newly_shown.append(uid)
-                rel = hit["abs_path"]
-                lines.append(f"[labmemo incident] {Path(target).name}: {hit['rule']} ({rel})")
+                lines.append(line)
+                used_chars += cost
                 if len(lines) >= 3:
                     break
             if len(lines) >= 3:
@@ -699,7 +856,7 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     if not lines:
         return ""
     _update_session_state(cfg.state_dir, sid, lambda s: s["shown_incidents"].extend(newly_shown))
-    return _trim("\n".join(lines), MAX_PRETOOL_CHARS)
+    return "\n".join(lines)
 
 
 def _extract_error_text(payload: dict[str, Any]) -> str:
@@ -709,14 +866,24 @@ def _extract_error_text(payload: dict[str, Any]) -> str:
         if isinstance(val, str) and val.strip():
             parts.append(val.strip())
     resp = payload.get("tool_response")
+    if resp is None and "result" in payload:
+        resp = payload.get("result")
+    ev_low = str(payload.get("hook_event_name") or payload.get("hookEventName") or "").lower()
     if isinstance(resp, dict):
-        is_err = bool(resp.get("is_error") or resp.get("error") or (isinstance(resp.get("exit_code"), int) and resp["exit_code"] != 0))
-        if is_err or str(payload.get("hook_event_name") or "").lower() == "posttoolusefailure":
-            for k in ("error", "stderr", "output", "stdout"):
+        is_err = bool(
+            resp.get("is_error")
+            or resp.get("isError")
+            or resp.get("error")
+            or str(resp.get("status") or "").lower() == "error"
+            or (isinstance(resp.get("exit_code"), int) and resp["exit_code"] != 0)
+            or (isinstance(resp.get("exitCode"), int) and resp["exitCode"] != 0)
+        )
+        if is_err or ev_low == "posttoolusefailure":
+            for k in ("error", "stderr", "output", "stdout", "message"):
                 val = resp.get(k)
                 if isinstance(val, str) and val.strip():
                     parts.append(val.strip())
-    elif isinstance(resp, str) and str(payload.get("hook_event_name") or "").lower() == "posttoolusefailure":
+    elif isinstance(resp, str) and ev_low == "posttoolusefailure":
         parts.append(resp.strip())
     return "\n".join(parts)
 
@@ -735,16 +902,184 @@ def build_posttool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     lines: list[str] = []
     with MemoIndex(cfg) as idx:
         idx.sync()
-        for hit in idx.rules_for_path("", project=active_project, error_text=err_text)[:2]:
+        for hit in idx.rules_for_path("", project=active_project, error_text=err_text, shared_only=not bool(active_project))[:2]:
             lines.append(f"[labmemo incident] {hit['rule']} ({hit['abs_path']})")
     return _trim("\n".join(lines), MAX_POSTTOOL_CHARS) if lines else ""
 
 
+def _agy_inject(texts: list[str]) -> str:
+    clean = [x for x in texts if x]
+    if not clean:
+        return ""
+    return json.dumps(
+        {"injectSteps": [{"systemMessage": {"systemMessage": "\n\n".join(clean)}}]},
+        ensure_ascii=False,
+    )
+
+
+def _agy_transcript_progress(st: dict[str, Any], path: str) -> tuple[bool, str]:
+    if not path:
+        return False, ""
+    seen = st.get("agy_tx")
+    first = not isinstance(seen, dict) or seen.get("path") != path
+    if first:
+        seen = {"path": path, "off": 0, "input": ""}
+    compacted, newest, off = False, str(seen.get("input") or ""), int(seen.get("off") or 0)
+    try:
+        with open(path, "rb") as fh:
+            if os.fstat(fh.fileno()).st_size < off:
+                off, first = 0, True
+            fh.seek(off)
+            data = fh.read()
+    except (OSError, ValueError):
+        return False, newest
+    data = data[: data.rfind(b"\n") + 1]
+    for line in data.splitlines():
+        if b"CHECKPOINT" not in line and b"USER_INPUT" not in line:
+            continue
+        with contextlib.suppress(ValueError):
+            rec = json.loads(line)
+            if isinstance(rec, dict):
+                if rec.get("type") == "CHECKPOINT":
+                    compacted = True
+                elif rec.get("type") == "USER_INPUT":
+                    newest = f"{rec.get('step_index')} {rec.get('created_at')}"
+    if first or compacted or len(data) > _AGY_REREAD:
+        st["agy_tx"] = {"path": path, "off": off + len(data), "input": newest}
+    return compacted and not first, newest
+
+
+def _agy_is_repeated_prompt(st: dict[str, Any], prompt: str, newest: str) -> bool:
+    digest = hashlib.sha256(prompt.encode("utf-8", "replace")).hexdigest()[:16]
+    last = st.get("agy_prompt")
+    if not isinstance(last, dict):
+        last = {"digest": "", "input": "", "late": False}
+    if last.get("digest") == digest and (newest == last.get("input") or last.get("late")):
+        if newest != last.get("input"):
+            st["agy_prompt"] = {"digest": digest, "input": newest, "late": False}
+        return True
+    st["agy_prompt"] = {"digest": digest, "input": newest, "late": newest == last.get("input")}
+    return False
+
+
+def _handle_agy_hook(payload: dict[str, Any], *, cwd: str = "") -> str:
+    ev = str(payload.get("hookEventName") or payload.get("hook_event_name") or payload.get("event") or "").strip()
+    ev_low = ev.lower()
+    here = str(payload.get("cwd") or cwd or os.getcwd())
+    conv_id = str(payload.get("conversationId") or "").strip()
+    root_id = str(payload.get("rootConversationId") or conv_id).strip()
+    sub_ctx = bool(conv_id and root_id and conv_id != root_id)
+    queue_key = conv_id if sub_ctx else "root"
+
+    norm_payload: dict[str, Any] = dict(payload)
+    norm_payload["cwd"] = here
+    if root_id:
+        norm_payload["session_id"] = root_id
+
+    cfg = load_config(cwd=here)
+    if not cfg.bundles:
+        return ""
+    sid = _session_key(norm_payload, here)
+
+    if ev_low == "pretooluse":
+        text = build_pretool_context(norm_payload, cwd=here)
+        if text:
+            def _enq_pre(st: dict[str, Any]) -> None:
+                queues = st.setdefault("agy_queues", {})
+                if isinstance(queues, dict):
+                    queues.setdefault(queue_key, []).append(text)
+            _update_session_state(cfg.state_dir, sid, _enq_pre)
+        return ""
+
+    if ev_low in ("posttooluse", "posttoolusefailure"):
+        text = build_posttool_context(norm_payload, cwd=here)
+        if text:
+            def _enq_post(st: dict[str, Any]) -> None:
+                queues = st.setdefault("agy_queues", {})
+                if isinstance(queues, dict):
+                    queues.setdefault(queue_key, []).append(text)
+            _update_session_state(cfg.state_dir, sid, _enq_post)
+        return ""
+
+    if ev_low == "sessionstart":
+        if sub_ctx:
+            return ""
+        st_before = _load_session_state(cfg.state_dir, sid)
+        src = str(payload.get("source") or ("resume" if st_before.get("agy_started") else "startup"))
+        text = build_start_context({**norm_payload, "source": src}, cwd=here)
+        drained: list[str] = []
+
+        def _mark_start(st: dict[str, Any]) -> None:
+            st["agy_started"] = True
+            queues = st.get("agy_queues")
+            if isinstance(queues, dict) and queue_key in queues:
+                q = queues.pop(queue_key, [])
+                if isinstance(q, list):
+                    drained.extend(str(x) for x in q if str(x).strip())
+
+        _update_session_state(cfg.state_dir, sid, _mark_start)
+        return _agy_inject([*drained, *([text] if text else [])])
+
+    if ev_low == "preinvocation":
+        tx_path = str(payload.get("transcriptPath") or "").strip()
+        texts: list[str] = []
+        compacted = False
+        newest = ""
+        is_new_prompt = False
+        prompt_text = str(payload.get("lastUserInput") or "")
+
+        if not sub_ctx:
+            st_cur = _load_session_state(cfg.state_dir, sid)
+            tx_before = st_cur.get("agy_tx")
+            compacted, newest = _agy_transcript_progress(st_cur, tx_path)
+            pr_before = st_cur.get("agy_prompt")
+            if payload.get("invocationNum") == 0 and prompt_text.strip():
+                is_new_prompt = not _agy_is_repeated_prompt(st_cur, prompt_text, newest)
+            if st_cur.get("agy_tx") != tx_before or st_cur.get("agy_prompt") != pr_before:
+                tx_snap = st_cur.get("agy_tx")
+                pr_snap = st_cur.get("agy_prompt")
+
+                def _save_meta(st: dict[str, Any]) -> None:
+                    if tx_snap is not None:
+                        st["agy_tx"] = tx_snap
+                    if pr_snap is not None:
+                        st["agy_prompt"] = pr_snap
+
+                _update_session_state(cfg.state_dir, sid, _save_meta)
+
+            if compacted:
+                c_txt = build_start_context({**norm_payload, "source": "compact"}, cwd=here)
+                if c_txt:
+                    texts.append(c_txt)
+            if is_new_prompt:
+                p_txt = build_prompt_context({**norm_payload, "prompt": prompt_text}, cwd=here)
+                if p_txt:
+                    texts.append(p_txt)
+
+        drained_pre: list[str] = []
+        st_check = _load_session_state(cfg.state_dir, sid)
+        queues_check = st_check.get("agy_queues")
+        if isinstance(queues_check, dict) and queues_check.get(queue_key):
+            def _drain(st: dict[str, Any]) -> None:
+                queues = st.get("agy_queues")
+                if isinstance(queues, dict):
+                    q = queues.pop(queue_key, [])
+                    if isinstance(q, list):
+                        drained_pre.extend(str(x) for x in q if str(x).strip())
+
+            _update_session_state(cfg.state_dir, sid, _drain)
+        return _agy_inject([*drained_pre, *texts])
+
+    return ""
+
+
 def handle_hook(event: str, payload: dict[str, Any], *, client: str = "plain", cwd: str = "") -> str:
     ev = event.strip().lower()
-    if ev in ("claude", "codex", "agy"):
+    if ev == "agy" or client == "agy":
+        return _handle_agy_hook(payload, cwd=cwd)
+    if ev in ("claude", "codex"):
         client = ev
-        raw_ev = str(payload.get("hook_event_name") or payload.get("event") or "").strip().lower()
+        raw_ev = str(payload.get("hook_event_name") or payload.get("hookEventName") or payload.get("event") or "").strip().lower()
         ev = _EVENT_MAP.get(raw_ev, raw_ev)
 
     if ev == "prompt":
@@ -764,7 +1099,7 @@ def handle_hook(event: str, payload: dict[str, Any], *, client: str = "plain", c
 
     if not text:
         return ""
-    if client == "claude":
+    if client in ("claude", "codex"):
         return json.dumps(
             {"hookSpecificOutput": {"hookEventName": hook_name, "additionalContext": text}},
             ensure_ascii=False,
@@ -799,5 +1134,5 @@ def fast_hook_main(args: list[str]) -> int:
         if out:
             sys.stdout.write(out + "\n")
     except Exception:
-        return 0
+        pass
     return 0

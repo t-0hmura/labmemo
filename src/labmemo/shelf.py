@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
 from pathlib import Path
 from typing import Any
 
-from .config import ConfigError, atomic_write
-from .okf import write_concept
-from .text import slugify
+from .config import ConfigError, _default_file_mode, atomic_write, locked_bundle
+from .okf import RESERVED_STEMS, detect_bundle_language, write_concept
+from .text import detect_secret, shelf_topic_slug, slugify
 
 SHELF_TYPES = ("paper", "thesis", "slides", "poster", "document", "form")
 MAX_UNPACKED_BYTES = 64 * 1024 * 1024
@@ -312,10 +313,15 @@ def add_shelf_item(
     if not item_title:
         raise ConfigError("Provide a file path, --doi, or --title for the bookshelf item")
 
-    item_slug = slugify(slug or item_title, fallback=stype.lower(), max_len=48)
-    topic_slug = slugify(topic or "general", fallback="general", max_len=36)
+    for val in (item_title, summary, relevance, caveats, citations, doi, *(tags or [])):
+        if sec := detect_secret(val):
+            raise ConfigError(f"Refused to store potential secret ({sec})")
+
+    base_slug = slugify(slug or item_title, fallback=stype.lower(), max_len=48)
+    topic_slug = shelf_topic_slug(topic)
     warnings: list[str] = []
     extracted_text = extract_document_text(src_file, warnings) if src_file else ""
+    eff_lang = detect_bundle_language(bundle_root, fallback=language)
 
     sources: list[dict[str, Any]] = []
     resource = ""
@@ -324,53 +330,72 @@ def add_shelf_item(
         resource = f"https://doi.org/{clean_doi}"
         sources.append({"id": "doi", "resource": resource, "title": f"DOI {clean_doi}"})
 
-    asset_dir = bundle_root / "bookshelf" / topic_slug / item_slug
     pages_path: Path | None = None
     copied_path: Path | None = None
 
-    if src_file:
-        if external_only:
-            if not resource:
-                resource = str(src_file)
-            sources.append({"id": "source", "resource": str(src_file), "title": src_file.name})
-        else:
+    with locked_bundle(bundle_root):
+        topic_dir = bundle_root / "bookshelf" / topic_slug
+        raw_topic = (topic or "").strip()
+        if raw_topic and topic_slug != raw_topic.lower() and not (topic_dir / "index.md").exists():
+            topic_dir.mkdir(parents=True, exist_ok=True)
+            atomic_write(topic_dir / "index.md", f"# {raw_topic}\n")
+        item_slug = base_slug
+        i = 2
+        while (
+            item_slug.lower() in RESERVED_STEMS
+            or (topic_dir / f"{item_slug}.md").exists()
+            or (topic_dir / item_slug).exists()
+        ):
+            item_slug = f"{base_slug}-{i}"
+            i += 1
+        asset_dir = topic_dir / item_slug
+
+        if src_file:
+            if external_only:
+                src_uri = src_file.as_uri()
+                if not resource:
+                    resource = src_uri
+                sources.append({"id": "source", "resource": src_uri, "title": src_file.name})
+            else:
+                asset_dir.mkdir(parents=True, exist_ok=True)
+                copied_path = asset_dir / src_file.name
+                shutil.copyfile(src_file, copied_path)
+                with contextlib.suppress(OSError):
+                    os.chmod(copied_path, _default_file_mode())
+                rel_copy = f"./{item_slug}/{src_file.name}"
+                if not resource:
+                    resource = rel_copy
+                sources.append({"id": "file", "resource": rel_copy, "title": src_file.name})
+
+        if extracted_text:
             asset_dir.mkdir(parents=True, exist_ok=True)
-            copied_path = asset_dir / src_file.name
-            shutil.copy2(src_file, copied_path)
-            rel_copy = f"./{item_slug}/{src_file.name}"
-            if not resource:
-                resource = rel_copy
-            sources.append({"id": "file", "resource": rel_copy, "title": src_file.name})
+            pages_path = asset_dir / "pages.txt"
+            atomic_write(pages_path, extracted_text.rstrip() + "\n")
+            sources.append({"id": "pages", "resource": f"./{item_slug}/pages.txt", "title": "Extracted text"})
 
-    if extracted_text:
-        asset_dir.mkdir(parents=True, exist_ok=True)
-        pages_path = asset_dir / "pages.txt"
-        atomic_write(pages_path, extracted_text.rstrip() + "\n")
-        sources.append({"id": "pages", "resource": f"./{item_slug}/pages.txt", "title": "Extracted text"})
-
-    eff_summary = summary.strip() or (
-        extracted_text[:300].replace("\n", " ").strip() + ("…" if len(extracted_text) > 300 else "")
-        if extracted_text
-        else item_title
-    )
-    body = format_shelf_body(eff_summary, relevance=relevance, caveats=caveats, citations=citations, language=language)
-    all_tags = list(dict.fromkeys([stype.lower(), topic_slug, *(tags or [])]))
-    md_path = write_concept(
-        bundle_root,
-        concept_type=stype,
-        title=item_title,
-        description=summary.strip() or item_title,
-        body=body,
-        topic=topic_slug,
-        slug=item_slug,
-        tags=all_tags,
-        resource=resource,
-        sources=sources,
-        actor=actor,
-        verified_by=verified_by,
-        shelf=True,
-        language=language,
-    )
+        eff_summary = summary.strip() or (
+            extracted_text[:300].replace("\n", " ").strip() + ("…" if len(extracted_text) > 300 else "")
+            if extracted_text
+            else item_title
+        )
+        body = format_shelf_body(eff_summary, relevance=relevance, caveats=caveats, citations=citations, language=eff_lang)
+        all_tags = list(dict.fromkeys([stype.lower(), topic_slug, *(tags or [])]))
+        md_path = write_concept(
+            bundle_root,
+            concept_type=stype,
+            title=item_title,
+            description=summary.strip() or item_title,
+            body=body,
+            topic=topic_slug,
+            slug=item_slug,
+            tags=all_tags,
+            resource=resource,
+            sources=sources,
+            actor=actor,
+            verified_by=verified_by,
+            shelf=True,
+            language=eff_lang,
+        )
     return {
         "concept_path": str(md_path),
         "pages_path": str(pages_path) if pages_path else None,

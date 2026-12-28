@@ -7,6 +7,7 @@ import dataclasses
 import json
 import os
 import re
+import site
 import sys
 import sysconfig
 from pathlib import Path
@@ -18,10 +19,12 @@ from .config import (
     ConfigError,
     ProjectBinding,
     default_bundle_dir,
+    discover_bundle,
     expand,
     is_within,
     load_config,
     save_config,
+    validate_project_name,
 )
 from .hook import fast_hook_main
 from .index import MemoIndex
@@ -29,6 +32,7 @@ from .migrate import migrate_project
 from .okf import (
     append_log,
     append_rule,
+    detect_bundle_language,
     format_decision_body,
     format_incident_body,
     format_note_body,
@@ -62,6 +66,18 @@ def _locate_skill_file() -> Path | None:
     data_dir = sysconfig.get_path("data")
     if data_dir:
         candidates.append(Path(data_dir) / "share" / "labmemo" / "skill" / "labmemo" / "SKILL.md")
+    try:
+        user_base = site.getuserbase()
+        if user_base:
+            candidates.append(Path(user_base) / "share" / "labmemo" / "skill" / "labmemo" / "SKILL.md")
+    except Exception:
+        pass
+    try:
+        user_data = sysconfig.get_path("data", "posix_user")
+        if user_data:
+            candidates.append(Path(user_data) / "share" / "labmemo" / "skill" / "labmemo" / "SKILL.md")
+    except Exception:
+        pass
     for cand in candidates:
         if cand.is_file():
             return cand.resolve()
@@ -101,11 +117,21 @@ def _cmd_init(args: argparse.Namespace) -> int:
     target = Path(expand(args.dir)).resolve() if args.dir else default_bundle_dir()
     cfg = load_config()
     lang = args.language or cfg.language
-    init_bundle(target, title=args.title or "", description=args.description or "", language=lang)
     bname = args.name or ("personal" if target == default_bundle_dir() else (target.name.lstrip(".") or "bundle"))
     if not args.no_register:
-        if not any(b.path == target for b in cfg.bundles):
-            cfg.bundles.append(BundleConfig(name=bname, path=target))
+        for b in cfg.bundles:
+            if b.path != target and b.name.lower() == bname.lower():
+                raise ConfigError(
+                    f"Bundle name {bname!r} is already registered for {b.path}; pass --name to choose another name"
+                )
+    init_bundle(target, title=args.title or "", description=args.description or "", language=lang)
+    if not args.no_register:
+        existing = next((b for b in cfg.bundles if b.path == target), None)
+        if existing is not None:
+            bname = existing.name
+            cfg._discovered_paths.discard(target)
+        else:
+            cfg.register_bundle(BundleConfig(name=bname, path=target))
         if args.language:
             cfg.language = args.language
         save_config(cfg)
@@ -135,9 +161,18 @@ def _cmd_skill_path(args: argparse.Namespace) -> int:
 def _cmd_project(args: argparse.Namespace) -> int:
     cfg = load_config()
     if args.project_cmd == "add":
+        proj_name = validate_project_name(args.name)
         bundle = cfg.resolve_bundle(args.bundle)
-        pdir = bundle.path / "projects" / args.name
-        root = Path(expand(args.dir)).resolve() if args.dir else None
+        pdir = bundle.path / "projects" / proj_name
+        existing = next(
+            (p for p in cfg.projects if p.name.lower() == proj_name.lower() and p.bundle.lower() == bundle.name.lower()),
+            None,
+        )
+        root = Path(expand(args.dir)).resolve() if args.dir else (existing.root if existing else None)
+        if args.alias:
+            merged_aliases = tuple(dict.fromkeys([*(existing.aliases if existing else ()), *args.alias]))
+        else:
+            merged_aliases = existing.aliases if existing else ()
         created = False
         if not (pdir / "index.md").is_file():
             _ensure_write_allowed(bundle)
@@ -145,30 +180,30 @@ def _cmd_project(args: argparse.Namespace) -> int:
                 init_bundle(bundle.path, language=cfg.language)
             pdir = init_project(
                 bundle.path,
-                args.name,
+                proj_name,
                 purpose=args.purpose or "",
                 repo_link="",
                 language=cfg.language,
             )
             created = True
         cfg.projects = [
-            p for p in cfg.projects if not (p.name.lower() == args.name.lower() and p.bundle.lower() == bundle.name.lower())
+            p for p in cfg.projects if not (p.name.lower() == proj_name.lower() and p.bundle.lower() == bundle.name.lower())
         ]
-        cfg.projects.append(ProjectBinding(name=args.name, bundle=bundle.name, root=root, aliases=tuple(args.alias or [])))
-        if not any(b.path == bundle.path for b in cfg.bundles):
-            cfg.bundles.append(bundle)
+        cfg.projects.append(ProjectBinding(name=proj_name, bundle=bundle.name, root=root, aliases=merged_aliases))
+        cfg.register_bundle(bundle)
         save_config(cfg)
         verb = "Registered" if created else "Bound existing"
         return _emit(
             {
-                "project": args.name,
+                "project": proj_name,
                 "bundle": bundle.name,
                 "path": str(pdir),
                 "root": str(root) if root else None,
+                "aliases": list(merged_aliases),
                 "created": created,
             },
             args.json,
-            [f"{verb} project {args.name!r} in {pdir}" + (f" (dir: {root})" if root else "")],
+            [f"{verb} project {proj_name!r} in {pdir}" + (f" (dir: {root})" if root else "")],
         )
     if args.project_cmd == "list":
         rows = [
@@ -183,15 +218,23 @@ def _cmd_project(args: argparse.Namespace) -> int:
         ] or ["(no registered projects)"]
         return _emit(rows, args.json, lines)
     if args.project_cmd == "remove":
-        before = len(cfg.projects)
-        cfg.projects = [p for p in cfg.projects if p.name.lower() != args.name.lower()]
-        if len(cfg.projects) == before:
+        b_filter = cfg.resolve_bundle(args.bundle).name.lower() if args.bundle else ""
+        matches = [
+            p
+            for p in cfg.projects
+            if p.name.lower() == args.name.lower() and (not b_filter or p.bundle.lower() == b_filter)
+        ]
+        if not matches:
             raise ConfigError(f"Project not registered: {args.name!r}")
+        if len(matches) > 1 and not b_filter:
+            bnames = ", ".join(sorted(m.bundle for m in matches))
+            raise ConfigError(f"Project {args.name!r} is registered in multiple bundles ({bnames}); pass --bundle")
+        cfg.projects = [p for p in cfg.projects if p not in matches]
         save_config(cfg)
         return _emit(
-            {"removed": args.name},
+            {"removed": args.name, "bundle": matches[0].bundle},
             args.json,
-            [f"Unregistered project {args.name!r} (Markdown records were not deleted)"],
+            [f"Unregistered project {args.name!r} from bundle {matches[0].bundle!r} (Markdown records were not deleted)"],
         )
     raise ConfigError(f"Unknown project command: {args.project_cmd}")
 
@@ -203,8 +246,29 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         if not (bpath / "index.md").is_file():
             raise ConfigError(f"Not an OKF bundle (missing index.md): {bpath}")
         bname = args.name or bpath.name.lstrip(".") or "bundle"
-        cfg.bundles = [b for b in cfg.bundles if b.name.lower() != bname.lower() and b.path != bpath]
-        cfg.bundles.append(BundleConfig(name=bname, path=bpath, readonly=bool(args.readonly)))
+        for b in cfg.bundles:
+            if b.path != bpath and b.name.lower() == bname.lower():
+                raise ConfigError(
+                    f"Bundle name {bname!r} is already registered for {b.path}; pass --name or remove it first"
+                )
+        updated = False
+        old_name = ""
+        new_bundles: list[BundleConfig] = []
+        for b in cfg.bundles:
+            if b.path == bpath:
+                old_name = b.name
+                new_bundles.append(BundleConfig(name=bname, path=bpath, readonly=bool(args.readonly)))
+                updated = True
+            else:
+                new_bundles.append(b)
+        if not updated:
+            new_bundles.append(BundleConfig(name=bname, path=bpath, readonly=bool(args.readonly)))
+        cfg.bundles = new_bundles
+        cfg._discovered_paths.discard(bpath)
+        if updated and old_name and old_name != bname:
+            cfg.projects = [
+                dataclasses.replace(p, bundle=bname) if p.bundle == old_name else p for p in cfg.projects
+            ]
         save_config(cfg)
         return _emit(
             {"name": bname, "path": str(bpath), "readonly": bool(args.readonly)},
@@ -225,25 +289,119 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     raise ConfigError(f"Unknown bundle command: {args.bundle_cmd}")
 
 
-def _resolve_scope(cfg, scope: str, bundle_opt: str | None) -> tuple[BundleConfig, str]:
+def _resolve_scope(cfg, scope: str, bundle_opt: str | None, *, cwd: str | None = None) -> tuple[BundleConfig, str]:
     if scope.strip().lower() in ("common", "shared", "root", "-"):
-        return cfg.resolve_bundle(bundle_opt), ""
+        return cfg.resolve_bundle(bundle_opt, cwd=cwd), ""
     if bundle_opt:
-        return cfg.resolve_bundle(bundle_opt), scope.strip()
-    return cfg.resolve_project(scope)
+        bundle = cfg.resolve_bundle(bundle_opt, cwd=cwd)
+        clean = scope.strip()
+        for p in cfg.projects:
+            if p.bundle.lower() == bundle.name.lower() and p.matches(clean):
+                return bundle, p.name
+        return bundle, validate_project_name(clean)
+    return cfg.resolve_project(scope, cwd=cwd)
 
 
-def _resolve_project_with_bundle(cfg, project: str, bundle_opt: str | None) -> tuple[BundleConfig, str]:
+def _resolve_project_with_bundle(
+    cfg, project: str, bundle_opt: str | None, *, cwd: str | None = None
+) -> tuple[BundleConfig, str]:
     if bundle_opt:
-        return cfg.resolve_bundle(bundle_opt), project.strip()
-    return cfg.resolve_project(project)
+        bundle = cfg.resolve_bundle(bundle_opt, cwd=cwd)
+        clean = project.strip()
+        for p in cfg.projects:
+            if p.bundle.lower() == bundle.name.lower() and p.matches(clean):
+                return bundle, p.name
+        return bundle, validate_project_name(clean)
+    return cfg.resolve_project(project, cwd=cwd)
+
+
+def _resolve_filter_scope(
+    cfg, bundle_opt: str, project_opt: str
+) -> tuple[Any, str, str]:
+    """Resolve optional --bundle (name or path) and --project (name, alias, or bundle/project) filters."""
+    eff_cfg = cfg
+    bundle_name = ""
+    project_name = ""
+
+    if bundle_opt.strip():
+        b_obj = cfg.resolve_bundle(bundle_opt)
+        bundle_name = b_obj.name
+        if not any(b.path == b_obj.path for b in cfg.bundles):
+            eff_cfg = dataclasses.replace(cfg, bundles=[*cfg.bundles, b_obj])
+
+    if project_opt.strip():
+        raw_p = project_opt.strip()
+        if "/" in raw_p:
+            b_ref, p_part = raw_p.split("/", 1)
+            b_obj = eff_cfg.resolve_bundle(b_ref)
+            if bundle_name and bundle_name.lower() != b_obj.name.lower():
+                raise ConfigError(f"Conflicting --bundle {bundle_opt!r} and --project {project_opt!r}")
+            bundle_name = b_obj.name
+            if not any(b.path == b_obj.path for b in eff_cfg.bundles):
+                eff_cfg = dataclasses.replace(eff_cfg, bundles=[*eff_cfg.bundles, b_obj])
+            project_name = validate_project_name(p_part)
+        else:
+            matched_binding = next(
+                (
+                    p
+                    for p in eff_cfg.projects
+                    if p.matches(raw_p) and (not bundle_name or p.bundle.lower() == bundle_name.lower())
+                ),
+                None,
+            )
+            if matched_binding is not None:
+                project_name = matched_binding.name
+                if not bundle_name:
+                    bundle_name = matched_binding.bundle
+            else:
+                clean = validate_project_name(raw_p)
+                found_dir = any(
+                    (b.path / "projects" / clean).is_dir()
+                    for b in eff_cfg.bundles
+                    if not bundle_name or b.name.lower() == bundle_name.lower()
+                )
+                if not found_dir:
+                    raise ConfigError(f"Unknown project: {project_opt!r}")
+                project_name = clean
+    return eff_cfg, bundle_name, project_name
+
+
+def _resolve_bundle_for_ref(
+    cfg, ref: str, *, bundle_opt: str = "", project_opt: str = "", cwd: str | None = None
+) -> tuple[BundleConfig, str, str]:
+    """Resolve (bundle, project, cleaned_ref) supporting absolute paths and `<bundle>:<id>` refs."""
+    raw = ref.strip()
+    if project_opt:
+        bundle, proj = _resolve_project_with_bundle(cfg, project_opt, bundle_opt or None, cwd=cwd)
+        if raw.lower().startswith(bundle.name.lower() + ":"):
+            raw = raw[len(bundle.name) + 1 :]
+        return bundle, proj, raw
+    if bundle_opt:
+        bundle = cfg.resolve_bundle(bundle_opt, cwd=cwd)
+        if raw.lower().startswith(bundle.name.lower() + ":"):
+            raw = raw[len(bundle.name) + 1 :]
+        return bundle, "", raw
+    p_raw = Path(raw)
+    if p_raw.is_absolute() and p_raw.is_file():
+        rc = p_raw.resolve()
+        for b in cfg.bundles:
+            if is_within(rc, b.path):
+                return b, "", str(rc)
+        if auto := discover_bundle(rc.parent):
+            return auto, "", str(rc)
+    if ":" in raw and not re.match(r"^(?:https?|file|mailto):", raw, re.I):
+        b_ref, rest = raw.split(":", 1)
+        bundle = cfg.resolve_bundle(b_ref, cwd=cwd)
+        return bundle, "", rest.strip()
+    return cfg.resolve_bundle(None, cwd=cwd), "", raw
 
 
 def _cmd_record(args: argparse.Namespace) -> int:
-    cfg = load_config()
+    here = os.getcwd()
+    cfg = load_config(cwd=here)
     rc = args.record_cmd
     if rc == "decide":
-        bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None)
+        bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
         quote = args.quote or ""
@@ -256,8 +414,9 @@ def _cmd_record(args: argparse.Namespace) -> int:
             old_uid = f"{bundle.name}:{old_path.relative_to(bundle.path).as_posix()[:-3]}"
         verified_by = cfg.user if args.verified else ""
         actor = f"human:{cfg.user}" if args.by == "user" else "agent/labmemo"
+        eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
         body = format_decision_body(
-            args.decision, evidence=args.evidence or "", depends=depends, quote=quote, language=cfg.language
+            args.decision, evidence=args.evidence or "", depends=depends, quote=quote, language=eff_lang
         )
         out = write_concept(
             bundle.path,
@@ -275,7 +434,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             actor=actor,
             verified_by=verified_by,
             supersedes=args.supersedes or "",
-            language=cfg.language,
+            language=eff_lang,
         )
         impacted: list[dict[str, Any]] = []
         with MemoIndex(cfg) as idx:
@@ -290,13 +449,14 @@ def _cmd_record(args: argparse.Namespace) -> int:
         return _emit({"path": str(out), "impacted": [d["uid"] for d in impacted]}, args.json, lines)
 
     if rc == "reject":
-        bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None)
+        bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
         quote = args.quote or ""
         title = args.title or args.proposal[:60]
+        eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
         body = format_rejected_body(
-            args.proposal, args.reason, reopen_when=args.reopen_when or "", quote=quote, language=cfg.language
+            args.proposal, args.reason, reopen_when=args.reopen_when or "", quote=quote, language=eff_lang
         )
         out = write_concept(
             bundle.path,
@@ -309,12 +469,12 @@ def _cmd_record(args: argparse.Namespace) -> int:
             quote=quote,
             reopen_when=args.reopen_when or "",
             verified_by=cfg.user if args.verified else "",
-            language=cfg.language,
+            language=eff_lang,
         )
         return _emit({"path": str(out)}, args.json, [f"Recorded rejection: {out}"])
 
     if rc == "rule":
-        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle)
+        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
         out = append_rule(
@@ -330,10 +490,11 @@ def _cmd_record(args: argparse.Namespace) -> int:
         return _emit({"path": str(out)}, args.json, [f"Recorded constraint in: {out}"])
 
     if rc == "incident":
-        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle)
+        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
-        body = format_incident_body(args.what, args.cause or "", args.resolution or args.rule or "", language=cfg.language)
+        eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
+        body = format_incident_body(args.what, args.cause or "", args.resolution or args.rule or "", language=eff_lang)
         out = write_concept(
             bundle.path,
             concept_type="Incident",
@@ -345,7 +506,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             on_paths=list(args.on or []),
             rule=args.rule or "",
             error_substr=args.error or "",
-            language=cfg.language,
+            language=eff_lang,
         )
         lines = [f"Recorded incident: {out}"]
         if not args.on and not args.error:
@@ -353,10 +514,11 @@ def _cmd_record(args: argparse.Namespace) -> int:
         return _emit({"path": str(out)}, args.json, lines)
 
     if rc == "note":
-        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle)
+        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
-        body = format_note_body(args.summary, args.details or "", language=cfg.language)
+        eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
+        body = format_note_body(args.summary, args.details or "", language=eff_lang)
         out = write_concept(
             bundle.path,
             concept_type="Note",
@@ -366,12 +528,12 @@ def _cmd_record(args: argparse.Namespace) -> int:
             project=proj,
             topic=args.topic or "",
             tags=list(args.tags or []),
-            language=cfg.language,
+            language=eff_lang,
         )
         return _emit({"path": str(out)}, args.json, [f"Recorded note: {out}"])
 
     if rc == "log":
-        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle)
+        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
         log_path = (bundle.path / "projects" / proj / "log.md") if proj else (bundle.path / "log.md")
@@ -379,7 +541,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
         return _emit({"path": str(log_path)}, args.json, [f"Appended {args.kind} to: {log_path}"])
 
     if rc == "retract":
-        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle)
+        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
         out = retract_concept(bundle.path, args.ref, args.reason, project=proj, language=cfg.language)
@@ -389,14 +551,13 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
-    cfg = load_config(cwd=os.getcwd())
-    proj = ""
-    if args.project:
-        bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None)
-    else:
-        bundle = cfg.resolve_bundle(args.bundle or None)
+    here = os.getcwd()
+    cfg = load_config(cwd=here)
+    bundle, proj, clean_ref = _resolve_bundle_for_ref(
+        cfg, args.ref, bundle_opt=args.bundle or "", project_opt=args.project or "", cwd=here
+    )
     _ensure_write_allowed(bundle)
-    out = verify_concept(bundle.path, args.ref, args.by or cfg.user, project=proj)
+    out = verify_concept(bundle.path, clean_ref, args.by or cfg.user, project=proj)
     return _emit({"path": str(out), "verified_by": args.by or cfg.user}, args.json, [f"Verified: {out}"])
 
 
@@ -480,12 +641,13 @@ def _format_search_hits(hits: list[dict[str, Any]]) -> list[str]:
 
 def _cmd_search(args: argparse.Namespace) -> int:
     cfg = load_config(cwd=os.getcwd())
-    with MemoIndex(cfg) as idx:
+    eff_cfg, b_name, p_name = _resolve_filter_scope(cfg, args.bundle or "", args.project or "")
+    with MemoIndex(eff_cfg) as idx:
         idx.sync()
         hits = idx.search(
             args.query,
-            bundle=args.bundle or "",
-            project=args.project or "",
+            bundle=b_name,
+            project=p_name,
             types=list(args.type or []) or None,
             status="all" if args.include_deprecated else "active",
             include_logs=not args.no_logs,
@@ -536,12 +698,13 @@ def _cmd_show(args: argparse.Namespace) -> int:
 
 def _cmd_for_path(args: argparse.Namespace) -> int:
     cfg = load_config(cwd=os.getcwd())
-    with MemoIndex(cfg) as idx:
+    eff_cfg, b_name, p_name = _resolve_filter_scope(cfg, args.bundle or "", args.project or "")
+    with MemoIndex(eff_cfg) as idx:
         idx.sync()
         hits = idx.rules_for_path(
             args.path,
-            bundle=args.bundle or "",
-            project=args.project or "",
+            bundle=b_name,
+            project=p_name,
             error_text=args.error or "",
         )
     lines = [f"- {h['rule']} ({h['abs_path']})" for h in hits] or ["(no matching incident rules)"]
@@ -549,10 +712,11 @@ def _cmd_for_path(args: argparse.Namespace) -> int:
 
 
 def _cmd_shelf(args: argparse.Namespace) -> int:
-    cfg = load_config(cwd=os.getcwd())
+    here = os.getcwd()
+    cfg = load_config(cwd=here)
     sc = args.shelf_cmd
     if sc == "add":
-        bundle = cfg.resolve_bundle(args.bundle)
+        bundle = cfg.resolve_bundle(args.bundle, cwd=here)
         _ensure_write_allowed(bundle)
         if not (bundle.path / "index.md").is_file():
             init_bundle(bundle.path, language=cfg.language)
@@ -579,12 +743,12 @@ def _cmd_shelf(args: argparse.Namespace) -> int:
         return _emit(res, args.json, lines)
 
     if sc == "search":
-        bundle_name = args.bundle or ""
-        with MemoIndex(cfg) as idx:
+        eff_cfg, b_name, _ = _resolve_filter_scope(cfg, args.bundle or "", "")
+        with MemoIndex(eff_cfg) as idx:
             idx.sync()
             hits = idx.search(
                 args.query,
-                bundle=bundle_name,
+                bundle=b_name,
                 topic=args.topic or "",
                 types=list(args.type or []) or None,
                 shelf_only=True,
@@ -594,9 +758,14 @@ def _cmd_shelf(args: argparse.Namespace) -> int:
         return _emit(hits, args.json, _format_search_hits(hits))
 
     if sc == "verify":
-        bundle = cfg.resolve_bundle(args.bundle)
+        bundle, _, clean_ref = _resolve_bundle_for_ref(cfg, args.ref, bundle_opt=args.bundle or "", cwd=here)
         _ensure_write_allowed(bundle)
-        out = verify_concept(bundle.path, args.ref, args.by or cfg.user)
+        target = resolve_target_concept(bundle.path, clean_ref)
+        if not is_within(target, bundle.path / "bookshelf"):
+            raise ConfigError(
+                f"Not a bookshelf record: {target} (use `labmemo verify` for non-bookshelf concepts)"
+            )
+        out = verify_concept(bundle.path, str(target), args.by or cfg.user)
         return _emit({"path": str(out), "verified_by": args.by or cfg.user}, args.json, [f"Verified: {out}"])
 
     raise ConfigError(f"Unknown shelf command: {sc}")
@@ -611,7 +780,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
     for b in bundles:
         if args.reindex and not b.readonly:
-            regenerate_indexes(b.path, language=cfg.language)
+            regenerate_indexes(b.path, language=detect_bundle_language(b.path, fallback=cfg.language))
         tidy_moves: list[dict[str, Any]] = []
         if args.tidy:
             log_paths = [b.path / "log.md"] + sorted((b.path / "projects").glob("*/log.md")) if (b.path / "projects").is_dir() else [b.path / "log.md"]
@@ -640,7 +809,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
     if bundles:
         idx_cfg = dataclasses.replace(cfg, bundles=bundles)
         with MemoIndex(idx_cfg) as idx:
-            idx.sync()
+            idx.sync(force=bool(args.reindex))
             for b in bundles:
                 for bp in idx.broken_premises(b.name):
                     broken.append(bp)
@@ -654,6 +823,9 @@ def _cmd_check(args: argparse.Namespace) -> int:
 def _cmd_migrate(args: argparse.Namespace) -> int:
     cfg = load_config()
     dest = Path(expand(args.to)).resolve() if args.to else default_bundle_dir()
+    existing_bundle = next((b for b in cfg.bundles if b.path == dest), None)
+    if existing_bundle is not None and not args.dry_run:
+        _ensure_write_allowed(existing_bundle)
     rep = migrate_project(
         args.old_root,
         dest,
@@ -664,6 +836,7 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
         user=cfg.user,
         language=args.language or "ja",
         dry_run=bool(args.dry_run),
+        force=bool(args.force),
     )
     c = rep["counts"]
     lines = [
@@ -672,18 +845,27 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
         f"constraints={c['constraints']} incidents={c['incidents']} log_entries={c['log_entries']} "
         f"bookshelf={c['bookshelf']['items']} notes={c['notes']} skipped={c['skipped']}",
     ]
+    has_val_error = False
     if v := rep.get("validation"):
         lines.append(
             f"  OKF check: concepts={v['concepts']} indexes={v['indexes']} logs={v['logs']} assets={v['assets']} "
             f"errors={len(v['errors'])} warnings={len(v['warnings'])}"
         )
+        for e in v["errors"]:
+            lines.append(f"  ERROR: {e}")
+        has_val_error = bool(v["errors"])
     if not rep["dry_run"]:
         if args.register:
-            bname = dest.name.lstrip(".") or "bundle"
-            if not any(b.path == dest for b in cfg.bundles):
-                cfg.bundles.append(BundleConfig(name=bname, path=dest))
+            if existing_bundle is not None:
+                bname = existing_bundle.name
+                cfg._discovered_paths.discard(dest)
             else:
-                bname = next(b.name for b in cfg.bundles if b.path == dest)
+                bname = "personal" if dest == default_bundle_dir() else (dest.name.lstrip(".") or "bundle")
+                if any(b.name.lower() == bname.lower() and b.path != dest for b in cfg.bundles):
+                    raise ConfigError(
+                        f"Bundle name {bname!r} is already registered for another path; register it explicitly with `labmemo bundle add --name`"
+                    )
+                cfg.register_bundle(BundleConfig(name=bname, path=dest))
             src_resolved = Path(rep["source"]).resolve()
             proj_name = rep["project"]
             cfg.projects = [
@@ -693,8 +875,16 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
             save_config(cfg)
             lines.append(f"  Registered bundle {bname!r} and project {proj_name!r} -> {src_resolved}")
         else:
-            lines.append(f"  Next: labmemo bundle add {dest} && labmemo project add {rep['project']} --dir {rep['source']}")
-    return _emit(rep, args.json, lines)
+            if existing_bundle is not None:
+                lines.append(
+                    f"  Next: labmemo project add {rep['project']} --dir {rep['source']} --bundle {existing_bundle.name}"
+                )
+            else:
+                lines.append(
+                    f"  Next: labmemo bundle add {dest} && labmemo project add {rep['project']} --dir {rep['source']} --bundle {dest}"
+                )
+    _emit(rep, args.json, lines)
+    return 1 if has_val_error else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -732,6 +922,7 @@ def build_parser() -> argparse.ArgumentParser:
     pl.set_defaults(func=_cmd_project)
     pr = sp_proj.add_parser("remove", help="Unregister a project binding (keeps files)")
     pr.add_argument("name")
+    pr.add_argument("--bundle", "-b", default="", help="Target bundle name or path")
     pr.add_argument("--json", action="store_true")
     pr.set_defaults(func=_cmd_project)
 
@@ -938,6 +1129,7 @@ def build_parser() -> argparse.ArgumentParser:
     pmig.add_argument("--copy-assets", action="store_true")
     pmig.add_argument("--language", choices=["en", "ja"], default="ja")
     pmig.add_argument("--register", action="store_true", help="Register the migrated bundle and project in config.json")
+    pmig.add_argument("--force", action="store_true", help="Overwrite an existing migrated project or shared item")
     pmig.add_argument("--dry-run", action="store_true")
     pmig.add_argument("--json", action="store_true")
     pmig.set_defaults(func=_cmd_migrate)
@@ -945,7 +1137,7 @@ def build_parser() -> argparse.ArgumentParser:
     # 6. hook
     ph = sub.add_parser("hook", help="Run the minimal read-only hook (never blocks)")
     ph.add_argument("event", choices=["start", "prompt", "pretool", "posttool", "claude", "codex", "agy"])
-    ph.add_argument("--format", choices=["plain", "claude"], default="plain")
+    ph.add_argument("--format", choices=["plain", "claude", "codex", "agy"], default="plain")
     ph.add_argument("--cwd", default="")
     ph.set_defaults(func=lambda a: fast_hook_main([a.event, "--format", a.format, *(["--cwd", a.cwd] if a.cwd else [])]))
 
@@ -954,9 +1146,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    is_hook_cmd = bool(raw_argv and raw_argv[0] == "hook")
+    try:
+        args = parser.parse_args(raw_argv)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+        if is_hook_cmd and code == 2:
+            return 1
+        raise
     try:
         return int(args.func(args))
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return 2
+        return 1 if is_hook_cmd else 2

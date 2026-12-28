@@ -12,10 +12,13 @@ from typing import Any
 
 import yaml
 
-from .config import ConfigError, atomic_write, is_within, locked_bundle
+from .config import ConfigError, atomic_write, is_safe_bundle_path, is_within, locked_bundle, validate_project_name
 from .text import detect_secret, slugify, split_lines
 
 OKF_VERSION = "0.3"
+RESERVED_STEMS = frozenset({"index", "log"})
+_DATE_STR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ROOT_MANAGED_HEADINGS = frozenset({"プロジェクト一覧", "共通領域", "projects", "shared"})
 RFC3339_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$"
 )
@@ -68,6 +71,27 @@ def utc_today() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
 
 
+def _validate_date_str(day: str) -> str:
+    clean = (day or "").strip()
+    if not _DATE_STR_RE.match(clean):
+        raise ConfigError(f"Invalid date {day!r}: expected YYYY-MM-DD")
+    try:
+        dt.date.fromisoformat(clean)
+    except ValueError as exc:
+        raise ConfigError(f"Invalid date {day!r}: {exc}") from exc
+    return clean
+
+
+def _timestamp_str(val: Any) -> str:
+    if val is None or val == "":
+        return ""
+    if isinstance(val, dt.datetime):
+        return val.isoformat().replace("+00:00", "Z")
+    if isinstance(val, dt.date):
+        return val.isoformat()
+    return str(val).strip()
+
+
 def parse_timestamp(val: Any) -> dt.datetime | None:
     if val is None or val == "":
         return None
@@ -78,18 +102,21 @@ def parse_timestamp(val: Any) -> dt.datetime | None:
     s = str(val).strip()
     if not RFC3339_RE.match(s):
         return None
-    if len(s) == 10:
-        return dt.datetime.fromisoformat(s + "T00:00:00+00:00")
-    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    try:
+        if len(s) == 10:
+            return dt.datetime.fromisoformat(s + "T00:00:00+00:00")
+        return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def split_frontmatter(text: str) -> tuple[dict[str, Any] | None, str, str | None]:
     if not text.startswith("---\n") and not text.startswith("---\r\n"):
         return None, text, None
     norm = text.replace("\r\n", "\n")
-    end = norm.find("\n---\n", 4)
+    end = norm.find("\n---\n", 3)
     if end == -1:
-        if norm.endswith("\n---"):
+        if norm.endswith("\n---") and len(norm) >= 7:
             end = len(norm) - 4
             body = ""
         else:
@@ -107,8 +134,18 @@ def split_frontmatter(text: str) -> tuple[dict[str, Any] | None, str, str | None
     return data, body, None
 
 
+def _normalize_yaml_dates(obj: Any) -> Any:
+    if isinstance(obj, (dt.datetime, dt.date)):
+        return _timestamp_str(obj)
+    if isinstance(obj, dict):
+        return {k: _normalize_yaml_dates(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_normalize_yaml_dates(v) for v in obj]
+    return obj
+
+
 def dump_frontmatter(fm: dict[str, Any], body: str) -> str:
-    clean = {k: v for k, v in fm.items() if v is not None and v != "" and v != []}
+    clean = {k: _normalize_yaml_dates(v) for k, v in fm.items() if v is not None and v != "" and v != []}
     yaml_str = yaml.safe_dump(
         clean, allow_unicode=True, sort_keys=False, default_flow_style=False, width=1000
     ).strip()
@@ -129,10 +166,17 @@ def _as_verified_list(val: Any) -> list[dict[str, str]]:
         return []
     items = [val] if isinstance(val, dict) else (val if isinstance(val, list) else [])
     return [
-        {"by": str(ev["by"]).strip(), "at": str(ev["at"]).strip()}
+        {"by": str(ev["by"]).strip(), "at": _timestamp_str(ev["at"])}
         for ev in items
-        if isinstance(ev, dict) and ev.get("by") and ev.get("at")
+        if isinstance(ev, dict) and ev.get("by") and ev.get("at") is not None and _timestamp_str(ev["at"])
     ]
+
+
+def _append_verified(existing: Any, verified_by: str, at_iso: str) -> list[dict[str, str]]:
+    v_actor = verified_by if ":" in verified_by or "/" in verified_by else f"human:{verified_by}"
+    entries = _as_verified_list(existing)
+    entries.append({"by": v_actor, "at": at_iso})
+    return entries
 
 
 def compute_trust_tier(generated: dict[str, str], verified: list[dict[str, str]]) -> str:
@@ -173,28 +217,85 @@ def infer_project_from_rel(rel_path: str) -> str:
     return parts[1] if len(parts) >= 3 and parts[0] == "projects" else ""
 
 
-def parse_concept_file(bundle_name: str, bundle_root: Path, path: Path) -> ConceptDoc | None:
-    rel_parts = path.relative_to(bundle_root).parts
-    if path.name in ("index.md", "log.md") or path.suffix.lower() != ".md":
-        return None
+def is_bookshelf_asset_dir(bundle_root: Path, directory: Path) -> bool:
+    """Return True if directory is a bookshelf/<topic>/<item>/ asset folder alongside <item>.md."""
+    try:
+        rel = directory.relative_to(bundle_root / "bookshelf")
+    except ValueError:
+        return False
+    return len(rel.parts) >= 2 and directory.with_suffix(".md").is_file()
+
+
+def is_bookshelf_asset_file(bundle_root: Path, path: Path) -> bool:
+    """Return True if path lives inside a bookshelf item's asset folder."""
+    shelf_root = bundle_root / "bookshelf"
+    try:
+        path.relative_to(shelf_root)
+    except ValueError:
+        return False
+    cur = path.parent
+    while cur != shelf_root and cur != cur.parent:
+        if is_bookshelf_asset_dir(bundle_root, cur):
+            return True
+        cur = cur.parent
+    return False
+
+
+def _is_selectable_concept_path(bundle_root: Path, path: Path) -> bool:
+    if not is_safe_bundle_path(path, bundle_root):
+        return False
+    try:
+        rel_parts = path.relative_to(bundle_root).parts
+    except ValueError:
+        return False
+    if path.name.lower() in ("index.md", "log.md") or path.suffix.lower() != ".md":
+        return False
     if any(part.startswith(".") for part in rel_parts):
-        return None
+        return False
     if len(rel_parts) >= 2 and rel_parts[-2] == "log" and re.match(r"^\d{4}-\d{2}\.md$", path.name):
+        return False
+    if is_bookshelf_asset_file(bundle_root, path):
+        return False
+    return True
+
+
+def detect_bundle_language(bundle_root: Path, fallback: str = "en") -> str:
+    root_idx = bundle_root / "index.md"
+    if not root_idx.is_file() or not is_safe_bundle_path(root_idx, bundle_root):
+        return fallback
+    try:
+        text = root_idx.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return fallback
+    _, body, err = split_frontmatter(text)
+    if err:
+        return fallback
+    if re.search(r"(?m)^#\s+(?:プロジェクト一覧|共通領域)\s*$", body):
+        return "ja"
+    if re.search(r"(?m)^#\s+(?:Projects|Shared)\s*$", body):
+        return "en"
+    return fallback
+
+
+def parse_concept_file(bundle_name: str, bundle_root: Path, path: Path) -> ConceptDoc | None:
+    if not _is_selectable_concept_path(bundle_root, path):
         return None
-    if path.is_symlink() and not is_within(path.resolve(), bundle_root):
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
         return None
-    text = path.read_text(encoding="utf-8", errors="replace")
     fm, body, err = split_frontmatter(text)
     if err or not fm or not str(fm.get("type") or "").strip():
         return None
 
     rel = path.relative_to(bundle_root).as_posix()
     gen_raw = fm.get("generated")
-    generated = (
-        {k: str(v).strip() for k, v in gen_raw.items() if k in ("by", "at") and v is not None}
-        if isinstance(gen_raw, dict)
-        else {}
-    )
+    generated: dict[str, str] = {}
+    if isinstance(gen_raw, dict):
+        if gen_raw.get("by") is not None:
+            generated["by"] = str(gen_raw["by"]).strip()
+        if gen_raw.get("at") is not None:
+            generated["at"] = _timestamp_str(gen_raw["at"])
     verified = _as_verified_list(fm.get("verified"))
     src_raw = fm.get("sources")
     sources = (
@@ -202,7 +303,7 @@ def parse_concept_file(bundle_name: str, bundle_root: Path, path: Path) -> Conce
         if isinstance(src_raw, dict)
         else ([s for s in src_raw if isinstance(s, dict)] if isinstance(src_raw, list) else [])
     )
-    stale_after = str(fm.get("stale_after") or "").strip()
+    stale_after = _timestamp_str(fm.get("stale_after"))
     return ConceptDoc(
         bundle=bundle_name,
         bundle_root=bundle_root,
@@ -240,9 +341,13 @@ def parse_log_entries(path: Path) -> list[dict[str, Any]]:
     """Parse OKF log.md (or log/YYYY-MM.md) into structured entries for FTS5 indexing."""
     if not path.is_file():
         return []
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
     out: list[dict[str, Any]] = []
     cur_date = ""
-    for lineno, line in enumerate(split_lines(path.read_text(encoding="utf-8", errors="replace")), start=1):
+    for lineno, line in enumerate(split_lines(raw), start=1):
         if m_date := DATE_HEADING_RE.match(line):
             cur_date = m_date.group(1)
             continue
@@ -255,13 +360,21 @@ def iter_concepts(bundle_name: str, bundle_root: Path) -> list[ConceptDoc]:
     if not bundle_root.is_dir():
         return []
     out: list[ConceptDoc] = []
-    for p in sorted(bundle_root.rglob("*.md")):
-        if p.name in ("index.md", "log.md"):
-            continue
-        if any(part.startswith(".") for part in p.relative_to(bundle_root).parts):
-            continue
-        if doc := parse_concept_file(bundle_name, bundle_root, p):
-            out.append(doc)
+    for root_s, dirnames, filenames in os.walk(bundle_root, followlinks=False):
+        rp = Path(root_s)
+        dirnames[:] = sorted(
+            dn
+            for dn in dirnames
+            if not dn.startswith(".")
+            and not (rp / dn).is_symlink()
+            and not is_bookshelf_asset_dir(bundle_root, rp / dn)
+        )
+        for fn in sorted(filenames):
+            if fn.startswith(".") or fn.lower() in ("index.md", "log.md") or not fn.lower().endswith(".md"):
+                continue
+            p = rp / fn
+            if doc := parse_concept_file(bundle_name, bundle_root, p):
+                out.append(doc)
     return out
 
 
@@ -377,11 +490,13 @@ def init_project(
     repo_link: str = "",
     language: str = "en",
 ) -> Path:
+    project = validate_project_name(project)
     pdir = bundle_root / "projects" / project
+    eff_lang = detect_bundle_language(bundle_root, fallback=language)
     with locked_bundle(bundle_root):
         for folder in PROJECT_FOLDERS:
             (pdir / folder).mkdir(parents=True, exist_ok=True)
-        is_ja = language.startswith("ja")
+        is_ja = eff_lang.startswith("ja")
         idx = pdir / "index.md"
         if not idx.exists():
             if is_ja:
@@ -421,7 +536,7 @@ def init_project(
         log_path = pdir / "log.md"
         if not log_path.exists():
             atomic_write(log_path, f"# {project} Update Log\n\n## {utc_today()}\n* **Creation**: Registered project `{project}`.\n")
-        regenerate_indexes(bundle_root, language=language)
+        regenerate_indexes(bundle_root, language=eff_lang)
     return pdir
 
 
@@ -439,31 +554,47 @@ def append_rule(
     language: str = "en",
 ) -> Path:
     """Append one invariant constraint bullet to rules/constraints.md (or shared rules/<topic>.md)."""
-    for val in (rule_text, label, quote):
+    if project:
+        project = validate_project_name(project)
+    clean_text = re.sub(r"\s+", " ", rule_text or "").strip()
+    clean_label = re.sub(r"\s+", " ", label or "").strip()
+    clean_quote = re.sub(r"\s+", " ", quote or "").strip()
+    if not clean_text:
+        raise ConfigError("Rule text must not be empty")
+    for val in (clean_text, clean_label, clean_quote):
         if sec := detect_secret(val):
             raise ConfigError(f"Refused to store potential secret ({sec})")
 
+    day = _validate_date_str(date_str) if date_str else utc_today()
+    eff_lang = detect_bundle_language(bundle_root, fallback=language)
     if project and not (bundle_root / "projects" / project / "index.md").exists():
-        init_project(bundle_root, project, language=language)
+        init_project(bundle_root, project, language=eff_lang)
 
-    is_ja = language.startswith("ja")
-    target = (
-        bundle_root / "projects" / project / "rules" / "constraints.md"
-        if project
-        else bundle_root / "rules" / f"{slugify(topic or 'core', fallback='core', max_len=36)}.md"
-    )
+    is_ja = eff_lang.startswith("ja")
+    if project:
+        target = bundle_root / "projects" / project / "rules" / "constraints.md"
+    else:
+        t_slug = slugify(topic or "core", fallback="core", max_len=36)
+        if t_slug.lower() in RESERVED_STEMS:
+            t_slug = f"{t_slug}-rules"
+        target = bundle_root / "rules" / f"{t_slug}.md"
+
     now_iso = utc_now_iso()
-    day = date_str or utc_today()
-    prefix = f"**{label.strip()}**：" if (label.strip() and is_ja) else (f"**{label.strip()}**: " if label.strip() else "")
-    q_part = f'「{quote.strip()}」' if (quote.strip() and is_ja) else (f' "{quote.strip()}"' if quote.strip() else "")
-    bullet = f"- {prefix}{rule_text.strip()}（{day}{q_part}）" if is_ja else f"- {prefix}{rule_text.strip()} ({day}{q_part})"
+    prefix = f"**{clean_label}**：" if (clean_label and is_ja) else (f"**{clean_label}**: " if clean_label else "")
+    q_part = f"「{clean_quote}」" if (clean_quote and is_ja) else (f' "{clean_quote}"' if clean_quote else "")
+    bullet = f"- {prefix}{clean_text}（{day}{q_part}）" if is_ja else f"- {prefix}{clean_text} ({day}{q_part})"
 
     with locked_bundle(bundle_root):
         target.parent.mkdir(parents=True, exist_ok=True)
+        if not is_safe_bundle_path(target, bundle_root):
+            raise ConfigError(f"Refused to write rule outside bundle root: {target}")
         if target.is_file():
-            fm, body, err = split_frontmatter(target.read_text(encoding="utf-8"))
+            raw = target.read_text(encoding="utf-8")
+            fm, body, err = split_frontmatter(raw)
             if err or fm is None:
-                fm, body = {"type": "Rule", "title": target.stem, "status": "stable"}, target.read_text(encoding="utf-8")
+                fm, body = {"type": "Rule", "title": target.stem, "status": "stable"}, raw
+            elif str(fm.get("status") or "stable").lower() == "deprecated":
+                raise ConfigError(f"Refused to append to deprecated rule file: {target}")
         else:
             fm = {
                 "type": "Rule",
@@ -482,26 +613,37 @@ def append_rule(
             body = ""
         fm["generated"] = {"by": actor, "at": now_iso}
         if verified_by:
-            v_actor = verified_by if ":" in verified_by or "/" in verified_by else f"human:{verified_by}"
-            fm["verified"] = {"by": v_actor, "at": now_iso}
+            fm["verified"] = _append_verified(fm.get("verified"), verified_by, now_iso)
         lines = split_lines(body)
         if bullet not in lines:
             lines.append(bullet)
         atomic_write(target, dump_frontmatter(fm, "\n".join(lines)))
-        regenerate_indexes(bundle_root, language=language)
+        regenerate_indexes(bundle_root, language=eff_lang)
 
     rel = target.relative_to(bundle_root).as_posix()
     log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
-    append_log(log_target, bundle_root, "Rule", f"[{label.strip() or rule_text.strip()[:40]}](/{rel})")
+    append_log(log_target, bundle_root, "Rule", f"[{clean_label or clean_text[:40]}](/{rel})", date_str=day)
     return target
 
 
-def append_log(log_path: Path, bundle_root: Path, kind: str, message: str, date_str: str | None = None) -> Path:
-    if sec := detect_secret(message):
-        raise ConfigError(f"Refused to store potential secret ({sec})")
-    day = date_str or utc_today()
-    entry = f"* **{kind.strip()}**: {message.strip()}"
+def append_log(
+    log_path: Path,
+    bundle_root: Path,
+    kind: str,
+    message: str,
+    date_str: str | None = None,
+    *,
+    check_secrets: bool = True,
+) -> Path:
+    if check_secrets:
+        if sec := detect_secret(message):
+            raise ConfigError(f"Refused to store potential secret ({sec})")
+    day = _validate_date_str(date_str) if date_str else utc_today()
+    clean_msg = re.sub(r"[\r\n]+", " ", message).strip()
+    entry = f"* **{kind.strip()}**: {clean_msg}"
     with locked_bundle(bundle_root):
+        if not is_safe_bundle_path(log_path, bundle_root):
+            raise ConfigError(f"Refused to write log outside bundle root: {log_path}")
         if not log_path.exists():
             atomic_write(log_path, f"# Update Log\n\n## {day}\n{entry}\n")
             return log_path
@@ -525,11 +667,7 @@ def append_log(log_path: Path, bundle_root: Path, kind: str, message: str, date_
     return log_path
 
 
-def rotate_log(log_path: Path, bundle_root: Path, *, keep_month: str | None = None, apply: bool = False) -> dict[str, int]:
-    if not log_path.exists():
-        return {"moved_sections": 0, "months": 0}
-    cur_month = keep_month or utc_today()[:7]
-    lines = split_lines(log_path.read_text(encoding="utf-8"))
+def _split_log_sections(lines: list[str]) -> tuple[list[str], list[tuple[str, list[str]]]]:
     header: list[str] = []
     sections: list[tuple[str, list[str]]] = []
     cur_date: str | None = None
@@ -545,27 +683,57 @@ def rotate_log(log_path: Path, bundle_root: Path, *, keep_month: str | None = No
             cur_buf.append(ln)
     if cur_date is not None:
         sections.append((cur_date, cur_buf))
+    return header, sections
 
-    kept: list[tuple[str, list[str]]] = []
-    moved: dict[str, list[list[str]]] = {}
-    for d, buf in sections:
-        if d[:7] < cur_month:
-            moved.setdefault(d[:7], []).append(buf)
-        else:
-            kept.append((d, buf))
 
-    moved_count = sum(len(v) for v in moved.values())
-    if not apply or moved_count == 0:
-        return {"moved_sections": moved_count, "months": len(moved)}
+def rotate_log(log_path: Path, bundle_root: Path, *, keep_month: str | None = None, apply: bool = False) -> dict[str, int]:
+    cur_month = keep_month or utc_today()[:7]
+
+    def _partition(lp: Path) -> tuple[list[str], list[tuple[str, list[str]]], dict[str, list[tuple[str, list[str]]]]]:
+        if not lp.exists() or not is_safe_bundle_path(lp, bundle_root):
+            return [], [], {}
+        header, sections = _split_log_sections(split_lines(lp.read_text(encoding="utf-8")))
+        kept: list[tuple[str, list[str]]] = []
+        moved: dict[str, list[tuple[str, list[str]]]] = {}
+        for d, buf in sections:
+            if d[:7] < cur_month:
+                moved.setdefault(d[:7], []).append((d, buf))
+            else:
+                kept.append((d, buf))
+        return header, kept, moved
+
+    if not apply:
+        _, _, moved = _partition(log_path)
+        return {"moved_sections": sum(len(v) for v in moved.values()), "months": len(moved)}
 
     with locked_bundle(bundle_root):
+        header, kept, moved = _partition(log_path)
+        moved_count = sum(len(v) for v in moved.values())
+        if moved_count == 0:
+            return {"moved_sections": 0, "months": 0}
         archive_dir = log_path.parent / "log"
         archive_dir.mkdir(parents=True, exist_ok=True)
         for ym, blocks in sorted(moved.items()):
             arch = archive_dir / f"{ym}.md"
-            existing = arch.read_text(encoding="utf-8").strip() if arch.exists() else f"# Update Log ({ym})"
-            joined = "\n\n".join("\n".join(b).strip() for b in blocks)
-            atomic_write(arch, f"{existing}\n\n{joined}\n")
+            if not is_safe_bundle_path(arch, bundle_root):
+                raise ConfigError(f"Refused to write archive log outside bundle root: {arch}")
+            if arch.exists():
+                arch_header, arch_sections = _split_log_sections(split_lines(arch.read_text(encoding="utf-8")))
+            else:
+                arch_header, arch_sections = [f"# Update Log ({ym})"], []
+            by_date: dict[str, list[str]] = {}
+            for d, buf in blocks + arch_sections:
+                items = [x for x in buf[1:] if x.strip()]
+                bucket = by_date.setdefault(d, [])
+                for it in items:
+                    if it not in bucket:
+                        bucket.append(it)
+            merged_blocks = [
+                "\n".join([f"## {d}", *by_date[d]]).strip()
+                for d in sorted(by_date.keys(), reverse=True)
+            ]
+            head_txt = "\n".join(arch_header).strip() or f"# Update Log ({ym})"
+            atomic_write(arch, head_txt + "\n\n" + "\n\n".join(merged_blocks) + "\n")
         new_body = "\n".join(header).rstrip()
         if kept:
             new_body += "\n\n" + "\n\n".join("\n".join(b).strip() for _, b in kept)
@@ -574,9 +742,10 @@ def rotate_log(log_path: Path, bundle_root: Path, *, keep_month: str | None = No
 
 
 def _unique_path(directory: Path, base_slug: str) -> Path:
-    cand = directory / f"{base_slug}.md"
-    if not cand.exists():
-        return cand
+    if base_slug.lower() not in RESERVED_STEMS:
+        cand = directory / f"{base_slug}.md"
+        if not cand.exists():
+            return cand
     i = 2
     while (directory / f"{base_slug}-{i}.md").exists():
         i += 1
@@ -584,18 +753,56 @@ def _unique_path(directory: Path, base_slug: str) -> Path:
 
 
 def resolve_target_concept(bundle_root: Path, ref: str, *, project: str = "") -> Path:
-    clean = ref.strip().lstrip("/")
+    if project:
+        project = validate_project_name(project)
+    raw = ref.strip()
+    if not raw:
+        raise ConfigError("Empty concept reference")
+
+    # 1. Existing absolute filesystem path inside bundle_root
+    p_raw = Path(raw)
+    if p_raw.is_absolute():
+        if p_raw.is_file() and is_safe_bundle_path(p_raw, bundle_root):
+            rc = p_raw.resolve()
+            if _is_selectable_concept_path(bundle_root, rc):
+                return rc
+            raise ConfigError(f"Not a selectable concept record: {ref!r}")
+
+    clean = raw.lstrip("/")
     if not clean.endswith(".md"):
         clean += ".md"
-    cands = [bundle_root / clean]
-    if project:
-        cands.insert(0, bundle_root / "projects" / project / clean)
-    for c in cands:
-        rc = c.resolve()
-        if rc.is_file() and is_within(rc, bundle_root):
-            return rc
+
+    # 2. Explicit path containing '/' (no filename-only rglob fallback!)
+    if "/" in raw:
+        cands = [bundle_root / clean]
+        if project and not raw.startswith("/"):
+            cands.insert(0, bundle_root / "projects" / project / clean)
+        for c in cands:
+            if c.is_file() and is_safe_bundle_path(c, bundle_root):
+                rc = c.resolve()
+                if _is_selectable_concept_path(bundle_root, rc):
+                    return rc
+                raise ConfigError(f"Not a selectable concept record: {ref!r}")
+        raise ConfigError(f"Concept not found: {ref!r}")
+
+    # 3. Bare stem lookup within selectable concept files only
     root = (bundle_root / "projects" / project) if project and (bundle_root / "projects" / project).is_dir() else bundle_root
-    matches = [p for p in root.rglob("*.md") if p.stem == Path(ref).stem]
+    stem = Path(clean).stem
+    matches: list[Path] = []
+    for root_s, dirnames, filenames in os.walk(root, followlinks=False):
+        rp = Path(root_s)
+        dirnames[:] = sorted(
+            dn
+            for dn in dirnames
+            if not dn.startswith(".")
+            and not (rp / dn).is_symlink()
+            and not is_bookshelf_asset_dir(bundle_root, rp / dn)
+        )
+        for fn in sorted(filenames):
+            if fn.lower().endswith(".md") and Path(fn).stem == stem:
+                cand = rp / fn
+                if _is_selectable_concept_path(bundle_root, cand):
+                    matches.append(cand)
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
@@ -672,13 +879,16 @@ def write_concept(
     check_secrets: bool = True,
     language: str = "en",
 ) -> Path:
+    if project:
+        project = validate_project_name(project)
     if check_secrets:
-        for val in (title, description, body, quote, rule):
+        for val in (title, description, body, quote, rule, error_substr, reopen_when, *(tags or [])):
             if sec := detect_secret(val):
                 raise ConfigError(f"Refused to store potential secret ({sec})")
 
+    eff_lang = detect_bundle_language(bundle_root, fallback=language)
     if project and not (bundle_root / "projects" / project / "index.md").exists():
-        init_project(bundle_root, project, language=language)
+        init_project(bundle_root, project, language=eff_lang)
 
     norm_depends = normalize_depends(bundle_root, depends, project=project) if depends else []
     target_dir = _target_dir_for(bundle_root, project, concept_type, topic, shelf=shelf)
@@ -697,8 +907,7 @@ def write_concept(
     fm["status"] = status
     fm["generated"] = {"by": actor, "at": now_iso}
     if verified_by:
-        v_actor = verified_by if ":" in verified_by or "/" in verified_by else f"human:{verified_by}"
-        fm["verified"] = {"by": v_actor, "at": now_iso}
+        fm["verified"] = _append_verified(None, verified_by, now_iso)
     if stale_after:
         fm["stale_after"] = stale_after.strip()
     if sources:
@@ -717,22 +926,35 @@ def write_concept(
         fm["x-labmemo-error"] = error_substr.strip()
 
     with locked_bundle(bundle_root):
-        old_path = resolve_target_concept(bundle_root, supersedes, project=project) if supersedes else None
-        target_dir.mkdir(parents=True, exist_ok=True)
-        out_path = _unique_path(target_dir, file_slug)
-        atomic_write(out_path, dump_frontmatter(fm, body))
-        if old_path is not None:
+        old_path: Path | None = None
+        old_fm: dict[str, Any] | None = None
+        old_body = ""
+        if supersedes:
+            old_path = resolve_target_concept(bundle_root, supersedes, project=project)
             old_fm, old_body, err = split_frontmatter(old_path.read_text(encoding="utf-8"))
             if err or not old_fm:
                 raise ConfigError(f"Cannot supersede malformed concept {old_path}: {err}")
+            if old_fm.get("superseded_by"):
+                raise ConfigError(
+                    f"Concept {old_path.relative_to(bundle_root).as_posix()!r} is already superseded by {old_fm['superseded_by']!r}"
+                )
+        target_dir.mkdir(parents=True, exist_ok=True)
+        raw_topic = topic.strip()
+        if raw_topic and target_dir.name != raw_topic.lower() and not (target_dir / "index.md").exists():
+            atomic_write(target_dir / "index.md", f"# {raw_topic}\n")
+        out_path = _unique_path(target_dir, file_slug)
+        if not is_safe_bundle_path(out_path, bundle_root):
+            raise ConfigError(f"Refused to write concept outside bundle root: {out_path}")
+        atomic_write(out_path, dump_frontmatter(fm, body))
+        if old_path is not None and old_fm is not None:
             old_fm["status"] = "deprecated"
             old_fm["superseded_by"] = "/" + out_path.relative_to(bundle_root).as_posix()
             atomic_write(old_path, dump_frontmatter(old_fm, old_body))
-        regenerate_indexes(bundle_root, language=language)
+        regenerate_indexes(bundle_root, language=eff_lang)
 
     rel_new = out_path.relative_to(bundle_root).as_posix()
     log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
-    append_log(log_target, bundle_root, concept_type, f"[{title.strip()}](/{rel_new})")
+    append_log(log_target, bundle_root, concept_type, f"[{title.strip()}](/{rel_new})", check_secrets=check_secrets)
     return out_path
 
 
@@ -742,13 +964,15 @@ def verify_concept(bundle_root: Path, ref: str, verified_by: str, *, project: st
         fm, body, err = split_frontmatter(path.read_text(encoding="utf-8"))
         if err or not fm:
             raise ConfigError(f"Malformed concept {path}: {err}")
-        v_actor = verified_by if ":" in verified_by or "/" in verified_by else f"human:{verified_by}"
-        fm["verified"] = {"by": v_actor, "at": utc_now_iso()}
+        fm["verified"] = _append_verified(fm.get("verified"), verified_by, utc_now_iso())
         atomic_write(path, dump_frontmatter(fm, body))
     return path
 
 
 def retract_concept(bundle_root: Path, ref: str, reason: str, *, project: str = "", language: str = "en") -> Path:
+    if sec := detect_secret(reason):
+        raise ConfigError(f"Refused to store potential secret ({sec})")
+    eff_lang = detect_bundle_language(bundle_root, fallback=language)
     with locked_bundle(bundle_root):
         path = resolve_target_concept(bundle_root, ref, project=project)
         fm, body, err = split_frontmatter(path.read_text(encoding="utf-8"))
@@ -758,7 +982,7 @@ def retract_concept(bundle_root: Path, ref: str, reason: str, *, project: str = 
         fm["x-labmemo-retracted-reason"] = reason.strip()
         body = body.rstrip() + f"\n\n# Retracted ({utc_today()})\n\n{reason.strip()}\n"
         atomic_write(path, dump_frontmatter(fm, body))
-        regenerate_indexes(bundle_root, language=language)
+        regenerate_indexes(bundle_root, language=eff_lang)
     rel = path.relative_to(bundle_root).as_posix()
     proj = project or infer_project_from_rel(rel)
     log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
@@ -834,9 +1058,51 @@ def extract_project_one_liner(pidx: Path, max_chars: int = 100) -> str:
     return ""
 
 
-def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
+def _replace_root_managed_sections(body: str, managed_block: str) -> str:
+    """Replace only the managed # Projects / # Shared sections, preserving manual sections before and after."""
+    lines = split_lines(body)
+    sections: list[tuple[str, list[str]]] = []
+    preamble: list[str] = []
+    cur_heading: str | None = None
+    cur_buf: list[str] = []
+    for ln in lines:
+        if ln.startswith("# "):
+            if cur_heading is None:
+                preamble = cur_buf
+            else:
+                sections.append((cur_heading, cur_buf))
+            cur_heading = ln[2:].strip()
+            cur_buf = [ln]
+        else:
+            cur_buf.append(ln)
+    if cur_heading is None:
+        preamble = cur_buf
+    else:
+        sections.append((cur_heading, cur_buf))
+
+    out_parts: list[str] = []
+    pre_txt = "\n".join(preamble).strip()
+    if pre_txt:
+        out_parts.append(pre_txt)
+    inserted = False
+    for head, buf in sections:
+        if head.lower() in _ROOT_MANAGED_HEADINGS:
+            if not inserted:
+                out_parts.append(managed_block.strip())
+                inserted = True
+            continue
+        sec_txt = "\n".join(buf).strip()
+        if sec_txt:
+            out_parts.append(sec_txt)
+    if not inserted:
+        out_parts.append(managed_block.strip())
+    return "\n\n".join(out_parts)
+
+
+def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int:
     """Regenerate subdirectory index.md files (no frontmatter per OKF §8) and root/project TOC sections in O(N)."""
-    is_ja = language.startswith("ja")
+    eff_lang = language if language is not None else detect_bundle_language(bundle_root, fallback="en")
+    is_ja = eff_lang.startswith("ja")
     updated = 0
     concepts = iter_concepts(bundle_root.name, bundle_root)
     by_dir: dict[Path, list[ConceptDoc]] = {}
@@ -873,27 +1139,31 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
 
     project_roots: set[Path] = set()
     p_base = bundle_root / "projects"
-    if p_base.is_dir():
+    if p_base.is_dir() and is_safe_bundle_path(p_base, bundle_root):
         for pd in sorted(p_base.iterdir()):
-            if pd.is_dir() and not pd.name.startswith("."):
+            if pd.is_dir() and not pd.name.startswith(".") and not pd.is_symlink():
                 project_roots.add(pd)
 
     subdirs: set[Path] = set()
     for folder in BUNDLE_FOLDERS:
         rf = bundle_root / folder
-        if rf.is_dir():
+        if rf.is_dir() and not rf.is_symlink():
             subdirs.add(rf)
-            for root_s, dirnames, _ in os.walk(rf):
-                dirnames[:] = [dn for dn in dirnames if not dn.startswith(".")]
+            for root_s, dirnames, _ in os.walk(rf, followlinks=False):
                 rp = Path(root_s)
-                for dn in list(dirnames):
+                kept_dirs: list[str] = []
+                for dn in sorted(dirnames):
+                    if dn.startswith(".") or dn == "log":
+                        continue
                     p = rp / dn
-                    if p in project_roots or dn == "log":
-                        if dn == "log":
-                            dirnames.remove(dn)
+                    if p.is_symlink() or is_bookshelf_asset_dir(bundle_root, p):
+                        continue
+                    kept_dirs.append(dn)
+                    if p in project_roots:
                         continue
                     if p in non_empty_dirs or p.parent in project_roots or (p / "index.md").is_file():
                         subdirs.add(p)
+                dirnames[:] = kept_dirs
 
     custom_headings: dict[Path, str] = {}
     for d in subdirs:
@@ -906,7 +1176,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
         direct = sorted(by_dir.get(d, []), key=lambda c: c.rel_path)
         child_dirs = sorted(
             c for c in d.iterdir()
-            if c.is_dir() and not c.name.startswith(".") and (c in subdirs or c in project_roots)
+            if c.is_dir() and not c.name.startswith(".") and not c.is_symlink() and (c in subdirs or c in project_roots)
         )
         lines = [f"# {custom_headings.get(d) or rel}", ""]
         if child_dirs:
@@ -930,12 +1200,13 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
                 sup = f" -> `{c.superseded_by}`" if c.superseded_by else ""
                 lines.append(f"* [{c.title}]({c.path.name}){sup}")
             lines.append("")
-        if _write_if_changed(d / "index.md", "\n".join(lines).rstrip() + "\n"):
+        idx_out = d / "index.md"
+        if is_safe_bundle_path(idx_out, bundle_root) and _write_if_changed(idx_out, "\n".join(lines).rstrip() + "\n"):
             updated += 1
 
     for pd in sorted(project_roots):
         pidx = pd / "index.md"
-        if not pidx.is_file():
+        if not pidx.is_file() or not is_safe_bundle_path(pidx, bundle_root):
             continue
         pbody = pidx.read_text(encoding="utf-8")
         n_rules = _count_rule_bullets(pd / "rules" / "constraints.md")
@@ -964,7 +1235,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
                 "* [Update Log](log.md)",
             ]
         )
-        toc_re = re.compile(r"(?ms)^##\s+(?:目次|Contents)\b.*?(?=^##\s|\Z)")
+        toc_re = re.compile(r"(?ms)^##\s+(?:目次|Contents)[ \t]*$.*?(?=^##\s|\Z)")
         if m_toc := toc_re.search(pbody):
             trailing = pbody[m_toc.end() :]
             replacement = "\n".join(toc) + ("\n\n" if trailing.strip() else "\n")
@@ -975,7 +1246,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
             updated += 1
 
     root_idx = bundle_root / "index.md"
-    if root_idx.is_file():
+    if root_idx.is_file() and is_safe_bundle_path(root_idx, bundle_root):
         fm, body, err = split_frontmatter(root_idx.read_text(encoding="utf-8"))
         if not err:
             n_rules = sum(1 for c in concepts if c.rel_path.startswith("rules/") and c.status != "deprecated")
@@ -1015,10 +1286,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
                     "* [Update Log](log.md)",
                 ]
             )
-            # Replace managed sections while preserving any manual intro above first heading
-            m_first = re.search(r"(?m)^#\s+(?:プロジェクト一覧|共通領域|目次|Projects|Shared|Contents)\b", body)
-            prefix = body[: m_first.start()].rstrip() if m_first else body.rstrip()
-            new_body = (prefix + "\n\n" if prefix else "") + "\n".join(sec)
+            new_body = _replace_root_managed_sections(body, "\n".join(sec))
             if _write_if_changed(root_idx, dump_frontmatter(fm or {}, new_body)):
                 updated += 1
     return updated
@@ -1032,78 +1300,105 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20) -> dict[str
     stale: list[str] = []
     dir_counts: dict[Path, int] = {}
 
-    for p in sorted(bundle_root.rglob("*")):
-        if p.is_dir():
-            continue
-        rel = p.relative_to(bundle_root)
-        if any(part.startswith(".") for part in rel.parts):
-            continue
-        if p.is_symlink() and not is_within(p.resolve(), bundle_root):
-            errors.append(f"{rel.as_posix()}: symlink escapes bundle root")
-            continue
-        if p.suffix.lower() != ".md":
-            assets += 1
-            continue
-        text = p.read_text(encoding="utf-8", errors="replace")
-        fm, body, err = split_frontmatter(text)
-        if err:
-            errors.append(f"{rel.as_posix()}: {err}")
-            continue
-        if p.name == "index.md":
-            indexes += 1
-            if p.parent != bundle_root and fm is not None:
-                errors.append(f"{rel.as_posix()}: subdirectory index.md must not have frontmatter (OKF §8)")
-            if p.parent == bundle_root:
-                if fm is None or "okf_version" not in fm:
-                    errors.append(f"{rel.as_posix()}: root index.md missing required okf_version (OKF §8.1)")
-                elif not isinstance(fm["okf_version"], str):
-                    errors.append(f"{rel.as_posix()}: okf_version must be a quoted string (OKF §4)")
-            continue
-        if p.name == "log.md":
-            logs += 1
-            if fm is not None:
-                errors.append(f"{rel.as_posix()}: log.md must not have frontmatter (OKF §9)")
-            dates = [m.group(1) for ln in split_lines(body) if (m := DATE_HEADING_RE.match(ln))]
-            if dates != sorted(dates, reverse=True):
-                errors.append(f"{rel.as_posix()}: log.md date headings must be newest-first (OKF §9)")
-            continue
-        if rel.parent.name == "log" and re.match(r"^\d{4}-\d{2}\.md$", p.name):
-            logs += 1
-            continue
-        if fm is None or not str(fm.get("type") or "").strip():
-            warnings.append(f"{rel.as_posix()}: non-concept markdown (missing type)")
-            continue
-        doc = parse_concept_file(bundle_root.name, bundle_root, p)
-        if doc is None:
-            continue
-        concepts[p.resolve()] = doc
-        dir_counts[p.parent] = dir_counts.get(p.parent, 0) + 1
-        if doc.is_stale:
-            stale.append(doc.rel_path)
-        if "generated" in fm and isinstance(fm["generated"], dict):
-            if not fm["generated"].get("by"):
-                errors.append(f"{doc.rel_path}: generated missing required key 'by'")
-            if fm["generated"].get("at") and parse_timestamp(fm["generated"]["at"]) is None:
-                errors.append(f"{doc.rel_path}: invalid RFC 3339 generated.at")
-        src_targets = [
-            ("source", str(s.get("resource") or "").strip())
-            for s in doc.sources
-            if str(s.get("resource") or "").strip() and not Path(str(s.get("resource") or "").strip()).is_absolute()
-        ]
-        if doc.resource and not Path(doc.resource).is_absolute():
-            src_targets.append(("resource", doc.resource))
-        targets = (
-            ([("superseded_by", doc.superseded_by)] if doc.superseded_by else [])
-            + [("depends", d) for d in doc.depends]
-            + src_targets
-            + [("link", lk) for lk in doc.links]
-        )
-        for field_name, target in targets:
-            resolved, kind = resolve_okf_path(bundle_root, p, target)
-            if kind == "outside":
-                errors.append(f"{doc.rel_path} ({field_name}): escapes bundle root: {target}")
-            elif kind == "in-bundle" and resolved is not None and not resolved.exists():
-                warnings.append(f"{doc.rel_path} ({field_name}): broken link target {target}")
+    if not (bundle_root / "index.md").is_file():
+        errors.append("index.md: root index.md is missing (OKF §8.1)")
+
+    for root_s, dirnames, filenames in os.walk(bundle_root, followlinks=False):
+        rp = Path(root_s)
+        kept_dirs: list[str] = []
+        for dn in sorted(dirnames):
+            if dn.startswith("."):
+                continue
+            dp = rp / dn
+            if dp.is_symlink():
+                if not is_safe_bundle_path(dp, bundle_root):
+                    errors.append(f"{dp.relative_to(bundle_root).as_posix()}: symlink escapes bundle root")
+                continue
+            kept_dirs.append(dn)
+        dirnames[:] = kept_dirs
+
+        for fn in sorted(filenames):
+            if fn.startswith("."):
+                continue
+            p = rp / fn
+            rel = p.relative_to(bundle_root)
+            if p.is_symlink() and not is_safe_bundle_path(p, bundle_root):
+                errors.append(f"{rel.as_posix()}: symlink escapes bundle root")
+                continue
+            if is_bookshelf_asset_file(bundle_root, p) or p.suffix.lower() != ".md":
+                assets += 1
+                continue
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                errors.append(f"{rel.as_posix()}: unreadable file ({exc})")
+                continue
+            fm, body, err = split_frontmatter(text)
+            if err:
+                errors.append(f"{rel.as_posix()}: {err}")
+                continue
+            if p.name == "index.md":
+                indexes += 1
+                if p.parent != bundle_root and fm is not None:
+                    errors.append(f"{rel.as_posix()}: subdirectory index.md must not have frontmatter (OKF §8)")
+                if p.parent == bundle_root:
+                    if fm is None or "okf_version" not in fm:
+                        errors.append(f"{rel.as_posix()}: root index.md missing required okf_version (OKF §8.1)")
+                    elif not isinstance(fm["okf_version"], str):
+                        errors.append(f"{rel.as_posix()}: okf_version must be a quoted string (OKF §4)")
+                continue
+            if p.name == "log.md":
+                logs += 1
+                if fm is not None:
+                    errors.append(f"{rel.as_posix()}: log.md must not have frontmatter (OKF §9)")
+                dates = [m.group(1) for ln in split_lines(body) if (m := DATE_HEADING_RE.match(ln))]
+                if dates != sorted(dates, reverse=True):
+                    errors.append(f"{rel.as_posix()}: log.md date headings must be newest-first (OKF §9)")
+                continue
+            if rel.parent.name == "log" and re.match(r"^\d{4}-\d{2}\.md$", p.name):
+                logs += 1
+                continue
+            if fm is None or not str(fm.get("type") or "").strip():
+                warnings.append(f"{rel.as_posix()}: non-concept markdown (missing type)")
+                continue
+            doc = parse_concept_file(bundle_root.name, bundle_root, p)
+            if doc is None:
+                continue
+            concepts[p.resolve()] = doc
+            dir_counts[p.parent] = dir_counts.get(p.parent, 0) + 1
+            if doc.is_stale:
+                stale.append(doc.rel_path)
+            if "generated" in fm and isinstance(fm["generated"], dict):
+                if not fm["generated"].get("by"):
+                    errors.append(f"{doc.rel_path}: generated missing required key 'by'")
+                if fm["generated"].get("at") is not None and parse_timestamp(fm["generated"]["at"]) is None:
+                    errors.append(f"{doc.rel_path}: invalid RFC 3339 generated.at")
+            if "verified" in fm:
+                v_items = [fm["verified"]] if isinstance(fm["verified"], dict) else (fm["verified"] if isinstance(fm["verified"], list) else [])
+                for ev in v_items:
+                    if isinstance(ev, dict) and ev.get("at") is not None and parse_timestamp(ev["at"]) is None:
+                        errors.append(f"{doc.rel_path}: invalid RFC 3339 verified.at")
+            if fm.get("stale_after") is not None and str(fm.get("stale_after")).strip() and parse_timestamp(fm["stale_after"]) is None:
+                errors.append(f"{doc.rel_path}: invalid RFC 3339 stale_after")
+            src_targets = [
+                ("source", str(s.get("resource") or "").strip())
+                for s in doc.sources
+                if str(s.get("resource") or "").strip() and not Path(str(s.get("resource") or "").strip()).is_absolute()
+            ]
+            if doc.resource and not Path(doc.resource).is_absolute():
+                src_targets.append(("resource", doc.resource))
+            targets = (
+                ([("superseded_by", doc.superseded_by)] if doc.superseded_by else [])
+                + [("depends", d) for d in doc.depends]
+                + src_targets
+                + [("link", lk) for lk in doc.links]
+            )
+            for field_name, target in targets:
+                resolved, kind = resolve_okf_path(bundle_root, p, target)
+                if kind == "outside":
+                    errors.append(f"{doc.rel_path} ({field_name}): escapes bundle root: {target}")
+                elif kind == "in-bundle" and resolved is not None and not resolved.exists():
+                    warnings.append(f"{doc.rel_path} ({field_name}): broken link target {target}")
 
     oversized: list[tuple[str, int]] = []
     for d, cnt in sorted(dir_counts.items()):

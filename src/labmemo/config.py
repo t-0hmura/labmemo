@@ -11,11 +11,25 @@ import os
 import stat
 import tempfile
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
+
+RESERVED_PROJECT_NAMES = frozenset({"common", "shared", "root", "-", ".", ".."})
+_HELD_LOCKS: dict[Path, int] = {}
 
 
 class ConfigError(RuntimeError):
     """Raised on invalid configuration, lookup failure, or I/O constraint violation."""
+
+
+def validate_project_name(name: str) -> str:
+    clean = (name or "").strip()
+    if not clean:
+        raise ConfigError("Project name must not be empty")
+    if clean.lower() in RESERVED_PROJECT_NAMES:
+        raise ConfigError(f"Invalid project name {name!r}: reserved scope name")
+    if clean.startswith(".") or ".." in clean or "/" in clean or "\\" in clean or any(ord(c) < 32 for c in clean):
+        raise ConfigError(f"Invalid project name {name!r}: must be a single non-hidden directory name")
+    return clean
 
 
 @dataclasses.dataclass(frozen=True)
@@ -46,6 +60,14 @@ class LabmemoConfig:
     cache_dir: Path = dataclasses.field(default_factory=Path)
     state_dir: Path = dataclasses.field(default_factory=Path)
     config_path: Path = dataclasses.field(default_factory=Path)
+    extra_config: dict[str, Any] = dataclasses.field(default_factory=dict, repr=False)
+    _discovered_paths: set[Path] = dataclasses.field(default_factory=set, repr=False)
+    _raw_user: str = dataclasses.field(default="", repr=False)
+
+    def register_bundle(self, bundle: BundleConfig) -> None:
+        self._discovered_paths.discard(bundle.path)
+        if not any(b.path == bundle.path for b in self.bundles):
+            self.bundles.append(bundle)
 
     def resolve_bundle(self, ref: str | None = None, cwd: str | Path | None = None) -> BundleConfig:
         if ref:
@@ -53,17 +75,30 @@ class LabmemoConfig:
                 if b.name.lower() == ref.strip().lower():
                     return b
             cand = Path(expand(ref)).resolve()
+            for b in self.bundles:
+                if b.path == cand:
+                    return b
             if is_okf_bundle(cand):
                 return BundleConfig(name=cand.name.lstrip(".") or "bundle", path=cand)
             raise ConfigError(f"Unknown bundle: {ref!r}")
         if cwd:
             here = Path(expand(str(cwd))).resolve()
             if auto := discover_bundle(here):
+                for b in self.bundles:
+                    if b.path == auto.path:
+                        return b
                 return auto
             if proj := self.project_for_path(here):
                 for b in self.bundles:
                     if b.name == proj.bundle:
                         return b
+        if os.environ.get("LABMEMO_HOME") or os.environ.get("LABMEMO_BUNDLE"):
+            def_dir = default_bundle_dir()
+            for b in self.bundles:
+                if b.path == def_dir:
+                    return b
+            if is_okf_bundle(def_dir):
+                return BundleConfig(name="personal", path=def_dir)
         if self.bundles:
             return self.bundles[0]
         return BundleConfig(name="personal", path=default_bundle_dir())
@@ -83,10 +118,11 @@ class LabmemoConfig:
             clean = name.strip()
             if "/" in clean:
                 b_ref, p_name = clean.split("/", 1)
-                return self.resolve_bundle(b_ref), p_name.strip()
+                return self.resolve_bundle(b_ref), validate_project_name(p_name)
             for p in self.projects:
                 if p.matches(clean):
                     return self.resolve_bundle(p.bundle), p.name
+            clean = validate_project_name(clean)
             for b in self.bundles:
                 if (b.path / "projects" / clean).is_dir():
                     return b, clean
@@ -112,7 +148,16 @@ def is_within(child: Path, parent: Path) -> bool:
     try:
         child.resolve().relative_to(parent.resolve())
         return True
-    except ValueError:
+    except (OSError, ValueError):
+        return False
+
+
+def is_safe_bundle_path(path: Path, bundle_root: Path) -> bool:
+    """Return True only if path and its resolved target stay within bundle_root."""
+    try:
+        path.resolve().relative_to(bundle_root.resolve())
+        return True
+    except (OSError, ValueError):
         return False
 
 
@@ -174,10 +219,10 @@ def default_state_dir(raw: str = "") -> Path:
 
 
 def default_user(raw: str = "") -> str:
-    if raw.strip():
-        return raw.strip()
     if env_u := os.environ.get("LABMEMO_USER", "").strip():
         return env_u
+    if raw.strip():
+        return raw.strip()
     try:
         return getpass.getuser()
     except Exception:
@@ -186,7 +231,7 @@ def default_user(raw: str = "") -> str:
 
 def load_config(config_path: str | Path | None = None, cwd: str | Path | None = None) -> LabmemoConfig:
     cfg_path = Path(expand(str(config_path))).resolve() if config_path else default_config_path()
-    data: dict = {}
+    data: dict[str, Any] = {}
     if cfg_path.is_file():
         try:
             loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -198,6 +243,7 @@ def load_config(config_path: str | Path | None = None, cwd: str | Path | None = 
 
     bundles: list[BundleConfig] = []
     seen_paths: set[Path] = set()
+    discovered_paths: set[Path] = set()
     for entry in data.get("bundles", []):
         if not isinstance(entry, dict) or not entry.get("path"):
             continue
@@ -206,19 +252,22 @@ def load_config(config_path: str | Path | None = None, cwd: str | Path | None = 
         bundles.append(BundleConfig(name=name, path=bpath, readonly=bool(entry.get("readonly", False))))
         seen_paths.add(bpath)
 
+    configured_default_bname = bundles[0].name if bundles else ""
     if cwd:
         auto = discover_bundle(Path(expand(str(cwd))).resolve())
         if auto and auto.path not in seen_paths:
             bundles.insert(0, auto)
             seen_paths.add(auto.path)
+            discovered_paths.add(auto.path)
     def_dir = default_bundle_dir()
     if def_dir not in seen_paths and is_okf_bundle(def_dir):
         if not bundles or os.environ.get("LABMEMO_HOME") or os.environ.get("LABMEMO_BUNDLE"):
             bundles.insert(0, BundleConfig(name="personal", path=def_dir))
             seen_paths.add(def_dir)
+            discovered_paths.add(def_dir)
 
     projects: list[ProjectBinding] = []
-    default_bname = bundles[0].name if bundles else "personal"
+    default_bname = configured_default_bname or (bundles[0].name if bundles else "personal")
     for entry in data.get("projects", []):
         if not isinstance(entry, dict) or not entry.get("name"):
             continue
@@ -234,35 +283,46 @@ def load_config(config_path: str | Path | None = None, cwd: str | Path | None = 
             )
         )
 
+    raw_user = str(data.get("user", "")).strip()
+    extra = {k: v for k, v in data.items() if k not in ("language", "user", "bundles", "projects")}
     return LabmemoConfig(
         bundles=bundles,
         projects=projects,
         language=str(data.get("language", "en")).strip() or "en",
-        user=default_user(str(data.get("user", ""))),
+        user=default_user(raw_user),
         cache_dir=default_cache_dir(str(data.get("cache_dir", ""))),
         state_dir=default_state_dir(str(data.get("state_dir", ""))),
         config_path=cfg_path,
+        extra_config=extra,
+        _discovered_paths=discovered_paths,
+        _raw_user=raw_user,
     )
 
 
 def save_config(cfg: LabmemoConfig) -> Path:
-    data = {
-        "language": cfg.language,
-        "user": cfg.user,
-        "bundles": [
-            {"name": b.name, "path": str(b.path), **({"readonly": True} if b.readonly else {})}
-            for b in cfg.bundles
-        ],
-        "projects": [
-            {
-                "name": p.name,
-                "bundle": p.bundle,
-                **({"root": str(p.root)} if p.root else {}),
-                **({"aliases": list(p.aliases)} if p.aliases else {}),
-            }
-            for p in cfg.projects
-        ],
-    }
+    env_user = os.environ.get("LABMEMO_USER", "").strip()
+    saved_user = cfg._raw_user if (cfg._raw_user and env_user and cfg.user == env_user) else cfg.user
+    persisted_bundles = [b for b in cfg.bundles if b.path not in cfg._discovered_paths]
+    data: dict[str, Any] = dict(cfg.extra_config)
+    data.update(
+        {
+            "language": cfg.language,
+            "user": saved_user,
+            "bundles": [
+                {"name": b.name, "path": str(b.path), **({"readonly": True} if b.readonly else {})}
+                for b in persisted_bundles
+            ],
+            "projects": [
+                {
+                    "name": p.name,
+                    "bundle": p.bundle,
+                    **({"root": str(p.root)} if p.root else {}),
+                    **({"aliases": list(p.aliases)} if p.aliases else {}),
+                }
+                for p in cfg.projects
+            ],
+        }
+    )
     atomic_write(cfg.config_path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", private=True)
     return cfg.config_path
 
@@ -304,23 +364,39 @@ def atomic_write(path: Path, text: str, *, private: bool = False) -> None:
 
 @contextlib.contextmanager
 def locked_bundle(bundle_root: Path) -> Iterator[None]:
+    key = bundle_root.resolve()
+    if _HELD_LOCKS.get(key, 0) > 0:
+        _HELD_LOCKS[key] += 1
+        try:
+            yield
+        finally:
+            _HELD_LOCKS[key] -= 1
+        return
+
     bundle_root.mkdir(parents=True, exist_ok=True)
     lock_path = bundle_root / ".labmemo.lock"
     created = not lock_path.exists()
+    fh = None
     try:
         fh = open(lock_path, "a+", encoding="utf-8")
         if created:
             with contextlib.suppress(OSError):
                 os.chmod(lock_path, _default_file_mode())
     except PermissionError:
-        import hashlib
+        if lock_path.exists() and not lock_path.is_symlink() and lock_path.is_file():
+            with contextlib.suppress(OSError):
+                fh = open(lock_path, "r", encoding="utf-8")
+        if fh is None:
+            import hashlib
 
-        fallback_dir = ensure_private_dir(default_cache_dir())
-        digest = hashlib.sha256(str(bundle_root.resolve()).encode("utf-8")).hexdigest()[:12]
-        fh = open(fallback_dir / f"bundle-lock-{digest}.lock", "a+", encoding="utf-8")
+            fallback_dir = ensure_private_dir(default_cache_dir())
+            digest = hashlib.sha256(str(key).encode("utf-8")).hexdigest()[:12]
+            fh = open(fallback_dir / f"bundle-lock-{digest}.lock", "a+", encoding="utf-8")
     with fh:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        _HELD_LOCKS[key] = 1
         try:
             yield
         finally:
+            _HELD_LOCKS.pop(key, None)
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)

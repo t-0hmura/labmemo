@@ -7,14 +7,14 @@ English | [日本語](guide.ja.md)
 ```bash
 pip install "labmemo[pdf]"
 labmemo init
-labmemo project add solubility-qsar --dir ~/work/solubility-qsar --purpose "Aqueous solubility QSAR"
-labmemo record rule solubility-qsar "Never fit feature scalers on test data" --label "Scaler fit" --verified
-labmemo record decide solubility-qsar \
-  "Use Bemis-Murcko scaffold split for test evaluation." \
-  "Evaluate on Bemis-Murcko scaffolds." \
-  --topic eval --title "Use Bemis-Murcko scaffold split" --verified
-labmemo status solubility-qsar
-labmemo search "Bemis-Murcko"
+labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "Catalyst reaction kinetics"
+labmemo record rule catalyst-study "Keep raw spectroscopy CSV files read-only; write processed data to derived/." --label "Raw data" --verified
+labmemo record decide catalyst-study \
+  "Measure reaction rates in water at 298 K rather than ethanol." \
+  "Measure reaction rates in water at 298 K." \
+  --topic conditions --title "Measure reaction rates in water at 298 K" --verified
+labmemo status catalyst-study
+labmemo search "water solvent 298 K"
 labmemo check
 ```
 
@@ -32,8 +32,10 @@ mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/sk
 mkdir -p ~/.agents/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md
 
 # Antigravity (agy) — link into your configured skills directory
-mkdir -p ~/.gemini/antigravity/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/antigravity/skills/labmemo/SKILL.md
+mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md
 ```
+
+When using the repository plugin launcher (`bin/labmemo`), set `LABMEMO_PYTHON` if your default `python3` on `PATH` is older than 3.11 or does not have `PyYAML` installed.
 
 ## 2. Team sharing and access boundaries
 
@@ -115,22 +117,21 @@ labmemo works completely pull-first without hooks. To enable the minimal read-on
 
 ### Codex CLI (`~/.codex/hooks.json`)
 
-When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`. For standalone setup in `~/.codex/hooks.json`, call `labmemo hook codex` directly:
+When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`. For standalone setup in `~/.codex/hooks.json`, call `labmemo hook codex` directly across the three supported events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`):
 
 ```json
 {
   "hooks": {
     "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 4000 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 2200 }] }],
-    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex" }] }],
-    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex" }] }]
+    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 500 }] }]
   }
 }
 ```
 
 ### Antigravity (`agy`)
 
-Configure your Antigravity hook runner to pipe event JSON on stdin to `labmemo hook agy` (or directly to `labmemo hook start`, `labmemo hook prompt`, `labmemo hook pretool`, and `labmemo hook posttool`). See the [reference](reference.md) for the expected stdin JSON fields and character caps.
+Pipe Antigravity's `SessionStart`, `PreInvocation`, `PreToolUse`, and `PostToolUse` event JSON on stdin to `labmemo hook agy`. `labmemo hook agy` queues `PreToolUse` / `PostToolUse` warnings for the next `PreInvocation`, detects `CHECKPOINT` compaction in `transcriptPath`, and emits `injectSteps` JSON. See the [reference](reference.md) for the stdin JSON fields and character caps.
 
 ## 6. Migrating from labmemo v0.1 / v0.2
 
