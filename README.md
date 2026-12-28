@@ -72,6 +72,16 @@ Other setups:
 - For Antigravity (`agy`), plugins, minimal hooks, and migration, see the [Guide](docs/guide.md).
 - For team sharing, create and attach a shared directory or Git repository with `labmemo init DIR` and `labmemo bundle add DIR` (details in the [Guide](docs/guide.md)).
 
+### 3. Existing research records and session logs
+
+If you are adopting `labmemo` for ongoing research, you can have multiple agents analyze your existing materials in parallel and migrate them into a bundle. Useful sources include papers, literature, meeting minutes, **revised DOCX and PPTX drafts with tracked changes and advisor–student review comments**, and prior session logs from Claude Code, Codex, or Gemini (Antigravity).
+
+With recent Claude, Codex, or Gemini models, a single prompt can handle both setup and migration:
+
+> I want to start running agents with `https://github.com/t-0hmura/labmemo`. Organize our past research records by analyzing `<paths to drafts, DOCX/PPTX revisions, minutes, and papers>` together with our Claude, Codex, and Gemini session logs in parallel, and migrate them into `labmemo`.
+
+Because records follow the vendor-neutral [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format), your agentic memory stays portable even if you later move to tools other than `labmemo`.
+
 ## Usage & Examples
 
 Once the skill is linked, talk to your AI agent in natural language; it runs `labmemo` commands behind the scenes.

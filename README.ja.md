@@ -135,6 +135,16 @@ mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/sk
 labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "触媒反応の速度解析"
 ```
 
+### 3. 既存の研究記録・セッションログからの移行
+
+すでに進めている研究テーマへ導入する場合は、過去の資料や AI エージェントのセッションログを複数エージェントに並列で分析させ、まとめて `labmemo` へ移行できます。対象には、これまでの研究資料・文献・論文・議事録に加え、論文や学会発表資料の執筆時に学生と指導教員の間で往復した**変更履歴やコメント付きの DOCX・PPTX**、さらに Claude Code・Codex・Gemini（Antigravity）の既存セッションログも含められます。
+
+最新の Claude・Codex・Gemini モデルを使っていれば、次のような指示を渡すだけで導入と既存記録の移行をまとめて進められます。
+
+> `https://github.com/t-0hmura/labmemo` を使用したエージェントの運用を開始したい。これに伴い、これまでの研究記録も整理したいので、`<資料フォルダや DOCX・PPTX のパス>` などの資料と、Claude・Codex・Gemini のセッションログを並列に分析して、`labmemo` に移行しておいて。
+
+ベンダー中立な [Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) の Markdown として整理しておけば、将来 `labmemo` 以外のツールへ移行する場合でも agentic memory としてそのまま扱いやすくなります。
+
 ### その他の環境・チームでの導入
 
 以下の手順は [ガイド](docs/guide.ja.md) を参照してください。
