@@ -1154,7 +1154,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
                 rp = Path(root_s)
                 kept_dirs: list[str] = []
                 for dn in sorted(dirnames):
-                    if dn.startswith(".") or dn == "log":
+                    if dn.startswith(".") or (dn == "log" and (rp == bundle_root or rp in project_roots)):
                         continue
                     p = rp / dn
                     if p.is_symlink() or is_bookshelf_asset_dir(bundle_root, p):

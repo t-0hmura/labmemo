@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" role="img" aria-label="labmemo icon">
+  <title>labmemo icon</title>
+  <g id="labmemo-icon">
+    <!-- Open rounded binder frame (stroke 17.5 harmonized with Comfortaa-Bold stem weight) -->
+    <path d="M94 24 H58 C37 24 22 39 22 60 V140 C22 161 37 176 58 176 H142 C163 176 178 161 178 140 V139"
+          fill="none" stroke="#0B2239" stroke-width="17.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Three stacked project memory bars (center bar = recalled context, crisp clearance to chevron) -->
+    <rect x="52" y="59" width="58" height="16" rx="8" fill="#0B2239"/>
+    <rect x="52" y="92" width="64" height="16" rx="8" fill="#8DA5BA"/>
+    <rect x="52" y="125" width="58" height="16" rx="8" fill="#0B2239"/>
+    <!-- Teal cross-project recall loop from hollow anchor ring into the center memory bar -->
+    <path d="M148 38 H156 C168 38 176 46 176 58 V80 C176 92 168 100 156 100 H139"
+          fill="none" stroke="#0E9490" stroke-width="14.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Open hollow anchor ring (echoes Comfortaa 'o' circular bowl) -->
+    <circle cx="134" cy="38" r="13.5" fill="none" stroke="#0E9490" stroke-width="11"/>
+    <!-- Monoline rounded-cap chevron aligned dead-center on y=100 -->
+    <path d="M151 86 L136 100 L151 114"
+          fill="none" stroke="#0E9490" stroke-width="13.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

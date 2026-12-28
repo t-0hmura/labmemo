@@ -79,10 +79,10 @@ def check_versions_and_docs(errors: list[str]) -> str:
             errors.append(f"{manifest} version {data.get('version')!r} != {ver!r}")
 
     for rel in ("README.md", "README.ja.md"):
-        first_line = _read(REPO_ROOT, rel).splitlines()[0].strip()
+        h1_line = next((ln.strip() for ln in _read(REPO_ROOT, rel).splitlines() if ln.startswith("# ")), "")
         expected = f"# `labmemo` skill v{ver}"
-        if first_line != expected:
-            errors.append(f"{rel} title {first_line!r} != {expected!r}")
+        if h1_line != expected:
+            errors.append(f"{rel} title {h1_line!r} != {expected!r}")
 
     for rel in EXPECTED_DOCS:
         full = os.path.join(REPO_ROOT, rel)

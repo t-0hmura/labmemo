@@ -16,6 +16,7 @@ from labmemo.okf import (
     init_bundle,
     init_project,
     parse_concept_file,
+    regenerate_indexes,
     retract_concept,
     rotate_log,
     split_frontmatter,
@@ -161,4 +162,19 @@ class TestOkfAndConfig(IsolatedTestCase):
         self.assertEqual(codes, [0] * 12)
         dec_files = [p for p in (root / "projects" / "conc" / "decisions" / "par").glob("*.md") if p.name != "index.md"]
         self.assertEqual(len(dec_files), 12)
+        self.assertEqual(validate_bundle(root)["errors"], [])
+
+    def test_topic_named_log_is_indexed_while_monthly_archive_dir_is_skipped(self) -> None:
+        root = init_bundle(Path(self.base) / "mem")
+        init_project(root, "alpha")
+        write_concept(root, concept_type="Decision", title="Keep audit log concise", body="Keep it concise.", project="alpha", topic="log")
+        arch_dir = root / "projects" / "alpha" / "log"
+        arch_dir.mkdir(parents=True, exist_ok=True)
+        (arch_dir / "2026-11.md").write_text("# log archive\n", encoding="utf-8")
+        regenerate_indexes(root, language="en")
+        dec_idx = (root / "projects" / "alpha" / "decisions" / "index.md").read_text(encoding="utf-8")
+        topic_idx = (root / "projects" / "alpha" / "decisions" / "log" / "index.md").read_text(encoding="utf-8")
+        self.assertIn("(log/index.md)", dec_idx)
+        self.assertIn("Keep audit log concise", topic_idx)
+        self.assertFalse((arch_dir / "index.md").exists())
         self.assertEqual(validate_bundle(root)["errors"], [])
