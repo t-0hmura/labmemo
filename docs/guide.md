@@ -164,7 +164,15 @@ When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`.
 
 Register `labmemo hook agy` in your Antigravity hook config for `SessionStart`, `PreInvocation`, `PreToolUse`, and `PostToolUse` (piping each event JSON on stdin). `labmemo hook agy` queues `PreToolUse` / `PostToolUse` warnings for the next `PreInvocation`, detects `CHECKPOINT` compaction in `transcriptPath`, and emits `injectSteps` JSON. See the [Reference](reference.md) for the stdin JSON fields and character caps.
 
-## 6. Maintenance and uninstall
+## 6. Periodic consistency audits
+
+`labmemo check` validates structure, frontmatter, links, and explicit `superseded_by` chains, whereas semantic contradictions (a new decision conflicting with an older constraint, an unlinked replacement, or stale open work) are caught by periodic on-demand LLM audits at project milestones or after heavy recording:
+
+1. For small to medium projects (<100 active files), dump active records (`index.md`, `rules/constraints.md`, and `decisions/` / `incidents/` files whose frontmatter is not `status: deprecated` or `retracted`) in one command so a single reviewer can read them together.
+2. For large projects (100+ active files or >100k characters), run a two-stage parallel audit: first inspect `rules/constraints.md` and the compact `index.md` files (Level 1 directory summaries) to flag candidate conflicts, then split active Markdown files by project or topic folder (or chunks of 50-100 files) across parallel read-only agents without overlap.
+3. Before editing records, separate clear mechanical retirements (an explicit newer decision supersedes an older one -> non-destructive `status: deprecated` + `superseded_by`) from genuine policy or scientific contradictions that require user confirmation.
+
+## 7. Maintenance and uninstall
 
 ```bash
 labmemo check --tidy           # preview monthly log archiving

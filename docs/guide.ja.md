@@ -164,7 +164,15 @@ hook を登録しなくても CLI で必要なときに検索して運用でき�
 
 Antigravity の hook 設定から `SessionStart`・`PreInvocation`・`PreToolUse`・`PostToolUse` のイベント JSON を標準入力経由で `labmemo hook agy` へ渡します。`PreToolUse`・`PostToolUse` の警告は次回の `PreInvocation` でまとめて配信され、`transcriptPath` の `CHECKPOINT` から圧縮を検出して `injectSteps` JSON で返します。受け取る標準入力 JSON の仕様と出力上限は[参照資料](reference.ja.md)を参照してください。
 
-## 6. 保守とアンインストール
+## 6. 定期的な並列矛盾監査
+
+`labmemo check` は構造・frontmatter・リンク切れ・明示的な `superseded_by` の連鎖を機械検証します。一方、「制約と後続決定の意味的矛盾」「`--supersedes` を付け忘れた暗黙の置き換え」「完了済み課題の残存」は、プロジェクトの節目や記録が増えたタイミングで LLM を使ってオンデマンド監査します（毎ターンは実行しません）。
+
+1. **小〜中規模プロジェクト（アクティブ記録 100 件未満）**：`index.md`・`rules/constraints.md`・`status: deprecated|retracted` を除いた `decisions/`・`incidents/` を 1 コマンドでまとめて読み込み、1 体で通読監査します。
+2. **大規模プロジェクト（100 件以上、または 10 万字超）**：2 段で並列監査します。まず `rules/constraints.md` と各階層の `index.md`（Level 1 目次）を 1 コマンドで俯瞰して怪しい組を抽出し、次に本文の精査をプロジェクトやトピック単位（大きいトピックは 50〜100 ファイル単位）で重複なく切り分けて複数の読み取り専用エージェントへ並列投入します。
+3. **編集前の仕分け**：後継決定が明確な機械的退役（`--supersedes` による非破壊 `deprecated` 化）と、方針や科学的判断を伴う意味的矛盾を分け、後者は必ずユーザーの承認を得てから更新します。
+
+## 7. 保守とアンインストール
 
 ```bash
 labmemo check --tidy           # 前月以前の log.md 退避予定を表示
