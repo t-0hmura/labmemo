@@ -621,7 +621,8 @@ class TestV032AuditFixes(IsolatedTestCase):
         env = dict(os.environ, LABMEMO_PYTHON=sys.executable)
         res_ver = subprocess.run([str(link_bin), "--version"], env=env, capture_output=True, text=True)
         self.assertEqual(res_ver.returncode, 0)
-        self.assertIn("labmemo 0.3.2", res_ver.stdout)
+        from labmemo import __version__
+        self.assertIn(f"labmemo {__version__}", res_ver.stdout)
 
         res_bad = subprocess.run([str(link_bin), "hook", "start", "--bogus"], env=env, capture_output=True, text=True)
         self.assertEqual(res_bad.returncode, 1)
