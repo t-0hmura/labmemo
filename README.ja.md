@@ -1,4 +1,4 @@
-# `labmemo` skill v0.3.0
+# `labmemo` skill v0.3.1
 
 [![License](https://img.shields.io/github/license/t-0hmura/labmemo)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest)
 

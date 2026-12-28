@@ -1,10 +1,9 @@
-"""Unit tests for the minimal read-only hook (4 events, strict char budgets, zero blocking) and CLI."""
+"""Unit tests for the minimal read-only hook (O(1) Level-1 index, parent-dir start, first-mention prompt, once-per-session pretool) and CLI."""
 
 from __future__ import annotations
 
 import io
 import json
-import os
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -13,7 +12,9 @@ from labmemo.hook import (
     MAX_COMPACT_TOTAL_CHARS,
     MAX_POSTTOOL_CHARS,
     MAX_PRETOOL_CHARS,
-    MAX_START_RULES_CHARS,
+    MAX_PROMPT_PROJECT_CHARS,
+    MAX_START_PROJECT_CHARS,
+    MAX_START_SHARED_CHARS,
     handle_hook,
 )
 from tests.isolation import IsolatedTestCase
@@ -49,20 +50,25 @@ class TestHookAndCli(IsolatedTestCase):
         rc, _ = _run_cli("record", "log", "fescape", "Done", "toy model 検証を完了")
         self.assertEqual(rc, 0)
 
-        # 1. prompt hook: stdout MUST be empty (0 chars), secret redacted in state log
-        out_p1 = handle_hook("prompt", {"session_id": "s1", "cwd": str(work_dir), "prompt": "静電埋め込みの勾配を確認して"})
+        # 1. start hook (startup in project dir): overview + constraints + O(1) Level-1 memory index, NO prompt history
+        out_start = handle_hook("start", {"source": "startup", "session_id": "s1", "cwd": str(work_dir)})
+        self.assertIn("## overview", out_start)
+        self.assertIn("Reaction FES MD", out_start)
+        self.assertIn("UMA-S-1.2", out_start)
+        self.assertIn("index.md", out_start)
+        self.assertIn("## memory index", out_start)
+        self.assertIn("qmmm(1)", out_start)
+        self.assertNotIn("QM/MM 静電埋め込み", out_start)
+        self.assertNotIn("user prompts before compaction", out_start)
+        self.assertLessEqual(len(out_start), MAX_START_PROJECT_CHARS)
+
+        # 2. prompt hook when project already shown: stdout MUST be empty (0 chars), secret redacted in state log
+        out_p1 = handle_hook("prompt", {"session_id": "s1", "cwd": str(work_dir), "prompt": "fescape の静電埋め込みの勾配を確認して"})
         out_p2 = handle_hook("prompt", {"session_id": "s1", "cwd": str(work_dir), "prompt": "key sk-ant-1234567890abcdefghijklmno を使わない"})
         self.assertEqual(out_p1, "")
         self.assertEqual(out_p2, "")
 
-        # 2. start hook (startup): constraints + index.md path only, <= 1200 chars, NO prompt history
-        out_start = handle_hook("start", {"source": "startup", "session_id": "s1", "cwd": str(work_dir)})
-        self.assertIn("UMA-S-1.2", out_start)
-        self.assertIn("index.md", out_start)
-        self.assertNotIn("user prompts before compaction", out_start)
-        self.assertLessEqual(len(out_start), MAX_START_RULES_CHARS)
-
-        # 3. start hook (compact): constraints + user prompt verbatim (redacted), <= 2800 chars
+        # 3. start hook (compact): overview + constraints + index + user prompt verbatim (redacted), <= 4000 chars
         out_compact = handle_hook("start", {"source": "compact", "session_id": "s1", "cwd": str(work_dir)})
         self.assertIn("UMA-S-1.2", out_compact)
         self.assertIn("静電埋め込みの勾配を確認して", out_compact)
@@ -79,13 +85,21 @@ class TestHookAndCli(IsolatedTestCase):
         self.assertEqual(parsed["hookSpecificOutput"]["hookEventName"], "SessionStart")
         self.assertIn("UMA-S-1.2", parsed["hookSpecificOutput"]["additionalContext"])
 
-        # 4. pretool hook: matches file_path only, NEVER parses Bash command strings, <= 500 chars
-        out_pre_hit = handle_hook("pretool", {"cwd": str(work_dir), "tool_input": {"file_path": str(work_dir / "environment-gpu.yml")}})
+        # 4. pretool hook: matches file_path only, once per session per incident, NEVER parses Bash command strings
+        out_pre_hit = handle_hook("pretool", {"session_id": "s1", "cwd": str(work_dir), "tool_input": {"file_path": str(work_dir / "environment-gpu.yml")}})
         self.assertIn("import torch", out_pre_hit)
         self.assertLessEqual(len(out_pre_hit), MAX_PRETOOL_CHARS)
-        out_pre_miss = handle_hook("pretool", {"cwd": str(work_dir), "tool_input": {"file_path": str(work_dir / "README.md")}})
+        # Second edit in the same session suppresses duplicate warning
+        out_pre_dup = handle_hook("pretool", {"session_id": "s1", "cwd": str(work_dir), "tool_input": {"file_path": str(work_dir / "environment-gpu.yml")}})
+        self.assertEqual(out_pre_dup, "")
+        # Compaction resets shown_incidents so post-compaction edits warn again
+        handle_hook("start", {"source": "compact", "session_id": "s1", "cwd": str(work_dir)})
+        out_pre_after_compact = handle_hook("pretool", {"session_id": "s1", "cwd": str(work_dir), "tool_input": {"file_path": str(work_dir / "environment-gpu.yml")}})
+        self.assertIn("import torch", out_pre_after_compact)
+
+        out_pre_miss = handle_hook("pretool", {"session_id": "s1", "cwd": str(work_dir), "tool_input": {"file_path": str(work_dir / "README.md")}})
         self.assertEqual(out_pre_miss, "")
-        out_pre_bash = handle_hook("pretool", {"cwd": str(work_dir), "tool_input": {"command": "cat environment-gpu.yml"}})
+        out_pre_bash = handle_hook("pretool", {"session_id": "s1", "cwd": str(work_dir), "tool_input": {"command": "cat environment-gpu.yml"}})
         self.assertEqual(out_pre_bash, "")
 
         # 5. posttool hook: matches error substring only on failure, <= 400 chars
@@ -116,6 +130,63 @@ class TestHookAndCli(IsolatedTestCase):
         chk_data = json.loads(out_chk)
         self.assertEqual(chk_data["bundles"][0]["validation"]["errors"], [])
 
+    def test_parent_dir_start_lists_all_projects_and_prompt_surfaces_project_once(self) -> None:
+        parent = Path(self.base) / "workspace"
+        parent.mkdir()
+        self.assertEqual(_run_cli("init", "--language", "ja")[0], 0)
+        self.assertEqual(_run_cli("record", "rule", "common", "投入前にキューと実行時間を確認する")[0], 0)
+        self.assertEqual(_run_cli("record", "note", "common", "yayoi PBS tips", "Use select=1:ngpus=1")[0], 0)
+        self.assertEqual(_run_cli("shelf", "add", "--topic", "path-sampling", "--title", "Best 2005", "--summary", "Committor")[0], 0)
+
+        # Register 18 projects (realistic multi-project lab workspace) and verify ALL appear without truncation
+        for i in range(1, 19):
+            pdir = parent / f"proj{i:02d}"
+            pdir.mkdir()
+            aliases = ["--alias", "FEScape"] if i == 1 else []
+            self.assertEqual(_run_cli("project", "add", f"proj{i:02d}", "--dir", str(pdir), "--purpose", f"Study topic {i}", *aliases)[0], 0)
+        self.assertEqual(_run_cli("record", "rule", "proj01", "MLIP は fp32 で固定する")[0], 0)
+        self.assertEqual(_run_cli("record", "decide", "proj01", "Swarm string を使う", "--topic", "sampling", "--title", "String method")[0], 0)
+        self.assertEqual(_run_cli("record", "incident", "proj01", "Config break", "Broken yaml", "--on", "system.yaml", "--rule", "Check yaml keys")[0], 0)
+
+        # Start from parent directory (not inside any project)
+        start_out = handle_hook("start", {"source": "startup", "session_id": "parent-s1", "cwd": str(parent)})
+        self.assertIn("[labmemo] shared bundle", start_out)
+        self.assertIn("投入前にキューと実行時間を確認する", start_out)
+        self.assertIn("yayoi PBS tips", start_out)
+        self.assertIn("path-sampling(1)", start_out)
+        for i in range(1, 19):
+            self.assertIn(f"- proj{i:02d}", start_out)
+        self.assertNotIn("more (`labmemo map`)", start_out)
+        self.assertLessEqual(len(start_out), MAX_START_SHARED_CHARS)
+
+        # Unrelated prompt -> strictly 0 chars
+        self.assertEqual(handle_hook("prompt", {"session_id": "parent-s1", "cwd": str(parent), "prompt": "今日の進捗を確認して"}), "")
+
+        # First mention by alias ("FEScape") -> emits proj01 overview + constraints + Level-1 index once
+        first_hit = handle_hook("prompt", {"session_id": "parent-s1", "cwd": str(parent), "prompt": "FEScape の初期経路を決めたい"})
+        self.assertIn("[labmemo] project: proj01", first_hit)
+        self.assertIn("Study topic 1", first_hit)
+        self.assertIn("MLIP は fp32 で固定する", first_hit)
+        self.assertIn("sampling(1)", first_hit)
+        self.assertNotIn("String method", first_hit)
+        self.assertLessEqual(len(first_hit), MAX_PROMPT_PROJECT_CHARS)
+
+        # Second mention of same project in the same session -> strictly 0 chars
+        self.assertEqual(handle_hook("prompt", {"session_id": "parent-s1", "cwd": str(parent), "prompt": "proj01 のパラメータも確認して"}), "")
+
+        # Editing file under proj01 from parent cwd still resolves proj01 incident once
+        pre1 = handle_hook("pretool", {"session_id": "parent-s1", "cwd": str(parent), "tool_input": {"file_path": str(parent / "proj01" / "system.yaml")}})
+        self.assertIn("Check yaml keys", pre1)
+        pre2 = handle_hook("pretool", {"session_id": "parent-s1", "cwd": str(parent), "tool_input": {"file_path": str(parent / "proj01" / "system.yaml")}})
+        self.assertEqual(pre2, "")
+
+        # Compaction from parent cwd restores previously surfaced proj01 + verbatim prompts
+        compact_out = handle_hook("start", {"source": "compact", "session_id": "parent-s1", "cwd": str(parent)})
+        self.assertIn("[labmemo] project: proj01", compact_out)
+        self.assertIn("MLIP は fp32 で固定する", compact_out)
+        self.assertIn("FEScape の初期経路を決めたい", compact_out)
+        self.assertLessEqual(len(compact_out), MAX_COMPACT_TOTAL_CHARS)
+
     def test_char_budget_enforcement_on_large_inputs(self) -> None:
         work_dir = Path(self.base) / "work" / "bigrules"
         work_dir.mkdir(parents=True)
@@ -127,6 +198,32 @@ class TestHookAndCli(IsolatedTestCase):
             handle_hook("prompt", {"session_id": "big", "cwd": str(work_dir), "prompt": f"User prompt #{i}: " + ("word " * 80)})
         s_out = handle_hook("start", {"source": "startup", "session_id": "big", "cwd": str(work_dir)})
         c_out = handle_hook("start", {"source": "compact", "session_id": "big", "cwd": str(work_dir)})
-        self.assertLessEqual(len(s_out), MAX_START_RULES_CHARS)
+        self.assertLessEqual(len(s_out), MAX_START_PROJECT_CHARS)
         self.assertLessEqual(len(c_out), MAX_COMPACT_TOTAL_CHARS)
         self.assertIn("more (run `labmemo status bigrules`)", s_out)
+        # Empty project (no decisions/notes/incidents) omits memory index cleanly
+        self.assertNotIn("## memory index", s_out)
+
+    def test_memory_index_excludes_deprecated_and_counts_rejected_separately(self) -> None:
+        w1 = Path(self.base) / "work" / "proj1"
+        w1.mkdir(parents=True)
+        self.assertEqual(_run_cli("init")[0], 0)
+        self.assertEqual(_run_cli("project", "add", "proj1", "--dir", str(w1), "--purpose", "Main catalytic study")[0], 0)
+        self.assertEqual(_run_cli("record", "decide", "proj1", "Dec 1", "--topic", "eval", "--title", "Eval one")[0], 0)
+        self.assertEqual(_run_cli("record", "decide", "proj1", "Dec 2", "--topic", "eval", "--title", "Eval two")[0], 0)
+        self.assertEqual(_run_cli("record", "decide", "proj1", "Dec 3", "--topic", "model", "--title", "Old model", "--slug", "m1")[0], 0)
+        self.assertEqual(_run_cli("record", "retract", "proj1", "projects/proj1/decisions/model/m1.md", "obsolete")[0], 0)
+        self.assertEqual(_run_cli("record", "reject", "proj1", "Bad idea", "Not viable")[0], 0)
+        self.assertEqual(_run_cli("record", "note", "proj1", "Local protocol", "Steps for runs")[0], 0)
+
+        out = handle_hook("start", {"source": "startup", "cwd": str(w1)})
+        self.assertIn("## overview", out)
+        self.assertIn("Main catalytic study", out)
+        self.assertIn("## memory index", out)
+        self.assertIn("decisions (2): eval(2)", out)
+        self.assertNotIn("model(", out)
+        self.assertIn("rejected (1):", out)
+        self.assertIn("notes: Local protocol", out)
+        self.assertNotIn("Eval one", out)
+        self.assertNotIn("Eval two", out)
+        self.assertLessEqual(len(out), MAX_START_PROJECT_CHARS)

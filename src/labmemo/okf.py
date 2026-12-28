@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -771,14 +773,103 @@ def _count_rule_bullets(path: Path) -> int:
     return sum(1 for ln in split_lines(body) if ln.lstrip().startswith(("- ", "* ")))
 
 
+def _read_custom_index_heading(idx_path: Path, default_rel: str) -> str:
+    if not idx_path.is_file():
+        return ""
+    for ln in split_lines(idx_path.read_text(encoding="utf-8", errors="replace"))[:5]:
+        s = ln.strip()
+        if s.startswith("# "):
+            head = s[2:].strip()
+            if head and head != default_rel:
+                return head
+            return ""
+    return ""
+
+
+def _write_if_changed(path: Path, text: str) -> bool:
+    if path.is_file():
+        with contextlib.suppress(OSError):
+            if path.read_text(encoding="utf-8", errors="replace") == text:
+                return False
+    atomic_write(path, text)
+    return True
+
+
+def extract_project_one_liner(pidx: Path, max_chars: int = 100) -> str:
+    """Extract a concise one-line purpose from projects/<name>/index.md (O(1) single-file read)."""
+    if not pidx.is_file():
+        return ""
+    text = pidx.read_text(encoding="utf-8", errors="replace")
+    _, body, _ = split_frontmatter(text)
+    in_purpose = False
+    for raw in split_lines(body):
+        s = raw.strip()
+        if s.startswith("## "):
+            h = s[3:].strip().lower()
+            if in_purpose:
+                break
+            if any(k in h for k in ("目的", "purpose", "goal", "overview")):
+                in_purpose = True
+            continue
+        if not in_purpose or not s or s.startswith("#"):
+            continue
+        if s.startswith(("出典：", "出典:", "Sources:", "目的を 2〜4 文", "Describe the goal", "（移行元", "(Extracted from")):
+            continue
+        s = s.lstrip("-* ").strip()
+        if not s:
+            continue
+        # Split on sentence end only outside parentheses
+        depth = 0
+        end_pos = len(s)
+        for i, ch in enumerate(s):
+            if ch in "(（[":
+                depth += 1
+            elif ch in ")）]":
+                depth = max(0, depth - 1)
+            elif depth == 0 and ch in "。.!?" and (ch == "。" or i + 1 == len(s) or s[i + 1].isspace()):
+                end_pos = i + 1
+                break
+        first_sent = s[:end_pos].strip() or s
+        return first_sent if len(first_sent) <= max_chars else first_sent[: max_chars - 1].rstrip() + "…"
+    return ""
+
+
 def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
-    """Regenerate subdirectory index.md files (no frontmatter per OKF §8) and root/project TOC sections."""
+    """Regenerate subdirectory index.md files (no frontmatter per OKF §8) and root/project TOC sections in O(N)."""
     is_ja = language.startswith("ja")
     updated = 0
     concepts = iter_concepts(bundle_root.name, bundle_root)
     by_dir: dict[Path, list[ConceptDoc]] = {}
+    active_counts: dict[Path, int] = {}
+    proj_dec_counts: dict[str, int] = {}
+    proj_rej_counts: dict[str, int] = {}
+    proj_inc_counts: dict[str, int] = {}
+    proj_note_counts: dict[str, int] = {}
+    non_empty_dirs: set[Path] = set()
+
     for doc in concepts:
-        by_dir.setdefault(doc.path.parent, []).append(doc)
+        parent = doc.path.parent
+        by_dir.setdefault(parent, []).append(doc)
+        cur = parent
+        while True:
+            non_empty_dirs.add(cur)
+            if doc.status != "deprecated":
+                active_counts[cur] = active_counts.get(cur, 0) + 1
+            if cur == bundle_root or cur.parent == cur:
+                break
+            cur = cur.parent
+        if doc.status != "deprecated" and doc.project:
+            parts = Path(doc.rel_path).parts
+            sec = parts[2] if len(parts) >= 4 and parts[0] == "projects" else ""
+            if sec == "decisions":
+                if doc.type.lower() == "decision":
+                    proj_dec_counts[doc.project] = proj_dec_counts.get(doc.project, 0) + 1
+                elif doc.type.lower() == "rejected":
+                    proj_rej_counts[doc.project] = proj_rej_counts.get(doc.project, 0) + 1
+            elif sec == "incidents":
+                proj_inc_counts[doc.project] = proj_inc_counts.get(doc.project, 0) + 1
+            elif sec == "notes":
+                proj_note_counts[doc.project] = proj_note_counts.get(doc.project, 0) + 1
 
     project_roots: set[Path] = set()
     p_base = bundle_root / "projects"
@@ -792,13 +883,23 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
         rf = bundle_root / folder
         if rf.is_dir():
             subdirs.add(rf)
-            for p in rf.rglob("*"):
-                if not p.is_dir() or any(part.startswith(".") for part in p.relative_to(bundle_root).parts):
-                    continue
-                if p in project_roots or p.name == "log":
-                    continue
-                if p in by_dir or any(p.rglob("*.md")) or p.parent in project_roots:
-                    subdirs.add(p)
+            for root_s, dirnames, _ in os.walk(rf):
+                dirnames[:] = [dn for dn in dirnames if not dn.startswith(".")]
+                rp = Path(root_s)
+                for dn in list(dirnames):
+                    p = rp / dn
+                    if p in project_roots or dn == "log":
+                        if dn == "log":
+                            dirnames.remove(dn)
+                        continue
+                    if p in non_empty_dirs or p.parent in project_roots or (p / "index.md").is_file():
+                        subdirs.add(p)
+
+    custom_headings: dict[Path, str] = {}
+    for d in subdirs:
+        rel = d.relative_to(bundle_root).as_posix()
+        if heading := _read_custom_index_heading(d / "index.md", rel):
+            custom_headings[d] = heading
 
     for d in sorted(subdirs):
         rel = d.relative_to(bundle_root).as_posix()
@@ -807,12 +908,13 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
             c for c in d.iterdir()
             if c.is_dir() and not c.name.startswith(".") and (c in subdirs or c in project_roots)
         )
-        lines = [f"# {rel}", ""]
+        lines = [f"# {custom_headings.get(d) or rel}", ""]
         if child_dirs:
             lines.extend(["## サブフォルダ" if is_ja else "## Subdirectories", ""])
             for cdir in child_dirs:
-                cnt = sum(1 for c in concepts if is_within(c.path, cdir) and c.status != "deprecated")
-                lines.append(f"* [{cdir.name}]({cdir.name}/index.md) - {cnt} {'件' if is_ja else 'active'}")
+                cnt = active_counts.get(cdir, 0)
+                label = custom_headings.get(cdir) or cdir.name
+                lines.append(f"* [{label}]({cdir.name}/index.md) - {cnt} {'件' if is_ja else 'active'}")
             lines.append("")
         active = [c for c in direct if c.status != "deprecated"]
         deprecated = [c for c in direct if c.status == "deprecated"]
@@ -828,8 +930,8 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
                 sup = f" -> `{c.superseded_by}`" if c.superseded_by else ""
                 lines.append(f"* [{c.title}]({c.path.name}){sup}")
             lines.append("")
-        atomic_write(d / "index.md", "\n".join(lines).rstrip() + "\n")
-        updated += 1
+        if _write_if_changed(d / "index.md", "\n".join(lines).rstrip() + "\n"):
+            updated += 1
 
     for pd in sorted(project_roots):
         pidx = pd / "index.md"
@@ -837,10 +939,10 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
             continue
         pbody = pidx.read_text(encoding="utf-8")
         n_rules = _count_rule_bullets(pd / "rules" / "constraints.md")
-        n_dec = sum(1 for c in concepts if is_within(c.path, pd / "decisions") and c.type.lower() == "decision" and c.status != "deprecated")
-        n_rej = sum(1 for c in concepts if is_within(c.path, pd / "decisions") and c.type.lower() == "rejected" and c.status != "deprecated")
-        n_inc = sum(1 for c in concepts if is_within(c.path, pd / "incidents") and c.status != "deprecated")
-        n_notes = sum(1 for c in concepts if is_within(c.path, pd / "notes") and c.status != "deprecated")
+        n_dec = proj_dec_counts.get(pd.name, 0)
+        n_rej = proj_rej_counts.get(pd.name, 0)
+        n_inc = proj_inc_counts.get(pd.name, 0)
+        n_notes = proj_note_counts.get(pd.name, 0)
         toc = (
             [
                 "## 目次",
@@ -869,8 +971,8 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
             new_pbody = pbody[: m_toc.start()] + replacement + trailing
         else:
             new_pbody = pbody.rstrip() + "\n\n" + "\n".join(toc)
-        atomic_write(pidx, new_pbody.rstrip() + "\n")
-        updated += 1
+        if _write_if_changed(pidx, new_pbody.rstrip() + "\n"):
+            updated += 1
 
     root_idx = bundle_root / "index.md"
     if root_idx.is_file():
@@ -880,9 +982,10 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
             n_notes = sum(1 for c in concepts if c.rel_path.startswith("notes/") and c.status != "deprecated")
             n_inc = sum(1 for c in concepts if c.rel_path.startswith("incidents/") and c.status != "deprecated")
             n_shelf = sum(1 for c in concepts if c.rel_path.startswith("bookshelf/") and c.status != "deprecated")
-            proj_lines = [
-                f"* [{pd.name}](projects/{pd.name}/index.md)" for pd in sorted(project_roots)
-            ]
+            proj_lines = []
+            for pd in sorted(project_roots):
+                one = extract_project_one_liner(pd / "index.md")
+                proj_lines.append(f"* [{pd.name}](projects/{pd.name}/index.md)" + (f" - {one}" if one else ""))
             sec = (
                 [
                     "# プロジェクト一覧",
@@ -916,8 +1019,8 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
             m_first = re.search(r"(?m)^#\s+(?:プロジェクト一覧|共通領域|目次|Projects|Shared|Contents)\b", body)
             prefix = body[: m_first.start()].rstrip() if m_first else body.rstrip()
             new_body = (prefix + "\n\n" if prefix else "") + "\n".join(sec)
-            atomic_write(root_idx, dump_frontmatter(fm or {}, new_body))
-            updated += 1
+            if _write_if_changed(root_idx, dump_frontmatter(fm or {}, new_body)):
+                updated += 1
     return updated
 
 

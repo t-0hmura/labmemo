@@ -394,10 +394,13 @@ def migrate_project(
         used_paths.add(cand)
         return cand
 
+    topic_titles: dict[str, str] = {}
     for item in active_dec:
         tslug = slugify(item["topic"], fallback="general", max_len=36)
         id_to_topic[item["id"]] = tslug
         id_to_rel[item["id"]] = _assign_slug(tslug, item)
+        if item["topic"] and item["topic"] != "general":
+            topic_titles.setdefault(tslug, item["topic"])
 
     # Resolve replaced decisions' topics by walking replacement chain to active decision
     rep_map = {r["id"]: r for r in replaced_dec}
@@ -526,7 +529,7 @@ def migrate_project(
             "verified": {"by": f"human:{user}", "at": now_iso},
         }
         c_lines = [
-            (f"- **{sid}**：{txt}" if is_ja else f"- **{sid}**: {txt}") if sid else f"- {txt}"
+            f"- {txt} <!-- legacy: {sid} -->" if sid else f"- {txt}"
             for sid, txt in agents["constraints"]
         ]
         atomic_write(bundle_root / "projects" / proj / "rules" / "constraints.md", dump_frontmatter(c_fm, "\n".join(c_lines)))
@@ -637,6 +640,15 @@ def migrate_project(
             arch_dir.mkdir(parents=True, exist_ok=True)
             for ym, bl in old_by_ym.items():
                 atomic_write(arch_dir / f"{ym}.md", "\n".join(bl).rstrip() + "\n")
+
+    # Seed human-readable topic headings before regenerate_indexes so Level-1 TOC preserves them
+    dec_root = bundle_root / "projects" / proj / "decisions"
+    for tslug, orig_title in topic_titles.items():
+        tidx = dec_root / tslug / "index.md"
+        if tidx.parent.is_dir() and not tidx.exists():
+            atomic_write(tidx, f"# {orig_title}\n")
+    if rejected and rej_dir.is_dir() and not (rej_dir / "index.md").exists():
+        atomic_write(rej_dir / "index.md", f"# {'却下した案' if is_ja else 'Rejected proposals'}\n")
 
     regenerate_indexes(bundle_root, language=language)
     report["validation"] = validate_bundle(bundle_root)

@@ -85,6 +85,21 @@ class TestMigrate(IsolatedTestCase):
 
         cfg = load_config()
         cfg.bundles = [BundleConfig(name="migrated", path=dest)]
+        # Verify legacy S-numbers are preserved as HTML comments in constraints.md but stripped in hook output,
+        # and original Japanese topic headings are preserved in decisions/index.md and hook Level-1 index.
+        c_raw = (dest / "projects" / "demo" / "rules" / "constraints.md").read_text(encoding="utf-8")
+        self.assertIn("<!-- legacy: S1 -->", c_raw)
+        self.assertNotIn("**S1**", c_raw)
+        dec_idx = (dest / "projects" / "demo" / "decisions" / "index.md").read_text(encoding="utf-8")
+        self.assertIn("[計算条件](", dec_idx)
+
+        from labmemo.hook import _build_project_context
+        ctx = _build_project_context(cfg, cfg.bundles[0], "demo")
+        self.assertIn("All figures use Arial 600dpi.", ctx)
+        self.assertNotIn("legacy: S1", ctx)
+        self.assertNotIn("S1", ctx)
+        self.assertIn("計算条件(2)", ctx)
+
         with MemoIndex(cfg) as idx:
             idx.sync()
             self.assertTrue(idx.search("2 piA piB", shelf_only=True))

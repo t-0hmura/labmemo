@@ -75,10 +75,11 @@ Optional labmemo extension keys (6 keys; `x-labmemo-retracted-reason` is added a
 
 | Event | Stdout content | Character cap |
 |---|---|---|
-| `prompt` | None (silently appends redacted prompt to state dir for compaction recovery) | `0` |
-| `start` (`startup` / `resume`) | Active project `rules/constraints.md` + shared `rules/*.md` across configured bundles + `index.md` path | `1,200` |
-| `start` (`compact`) | Constraints (<= 1,200) + verbatim pre-compaction user prompts (<= 1,600) | `2,800` |
-| `pretool` | Up to 3 matching incident rules for edited `file_path` / `path` within active project and shared rules (no shell parsing, never blocks) | `500` |
+| `start` (`startup` / `resume`, inside project) | Active project overview (`index.md` summary), `rules/constraints.md` + shared `rules/*.md`, and O(1) OKF Level-1 memory index (human-readable decision topic headings, rejected count, project notes, incident count) | `2,200` |
+| `start` (`startup` / `resume`, parent/other dir) | Shared constraints + full list of registered projects (names, aliases, one-line purposes) + shared notes and bookshelf topic index | `2,500` |
+| `start` (`compact`) | Active or previously surfaced project context(s) + verbatim pre-compaction user prompts (<= 1,600) | `4,000` |
+| `prompt` | Normally `0` chars (silently logs redacted prompt to state dir). Emits a project's overview, constraints, and Level-1 index once per session on the first mention of an unshown project name or alias | `0` / `2,200` |
+| `pretool` | Up to 3 matching incident rules for edited `file_path` / `path`, emitted at most once per session per incident (no shell parsing, never blocks) | `500` |
 | `posttool` | Up to 2 matching incident rules on tool error output | `400` |
 
 Hook stdin JSON fields read by `labmemo hook`:
