@@ -812,17 +812,24 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     with contextlib.suppress(ConfigError):
         _, cwd_project = cfg.resolve_project(None, here)
 
+    resolved_targets: list[tuple[str, Path, str]] = []
+    target_projects: set[str] = set()
+    for target in paths:
+        t_path = Path(target)
+        resolved_t = t_path.resolve() if t_path.is_absolute() else (here_path / t_path).resolve()
+        proj_obj = cfg.project_for_path(resolved_t)
+        target_project = proj_obj.name if proj_obj else cwd_project
+        resolved_targets.append((target, resolved_t, target_project))
+        if target_project:
+            target_projects.add(target_project)
+
     lines: list[str] = []
     newly_shown: list[str] = []
     seen = set(already_shown)
     used_chars = 0
     with MemoIndex(cfg) as idx:
-        idx.sync()
-        for target in paths:
-            t_path = Path(target)
-            resolved_t = t_path.resolve() if t_path.is_absolute() else (here_path / t_path).resolve()
-            proj_obj = cfg.project_for_path(resolved_t)
-            target_project = proj_obj.name if proj_obj else cwd_project
+        idx.sync_incidents(projects=target_projects)
+        for target, resolved_t, target_project in resolved_targets:
             hits = idx.rules_for_path(
                 str(resolved_t),
                 project=target_project,
@@ -901,7 +908,7 @@ def build_posttool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
         _, active_project = cfg.resolve_project(None, here)
     lines: list[str] = []
     with MemoIndex(cfg) as idx:
-        idx.sync()
+        idx.sync_incidents(projects={active_project} if active_project else set())
         for hit in idx.rules_for_path("", project=active_project, error_text=err_text, shared_only=not bool(active_project))[:2]:
             lines.append(f"[labmemo incident] {hit['rule']} ({hit['abs_path']})")
     return _trim("\n".join(lines), MAX_POSTTOOL_CHARS) if lines else ""

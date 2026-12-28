@@ -700,7 +700,7 @@ def _cmd_for_path(args: argparse.Namespace) -> int:
     cfg = load_config(cwd=os.getcwd())
     eff_cfg, b_name, p_name = _resolve_filter_scope(cfg, args.bundle or "", args.project or "")
     with MemoIndex(eff_cfg) as idx:
-        idx.sync()
+        idx.sync_incidents(projects={p_name} if p_name else None)
         hits = idx.rules_for_path(
             args.path,
             bundle=b_name,
@@ -831,12 +831,14 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
         dest,
         project_name=args.project or "",
         bookshelf_dir=args.bookshelf,
+        pages_dir=args.pages_dir,
         knowledge_dir=args.knowledge,
         copy_assets=bool(args.copy_assets),
         user=cfg.user,
         language=args.language or "ja",
         dry_run=bool(args.dry_run),
         force=bool(args.force),
+        reindex=not bool(args.no_reindex),
     )
     c = rep["counts"]
     lines = [
@@ -1125,11 +1127,13 @@ def build_parser() -> argparse.ArgumentParser:
     pmig.add_argument("--to", default="", help="Destination OKF bundle directory (default: ~/.labmemo/)")
     pmig.add_argument("--project", default="")
     pmig.add_argument("--bookshelf", default=None)
+    pmig.add_argument("--pages-dir", default=None, help="External extracted page-text root mirroring bookshelf subdirs")
     pmig.add_argument("--knowledge", default=None)
     pmig.add_argument("--copy-assets", action="store_true")
     pmig.add_argument("--language", choices=["en", "ja"], default="ja")
     pmig.add_argument("--register", action="store_true", help="Register the migrated bundle and project in config.json")
     pmig.add_argument("--force", action="store_true", help="Overwrite an existing migrated project or shared item")
+    pmig.add_argument("--no-reindex", action="store_true", help="Skip index regeneration/validation (useful for batch migration)")
     pmig.add_argument("--dry-run", action="store_true")
     pmig.add_argument("--json", action="store_true")
     pmig.set_defaults(func=_cmd_migrate)

@@ -89,7 +89,15 @@ def slugify(text: str, fallback: str = "item", max_len: int = 48) -> str:
 
 
 def shelf_topic_slug(topic: str) -> str:
-    return slugify(topic or "general", fallback="general", max_len=36)
+    raw = (topic or "").strip()
+    if "/" not in raw:
+        return slugify(raw or "general", fallback="general", max_len=36)
+    segs = [
+        slugify(s, fallback="general", max_len=36)
+        for s in raw.split("/")
+        if s.strip() and s.strip() not in (".", "..")
+    ]
+    return "/".join(segs[:3]) if segs else "general"
 
 
 def units(text: str, *, include_unigrams: bool = True) -> list[str]:

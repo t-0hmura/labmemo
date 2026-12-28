@@ -29,8 +29,17 @@ from .okf import (
 from .shelf import format_shelf_body, normalize_shelf_type
 from .text import shelf_topic_slug, short_hash, slugify, split_lines
 
-_DEC_LINE_RE = re.compile(r"^(D\d+)\s+(\d{4}-\d{2}-\d{2})\s+(.*)$")
-_REJ_LINE_RE = re.compile(r"^×\s+(\d{4}-\d{2}-\d{2})(?:〜\d{2})?\s*(?:·\s*)?(.*)$")
+_DEC_LINE_RE = re.compile(r"^(?:[-*]\s+)?(D\d+)\s+(\d{4}-\d{2}-\d{2})\s+(.*)$")
+_REJ_LINE_RE = re.compile(r"^(?:[-*]\s+)?×\s+(\d{4}-\d{2}-\d{2})(?:〜\d{2})?\s*(?:·\s*)?(.*)$")
+_BODY_DOI_LINE_RE = re.compile(
+    r"^(?:[-*]\s+)?(?:\*\*)?DOI(?:\s*/\s*URL)?(?:\*\*)?\s*[:：]\s*(.+)$",
+    re.I,
+)
+_BODY_URL_LINE_RE = re.compile(
+    r"^(?:[-*]\s+)?(?:\*\*)?(?:URL|原典|Source|Link)(?:\*\*)?\s*[:：]\s*(https?://[^\s)\]>\"`]+)",
+    re.I,
+)
+_DOI_EXTRACT_RE = re.compile(r"\b(10\.\d{4,9}/[^\s)\]>\"`]+)")
 _REP_HEAD_JA_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s+(D\d+)(?:[・,、/\s]+D\d+)*\s*で置き換え")
 _REP_HEAD_EN_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s+replaced\s+by\s+(D\d+)\b", re.I)
 _RULE_LINE_RE = re.compile(r"^(?:[-*]\s+)?(S\d+)(?:[:：]|\s+)\s*(.+)$")
@@ -181,7 +190,13 @@ def _parse_legacy_decisions(dec_path: Path, rep_path: Path) -> tuple[list[dict[s
                 else:
                     cur_replacer = ""
                 continue
-            if m := _DEC_LINE_RE.match(line):
+            if m_rej := _REJ_LINE_RE.match(line):
+                rest = m_rej.group(2).strip()
+                parts = [p.strip() for p in rest.split("·", 1)]
+                proposal = parts[0].rstrip("：:")
+                reason = parts[1] if len(parts) > 1 else rest
+                rejected.append({"date": m_rej.group(1), "proposal": proposal, "reason": reason})
+            elif m := _DEC_LINE_RE.match(line):
                 title, body, quote = _extract_quote(m.group(3))
                 replaced.append(
                     {
@@ -261,36 +276,112 @@ def _parse_legacy_logs(log_files: list[Path]) -> tuple[list[dict[str, Any]], lis
     return log_items, incidents
 
 
-def _read_legacy_pages(item_dir: Path) -> str:
+def _sanitize_markdown_links(
+    body: str,
+    bundle_root: Path,
+    out_md: Path,
+    *,
+    src_file: Path | None = None,
+    remap: dict[Path, Path] | None = None,
+    valid_bundle_rels: set[str] | None = None,
+) -> str:
+    """Rewrite remapped internal links and backtick broken/escaping relative links in migrated prose."""
+    def _replace(m: re.Match[str]) -> str:
+        raw_target = m.group(1).strip()
+        base_target, frag = (raw_target.split("#", 1) + [""])[:2]
+        label = m.group(0)[1 : m.group(0).find("](")]
+        if remap and src_file is not None and base_target and not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", base_target):
+            cand = (src_file.parent / base_target).resolve()
+            if cand in remap:
+                rel_new = os.path.relpath(remap[cand], out_md.parent).replace(os.sep, "/")
+                suffix = f"#{frag}" if frag else ""
+                return f"[{label}]({rel_new}{suffix})"
+        resolved, kind = resolve_okf_path(bundle_root, out_md, raw_target)
+        if kind == "outside":
+            return f"{label} (`{raw_target}`)"
+        if kind == "in-bundle" and resolved is not None and not resolved.exists():
+            rel_posix = resolved.relative_to(bundle_root).as_posix() if is_within(resolved, bundle_root) else ""
+            if not (valid_bundle_rels and rel_posix in valid_bundle_rels):
+                return f"{label} (`{raw_target}`)"
+        return m.group(0)
+
+    return MD_LINK_RE.sub(_replace, body)
+
+
+def _extract_body_resource(body: str) -> str:
+    """Extract DOI or URL from the metadata header block of a legacy ABSTRACT.md."""
+    header_lines: list[str] = []
+    for ln in split_lines(body)[:30]:
+        s = ln.strip()
+        if s.startswith("## "):
+            break
+        header_lines.append(s)
+    url_fallback = ""
+    for s in header_lines:
+        if m_doi_ln := _BODY_DOI_LINE_RE.match(s):
+            if m_doi := _DOI_EXTRACT_RE.search(m_doi_ln.group(1)):
+                return f"https://doi.org/{m_doi.group(1).rstrip('.,;:')}"
+        if not url_fallback:
+            if m_url := _BODY_URL_LINE_RE.match(s):
+                url_fallback = m_url.group(1).rstrip(".,;:")
+    for s in header_lines:
+        if "doi.org/" in s.lower():
+            if m_doi := _DOI_EXTRACT_RE.search(s):
+                return f"https://doi.org/{m_doi.group(1).rstrip('.,;:')}"
+    return url_fallback
+
+
+def _read_legacy_pages(item_dir: Path, ext_pages_dir: Path | None = None) -> str:
     direct = item_dir / "pages.txt"
     if direct.is_file():
         return direct.read_text(encoding="utf-8", errors="replace").strip()
-    pages_dir = item_dir / ".pages"
-    if not pages_dir.is_dir():
-        return ""
 
     def _page_sort_key(p: Path) -> tuple[int, str]:
         m = _PAGE_NUM_RE.search(p.stem)
         return (int(m.group(1)) if m else 10**9, p.name)
 
-    parts: list[str] = []
-    for idx_p, pf in enumerate(sorted(pages_dir.glob("*.txt"), key=_page_sort_key), start=1):
-        txt = pf.read_text(encoding="utf-8", errors="replace").strip()
-        if not txt:
-            continue
-        if re.match(r"^(?:\[Page \d+\]|\[Slide \d+\]|=== Page \d+ ===)", txt, re.I):
-            parts.append(txt)
-        else:
-            m = _PAGE_NUM_RE.search(pf.stem)
-            pnum = int(m.group(1)) if m else idx_p
-            parts.append(f"[Page {pnum}] {txt}")
-    return "\n".join(parts)
+    pages_dir = item_dir / ".pages"
+    if pages_dir.is_dir():
+        parts: list[str] = []
+        for idx_p, pf in enumerate(sorted(pages_dir.glob("*.txt"), key=_page_sort_key), start=1):
+            txt = pf.read_text(encoding="utf-8", errors="replace").strip()
+            if not txt:
+                continue
+            if re.match(r"^(?:\[Page \d+\]|\[Slide \d+\]|=== Page \d+ ===)", txt, re.I):
+                parts.append(txt)
+            else:
+                m = _PAGE_NUM_RE.search(pf.stem)
+                pnum = int(m.group(1)) if m else idx_p
+                parts.append(f"[Page {pnum}] {txt}")
+        if parts:
+            return "\n".join(parts)
+
+    if ext_pages_dir is not None and ext_pages_dir.is_dir():
+        txts = sorted(ext_pages_dir.glob("*.txt"), key=lambda p: p.name)
+        parts = []
+        multi = len(txts) > 1
+        for tf in txts:
+            raw = tf.read_text(encoding="utf-8", errors="replace")
+            lines = [ln.strip() for ln in split_lines(raw) if ln.strip()]
+            if not lines:
+                continue
+            if multi:
+                parts.append(f"=== {tf.name} ===")
+            for idx_p, ln in enumerate(lines, start=1):
+                if re.match(r"^(?:\[Page \d+\]|\[Slide \d+\]|=== Page \d+ ===)", ln, re.I):
+                    parts.append(ln)
+                else:
+                    parts.append(f"[Page {idx_p}] {ln}")
+        if parts:
+            return "\n".join(parts)
+    return ""
 
 
 def _migrate_bookshelf(
     shelf_src: Path,
     bundle_root: Path,
     *,
+    pages_root: Path | None = None,
     copy_assets: bool,
     user: str,
     language: str = "ja",
@@ -307,13 +398,19 @@ def _migrate_bookshelf(
         item_dir = meta.parent
         rel_dir = item_dir.relative_to(shelf_src)
         parts = rel_dir.parts
-        topic = shelf_topic_slug(parts[0] if len(parts) >= 2 else shelf_src.name)
+        raw_topic = "/".join(parts[:-1]) if len(parts) >= 2 else shelf_src.name
+        topic = shelf_topic_slug(raw_topic)
+        topic_parts = topic.split("/")
+        out_dir = bundle_root / "bookshelf" / Path(*topic_parts)
         item_slug = slugify(item_dir.name, fallback="item", max_len=48)
-        while item_slug.lower() in RESERVED_STEMS or (topic, item_slug) in seen_slugs:
+        while (
+            item_slug.lower() in RESERVED_STEMS
+            or (topic, item_slug) in seen_slugs
+            or (not dry_run and (out_dir / item_slug).is_dir() and not (out_dir / f"{item_slug}.md").is_file())
+        ):
             item_slug = f"{item_slug}-{short_hash(str(rel_dir), 4)}"
         seen_slugs.add((topic, item_slug))
 
-        out_dir = bundle_root / "bookshelf" / topic
         out_md = out_dir / f"{item_slug}.md"
         if not force and out_md.exists():
             skipped_cnt += 1
@@ -335,7 +432,8 @@ def _migrate_bookshelf(
         else:
             verified_cnt += 1
 
-        pages_text = _read_legacy_pages(item_dir)
+        ext_pages_dir = (pages_root / rel_dir) if pages_root is not None else None
+        pages_text = _read_legacy_pages(item_dir, ext_pages_dir=ext_pages_dir)
         if pages_text:
             pages_cnt += 1
         if dry_run:
@@ -344,6 +442,8 @@ def _migrate_bookshelf(
         out_dir.mkdir(parents=True, exist_ok=True)
         sources: list[dict[str, Any]] = []
         resource = str(fm_old.get("doi") or fm_old.get("resource") or fm_old.get("url") or "").strip()
+        if not resource:
+            resource = _extract_body_resource(body_old)
         if resource and resource.startswith("10."):
             resource = f"https://doi.org/{resource}"
         if resource:
@@ -353,19 +453,24 @@ def _migrate_bookshelf(
             asset_dir.mkdir(parents=True, exist_ok=True)
             atomic_write(asset_dir / "pages.txt", pages_text.rstrip() + "\n")
             sources.append({"id": "pages", "resource": f"./{item_slug}/pages.txt", "title": "Extracted text"})
-        if copy_assets:
-            for bin_f in sorted(item_dir.iterdir()):
-                if bin_f.is_file() and bin_f.suffix.lower() in (".pdf", ".pptx", ".docx", ".xlsx"):
+        for bin_f in sorted(item_dir.iterdir()):
+            if bin_f.is_file() and bin_f.suffix.lower() in (".pdf", ".pptx", ".docx", ".xlsx"):
+                if copy_assets:
                     asset_dir.mkdir(parents=True, exist_ok=True)
                     _copy_shared_file(bin_f, asset_dir / bin_f.name)
                     sources.append({"id": "file", "resource": f"./{item_slug}/{bin_f.name}", "title": bin_f.name})
+                else:
+                    ext_uri = bin_f.resolve().as_uri()
+                    if not resource:
+                        resource = ext_uri
+                    sources.append({"id": "file", "resource": ext_uri, "title": bin_f.name})
 
         now_iso = utc_now_iso()
         fm_new: dict[str, Any] = {
             "type": stype,
             "title": title,
             "description": str(fm_old.get("description") or title).strip()[:160],
-            "tags": [stype.lower(), topic],
+            "tags": list(dict.fromkeys([stype.lower(), *topic_parts])),
             "status": "stable",
             "generated": {"by": "agent/labmemo-migrate", "at": now_iso},
         }
@@ -376,16 +481,7 @@ def _migrate_bookshelf(
         if sources:
             fm_new["sources"] = sources
         body_clean = body_old.strip() or format_shelf_body(title, language=language)
-
-        def _sanitize_link(m: re.Match[str]) -> str:
-            target = m.group(1).strip()
-            resolved, kind = resolve_okf_path(bundle_root, out_md, target)
-            if kind == "outside" or (kind == "in-bundle" and resolved is not None and not resolved.exists()):
-                label = m.group(0)[1 : m.group(0).find("](")]
-                return f"{label} (`{target}`)"
-            return m.group(0)
-
-        body_clean = MD_LINK_RE.sub(_sanitize_link, body_clean)
+        body_clean = _sanitize_markdown_links(body_clean, bundle_root, out_md)
         atomic_write(out_md, dump_frontmatter(fm_new, body_clean))
     return {"items": count, "verified": verified_cnt, "unverified": unverified_cnt, "pages": pages_cnt, "skipped": skipped_cnt}
 
@@ -395,6 +491,8 @@ def _migrate_knowledge(know_src: Path, bundle_root: Path, *, dry_run: bool, forc
         return 0, 0
     cnt = skipped = 0
     used_paths: set[Path] = set()
+    planned: list[tuple[Path, str, Path]] = []
+    remap: dict[Path, Path] = {}
     for md in sorted(know_src.rglob("*.md")):
         if md.name.upper() == "INDEX.MD" or any(p.startswith(".") for p in md.relative_to(know_src).parts):
             continue
@@ -409,6 +507,10 @@ def _migrate_knowledge(know_src: Path, bundle_root: Path, *, dry_run: bool, forc
             i += 1
         out_md = out_dir / f"{slug}.md"
         used_paths.add(out_md)
+        remap[md.resolve()] = out_md
+        planned.append((md, sub, out_md))
+
+    for md, sub, out_md in planned:
         if not force and out_md.exists():
             skipped += 1
             continue
@@ -419,7 +521,7 @@ def _migrate_knowledge(know_src: Path, bundle_root: Path, *, dry_run: bool, forc
         fm_old, body_old, _ = split_frontmatter(raw)
         first_h1 = next((ln[2:].strip() for ln in split_lines(body_old) if ln.startswith("# ")), "")
         title = str((fm_old or {}).get("title") or first_h1 or md.stem).strip()
-        out_dir.mkdir(parents=True, exist_ok=True)
+        out_md.parent.mkdir(parents=True, exist_ok=True)
         fm_new = {
             "type": "Note",
             "title": title,
@@ -428,7 +530,10 @@ def _migrate_knowledge(know_src: Path, bundle_root: Path, *, dry_run: bool, forc
             "status": "stable",
             "generated": {"by": "agent/labmemo-migrate", "at": utc_now_iso()},
         }
-        atomic_write(out_md, dump_frontmatter(fm_new, body_old.strip() or title))
+        body_clean = _sanitize_markdown_links(
+            body_old.strip() or title, bundle_root, out_md, src_file=md, remap=remap
+        )
+        atomic_write(out_md, dump_frontmatter(fm_new, body_clean))
     return cnt, skipped
 
 
@@ -438,12 +543,14 @@ def migrate_project(
     *,
     project_name: str = "",
     bookshelf_dir: str | Path | None = None,
+    pages_dir: str | Path | None = None,
     knowledge_dir: str | Path | None = None,
     copy_assets: bool = False,
     user: str = "user",
     language: str = "ja",
     dry_run: bool = False,
     force: bool = False,
+    reindex: bool = True,
 ) -> dict[str, Any]:
     """Read-only migration of one legacy labmemo project into an OKF v0.3 bundle."""
     src = Path(old_root).expanduser().resolve()
@@ -513,6 +620,7 @@ def migrate_project(
         shelf_stats_inner = _migrate_bookshelf(
             Path(bookshelf_dir).expanduser().resolve() if bookshelf_dir else Path("__nonexistent__"),
             bundle_root,
+            pages_root=Path(pages_dir).expanduser().resolve() if pages_dir else None,
             copy_assets=copy_assets,
             user=user,
             language=language,
@@ -642,6 +750,7 @@ def migrate_project(
                 superseded_by_id.setdefault(r_item["replaced_by"], set()).add(r_item["id"])
 
         # Write decisions (active + replaced with superseded_by)
+        valid_dec_rels = set(id_to_rel.values())
         for item in active_dec + replaced_dec:
             rel = item["rel"]
             out_p = bundle_root / rel
@@ -678,6 +787,7 @@ def migrate_project(
                 quote=item["quote"],
                 language=language,
             )
+            body = _sanitize_markdown_links(body, bundle_root, out_p, valid_bundle_rels=valid_dec_rels)
             atomic_write(out_p, dump_frontmatter(fm, body))
 
         # Write rejected (collision-safe)
@@ -769,8 +879,10 @@ def migrate_project(
         if rejected and rej_dir.is_dir() and not (rej_dir / "index.md").exists():
             atomic_write(rej_dir / "index.md", f"# {'却下した案' if is_ja else 'Rejected proposals'}\n")
 
-        regenerate_indexes(bundle_root, language=language)
-        validation = validate_bundle(bundle_root)
+        validation: dict[str, Any] | None = None
+        if reindex:
+            regenerate_indexes(bundle_root, language=language)
+            validation = validate_bundle(bundle_root)
 
     return {
         "project": proj,

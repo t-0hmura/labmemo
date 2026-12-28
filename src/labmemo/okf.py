@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 from .config import ConfigError, atomic_write, is_safe_bundle_path, is_within, locked_bundle, validate_project_name
-from .text import detect_secret, slugify, split_lines
+from .text import detect_secret, shelf_topic_slug, slugify, split_lines
 
 OKF_VERSION = "0.3"
 RESERVED_STEMS = frozenset({"index", "log"})
@@ -814,6 +814,7 @@ def _target_dir_for(bundle_root: Path, project: str, concept_type: str, topic: s
     ct = concept_type.lower()
     if shelf or ct in ("paper", "thesis", "slides", "poster", "document", "form"):
         base = bundle_root / "bookshelf"
+        return base.joinpath(*shelf_topic_slug(topic).split("/")) if topic else base
     elif project:
         pbase = bundle_root / "projects" / project
         if ct == "decision":

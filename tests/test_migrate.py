@@ -108,3 +108,82 @@ class TestMigrate(IsolatedTestCase):
             self.assertEqual(len(rules), 1)
             self.assertIn("バックアップ", rules[0]["rule"])
             self.assertEqual(validate_bundle(dest)["errors"], [])
+
+    def test_migrate_bullet_decisions_external_pages_nested_shelf_and_link_remap(self) -> None:
+        src = Path(self.base) / "bullet_proj"
+        (src / "log").mkdir(parents=True)
+        (src / "AGENTS.md").write_text("# bproj\n\n## 目的と結論\nCheck bullet format.\n", encoding="utf-8")
+        (src / "DECISIONS.md").write_text(
+            "# bproj\n\n## 設計\n"
+            "- D10 2026-10-01 · 【箇条書き決定】詳細は [ext](docs/guide.md) を参照 · 「箇条書きで」\n"
+            "- × 2026-10-02 · 却下案 A · 遅いため\n",
+            encoding="utf-8",
+        )
+        (src / "log" / "decisions_replaced.md").write_text(
+            "# bproj\n\n## 2026-10-01 D10 で置き換え\n"
+            "- D9 2026-09-20 · 旧案 · 「旧案で」\n"
+            "× 2026-09-21 · 置換側却下案 · 重複のため\n",
+            encoding="utf-8",
+        )
+        shelf = Path(self.base) / "shelf3"
+        item_d = shelf / "8yh1" / "phosphoryl_transfer" / "Admiraal_1999"
+        item_d.mkdir(parents=True)
+        (item_d / "ABSTRACT.md").write_text(
+            "# Catalysis of Phosphoryl Transfer\n\n"
+            "- **DOI / URL**: [10.1021/ja990903w](https://doi.org/10.1021/ja990903w)\n"
+            "- PDF: [Admiraal_1999.pdf](Admiraal_1999.pdf)\n\n"
+            "## 要約\nAmine nucleophile study.\n",
+            encoding="utf-8",
+        )
+        (item_d / "Admiraal_1999.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+        ext_pages = Path(self.base) / "ext_pages"
+        p_sub = ext_pages / "8yh1" / "phosphoryl_transfer" / "Admiraal_1999"
+        p_sub.mkdir(parents=True)
+        (p_sub / "Admiraal_1999.pdf.txt").write_text(
+            "First page fluoride capture kinetics.\nSecond page imidazole phosphate.\n",
+            encoding="utf-8",
+        )
+
+        know = Path(self.base) / "know2"
+        (know / "mlip").mkdir(parents=True)
+        (know / "mlip" / "orb_mace.md").write_text("# ORB and MACE\nDetails.\n", encoding="utf-8")
+        (know / "mlip" / "uma.md").write_text("# UMA\nCompare with [ORB/MACE](orb_mace.md).\n", encoding="utf-8")
+
+        dest = Path(self.base) / "out_b2"
+        rep = migrate_project(
+            src,
+            dest,
+            project_name="bproj",
+            bookshelf_dir=shelf,
+            pages_dir=ext_pages,
+            knowledge_dir=know,
+            copy_assets=False,
+            user="tohmura",
+        )
+        self.assertEqual(rep["counts"]["active_decisions"], 1)
+        self.assertEqual(rep["counts"]["replaced_decisions"], 1)
+        self.assertEqual(rep["counts"]["rejected"], 2)
+        self.assertEqual(rep["counts"]["bookshelf"]["items"], 1)
+        self.assertEqual(rep["counts"]["bookshelf"]["pages"], 1)
+        self.assertEqual(rep["validation"]["errors"], [])
+        self.assertEqual(rep["validation"]["warnings"], [])
+
+        shelf_md = dest / "bookshelf" / "8yh1" / "phosphoryl-transfer" / "admiraal-1999.md"
+        self.assertTrue(shelf_md.is_file())
+        s_txt = shelf_md.read_text(encoding="utf-8")
+        self.assertIn("https://doi.org/10.1021/ja990903w", s_txt)
+        self.assertIn("file://", s_txt)
+        pages_out = (dest / "bookshelf" / "8yh1" / "phosphoryl-transfer" / "admiraal-1999" / "pages.txt").read_text(encoding="utf-8")
+        self.assertIn("[Page 1] First page fluoride capture kinetics.", pages_out)
+        self.assertIn("[Page 2] Second page imidazole phosphate.", pages_out)
+
+        uma_txt = (dest / "notes" / "mlip" / "uma.md").read_text(encoding="utf-8")
+        self.assertIn("[ORB/MACE](orb-mace.md)", uma_txt)
+
+        cfg = load_config()
+        cfg.bundles = [BundleConfig(name="mig", path=dest)]
+        with MemoIndex(cfg) as idx:
+            idx.sync()
+            self.assertTrue(idx.search("imidazole phosphate", shelf_only=True, topic="8yh1"))
+            self.assertTrue(idx.search("imidazole phosphate", shelf_only=True, topic="8yh1/phosphoryl-transfer"))
+            self.assertFalse(idx.search("imidazole phosphate", shelf_only=True, topic="other"))

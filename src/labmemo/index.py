@@ -34,7 +34,7 @@ from .text import (
     units,
 )
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 _PAGE_MARKER_RE = re.compile(r"(?:\[page (\d+)\]|\[slide (\d+)\]|=== page (\d+) ===)", re.I)
 
 
@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS path_rules (
 );
 CREATE INDEX IF NOT EXISTS idx_concepts_proj ON concepts(bundle, project, type, status);
 CREATE INDEX IF NOT EXISTS idx_logs_file ON log_entries(bundle, rel_path);
+CREATE INDEX IF NOT EXISTS idx_path_rules_uid ON path_rules(concept_uid);
 """
 
 
@@ -174,6 +175,72 @@ class MemoIndex:
         with self._locked():
             return self._sync_locked(force=force)
 
+    def sync_incidents(self, *, projects: set[str] | None = None) -> dict[str, int]:
+        """Targeted sync of only incidents/ directories (keeps PreToolUse/PostToolUse fast on large bundles)."""
+        with self._locked():
+            updated = removed = 0
+            active_bundles = {b.name: b for b in self.cfg.bundles}
+            existing = {r["bundle"] for r in self.conn.execute("SELECT DISTINCT bundle FROM files")}
+            for gone in existing - set(active_bundles):
+                self._purge_bundle(gone)
+
+            for bundle in self.cfg.bundles:
+                if not bundle.path.is_dir():
+                    self._purge_bundle(bundle.name)
+                    continue
+                target_dirs: list[tuple[Path, str]] = [(bundle.path / "incidents", "incidents/")]
+                if projects is None:
+                    p_root = bundle.path / "projects"
+                    if p_root.is_dir() and not p_root.is_symlink():
+                        for pd in sorted(p_root.iterdir()):
+                            if pd.is_dir() and not pd.name.startswith(".") and not pd.is_symlink():
+                                target_dirs.append((pd / "incidents", f"projects/{pd.name}/incidents/"))
+                else:
+                    for pname in sorted(p for p in projects if p):
+                        target_dirs.append((bundle.path / "projects" / pname / "incidents", f"projects/{pname}/incidents/"))
+
+                prefixes = tuple(pfx for _, pfx in target_dirs)
+                cached = {
+                    r["rel_path"]: (r["mtime_ns"], r["size"])
+                    for r in self.conn.execute("SELECT rel_path, mtime_ns, size FROM files WHERE bundle=?", (bundle.name,))
+                    if r["rel_path"].startswith(prefixes)
+                }
+                seen: set[str] = set()
+                for idir, _ in target_dirs:
+                    if not idir.is_dir() or idir.is_symlink() or not is_safe_bundle_path(idir, bundle.path):
+                        continue
+                    for root_s, dirnames, filenames in os.walk(idir, followlinks=False):
+                        rp = Path(root_s)
+                        dirnames[:] = sorted(
+                            dn for dn in dirnames if not dn.startswith(".") and not (rp / dn).is_symlink()
+                        )
+                        for fn in sorted(filenames):
+                            if fn.startswith(".") or fn.lower() in ("index.md", "log.md") or not fn.lower().endswith(".md"):
+                                continue
+                            p = rp / fn
+                            if not is_safe_bundle_path(p, bundle.path):
+                                continue
+                            rel = p.relative_to(bundle.path).as_posix()
+                            try:
+                                st = p.stat()
+                            except OSError:
+                                continue
+                            seen.add(rel)
+                            if cached.get(rel) == (st.st_mtime_ns, st.st_size):
+                                continue
+                            try:
+                                self._upsert_concept(
+                                    bundle, p, rel, st.st_mtime_ns, st.st_size, is_existing=(rel in cached)
+                                )
+                            except OSError:
+                                continue
+                            updated += 1
+                for stale_rel in set(cached) - seen:
+                    self._delete_file(bundle.name, stale_rel)
+                    removed += 1
+            self.conn.commit()
+            return {"updated": updated, "removed": removed}
+
     def _sync_locked(self, *, force: bool = False) -> dict[str, int]:
         updated = removed = 0
         if force:
@@ -227,13 +294,14 @@ class MemoIndex:
                     seen.add(rel)
                     if not force and cached.get(rel) == (st.st_mtime_ns, st.st_size):
                         continue
+                    is_existing = (not force) and (rel in cached)
                     try:
                         if is_log:
-                            self._upsert_log(bundle, p, rel, st.st_mtime_ns, st.st_size)
+                            self._upsert_log(bundle, p, rel, st.st_mtime_ns, st.st_size, is_existing=is_existing)
                         elif is_md:
-                            self._upsert_concept(bundle, p, rel, st.st_mtime_ns, st.st_size)
+                            self._upsert_concept(bundle, p, rel, st.st_mtime_ns, st.st_size, is_existing=is_existing)
                         else:
-                            self._upsert_asset(bundle, p, rel, st.st_mtime_ns, st.st_size)
+                            self._upsert_asset(bundle, p, rel, st.st_mtime_ns, st.st_size, is_existing=is_existing)
                     except OSError:
                         continue
                     updated += 1
@@ -244,56 +312,69 @@ class MemoIndex:
         return {"updated": updated, "removed": removed}
 
     def _purge_bundle(self, bname: str) -> None:
-        for (u,) in self.conn.execute("SELECT uid FROM concepts WHERE bundle=?", (bname,)).fetchall():
-            self.conn.execute("DELETE FROM concepts_fts WHERE uid=?", (u,))
+        for rid, u in self.conn.execute("SELECT rowid, uid FROM concepts WHERE bundle=?", (bname,)).fetchall():
+            self.conn.execute("DELETE FROM concepts_fts WHERE rowid=?", (rid,))
             self.conn.execute("DELETE FROM edges WHERE src_uid=?", (u,))
             self.conn.execute("DELETE FROM path_rules WHERE concept_uid=?", (u,))
-        for (u,) in self.conn.execute("SELECT uid FROM assets WHERE bundle=?", (bname,)).fetchall():
-            self.conn.execute("DELETE FROM assets_fts WHERE uid=?", (u,))
-        for (u,) in self.conn.execute("SELECT uid FROM log_entries WHERE bundle=?", (bname,)).fetchall():
-            self.conn.execute("DELETE FROM log_entries_fts WHERE uid=?", (u,))
+        for (rid,) in self.conn.execute("SELECT rowid FROM assets WHERE bundle=?", (bname,)).fetchall():
+            self.conn.execute("DELETE FROM assets_fts WHERE rowid=?", (rid,))
+        for (rid,) in self.conn.execute("SELECT rowid FROM log_entries WHERE bundle=?", (bname,)).fetchall():
+            self.conn.execute("DELETE FROM log_entries_fts WHERE rowid=?", (rid,))
         for tbl in ("concepts", "assets", "log_entries", "files"):
             self.conn.execute(f"DELETE FROM {tbl} WHERE bundle=?", (bname,))
 
     def _delete_file(self, bname: str, rel: str) -> None:
-        for (lu,) in self.conn.execute("SELECT uid FROM log_entries WHERE bundle=? AND rel_path=?", (bname, rel)).fetchall():
-            self.conn.execute("DELETE FROM log_entries_fts WHERE uid=?", (lu,))
-        self.conn.execute("DELETE FROM log_entries WHERE bundle=? AND rel_path=?", (bname, rel))
-        uid = f"{bname}:{rel[:-3]}" if rel.endswith(".md") else f"{bname}:asset:{rel}"
-        for sql in (
-            "DELETE FROM concepts WHERE uid=?",
-            "DELETE FROM concepts_fts WHERE uid=?",
-            "DELETE FROM edges WHERE src_uid=?",
-            "DELETE FROM path_rules WHERE concept_uid=?",
-            "DELETE FROM assets WHERE uid=?",
-            "DELETE FROM assets_fts WHERE uid=?",
-        ):
-            self.conn.execute(sql, (uid,))
+        log_rids = self.conn.execute(
+            "SELECT rowid FROM log_entries WHERE bundle=? AND rel_path=?", (bname, rel)
+        ).fetchall()
+        if log_rids:
+            self.conn.executemany("DELETE FROM log_entries_fts WHERE rowid=?", [(r[0],) for r in log_rids])
+            self.conn.execute("DELETE FROM log_entries WHERE bundle=? AND rel_path=?", (bname, rel))
+        if rel.endswith(".md"):
+            uid = f"{bname}:{rel[:-3]}"
+            row = self.conn.execute("SELECT rowid FROM concepts WHERE uid=?", (uid,)).fetchone()
+            if row is not None:
+                self.conn.execute("DELETE FROM concepts_fts WHERE rowid=?", (row[0],))
+                self.conn.execute("DELETE FROM concepts WHERE rowid=?", (row[0],))
+                self.conn.execute("DELETE FROM edges WHERE src_uid=?", (uid,))
+                self.conn.execute("DELETE FROM path_rules WHERE concept_uid=?", (uid,))
+        else:
+            uid = f"{bname}:asset:{rel}"
+            row = self.conn.execute("SELECT rowid FROM assets WHERE uid=?", (uid,)).fetchone()
+            if row is not None:
+                self.conn.execute("DELETE FROM assets_fts WHERE rowid=?", (row[0],))
+                self.conn.execute("DELETE FROM assets WHERE rowid=?", (row[0],))
         self.conn.execute("DELETE FROM files WHERE bundle=? AND rel_path=?", (bname, rel))
 
-    def _upsert_log(self, bundle: BundleConfig, path: Path, rel: str, mtime_ns: int, size: int) -> None:
-        self._delete_file(bundle.name, rel)
+    def _upsert_log(
+        self, bundle: BundleConfig, path: Path, rel: str, mtime_ns: int, size: int, *, is_existing: bool = True
+    ) -> None:
+        if is_existing:
+            self._delete_file(bundle.name, rel)
         self.conn.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (bundle.name, rel, mtime_ns, size))
         proj = infer_project_from_rel(rel)
         for item in parse_log_entries(path):
             uid = f"{bundle.name}:log:{rel}:{item['line_no']}"
-            self.conn.execute(
+            cur = self.conn.execute(
                 "INSERT INTO log_entries VALUES(?,?,?,?,?,?,?,?,?)",
                 (uid, bundle.name, proj, rel, str(path), item["date"], item["kind"], item["line_no"], item["text"]),
             )
             self.conn.execute(
-                "INSERT INTO log_entries_fts VALUES(?,?)",
-                (uid, fts_tokens(f"{proj} {item['date']} {item['kind']} {item['text']}")),
+                "INSERT INTO log_entries_fts(rowid, uid, tokens) VALUES(?,?,?)",
+                (cur.lastrowid, uid, fts_tokens(f"{proj} {item['date']} {item['kind']} {item['text']}")),
             )
 
-    def _upsert_concept(self, bundle: BundleConfig, path: Path, rel: str, mtime_ns: int, size: int) -> None:
+    def _upsert_concept(
+        self, bundle: BundleConfig, path: Path, rel: str, mtime_ns: int, size: int, *, is_existing: bool = True
+    ) -> None:
         doc = parse_concept_file(bundle.name, bundle.path, path)
         uid = f"{bundle.name}:{rel[:-3]}"
-        self._delete_file(bundle.name, rel)
+        if is_existing:
+            self._delete_file(bundle.name, rel)
         self.conn.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (bundle.name, rel, mtime_ns, size))
         if doc is None:
             return
-        self.conn.execute(
+        cur = self.conn.execute(
             "INSERT INTO concepts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 uid, doc.bundle, doc.project, doc.concept_id, doc.rel_path, str(doc.path),
@@ -305,7 +386,10 @@ class MemoIndex:
         )
         title_tok = fts_tokens(" ".join([doc.title, doc.description, doc.project, doc.concept_id, " ".join(doc.tags), doc.resource]))
         body_tok = fts_tokens(" ".join([doc.body, doc.quote, doc.rule, doc.error_substr, doc.reopen_when]))
-        self.conn.execute("INSERT INTO concepts_fts VALUES(?,?,?)", (uid, title_tok, body_tok))
+        self.conn.execute(
+            "INSERT INTO concepts_fts(rowid, uid, title_tok, body_tok) VALUES(?,?,?,?)",
+            (cur.lastrowid, uid, title_tok, body_tok),
+        )
 
         edges: set[tuple[str, str]] = set()
         for lk in doc.links:
@@ -338,9 +422,12 @@ class MemoIndex:
                     (uid, doc.bundle, doc.project, doc.type, pat, rule_text, doc.error_substr, doc.title, str(doc.path)),
                 )
 
-    def _upsert_asset(self, bundle: BundleConfig, path: Path, rel: str, mtime_ns: int, size: int) -> None:
+    def _upsert_asset(
+        self, bundle: BundleConfig, path: Path, rel: str, mtime_ns: int, size: int, *, is_existing: bool = True
+    ) -> None:
         uid = f"{bundle.name}:asset:{rel}"
-        self._delete_file(bundle.name, rel)
+        if is_existing:
+            self._delete_file(bundle.name, rel)
         self.conn.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (bundle.name, rel, mtime_ns, size))
         content = path.read_text(encoding="utf-8", errors="replace")
         parent_concept = path.parent.with_suffix(".md")
@@ -349,11 +436,14 @@ class MemoIndex:
             if parent_concept.is_file()
             else f"{bundle.name}:{path.parent.relative_to(bundle.path).as_posix()}"
         )
-        self.conn.execute(
+        cur = self.conn.execute(
             "INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)",
             (uid, bundle.name, concept_uid, rel, str(path), content, mtime_ns, size),
         )
-        self.conn.execute("INSERT INTO assets_fts VALUES(?,?)", (uid, fts_tokens(content)))
+        self.conn.execute(
+            "INSERT INTO assets_fts(rowid, uid, tokens) VALUES(?,?,?)",
+            (cur.lastrowid, uid, fts_tokens(content)),
+        )
 
     def _normalize_ref(self, bundle: BundleConfig, src_file: Path, raw: str) -> str:
         s = raw.strip()

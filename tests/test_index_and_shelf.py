@@ -167,6 +167,14 @@ class TestIndexAndShelf(IsolatedTestCase):
             by_err = idx.rules_for_path("", error_text="ImportError: version `GLIBCXX_3.4.30' not found")
             self.assertEqual(len(by_err), 1)
 
+            # Targeted incident sync updates/removes incidents without purging decisions
+            inc_file = next(p for p in (root / "projects" / "p1" / "incidents").glob("*.md") if p.name != "index.md")
+            inc_file.unlink()
+            res = idx.sync_incidents(projects={"p1"})
+            self.assertEqual(res["removed"], 1)
+            self.assertEqual(idx.rules_for_path("/work/proj/environment-cuda.yml"), [])
+            self.assertEqual(len(idx.broken_premises()), 1)
+
     def test_shelf_pdf_with_and_without_pypdf(self) -> None:
         from unittest import mock
         from labmemo.shelf import NO_PYPDF, extract_document_text
