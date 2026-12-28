@@ -56,6 +56,31 @@ labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 
 `labmemo init` は Git 運用向けに `.gitignore`（`.labmemo.lock`・`.tmp-*` 除外）と `.gitattributes`（`log.md merge=union`）を生成し、共有ファイルには `0600` を強制せず環境の `umask` を保ちます。個人の作業ディレクトリパスは各メンバーの `~/.config/labmemo/config.json` にだけ保存され、共有の `index.md` には書き込まれません。並列 PR のマージ後は `labmemo check --reindex` で各 `index.md` の一覧と件数を再生成できます。
 
+### 共有バンドルの衝突防止と合意マージ運用
+
+OKF v0.3 では決定・失敗記録・ノート・本棚要約が 1 件 1 ファイルに分かれるため、複数メンバーが別々の記録を追加するだけなら本文同士は衝突しにくい構造です。共有 Git バンドルでは、次の手順で衝突を安全に処理します。
+
+1. **個人ごとにローカル commit、作業の区切りで push**：各自が作業中にローカルへ commit し、区切りごとに `git pull --rebase`（または `git pull`）→ `git push` で同期します。
+2. **機械的衝突と軽微な編集はエージェントが自動マージ**：
+   - 機械生成の `index.md`：どちら側を採用してマージを続行した後に `labmemo check --reindex` を実行し、一覧と件数を決定論的に再生成します。
+   - 追記専用の `log.md`：双方の行を新しい日付順に残して統合します（`.gitattributes` に `merge=union` を設定済み）。
+   - 同じファイルの軽微な言い換え・誤字修正・リンク追記：双方の変更を統合し、`log.md` に 1 行記録します。
+3. **ユーザー同士の合意が必要な意味的衝突（`conflicts/` による双方通知）**：
+   - 同じ決定・制約・プロジェクト方針に対して相反する変更が起きた場合、どちらか一方を黙って上書きしません。
+   - 衝突を検出した側のエージェントが `conflicts/` に双方の案を記録して共有バンドルへ反映（commit・push）します。
+     ```bash
+     labmemo record conflict team-proj "反応溶媒方針の衝突" \
+       "反応溶媒の選定方針について相反する更新が発生" \
+       --ours "298 K の水溶媒を使う" --theirs "310 K のエタノールを使う" \
+       --target projects/team-proj/decisions/conditions/solvent.md
+     ```
+   - 相手側のエージェントも次回の `git pull` 後、そのプロジェクトのセッション（極小 hook の開始時・プロジェクト名初出時、および `labmemo status`・`labmemo map`・`labmemo check`）で未解決の衝突を自動的にユーザーへ通知します。
+   - ユーザー同士が合意したら対象ファイルをマージし、`labmemo check --reindex` と `labmemo record resolve` で解消を記録します。
+     ```bash
+     labmemo record resolve team-proj projects/team-proj/conflicts/solvent.md \
+       "298 K の水溶媒で合意" --merged-into projects/team-proj/decisions/conditions/solvent.md
+     ```
+
 閲覧の分離は OS の権限・別ディレクトリ・別マシン・クライアント側の設定に委ねます。labmemo は `~/.config/labmemo/config.json` に登録されたバンドル（または作業ディレクトリ配下と `~/.labmemo/`）だけを読みます。外部モデルや別メンバーから隔離したい案件は別ディレクトリにバンドルを分け、その環境の設定に載せないことで分離します。
 
 ## 3. バンドル構造と中身の書き方

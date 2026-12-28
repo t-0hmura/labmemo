@@ -391,9 +391,26 @@ def _build_project_memory_index(pdir: Path, budget: int = MAX_START_INDEX_CHARS,
     if inc_cnt:
         lines.append(f"- incidents ({inc_cnt}): prevention rules surface automatically on edit/error")
 
+    _, c_items = _parse_okf_index(pdir / "conflicts" / "index.md", bundle_root)
+    if c_items:
+        lines.append(f"- open conflicts ({len(c_items)}): resolve with teammate via `labmemo status` / `show`")
+
     if not lines:
         return ""
     return _trim("\n".join(["## memory index (pull via `labmemo search` / `show`)", *lines]), budget)
+
+
+def _collect_open_conflicts_from_index(idx_path: Path, bundle_root: Path) -> list[tuple[str, str]]:
+    """O(1) read of a conflicts/index.md file; returns active (title, abs_path) pairs."""
+    if not idx_path.is_file():
+        return []
+    _, items = _parse_okf_index(idx_path, bundle_root)
+    out: list[tuple[str, str]] = []
+    for lbl, target, _ in items:
+        cand = (idx_path.parent / target).resolve()
+        if is_safe_bundle_path(cand, bundle_root):
+            out.append((lbl, str(cand)))
+    return out
 
 
 def _build_shared_memory_index(cfg: LabmemoConfig, budget: int = 550) -> list[str]:
@@ -473,6 +490,17 @@ def _build_project_context(
         lines.extend(overview)
         ov_cost = len("## overview\n") + sum(len(x) + 1 for x in overview)
 
+    open_conflicts = _collect_open_conflicts_from_index(pdir / "conflicts" / "index.md", bundle.path)
+    conf_cost = 0
+    if open_conflicts:
+        conf_lines = ["## open conflicts (agree with teammate before merging)"]
+        for lbl, cpath in open_conflicts[:3]:
+            conf_lines.append(f"- {_trim(lbl, 70)} ({cpath})")
+        if len(open_conflicts) > 3:
+            conf_lines.append(f"… +{len(open_conflicts) - 3} more (`labmemo status {project}`)")
+        lines.extend(conf_lines)
+        conf_cost = sum(len(x) + 1 for x in conf_lines)
+
     bullets: list[str] = []
     p_rules_dir = pdir / "rules"
     if p_rules_dir.is_dir() and is_safe_bundle_path(p_rules_dir, bundle.path):
@@ -489,7 +517,7 @@ def _build_project_context(
                 seen_bullets.add(bl)
                 bullets.append(bl)
 
-    rules_budget = min(MAX_START_RULES_CHARS, max(100, avail - idx_cost - ov_cost - 20))
+    rules_budget = min(MAX_START_RULES_CHARS, max(100, avail - idx_cost - ov_cost - conf_cost - 20))
     if bullets:
         lines.append("## constraints")
         used_r = 0
@@ -561,10 +589,27 @@ def _build_shared_start_context(cfg: LabmemoConfig, budget: int = MAX_START_SHAR
     shared_rules = _collect_shared_rules(cfg)
     projects = _list_all_projects(cfg, include_summaries=True)
     shared_idx = _build_shared_memory_index(cfg, budget=min(500, max(160, budget // 4)))
-    if not shared_rules and not projects and not shared_idx:
+    open_conflicts: list[tuple[str, str, str]] = []
+    seen_cf_roots: set[Path] = set()
+    for b_cfg in cfg.bundles:
+        if b_cfg.path in seen_cf_roots or not b_cfg.path.is_dir():
+            continue
+        seen_cf_roots.add(b_cfg.path)
+        for lbl, cpath in _collect_open_conflicts_from_index(b_cfg.path / "conflicts" / "index.md", b_cfg.path):
+            open_conflicts.append(("common", lbl, cpath))
+    for b_cfg, pname, _, _ in projects:
+        for lbl, cpath in _collect_open_conflicts_from_index(b_cfg.path / "projects" / pname / "conflicts" / "index.md", b_cfg.path):
+            open_conflicts.append((pname, lbl, cpath))
+    if not shared_rules and not projects and not shared_idx and not open_conflicts:
         return ""
 
     lines = [f"[labmemo] shared bundle ({root_idx})"]
+    if open_conflicts:
+        lines.append("## open conflicts (needs user agreement)")
+        for scope, lbl, cpath in open_conflicts[:4]:
+            lines.append(f"- [{scope}] {_trim(lbl, 60)} ({cpath})")
+        if len(open_conflicts) > 4:
+            lines.append(f"… +{len(open_conflicts) - 4} more (`labmemo check`)")
     if shared_rules:
         lines.append("## shared constraints")
         rule_cap = min(650, max(160, budget // 3))

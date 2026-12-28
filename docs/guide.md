@@ -56,6 +56,31 @@ labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 
 `labmemo init` creates `.gitignore` (excluding `.labmemo.lock` and `.tmp-*`) and `.gitattributes` (`log.md merge=union`) for Git repositories, and preserves your `umask` on shared files rather than forcing `0600`. Local working-directory paths stay in each member's `~/.config/labmemo/config.json` and are never written into shared `index.md` files. After merging parallel pull requests, run `labmemo check --reindex` to refresh directory indexes and counts.
 
+### Conflict-safe Git workflow and resolution
+
+Because decisions, incidents, notes, and bookshelf summaries are stored one record per Markdown file, teammates adding separate records rarely collide on content. To keep shared Git bundles clean without losing updates:
+
+1. Commit record updates locally as you work, and run `git pull --rebase` (or `git pull`) followed by `git push` at task boundaries.
+2. Let the agent auto-merge mechanical and minor conflicts:
+   - Generated `index.md` files: accept either side during Git merge, then run `labmemo check --reindex` to rebuild directory lists and counts deterministically.
+   - Append-only `log.md` files: keep both teammates' entries in newest-first date order (`.gitattributes` sets `merge=union`).
+   - Minor phrasing edits, typo fixes, or additive link updates on the same concept file: merge both changes and note the merge in `log.md`.
+3. Require user agreement for semantic conflicts, with mutual notification via `conflicts/`:
+   - When two teammates change the same decision, constraint, or project policy in incompatible ways, do not silently overwrite either side.
+   - The agent that detects the conflict records both proposals in `conflicts/` and pushes (or saves to the shared bundle):
+     ```bash
+     labmemo record conflict team-proj "Solvent choice conflict" \
+       "Conflicting updates to reaction solvent policy" \
+       --ours "Use water at 298 K" --theirs "Use ethanol at 310 K" \
+       --target projects/team-proj/decisions/conditions/solvent.md
+     ```
+   - On the next `git pull`, both teammates' agents surface the open conflict automatically in their project session (via the minimal hook on `start` / first project mention, as well as `labmemo status`, `labmemo map`, and `labmemo check`).
+   - Once the users agree on the outcome, merge the target file, run `labmemo check --reindex`, and close the conflict record:
+     ```bash
+     labmemo record resolve team-proj projects/team-proj/conflicts/solvent-choice-conflict.md \
+       "Agreed to use water at 298 K" --merged-into projects/team-proj/decisions/conditions/solvent.md
+     ```
+
 Access separation relies on OS permissions, separate directories or machines, and client rules: labmemo reads only bundles listed in `~/.config/labmemo/config.json` (plus `~/.labmemo/` or a bundle discovered in the current working tree). To isolate confidential work from external models or accounts, keep it in a separate bundle directory and omit it from that environment's config.
 
 ## 3. Bundle layout and content conventions

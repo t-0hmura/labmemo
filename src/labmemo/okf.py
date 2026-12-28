@@ -440,6 +440,34 @@ def format_note_body(summary: str, details: str = "", *, language: str = "en") -
     return "\n\n".join(parts)
 
 
+def format_conflict_body(
+    summary: str,
+    ours: str,
+    theirs: str,
+    *,
+    target: str = "",
+    language: str = "en",
+) -> str:
+    is_ja = language.startswith("ja")
+    parts = [f"# {'概要' if is_ja else 'Summary'}\n\n{summary.strip()}"]
+    if target.strip():
+        parts.append(f"# {'対象' if is_ja else 'Target'}\n\n- `{target.strip()}`")
+    parts.append(f"# {'案 A（ローカル側）' if is_ja else 'Proposal A (local)'}\n\n{ours.strip()}")
+    parts.append(f"# {'案 B（共有側）' if is_ja else 'Proposal B (remote)'}\n\n{theirs.strip()}")
+    parts.append(
+        (
+            "# 合意手順\n\n双方のユーザーで内容を合意したうえで対象ファイルをマージし、"
+            "`labmemo record resolve` で解消を記録する。"
+        )
+        if is_ja
+        else (
+            "# Resolution\n\nAgree with your teammate on the intended outcome, merge the target file, "
+            "and close this record with `labmemo record resolve`."
+        )
+    )
+    return "\n\n".join(parts)
+
+
 def init_bundle(bundle_root: Path, *, title: str = "", description: str = "", language: str = "en") -> Path:
     bundle_root = bundle_root.resolve()
     with locked_bundle(bundle_root):
@@ -823,6 +851,8 @@ def _target_dir_for(bundle_root: Path, project: str, concept_type: str, topic: s
             base = pbase / "decisions" / "rejected"
         elif ct == "incident":
             base = pbase / "incidents"
+        elif ct == "conflict":
+            base = pbase / "conflicts"
         elif ct == "rule":
             base = pbase / "rules"
         else:
@@ -832,6 +862,8 @@ def _target_dir_for(bundle_root: Path, project: str, concept_type: str, topic: s
             base = bundle_root / "rules"
         elif ct == "incident":
             base = bundle_root / "incidents"
+        elif ct == "conflict":
+            base = bundle_root / "conflicts"
         else:
             base = bundle_root / "notes"
     return base / slugify(topic, fallback="topic", max_len=36) if topic else base
@@ -967,6 +999,43 @@ def verify_concept(bundle_root: Path, ref: str, verified_by: str, *, project: st
             raise ConfigError(f"Malformed concept {path}: {err}")
         fm["verified"] = _append_verified(fm.get("verified"), verified_by, utc_now_iso())
         atomic_write(path, dump_frontmatter(fm, body))
+    return path
+
+
+def resolve_conflict(
+    bundle_root: Path,
+    ref: str,
+    resolution: str,
+    *,
+    merged_into: str = "",
+    project: str = "",
+    language: str = "en",
+) -> Path:
+    if sec := detect_secret(resolution):
+        raise ConfigError(f"Refused to store potential secret ({sec})")
+    eff_lang = detect_bundle_language(bundle_root, fallback=language)
+    with locked_bundle(bundle_root):
+        path = resolve_target_concept(bundle_root, ref, project=project)
+        fm, body, err = split_frontmatter(path.read_text(encoding="utf-8"))
+        if err or not fm:
+            raise ConfigError(f"Malformed concept {path}: {err}")
+        fm["status"] = "deprecated"
+        fm["x-labmemo-retracted-reason"] = resolution.strip()
+        if merged_into.strip():
+            m_clean = merged_into.strip()
+            if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", m_clean):
+                fm["superseded_by"] = m_clean
+            else:
+                target_p = resolve_target_concept(bundle_root, m_clean, project=project)
+                fm["superseded_by"] = "/" + target_p.relative_to(bundle_root).as_posix()
+        heading = "解消" if eff_lang.startswith("ja") else "Resolved"
+        body = body.rstrip() + f"\n\n# {heading} ({utc_today()})\n\n{resolution.strip()}\n"
+        atomic_write(path, dump_frontmatter(fm, body))
+        regenerate_indexes(bundle_root, language=eff_lang)
+    rel = path.relative_to(bundle_root).as_posix()
+    proj = project or infer_project_from_rel(rel)
+    log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
+    append_log(log_target, bundle_root, "Resolved", f"Resolved [{fm.get('title', path.stem)}](/{rel}): {resolution.strip()}")
     return path
 
 
@@ -1111,6 +1180,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
     proj_dec_counts: dict[str, int] = {}
     proj_rej_counts: dict[str, int] = {}
     proj_inc_counts: dict[str, int] = {}
+    proj_conf_counts: dict[str, int] = {}
     proj_note_counts: dict[str, int] = {}
     non_empty_dirs: set[Path] = set()
 
@@ -1135,6 +1205,8 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
                     proj_rej_counts[doc.project] = proj_rej_counts.get(doc.project, 0) + 1
             elif sec == "incidents":
                 proj_inc_counts[doc.project] = proj_inc_counts.get(doc.project, 0) + 1
+            elif sec == "conflicts":
+                proj_conf_counts[doc.project] = proj_conf_counts.get(doc.project, 0) + 1
             elif sec == "notes":
                 proj_note_counts[doc.project] = proj_note_counts.get(doc.project, 0) + 1
 
@@ -1146,7 +1218,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
                 project_roots.add(pd)
 
     subdirs: set[Path] = set()
-    for folder in BUNDLE_FOLDERS:
+    for folder in (*BUNDLE_FOLDERS, "conflicts"):
         rf = bundle_root / folder
         if rf.is_dir() and not rf.is_symlink():
             subdirs.add(rf)
@@ -1214,6 +1286,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
         n_dec = proj_dec_counts.get(pd.name, 0)
         n_rej = proj_rej_counts.get(pd.name, 0)
         n_inc = proj_inc_counts.get(pd.name, 0)
+        n_conf = proj_conf_counts.get(pd.name, 0)
         n_notes = proj_note_counts.get(pd.name, 0)
         toc = (
             [
@@ -1222,6 +1295,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
                 f"* [制約](rules/constraints.md) - {n_rules} 件",
                 f"* [決定と却下](decisions/index.md) - 有効 {n_dec} 件・却下 {n_rej} 件",
                 f"* [失敗記録](incidents/index.md) - {n_inc} 件",
+                *([f"* [衝突記録](conflicts/index.md) - 未解決 {n_conf} 件"] if n_conf or (pd / "conflicts").is_dir() else []),
                 *([f"* [技術メモ](notes/index.md) - {n_notes} 件"] if n_notes or (pd / "notes").is_dir() else []),
                 "* [更新履歴](log.md)",
             ]
@@ -1232,6 +1306,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
                 f"* [Constraints](rules/constraints.md) - {n_rules} items",
                 f"* [Decisions](decisions/index.md) - {n_dec} active, {n_rej} rejected",
                 f"* [Incidents](incidents/index.md) - {n_inc} active",
+                *([f"* [Conflicts](conflicts/index.md) - {n_conf} active"] if n_conf or (pd / "conflicts").is_dir() else []),
                 *([f"* [Notes](notes/index.md) - {n_notes} active"] if n_notes or (pd / "notes").is_dir() else []),
                 "* [Update Log](log.md)",
             ]
@@ -1253,6 +1328,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
             n_rules = sum(1 for c in concepts if c.rel_path.startswith("rules/") and c.status != "deprecated")
             n_notes = sum(1 for c in concepts if c.rel_path.startswith("notes/") and c.status != "deprecated")
             n_inc = sum(1 for c in concepts if c.rel_path.startswith("incidents/") and c.status != "deprecated")
+            n_conf = sum(1 for c in concepts if c.rel_path.startswith("conflicts/") and c.status != "deprecated")
             n_shelf = sum(1 for c in concepts if c.rel_path.startswith("bookshelf/") and c.status != "deprecated")
             proj_lines = []
             for pd in sorted(project_roots):
@@ -1269,6 +1345,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
                     f"* [共通制約](rules/index.md) - {n_rules} 件",
                     f"* [横断ノウハウ](notes/index.md) - {n_notes} 件",
                     f"* [共通の失敗記録](incidents/index.md) - {n_inc} 件",
+                    *([f"* [衝突記録](conflicts/index.md) - 未解決 {n_conf} 件"] if n_conf or (bundle_root / "conflicts").is_dir() else []),
                     f"* [本棚](bookshelf/index.md) - {n_shelf} 資料",
                     "* [更新履歴](log.md)",
                 ]
@@ -1283,6 +1360,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
                     f"* [Shared Rules](rules/index.md) - {n_rules} active",
                     f"* [Notes](notes/index.md) - {n_notes} active",
                     f"* [Shared Incidents](incidents/index.md) - {n_inc} active",
+                    *([f"* [Conflicts](conflicts/index.md) - {n_conf} active"] if n_conf or (bundle_root / "conflicts").is_dir() else []),
                     f"* [Bookshelf](bookshelf/index.md) - {n_shelf} items",
                     "* [Update Log](log.md)",
                 ]
@@ -1408,6 +1486,12 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20) -> dict[str
             oversized.append((rel_d, cnt))
             warnings.append(f"{rel_d}: {cnt} files exceed guideline ({max_topic_files}); split into topic subfolders")
 
+    open_conflicts = [
+        {"rel_path": doc.rel_path, "title": doc.title, "project": doc.project}
+        for doc in sorted(concepts.values(), key=lambda c: c.rel_path)
+        if doc.type.lower() == "conflict" and doc.status != "deprecated"
+    ]
+
     return {
         "concepts": len(concepts),
         "indexes": indexes,
@@ -1415,6 +1499,7 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20) -> dict[str
         "assets": assets,
         "stale": stale,
         "oversized_dirs": oversized,
+        "open_conflicts": open_conflicts,
         "errors": errors,
         "warnings": warnings,
     }

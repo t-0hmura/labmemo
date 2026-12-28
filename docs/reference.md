@@ -33,14 +33,18 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
   Write cross-project know-how under root `notes/` or project protocol notes under `projects/<project>/notes/`.
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   Append one newest-first bullet to `log.md`.
+- `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
+  Record an unresolved semantic conflict (`type: Conflict`, `status: draft`) under `conflicts/<slug>.md` so both teammates' agents surface it in project sessions until users agree.
+- `labmemo record resolve <project|common> <ref> <resolution> [--merged-into REF] [--bundle BUNDLE]`
+  Mark a conflict record `status: deprecated` with the agreed resolution (and optional `superseded_by`) after merging.
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   Mark a concept `status: deprecated` with `x-labmemo-retracted-reason` without deleting it.
 - `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
   Append a human-review entry (`{by: human:<user>, at: ...}`) to the concept's `verified` list.
 
 ### Recall (pull-first)
-- `labmemo map` — overview of configured bundles, projects, record counts, and directory bindings.
-- `labmemo status [project]` — show `projects/<name>/index.md`, `rules/constraints.md` body, and recent `log.md` items.
+- `labmemo map` — overview of configured bundles, projects, record counts (including open conflicts when present), and directory bindings.
+- `labmemo status [project]` — show `projects/<name>/index.md`, open conflicts (when present), `rules/constraints.md` body, and recent `log.md` items.
 - `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — cross-bundle SQLite FTS5 search over concepts, bookshelf `pages.txt`, and `log.md` (two-line staged results).
 - `labmemo show <ref>` — display full record, trust tier, outgoing references, and incoming dependents; also accepts `<path>:<line>` returned by log search hits.
 - `labmemo for-path <path> [--error TEXT] [--project P] [--bundle B]` — list active incident prevention rules matching a path or error substring.
@@ -75,8 +79,8 @@ Optional labmemo extension keys (6 keys; `x-labmemo-retracted-reason` is added a
 
 | Event | Stdout content | Character cap |
 |---|---|---|
-| `start` (`startup` / `resume`, inside project) | Active project overview (`index.md` summary), `rules/constraints.md` + shared `rules/*.md`, and O(1) OKF Level-1 memory index (human-readable decision topic headings, rejected count, project notes, incident count) | `2,200` |
-| `start` (`startup` / `resume`, parent/other dir) | Shared constraints + full list of registered projects (names, aliases, one-line purposes) + shared notes and bookshelf topic index | `2,500` |
+| `start` (`startup` / `resume`, inside project) | Active project overview (`index.md` summary), open conflicts (if any), `rules/constraints.md` + shared `rules/*.md`, and O(1) OKF Level-1 memory index (human-readable decision topic headings, rejected count, project notes, incident count) | `2,200` |
+| `start` (`startup` / `resume`, parent/other dir) | Open conflicts across bundles (if any) + shared constraints + full list of registered projects (names, aliases, one-line purposes) + shared notes and bookshelf topic index | `2,500` |
 | `start` (`compact`) | Active or previously surfaced project context(s) + verbatim pre-compaction user prompts (<= 1,600) | `4,000` |
 | `prompt` | Normally `0` chars (silently logs redacted prompt to state dir; each stored prompt is capped at `500` chars, keeping the latest `40` turns). Emits a project's overview, constraints, and Level-1 index once per session on the first mention of an unshown project name or alias | `0` / `2,200` |
 | `pretool` | Up to 3 matching incident rules for edited `file_path` / `path` / `apply_patch` targets, emitted at most once per session per incident (no shell parsing, never blocks) | `500` |

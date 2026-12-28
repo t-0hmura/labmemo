@@ -33,6 +33,7 @@ from .okf import (
     append_log,
     append_rule,
     detect_bundle_language,
+    format_conflict_body,
     format_decision_body,
     format_incident_body,
     format_note_body,
@@ -43,6 +44,7 @@ from .okf import (
     normalize_depends,
     parse_log_entries,
     regenerate_indexes,
+    resolve_conflict,
     resolve_target_concept,
     retract_concept,
     rotate_log,
@@ -540,6 +542,45 @@ def _cmd_record(args: argparse.Namespace) -> int:
         append_log(log_path, bundle.path, args.kind, args.summary, date_str=args.date)
         return _emit({"path": str(log_path)}, args.json, [f"Appended {args.kind} to: {log_path}"])
 
+    if rc == "conflict":
+        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle, cwd=here)
+        _ensure_write_allowed(bundle)
+        _ensure_project_exists(bundle, proj)
+        eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
+        body = format_conflict_body(
+            args.summary,
+            args.ours,
+            args.theirs,
+            target=args.target or "",
+            language=eff_lang,
+        )
+        out = write_concept(
+            bundle.path,
+            concept_type="Conflict",
+            title=args.title,
+            description=args.summary[:120],
+            body=body,
+            project=proj,
+            tags=list(dict.fromkeys(["conflict", *(args.tags or [])])),
+            status="draft",
+            language=eff_lang,
+        )
+        return _emit({"path": str(out)}, args.json, [f"Recorded open conflict: {out}"])
+
+    if rc == "resolve":
+        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle, cwd=here)
+        _ensure_write_allowed(bundle)
+        _ensure_project_exists(bundle, proj)
+        out = resolve_conflict(
+            bundle.path,
+            args.ref,
+            args.resolution,
+            merged_into=args.merged_into or "",
+            project=proj,
+            language=cfg.language,
+        )
+        return _emit({"path": str(out)}, args.json, [f"Resolved conflict (deprecated): {out}"])
+
     if rc == "retract":
         bundle, proj = _resolve_scope(cfg, args.scope, args.bundle, cwd=here)
         _ensure_write_allowed(bundle)
@@ -571,11 +612,22 @@ def _cmd_map(args: argparse.Namespace) -> int:
         proj_names = sorted(d.name for d in pbase.iterdir() if d.is_dir() and not d.name.startswith(".")) if pbase.is_dir() else []
         n_shelf = sum(1 for c in concepts if c.rel_path.startswith("bookshelf/") and c.status != "deprecated")
         n_notes = sum(1 for c in concepts if c.rel_path.startswith("notes/") and c.status != "deprecated")
-        binfo = {"bundle": b.name, "path": str(b.path), "readonly": b.readonly, "projects": [], "notes": n_notes, "bookshelf": n_shelf}
-        lines.append(f"[{b.name}] {b.path} (notes={n_notes}, bookshelf={n_shelf})")
+        n_shared_conf = sum(1 for c in concepts if c.rel_path.startswith("conflicts/") and c.type.lower() == "conflict" and c.status != "deprecated")
+        binfo = {
+            "bundle": b.name,
+            "path": str(b.path),
+            "readonly": b.readonly,
+            "projects": [],
+            "notes": n_notes,
+            "bookshelf": n_shelf,
+            "open_conflicts": n_shared_conf,
+        }
+        conf_suffix = f", conflicts={n_shared_conf}" if n_shared_conf else ""
+        lines.append(f"[{b.name}] {b.path} (notes={n_notes}, bookshelf={n_shelf}{conf_suffix})")
         for pn in proj_names:
             n_dec = sum(1 for c in concepts if c.project == pn and c.type.lower() == "decision" and c.status != "deprecated")
             n_inc = sum(1 for c in concepts if c.project == pn and c.type.lower() == "incident" and c.status != "deprecated")
+            n_conf = sum(1 for c in concepts if c.project == pn and c.type.lower() == "conflict" and c.status != "deprecated")
             binding = next((p for p in cfg.projects if p.name == pn and p.bundle == b.name), None)
             pinfo = {
                 "name": pn,
@@ -583,10 +635,12 @@ def _cmd_map(args: argparse.Namespace) -> int:
                 "root": str(binding.root) if (binding and binding.root) else None,
                 "decisions": n_dec,
                 "incidents": n_inc,
+                "open_conflicts": n_conf,
             }
             binfo["projects"].append(pinfo)
+            pconf_s = f", conflicts={n_conf}" if n_conf else ""
             lines.append(
-                f"  - {pn}: decisions={n_dec}, incidents={n_inc} ({pinfo['index']})"
+                f"  - {pn}: decisions={n_dec}, incidents={n_inc}{pconf_s} ({pinfo['index']})"
                 + (f" [dir: {pinfo['root']}]" if pinfo["root"] else "")
             )
         data.append(binfo)
@@ -607,6 +661,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
         _, raw_cbody, _ = split_frontmatter(cfile.read_text(encoding="utf-8", errors="replace"))
         constraints_body = raw_cbody.strip()
     recent_logs = parse_log_entries(pdir / "log.md")[:5]
+    open_conflicts = [
+        {"title": c.title, "path": str(c.path), "rel_path": c.rel_path}
+        for c in iter_concepts(bundle.name, bundle.path)
+        if c.project == proj and c.type.lower() == "conflict" and c.status != "deprecated"
+    ]
     payload = {
         "bundle": bundle.name,
         "project": proj,
@@ -614,9 +673,14 @@ def _cmd_status(args: argparse.Namespace) -> int:
         "index_text": index_text,
         "constraints_path": str(cfile) if cfile.is_file() else None,
         "constraints": constraints_body,
+        "open_conflicts": open_conflicts,
         "recent_logs": recent_logs,
     }
     lines = [index_text]
+    if open_conflicts:
+        lines.extend(["", "---", "# Open conflicts (needs user agreement)"])
+        for cf in open_conflicts:
+            lines.append(f"- {cf['title']} ({cf['path']})")
     if constraints_body:
         lines.extend(["", "---", f"# Constraints ({cfile})", constraints_body])
     if recent_logs:
@@ -801,6 +865,8 @@ def _cmd_check(args: argparse.Namespace) -> int:
             lines.append(f"  ERROR: {e}")
         for w in v["warnings"]:
             lines.append(f"  WARN: {w}")
+        for cf in v.get("open_conflicts") or []:
+            lines.append(f"  CONFLICT: {cf['rel_path']} | {cf['title']} (needs user agreement)")
         for tm in tidy_moves:
             verb = "Archived" if tm["applied"] else "Would archive (pass --apply)"
             lines.append(f"  TIDY: {verb} {tm['moved_sections']} section(s) from {tm['log']}")
@@ -1024,6 +1090,27 @@ def build_parser() -> argparse.ArgumentParser:
     rl.add_argument("--bundle", default="")
     rl.add_argument("--json", action="store_true")
     rl.set_defaults(func=_cmd_record)
+
+    rcf = sp_rec.add_parser("conflict", help="Record an unresolved shared-bundle conflict awaiting teammate agreement")
+    rcf.add_argument("scope", help="Project name or `common`")
+    rcf.add_argument("title")
+    rcf.add_argument("summary")
+    rcf.add_argument("--ours", required=True, help="Local proposal / version summary")
+    rcf.add_argument("--theirs", required=True, help="Shared / remote proposal / version summary")
+    rcf.add_argument("--target", default="", help="Conflicting bundle file path")
+    rcf.add_argument("--tags", action="append", default=[])
+    rcf.add_argument("--bundle", default="")
+    rcf.add_argument("--json", action="store_true")
+    rcf.set_defaults(func=_cmd_record)
+
+    rres = sp_rec.add_parser("resolve", help="Mark a recorded conflict resolved after user agreement and merge")
+    rres.add_argument("scope", help="Project name or `common`")
+    rres.add_argument("ref")
+    rres.add_argument("resolution")
+    rres.add_argument("--merged-into", default="", help="Target concept path carrying the agreed result")
+    rres.add_argument("--bundle", default="")
+    rres.add_argument("--json", action="store_true")
+    rres.set_defaults(func=_cmd_record)
 
     rret = sp_rec.add_parser("retract", help="Non-destructively deprecate/retract a concept")
     rret.add_argument("scope", help="Project name or `common`")

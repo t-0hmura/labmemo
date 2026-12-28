@@ -33,14 +33,18 @@
   横断ノウハウ（ルート `notes/`）またはプロジェクト固有の手順メモ（`projects/<project>/notes/`）を作成します。
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   `log.md` に最新順で 1 行追記します。
+- `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
+  ユーザー同士の合意が必要な意味的衝突（`type: Conflict`・`status: draft`）を `conflicts/<slug>.md` に記録し、双方のプロジェクトセッションへ自動通知できるようにします。
+- `labmemo record resolve <project|common> <ref> <resolution> [--merged-into REF] [--bundle BUNDLE]`
+  合意とマージ後に衝突記録を `status: deprecated`（任意で `superseded_by` 付き）へ更新します。
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   ファイルを消さずに `status: deprecated` と撤回理由を付与します。
 - `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
   任意の概念ファイルの `verified` リストへ人間確認済み（`{by: human:<user>, at: ...}`）を追記します。
 
 ### 想起（Recall・Pull 主体）
-- `labmemo map` — 登録バンドル・プロジェクト・件数・作業ディレクトリ対応を一覧表示。
-- `labmemo status [project]` — `projects/<name>/index.md`・`rules/constraints.md` 本文・直近 `log.md` 5 件を表示。
+- `labmemo map` — 登録バンドル・プロジェクト・件数（未解決衝突がある場合はその件数も）・作業ディレクトリ対応を一覧表示。
+- `labmemo status [project]` — `projects/<name>/index.md`・未解決衝突（ある場合）・`rules/constraints.md` 本文・直近 `log.md` 5 件を表示。
 - `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — 全バンドルの概念・本棚 `pages.txt`・`log.md` を SQLite FTS5 で横断検索し、2 行の段階的開示形式で返却。
 - `labmemo show <ref>` — 全文・信頼状態・参照先・被参照を表示。`log.md` 検索結果の `<path>:<line>` 指定にも対応。
 - `labmemo for-path <path> [--error TEXT] [--project P] [--bundle B]` — 指定パスまたはエラー文字列に一致する有効な失敗防止規則を表示。
@@ -75,8 +79,8 @@ labmemo 拡張キー（6 種・すべて任意。`record retract` 実行時は `
 
 | イベント | 標準出力に出す内容 | 上限 |
 |---|---|---|
-| `start`（通常開始・プロジェクト配下） | カレントプロジェクトの概要（`index.md` 要約）・`rules/constraints.md`＋共通 `rules/*.md`・生成済み `index.md` のみを読む O(1) OKF Level 1 目次（決定トピック見出しと件数・却下件数・ノート題名・失敗記録件数） | `2,200` 字 |
-| `start`（通常開始・親 dir 等） | 共通制約＋登録プロジェクト全件一覧（名前・別名・1 行目的）＋共通ノートと本棚トピック目次 | `2,500` 字 |
+| `start`（通常開始・プロジェクト配下） | カレントプロジェクトの概要（`index.md` 要約）・未解決衝突（ある場合）・`rules/constraints.md`＋共通 `rules/*.md`・生成済み `index.md` のみを読む O(1) OKF Level 1 目次（決定トピック見出しと件数・却下件数・ノート題名・失敗記録件数） | `2,200` 字 |
+| `start`（通常開始・親 dir 等） | 全バンドルの未解決衝突（ある場合）＋共通制約＋登録プロジェクト全件一覧（名前・別名・1 行目的）＋共通ノートと本棚トピック目次 | `2,500` 字 |
 | `start`（圧縮後 `compact`） | 対象またはセッション内で提示済みのプロジェクト情報＋圧縮前のユーザー発言原文（1,600 字以内） | `4,000` 字 |
 | `prompt` | 通常は `0` 字（圧縮後復元用に機密マスク済み発言を 1 件 500 字・直近 40 件までローカル状態へ保存）。未提示のプロジェクト名または別名が発言に出たセッション初回のみ、そのプロジェクトの概要・制約・Level 1 目次を 1 回出力 | `0` / `2,200` 字 |
 | `pretool` | 編集対象 `file_path` / `path` / `apply_patch` パッチ先パスに一致する失敗規則最大 3 件をセッション内初回 1 回のみ出力（シェル解析なし・拒否なし） | `500` 字 |

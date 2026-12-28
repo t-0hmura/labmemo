@@ -227,3 +227,82 @@ class TestHookAndCli(IsolatedTestCase):
         self.assertNotIn("Eval one", out)
         self.assertNotIn("Eval two", out)
         self.assertLessEqual(len(out), MAX_START_PROJECT_CHARS)
+
+    def test_shared_bundle_conflict_record_hook_and_resolve(self) -> None:
+        parent = Path(self.base) / "work"
+        w1 = parent / "teamproj"
+        w1.mkdir(parents=True)
+        self.assertEqual(_run_cli("init")[0], 0)
+        self.assertEqual(_run_cli("project", "add", "teamproj", "--dir", str(w1), "--purpose", "Team catalysis")[0], 0)
+        rc, dec_out = _run_cli(
+            "record", "decide", "teamproj", "Use water at 298 K", "Water at 298 K",
+            "--topic", "conditions", "--title", "Solvent choice", "--slug", "solvent", "--json",
+        )
+        self.assertEqual(rc, 0)
+        dec_path = json.loads(dec_out)["path"]
+
+        rc, cf_out = _run_cli(
+            "record", "conflict", "teamproj",
+            "Solvent policy conflict",
+            "Conflicting updates on solvent policy",
+            "--ours", "Water at 298 K",
+            "--theirs", "Ethanol at 310 K",
+            "--target", "projects/teamproj/decisions/conditions/solvent.md",
+            "--json",
+        )
+        self.assertEqual(rc, 0)
+        cf_path = json.loads(cf_out)["path"]
+        self.assertTrue(Path(cf_path).is_file())
+
+        # CLI status, map, and check surface the open conflict
+        rc, st_out = _run_cli("status", "teamproj")
+        self.assertEqual(rc, 0)
+        self.assertIn("Open conflicts", st_out)
+        self.assertIn("Solvent policy conflict", st_out)
+
+        rc, map_out = _run_cli("map")
+        self.assertEqual(rc, 0)
+        self.assertIn("conflicts=1", map_out)
+
+        rc, chk_out = _run_cli("check")
+        self.assertEqual(rc, 0)
+        self.assertIn("CONFLICT:", chk_out)
+        self.assertIn("Solvent policy conflict", chk_out)
+
+        # Hook surfaces open conflict in project start, parent start, and first project mention
+        p_start = handle_hook("start", {"source": "startup", "session_id": "cf-p1", "cwd": str(w1)})
+        self.assertIn("## open conflicts", p_start)
+        self.assertIn("Solvent policy conflict", p_start)
+
+        shared_start = handle_hook("start", {"source": "startup", "session_id": "cf-s1", "cwd": str(parent)})
+        self.assertIn("## open conflicts", shared_start)
+        self.assertIn("[teamproj] Solvent policy conflict", shared_start)
+
+        prompt_hit = handle_hook("prompt", {"session_id": "cf-s1", "cwd": str(parent), "prompt": "Check teamproj conflict"})
+        self.assertIn("## open conflicts", prompt_hit)
+        self.assertIn("Solvent policy conflict", prompt_hit)
+
+        # Resolve conflict -> disappears from status, map, check, and hooks
+        rc, res_out = _run_cli(
+            "record", "resolve", "teamproj", cf_path,
+            "Agreed to use water at 298 K",
+            "--merged-into", dec_path,
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn("Resolved conflict", res_out)
+
+        rc, st_after = _run_cli("status", "teamproj")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("# Open conflicts", st_after)
+        self.assertIn("(conflicts/index.md) - 0 active", st_after)
+
+        rc, map_after = _run_cli("map")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("conflicts=", map_after)
+
+        rc, chk_after = _run_cli("check")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("CONFLICT:", chk_after)
+
+        p_after = handle_hook("start", {"source": "startup", "session_id": "cf-p2", "cwd": str(w1)})
+        self.assertNotIn("## open conflicts", p_after)
