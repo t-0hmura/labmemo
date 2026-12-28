@@ -176,10 +176,10 @@ def discover_bundle(start: Path) -> BundleConfig | None:
     cur = start.resolve()
     for cand in (cur, *cur.parents):
         if is_okf_bundle(cand):
-            return BundleConfig(name=cand.name.lstrip(".") or "bundle", path=cand)
+            return BundleConfig(name=cand.name.lstrip(".") or "bundle", path=cand.resolve())
         dot = cand / ".labmemo"
         if is_okf_bundle(dot):
-            return BundleConfig(name=cand.name or "bundle", path=dot)
+            return BundleConfig(name=cand.name or "bundle", path=dot.resolve())
     return None
 
 

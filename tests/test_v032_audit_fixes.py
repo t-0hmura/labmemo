@@ -636,3 +636,35 @@ class TestV032AuditFixes(IsolatedTestCase):
         fake_skill.write_text("# skill\n", encoding="utf-8")
         with mock.patch("labmemo.cli.site.getuserbase", return_value=str(fake_ub)):
             self.assertIsNotNone(_locate_skill_file())
+
+    def test_symlink_dot_labmemo_discovery_deduplicates_and_syncs(self) -> None:
+        """discover_bundle must resolve symlinked .labmemo so cwd=$HOME does not add a duplicate unresolved bundle."""
+        real_b = Path(self.base) / "real_storage" / ".labmemo"
+        init_bundle(real_b, language="en")
+        asset = real_b / "bookshelf" / "demo" / "paper-1" / "pages.txt"
+        asset.parent.mkdir(parents=True, exist_ok=True)
+        asset.write_text("page 1 text\n", encoding="utf-8")
+        note = real_b / "bookshelf" / "demo" / "paper-1.md"
+        note.write_text(
+            "---\ntype: Paper\ntitle: Demo Paper\ndescription: Demo Paper\n"
+            "status: stable\nsources:\n- id: pages\n  resource: /bookshelf/demo/paper-1/pages.txt\n---\n# Demo\n",
+            encoding="utf-8",
+        )
+        fake_home = Path(self.base) / "fake_home"
+        fake_home.mkdir()
+        os.symlink(real_b, fake_home / ".labmemo")
+
+        # Configure real_b explicitly, then load_config with cwd=fake_home where .labmemo is a symlink to real_b
+        cfg_p = Path(self.base) / "sym_config.json"
+        cfg_p.write_text(
+            json.dumps({"bundles": [{"name": "personal", "path": str(real_b)}], "cache_dir": str(Path(self.base) / "sym_cache")}),
+            encoding="utf-8",
+        )
+        cfg = load_config(config_path=cfg_p, cwd=fake_home)
+        self.assertEqual(len(cfg.bundles), 1)
+        self.assertEqual(cfg.bundles[0].path, real_b.resolve())
+        with MemoIndex(cfg) as idx:
+            idx.sync(force=True)
+            hits = idx.search("Demo Paper")
+            self.assertTrue(hits)
+

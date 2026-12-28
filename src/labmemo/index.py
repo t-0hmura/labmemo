@@ -455,7 +455,7 @@ class MemoIndex:
             return f"{bname.strip()}:{rc[:-3] if rc.endswith('.md') else rc}"
         resolved, kind = resolve_okf_path(bundle.path, src_file, s)
         if kind == "in-bundle" and resolved is not None:
-            rel = resolved.relative_to(bundle.path).as_posix()
+            rel = resolved.relative_to(bundle.path.resolve()).as_posix()
             return f"{bundle.name}:{rel[:-3] if rel.endswith('.md') else rel}"
         return s
 
