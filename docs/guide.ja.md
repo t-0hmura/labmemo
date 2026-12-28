@@ -37,51 +37,55 @@ mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.ge
 
 リポジトリ同梱のプラグイン起動スクリプト（`bin/labmemo`）を使う場合、`PATH` 上の `python3` が 3.11 未満または `PyYAML` 未導入であれば環境変数 `LABMEMO_PYTHON` に実行環境を指定します。
 
-## 2. チーム共有と閲覧境界の考え方
+## 2. チーム共有とアクセス範囲
 
-研究室やチームでは、共有 Git リポジトリや共有ディレクトリに OKF v0.3 バンドルを置いて共有します。
+研究室や少人数の研究チームでは、共有 Git リポジトリや共有ディレクトリに OKF v0.3 バンドルを置いて共有します。
 
 ```bash
-# 管理者：共有 Git リポジトリ内にバンドルを作成
+# 管理者：共有 Git リポジトリ内にバンドルを作成してプロジェクトを登録
+git init ~/shared/chem-lab-memory
 labmemo init ~/shared/chem-lab-memory --title "chem-lab memory" --language ja --no-register
-
-# 各メンバー：個人の ~/.labmemo/ に加えて共有バンドルを登録
 labmemo bundle add ~/shared/chem-lab-memory --name chem-lab
-# PR 経由で更新したい場合は読み取り専用で登録
+labmemo project add team-proj --bundle chem-lab --purpose "チーム共有研究"
+# リポジトリを push し、各メンバーが clone して使う
+
+# 各メンバー（clone 後）：個人の ~/.labmemo/ に加えて共有バンドルを登録
+labmemo bundle add ~/shared/chem-lab-memory --name chem-lab
+# この clone への直接記録を防ぎ、別ブランチや PR 経由で更新したい場合は --readonly で登録
 labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
 
 # 既存の共有プロジェクトへ自分の作業ディレクトリを紐づけ（ローカルの config.json のみ更新、--readonly でも動作）
 labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 ```
 
-`labmemo init` は Git 運用向けに `.gitignore`（`.labmemo.lock`・`.tmp-*` 除外）と `.gitattributes`（`log.md merge=union`）を生成し、共有ファイルには `0600` を強制せず環境の `umask` を保ちます。個人の作業ディレクトリパスは各メンバーの `~/.config/labmemo/config.json` にだけ保存され、共有の `index.md` には書き込まれません。並列 PR のマージ後は `labmemo check --reindex` で各 `index.md` の一覧と件数を再生成できます。
+`labmemo init` は Git 運用向けに `.gitignore`（`.labmemo.lock`・`.tmp-*` 除外）と `.gitattributes`（`log.md merge=union`）を生成し、共有ファイルの権限は環境の `umask` に従います。個人の作業ディレクトリパスは各メンバーの `~/.config/labmemo/config.json` にだけ保存され、共有の `index.md` には書き込まれません。複数の PR をマージした後は `labmemo check --reindex` で各 `index.md` の一覧・件数とローカル SQLite キャッシュを再生成できます。
 
-### 共有バンドルの衝突防止と合意マージ運用
+### 共有バンドルの衝突の防ぎ方と解消手順
 
 OKF v0.3 では決定・失敗記録・ノート・本棚要約が 1 件 1 ファイルに分かれるため、複数メンバーが別々の記録を追加するだけなら本文同士は衝突しにくい構造です。共有 Git バンドルでは、次の手順で衝突を安全に処理します。
 
 1. **個人ごとにローカル commit、作業の区切りで push**：各自が作業中にローカルへ commit し、区切りごとに `git pull --rebase`（または `git pull`）→ `git push` で同期します。
-2. **機械的衝突と軽微な編集はエージェントが自動マージ**：
-   - 機械生成の `index.md`：どちら側を採用してマージを続行した後に `labmemo check --reindex` を実行し、一覧と件数を決定論的に再生成します。
-   - 追記専用の `log.md`：双方の行を新しい日付順に残して統合します（`.gitattributes` に `merge=union` を設定済み）。
-   - 同じファイルの軽微な言い換え・誤字修正・リンク追記：双方の変更を統合し、`log.md` に 1 行記録します。
+2. **機械的に解決できる衝突と軽微な編集はエージェントが自動マージ**：
+   - 自動生成されるフォルダの `index.md`（および `projects/<名>/index.md` 内の `## 目次` 節）：どちらか一方を採用してマージを続行した後に `labmemo check --reindex` を実行し、一覧と件数を再生成します。`projects/<名>/index.md` の手書き節（「目的と結論」「現在の状態」「残課題」「正本・関連リンク」）は片側を捨てず、双方の編集を統合します。
+   - `log.md`：双方の行を残して統合し、新しい日付順に並んでいるか確認します（`.gitattributes` に `merge=union` を設定済み）。
+   - 同じ記録の軽微な言い換え・誤字修正・リンク追記：双方の変更を統合し、`log.md` に 1 行記録します。
 3. **ユーザー同士の合意が必要な意味的衝突（`conflicts/` による双方通知）**：
-   - 同じ決定・制約・プロジェクト方針に対して相反する変更が起きた場合、どちらか一方を黙って上書きしません。
-   - 衝突を検出した側のエージェントが `conflicts/` に双方の案を記録して共有バンドルへ反映（commit・push）します。
+   - 同じ決定・制約・プロジェクト方針に対して相反する変更が起きた場合、どちらか一方を黙って上書きせず、合意まで対象ファイルは従来の版を保ちます。
+   - 衝突を検出した側のエージェントが `conflicts/` に双方の案（`--ours`＝自分の案、`--theirs`＝相手の案。なお `git pull --rebase` 中は Git の ours/theirs が逆転する点に注意）を記録して共有バンドルへ反映（commit・push）します。
      ```bash
      labmemo record conflict team-proj "反応溶媒方針の衝突" \
        "反応溶媒の選定方針について相反する更新が発生" \
        --ours "298 K の水溶媒を使う" --theirs "310 K のエタノールを使う" \
        --target projects/team-proj/decisions/conditions/solvent.md
      ```
-   - 相手側のエージェントも次回の `git pull` 後、そのプロジェクトのセッション（極小 hook の開始時・プロジェクト名初出時、および `labmemo status`・`labmemo map`・`labmemo check`）で未解決の衝突を自動的にユーザーへ通知します。
-   - ユーザー同士が合意したら対象ファイルをマージし、`labmemo check --reindex` と `labmemo record resolve` で解消を記録します。
+   - 相手側のエージェントも次回の `git pull` 後、最小限の hook を設定していればプロジェクトのセッション（開始時・プロジェクト名初出時）で自動的に通知します。hook 未設定時は `labmemo status`・`labmemo map`・`labmemo check` で確認できます。
+   - ユーザー同士が合意したら対象ファイルをマージして `labmemo check --reindex` を実行し、`record conflict` が表示したパスを指定して解消を記録します。
      ```bash
-     labmemo record resolve team-proj projects/team-proj/conflicts/solvent.md \
+     labmemo record resolve team-proj projects/team-proj/conflicts/conflict-ff0382.md \
        "298 K の水溶媒で合意" --merged-into projects/team-proj/decisions/conditions/solvent.md
      ```
 
-閲覧の分離は OS の権限・別ディレクトリ・別マシン・クライアント側の設定に委ねます。labmemo は `~/.config/labmemo/config.json` に登録されたバンドル（または作業ディレクトリ配下と `~/.labmemo/`）だけを読みます。外部モデルや別メンバーから隔離したい案件は別ディレクトリにバンドルを分け、その環境の設定に載せないことで分離します。
+`config.json` は閲覧制限ではありません。シェルを使えるエージェントは同じファイルシステム上のファイルを直接読めるため、機密案件を外部モデルや他メンバーから隔離するには OS の権限・別アカウント・別マシンで分離します。
 
 ## 3. バンドル構造と中身の書き方
 
@@ -89,43 +93,45 @@ OKF v0.3 では決定・失敗記録・ノート・本棚要約が 1 件 1 フ�
 ~/.labmemo/
 ├── index.md                    # バンドル全体の地図（唯一フロントマターを持つ index.md）
 ├── log.md                      # 全体の時系列履歴（最新順、フロントマターなし）
-├── rules/                      # 全プロジェクト共通の絶対制約（話題別 1〜3 ファイル）
+├── rules/                      # 全プロジェクト共通の常に守る制約（話題別 1〜3 ファイル）
 ├── notes/                      # プロジェクト横断のノウハウ・ツールや計算機の知見
-├── incidents/                  # 共通の再発防止メモ
+├── incidents/                  # 共通の再発防止メモ（失敗記録）
+├── conflicts/                  # バンドル横断の意味的衝突（発生時のみ作成）
 ├── bookshelf/                  # 資料の要約・抽出本文（<topic>/<slug>.md + <slug>/pages.txt）
 └── projects/
     └── <project>/
-        ├── index.md            # プロジェクト再開の 1 枚（30〜60 行、現在形へ上書き更新）
-        ├── log.md              # プロジェクト履歴（前月以前は log/YYYY-MM.md へ月次退避）
-        ├── rules/constraints.md # プロジェクト固有の絶対制約（1 ファイルに箇条書き）
+        ├── index.md            # 再開時に読む現状（30〜60 行、最新の内容に書き換える）
+        ├── log.md              # プロジェクト履歴（前月以前は check --tidy --apply で退避）
+        ├── rules/constraints.md # プロジェクト固有の常に守る制約（1 ファイルに箇条書き）
         ├── decisions/<topic>/  # 決定（置換済みは deprecated）と却下（rejected/）
         ├── incidents/          # パスまたはエラー一致で 1 行警告する失敗記録
+        ├── conflicts/          # プロジェクト内の意味的衝突（発生時のみ作成）
         └── notes/              # プロジェクト固有の長い手順書（必要なときだけ作成）
 ```
 
 ### 記録漏れとコンテキスト汚染の両方を防ぐ運用
 
-- `decisions/` は Pull 専用：hook で自動注入されないため、迷ったときは `decisions/` に書く側に倒します。複数案からの選択・手法やパラメータの固定・ユーザーの方針指定は必ず記録し、1 話題が 20 件を超えたらサブフォルダへ分割します（`labmemo check` が通知します）。
-- `log.md` も全文検索対象：単発の実行合図や軽微な操作ミスは `log.md` の 1 行に留めます。`labmemo search` は `log.md` も含めて横断検索するため情報が消えません。
-- `projects/<name>/index.md` の編集規則：「目的と結論」「現在の状態」「残課題」「正本・関連リンク」は現在形へ直接上書き編集します。`## 目次`（または `## Contents`）の節だけは `record`・`check --reindex` 時に自動更新されます（他の `##` 節は保持されます）。
-- 未確認と人間確認済みの区別：OKF の `generated` と `verified` により、AI の下書きや原本未読の本棚項目は `unverified` として区別されます。記録コマンドは既定で `--by agent`（未確認）で書き込み、人間が確認したときに `--verified` を付けるか、後から `labmemo verify <ref>`（本棚は `labmemo shelf verify <ref>`）で確定します。
+- `decisions/` は Pull 専用：決定本文は hook で自動注入されないため、迷ったら `decisions/` に記録します。複数案からの選択・手法やパラメータの固定・ユーザーの方針指定は必ず記録し、1 話題が 20 件を超えたらサブフォルダへ分割します（`labmemo check` が通知します）。
+- `log.md` も全文検索対象：その場限りの実行指示（「実行して」など）や軽微な操作ミスは `log.md` の 1 行（`labmemo record log`、または `* **Kind**: ...` 形式）に留めます。`labmemo search` は `log.md` も含めて横断検索するため情報が消えません。
+- `projects/<name>/index.md` の編集規則：「目的と結論」「現在の状態」「残課題」「正本・関連リンク」は最新の内容へ直接書き換えます。`## 目次`（または `## Contents`）の節だけは `record`・`check --reindex` 時に自動更新されます（他の `##` 節は保持されます）。
+- 未確認と人間確認済みの区別：OKF の `generated` と `verified` により、AI の下書きや原本未読の本棚項目は `unverified` として区別されます。記録コマンド（`decide`・`reject`・`rule`・`shelf add`）は既定で未確認（`record decide` は `--by agent`）として書き込み、人間が確認したときに `--verified` を付けるか、後から `labmemo verify <ref>`（本棚は `labmemo shelf verify <ref>`）で確定します。
 
 ## 4. 本棚の使い方
 
 ```bash
 labmemo shelf add ~/papers/best2005.pdf --topic path-sampling --type paper \
   --title "Best & Hummer 2005" \
-  --summary "反応座標の妥当性を committor 分布で検証する原典。" \
+  --summary "遷移軌道上の確率 p(TP|r) による反応座標の評価手法。" \
   --doi 10.1073/pnas.0408098102
-labmemo shelf search "committor"
+labmemo shelf search "transition path"
 labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 ```
 
-大きい PDF やスライドを Git に入れたくない場合は `--external-only` を付けると、原本をコピーせず外部参照と抽出テキスト `pages.txt` のみを保存します。`--type grant`・`--type protocol` など任意の区分名もそのまま使えます。
+大きい PDF やスライドを Git に入れたくない場合は `--external-only` を付けると、原本をコピーせず 4 節の要約・抽出テキスト `pages.txt`・原本の場所（外部参照）を保存します。`--type grant`・`--type protocol` など任意の区分名や、`--topic catalyst-study/kinetics` のような入れ子トピックもそのまま使えます。
 
-## 5. 任意の極小 hook 設定
+## 5. 任意の最小限の hook 設定
 
-hook を登録しなくても CLI だけで運用できます。圧縮後の制約・発言原文復元と、対象ファイル編集前・エラー一致時の 1 行警告（操作拒否なし）を有効にしたい場合は、利用クライアントの設定へ追加します。
+hook を登録しなくても CLI で必要なときに検索して運用できます。最小限の hook（バンドルは変更せず操作も拒否しません。開始時とコンテキスト圧縮後に制約を提示し、圧縮後はローカル状態へ保存した直近のマスク済み発言も復元、さらに対象ファイル編集前・ツールエラー一致時に 1 件 1 行で警告）を有効にしたい場合は、利用クライアントの設定へ追加します。
 
 ### Claude Code（`~/.claude/settings.json`）
 
@@ -142,7 +148,7 @@ hook を登録しなくても CLI だけで運用できます。圧縮後の制�
 
 ### Codex CLI（`~/.codex/hooks.json`）
 
-`.codex-plugin/` 経由で導入した場合は同梱の `hooks/codex.json` が読み込まれます。`~/.codex/hooks.json` へ直接書く場合は、対応する 3 イベント（`SessionStart`・`UserPromptSubmit`・`PreToolUse`）に `labmemo hook codex` を指定します。
+`.codex-plugin/` 経由で導入した場合は同梱の `hooks/codex.json` が読み込まれます。`~/.codex/hooks.json` へ直接書く場合は、対応する 3 イベント（`SessionStart`・`UserPromptSubmit`・`PreToolUse`。Codex CLI にはツール失敗イベントがないため、エラー一致警告は Claude Code と Antigravity で動作します）に `labmemo hook codex` を指定します。
 
 ```json
 {
@@ -156,24 +162,14 @@ hook を登録しなくても CLI だけで運用できます。圧縮後の制�
 
 ### Antigravity（`agy`）
 
-Antigravity の hook 設定から `SessionStart`・`PreInvocation`・`PreToolUse`・`PostToolUse` のイベント JSON を標準入力経由で `labmemo hook agy` へ渡します。`PreToolUse`・`PostToolUse` の警告は次回の `PreInvocation` でまとめて配信され、`transcriptPath` の `CHECKPOINT` から圧縮復元を検出して `injectSteps` JSON で返します。受け取る標準入力 JSON の仕様と出力上限は[参照資料](reference.ja.md)を参照してください。
+Antigravity の hook 設定から `SessionStart`・`PreInvocation`・`PreToolUse`・`PostToolUse` のイベント JSON を標準入力経由で `labmemo hook agy` へ渡します。`PreToolUse`・`PostToolUse` の警告は次回の `PreInvocation` でまとめて配信され、`transcriptPath` の `CHECKPOINT` から圧縮を検出して `injectSteps` JSON で返します。受け取る標準入力 JSON の仕様と出力上限は[参照資料](reference.ja.md)を参照してください。
 
-## 6. 旧形式（v0.1 / v0.2）からの非破壊移行
-
-元のディレクトリには書き込まず、OKF v0.3 バンドルへ変換します。
-
-```bash
-labmemo migrate ~/work/legacy-project --to ~/.labmemo --project legacy-project \
-  --bookshelf ~/legacy-bookshelf --dry-run
-labmemo migrate ~/work/legacy-project --to ~/.labmemo --project legacy-project \
-  --bookshelf ~/legacy-bookshelf
-labmemo check
-```
-
-## 7. 保守とアンインストール
+## 6. 保守とアンインストール
 
 ```bash
 labmemo check --tidy           # 前月以前の log.md 退避予定を表示
 labmemo check --tidy --apply   # 実際に log/YYYY-MM.md へ移動
 pip uninstall labmemo          # Markdown バンドルはプレーンファイルのまま残ります
 ```
+
+アンインストール後は、クライアントの hook 設定から `labmemo hook ...` の行を外し、作成した `SKILL.md` のシンボリックリンクも削除してください。

@@ -39,22 +39,26 @@ When using the repository plugin launcher (`bin/labmemo`), set `LABMEMO_PYTHON` 
 
 ## 2. Team sharing and access boundaries
 
-Share records across a laboratory or team by keeping an OKF v0.3 bundle in a Git repository or shared directory:
+Share records across a laboratory or small research team by keeping an OKF v0.3 bundle in a Git repository or shared directory:
 
 ```bash
-# Maintainer: create a shared bundle inside a Git repository
+# Maintainer: create a shared bundle inside a Git repository and add a project
+git init ~/shared/chem-lab-memory
 labmemo init ~/shared/chem-lab-memory --title "chem-lab memory" --no-register
-
-# Each member: mount the shared bundle alongside personal ~/.labmemo/
 labmemo bundle add ~/shared/chem-lab-memory --name chem-lab
-# Or mount read-only when members propose changes through pull requests
+labmemo project add team-proj --bundle chem-lab --purpose "Shared team study"
+# Push the repository so teammates can clone it
+
+# Each member (after git clone to ~/shared/chem-lab-memory): mount alongside personal ~/.labmemo/
+labmemo bundle add ~/shared/chem-lab-memory --name chem-lab
+# Or mount --readonly to block direct `labmemo record` writes to this clone (contribute via branch/PR in a writable clone)
 labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
 
 # Bind your local working directory to an existing shared project (updates local config.json only; works with --readonly)
 labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 ```
 
-`labmemo init` creates `.gitignore` (excluding `.labmemo.lock` and `.tmp-*`) and `.gitattributes` (`log.md merge=union`) for Git repositories, and preserves your `umask` on shared files rather than forcing `0600`. Local working-directory paths stay in each member's `~/.config/labmemo/config.json` and are never written into shared `index.md` files. After merging parallel pull requests, run `labmemo check --reindex` to refresh directory indexes and counts.
+`labmemo init` creates `.gitignore` (excluding `.labmemo.lock` and `.tmp-*`) and `.gitattributes` (`log.md merge=union`) for Git repositories, and respects your environment `umask` on shared files. Local working-directory paths stay in each member's `~/.config/labmemo/config.json` and are never written into shared `index.md` files. After merging multiple pull requests, run `labmemo check --reindex` to refresh directory indexes, counts, and the local SQLite cache.
 
 ### Conflict-safe Git workflow and resolution
 
@@ -62,26 +66,26 @@ Because decisions, incidents, notes, and bookshelf summaries are stored one reco
 
 1. Commit record updates locally as you work, and run `git pull --rebase` (or `git pull`) followed by `git push` at task boundaries.
 2. Let the agent auto-merge mechanical and minor conflicts:
-   - Generated `index.md` files: accept either side during Git merge, then run `labmemo check --reindex` to rebuild directory lists and counts deterministically.
-   - Append-only `log.md` files: keep both teammates' entries in newest-first date order (`.gitattributes` sets `merge=union`).
-   - Minor phrasing edits, typo fixes, or additive link updates on the same concept file: merge both changes and note the merge in `log.md`.
+   - Auto-generated directory `index.md` files (and the `## Contents` block of `projects/<name>/index.md`): accept either side during Git merge, then run `labmemo check --reindex` to rebuild directory lists and counts. For hand-edited prose sections of `projects/<name>/index.md` (`Purpose and Conclusion`, `Current State`, `Open Work`, `Sources and Links`), merge both teammates' edits instead of discarding one side.
+   - `log.md` files: keep both teammates' entries, then check newest-first date order (`.gitattributes` sets `merge=union`).
+   - Minor phrasing edits, typo fixes, or additive link updates on the same record: merge both changes and note the merge in `log.md`.
 3. Require user agreement for semantic conflicts, with mutual notification via `conflicts/`:
-   - When two teammates change the same decision, constraint, or project policy in incompatible ways, do not silently overwrite either side.
-   - The agent that detects the conflict records both proposals in `conflicts/` and pushes (or saves to the shared bundle):
+   - When two teammates change the same decision, constraint, or project policy in incompatible ways, do not silently overwrite either side. Keep the previously agreed target file intact until agreement is reached.
+   - The agent that detects the conflict records both proposals in `conflicts/` (`--ours` for the local proposal, `--theirs` for the teammate's proposal; note that `git pull --rebase` reverses Git's own ours/theirs labels) and pushes:
      ```bash
      labmemo record conflict team-proj "Solvent choice conflict" \
        "Conflicting updates to reaction solvent policy" \
        --ours "Use water at 298 K" --theirs "Use ethanol at 310 K" \
        --target projects/team-proj/decisions/conditions/solvent.md
      ```
-   - On the next `git pull`, both teammates' agents surface the open conflict automatically in their project session (via the minimal hook on `start` / first project mention, as well as `labmemo status`, `labmemo map`, and `labmemo check`).
-   - Once the users agree on the outcome, merge the target file, run `labmemo check --reindex`, and close the conflict record:
+   - On the next `git pull`, both teammates' agents surface the open conflict automatically when the minimal hook is configured (on `start` and first project mention), and without hooks via `labmemo status`, `labmemo map`, and `labmemo check`.
+   - Once the users agree on the outcome, merge the target file, run `labmemo check --reindex`, and close the conflict record using the path printed by `record conflict`:
      ```bash
      labmemo record resolve team-proj projects/team-proj/conflicts/solvent-choice-conflict.md \
        "Agreed to use water at 298 K" --merged-into projects/team-proj/decisions/conditions/solvent.md
      ```
 
-Access separation relies on OS permissions, separate directories or machines, and client rules: labmemo reads only bundles listed in `~/.config/labmemo/config.json` (plus `~/.labmemo/` or a bundle discovered in the current working tree). To isolate confidential work from external models or accounts, keep it in a separate bundle directory and omit it from that environment's config.
+Access boundaries are not enforced by `config.json`: a shell-capable agent can still read files accessible on the same filesystem, and `labmemo` also discovers a bundle in the current working tree. To isolate confidential work from external models or other members, enforce separation with OS permissions, separate accounts, or separate machines.
 
 ## 3. Bundle layout and content conventions
 
@@ -91,41 +95,43 @@ Access separation relies on OS permissions, separate directories or machines, an
 ├── log.md                      # Bundle-wide timeline (newest-first, no frontmatter)
 ├── rules/                      # Shared invariant constraints (1-3 topic files)
 ├── notes/                      # Cross-project know-how and tool/cluster notes
-├── incidents/                  # Shared failure prevention rules
+├── incidents/                  # Shared failure-prevention records
+├── conflicts/                  # Optional bundle-wide semantic conflicts awaiting agreement
 ├── bookshelf/                  # Literature, slides, theses, reports + extracted pages.txt
 └── projects/
     └── <project>/
         ├── index.md            # 1-screen current state (30-60 lines; overwrite in place)
-        ├── log.md              # Project timeline (archived monthly to log/YYYY-MM.md)
+        ├── log.md              # Project timeline (archive monthly with check --tidy --apply)
         ├── rules/constraints.md # Project invariant constraints (one bullet list file)
         ├── decisions/<topic>/  # Active and deprecated decisions + rejected/
-        ├── incidents/          # Failure rules matched by path or error substring
+        ├── incidents/          # Failure-prevention rules matched by path or error substring
+        ├── conflicts/          # Optional project semantic conflicts awaiting agreement
         └── notes/              # Optional long project-specific protocols
 ```
 
 ### Preventing missed records without polluting context
 
-- `decisions/` is pull-only: decisions are never auto-injected by hooks, so err on the side of writing a decision file whenever a choice among options, a method/parameter/scope rule, or an explicit user direction occurs. Split a topic folder when it exceeds 20 files (`labmemo check` warns automatically).
-- `log.md` is searchable: single-shot execution triggers and minor missteps stay as one line in `log.md`, and `labmemo search` searches `log.md` alongside concepts and bookshelf pages so nothing is lost.
-- `projects/<name>/index.md`: edit the prose sections (`Purpose and Conclusion`, `Current State`, `Open Work`, `Sources and Links`) directly in place. Keep `## Contents` managed by labmemo; `record` and `check --reindex` refresh the `## Contents` block while preserving other `##` sections.
-- Unverified vs human-reviewed: OKF `generated` and `verified` fields separate agent drafts from human-confirmed records. Commands default to `--by agent` (`unverified`); pass `--verified` when the user confirms a record, or confirm any concept later with `labmemo verify <ref>` (`labmemo shelf verify <ref>` for bookshelf items).
+- `decisions/` is pull-only: decision contents are never auto-injected by hooks, so err on the side of writing a decision file whenever a choice among options, a method/parameter/scope rule, or an explicit user direction occurs. Split a topic folder when it exceeds 20 files (`labmemo check` warns automatically).
+- `log.md` is searchable: one-off go-aheads (for example, "run it") and minor missteps stay as one line in `log.md` (via `labmemo record log`, or `* **Kind**: ...` bullets), and `labmemo search` searches `log.md` alongside records and bookshelf pages so nothing is lost.
+- `projects/<name>/index.md`: overwrite the prose sections (`Purpose and Conclusion`, `Current State`, `Open Work`, `Sources and Links`) in place with the latest state. Keep `## Contents` managed by labmemo; `record` and `check --reindex` refresh `## Contents` while preserving other `##` sections.
+- Unverified vs human-reviewed: OKF `generated` and `verified` fields separate agent drafts from human-confirmed records. Record commands (`decide`, `reject`, `rule`, `shelf add`) default to `unverified` (`record decide` also defaults to `--by agent`); pass `--verified` when the user confirms a record, or confirm any record later with `labmemo verify <ref>` (`labmemo shelf verify <ref>` for bookshelf items).
 
 ## 4. Bookshelf workflow
 
 ```bash
 labmemo shelf add ~/papers/best2005.pdf --topic path-sampling --type paper \
   --title "Best & Hummer 2005" \
-  --summary "Committor distribution test for reaction coordinates." \
+  --summary "Evaluating reaction coordinates via transition-path probability p(TP|r)." \
   --doi 10.1073/pnas.0408098102
-labmemo shelf search "committor"
+labmemo shelf search "transition path"
 labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 ```
 
-Pass `--external-only` when large PDFs or slide decks live outside Git and should be referenced rather than copied into the bundle. Custom categories work directly via `--type grant`, `--type protocol`, and similar slugs.
+Pass `--external-only` when large PDFs or slide decks live outside Git: `labmemo` still writes the four-section Markdown summary and extracted `pages.txt`, while referencing the external file instead of copying it into the bundle. Custom categories work directly via `--type grant`, `--type protocol`, and similar slugs. Nested topics (such as `--topic catalyst-study/kinetics`) work out of the box.
 
 ## 5. Optional minimal hooks
 
-labmemo works completely pull-first without hooks. To enable the minimal read-only hook (constraints on start and compaction, verbatim user prompt restoration after compaction, and one-line warnings on matching edited files or errors—never blocking commands), add the snippet for your client.
+`labmemo` works without hooks; agents search on demand via the CLI. To enable the minimal hook (never modifies bundle files and never blocks commands; restores constraints and recent redacted prompts saved in local state after compaction, and surfaces one-line warnings on matching edited files or errors), configure your client below.
 
 ### Claude Code (`~/.claude/settings.json`)
 
@@ -142,7 +148,7 @@ labmemo works completely pull-first without hooks. To enable the minimal read-on
 
 ### Codex CLI (`~/.codex/hooks.json`)
 
-When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`. For standalone setup in `~/.codex/hooks.json`, call `labmemo hook codex` directly across the three supported events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`):
+When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`. For standalone setup in `~/.codex/hooks.json`, call `labmemo hook codex` directly across the three supported events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`; Codex CLI does not emit `PostToolUseFailure`, so tool-error warnings apply to Claude Code and Antigravity):
 
 ```json
 {
@@ -156,24 +162,14 @@ When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`.
 
 ### Antigravity (`agy`)
 
-Pipe Antigravity's `SessionStart`, `PreInvocation`, `PreToolUse`, and `PostToolUse` event JSON on stdin to `labmemo hook agy`. `labmemo hook agy` queues `PreToolUse` / `PostToolUse` warnings for the next `PreInvocation`, detects `CHECKPOINT` compaction in `transcriptPath`, and emits `injectSteps` JSON. See the [reference](reference.md) for the stdin JSON fields and character caps.
+Register `labmemo hook agy` in your Antigravity hook config for `SessionStart`, `PreInvocation`, `PreToolUse`, and `PostToolUse` (piping each event JSON on stdin). `labmemo hook agy` queues `PreToolUse` / `PostToolUse` warnings for the next `PreInvocation`, detects `CHECKPOINT` compaction in `transcriptPath`, and emits `injectSteps` JSON. See the [Reference](reference.md) for the stdin JSON fields and character caps.
 
-## 6. Migrating from labmemo v0.1 / v0.2
-
-Migration reads the legacy directory strictly read-only and writes into an OKF v0.3 bundle:
-
-```bash
-labmemo migrate ~/work/legacy-project --to ~/.labmemo --project legacy-project \
-  --bookshelf ~/legacy-bookshelf --dry-run
-labmemo migrate ~/work/legacy-project --to ~/.labmemo --project legacy-project \
-  --bookshelf ~/legacy-bookshelf
-labmemo check
-```
-
-## 7. Maintenance and uninstall
+## 6. Maintenance and uninstall
 
 ```bash
 labmemo check --tidy           # preview monthly log archiving
 labmemo check --tidy --apply   # move prior months from log.md to log/YYYY-MM.md
 pip uninstall labmemo          # Markdown bundles remain intact as plain files
 ```
+
+After uninstalling, remove any `labmemo hook ...` entries from your client hook configuration and delete the `SKILL.md` symlink so sessions do not invoke a missing command.

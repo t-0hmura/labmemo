@@ -958,7 +958,11 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="labmemo", description=CLI_DESCRIPTION)
     p.add_argument("--version", action="version", version=f"labmemo {__version__}")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(
+        dest="cmd",
+        required=True,
+        metavar="{init,skill-path,project,bundle,record,verify,map,status,search,show,for-path,shelf,check,hook}",
+    )
 
     # 1. init / project / bundle
     p_init = sub.add_parser("init", help="Initialize an OKF v0.3 memory bundle (default ~/.labmemo/)")
@@ -1011,7 +1015,7 @@ def build_parser() -> argparse.ArgumentParser:
     br.set_defaults(func=_cmd_bundle)
 
     # 2. record
-    p_rec = sub.add_parser("record", help="Record decisions, rejections, rules, incidents, notes, or log lines")
+    p_rec = sub.add_parser("record", help="Record decisions, rejections, rules, incidents, notes, conflicts, or log lines")
     sp_rec = p_rec.add_subparsers(dest="record_cmd", required=True)
 
     rd = sp_rec.add_parser("decide", help="Record a decision in decisions/<topic>/<slug>.md")
@@ -1209,7 +1213,7 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("--json", action="store_true")
     pc.set_defaults(func=_cmd_check)
 
-    pmig = sub.add_parser("migrate", help="Non-destructively migrate legacy labmemo records into an OKF v0.3 bundle")
+    pmig = sub.add_parser("migrate")
     pmig.add_argument("old_root")
     pmig.add_argument("--to", default="", help="Destination OKF bundle directory (default: ~/.labmemo/)")
     pmig.add_argument("--project", default="")
