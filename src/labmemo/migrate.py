@@ -57,16 +57,46 @@ def _copy_shared_file(src: Path, dst: Path) -> None:
 
 def _extract_quote(rest: str) -> tuple[str, str, str]:
     """Return (title_hint, body, quote) from a legacy DECISIONS.md line payload."""
-    text = rest.strip()
+    raw = rest.strip()
+    cleaned_raw = re.sub(r"^·\s*(?:決定\s*·\s*)?", "", raw).strip()
+    cleaned_raw = re.sub(r"^D\d+(?:[・,、\s]+D\d+)*\s*を置き換え[:：。.]?\s*", "", cleaned_raw).strip()
+
+    text = cleaned_raw
     quote = ""
-    if m_q := re.search(r"·\s*(「.*」|質問への回答.*|質問への答え.*|\"[^\"]+\")\s*$", text):
-        quote = m_q.group(1).strip()
-        text = text[: m_q.start()].strip()
-    elif m_q2 := re.search(r"(「[^」]+」(?:\s*[「（(].*)?)\s*$", text):
-        quote = m_q2.group(1).strip()
-        text = text[: m_q2.start()].strip()
-    text = re.sub(r"^·\s*(?:決定\s*·\s*)?", "", text).strip()
-    text = re.sub(r"^D\d+(?:[・,、\s]+D\d+)*\s*を置き換え[:：]?\s*", "", text).strip()
+    # Case 1: trailing attribution after the last ` · ` separator, only when non-empty body precedes it.
+    sep_matches = list(re.finditer(r"\s*·\s+", text))
+    for m_sep in reversed(sep_matches):
+        lhs = text[: m_sep.start()].strip()
+        rhs = text[m_sep.end() :].strip()
+        if lhs and lhs not in {"。", ".", "、", "：", ":"} and re.match(
+            r'^(?:「|質問への回答|質問への答え|大村さん|ユーザー|"[^"]+")', rhs
+        ):
+            text = lhs
+            quote = rhs
+            break
+
+    # Case 2: leading user quotes followed by decision body (`「...」。決定本文`).
+    if not quote:
+        m_lead = re.match(r'^((?:「[^」]+」\s*)+)[。.]\s*(.+)$', text)
+        if m_lead:
+            cand_body = m_lead.group(2).strip()
+            if len(cand_body) >= 4 and not cand_body.startswith("」"):
+                quote = m_lead.group(1).strip()
+                text = cand_body
+
+    # Case 3: trailing single quote with optional parenthetical note, only when meaningful body precedes it.
+    if not quote:
+        m_trail = re.search(r'(?:^|\s|。)(「[^」]+」(?:\s*[（(][^）)]+[）)])?)\s*$', text)
+        if m_trail:
+            lhs = text[: m_trail.start()].strip()
+            if len(lhs) >= 8:
+                quote = m_trail.group(1).strip()
+                text = lhs
+
+    if not text or text in {"。", ".", "、", "：", ":"}:
+        text = cleaned_raw or raw
+        quote = ""
+
     title = ""
     if m_t := re.match(r"^【([^】]+)】\s*(.*)$", text):
         title = m_t.group(1).strip()
@@ -76,7 +106,9 @@ def _extract_quote(rest: str) -> tuple[str, str, str]:
         text = m_t2.group(2).strip() or title
     if not title:
         first = re.split(r"(?:。|\.(?:\s|$)|\n)", text, maxsplit=1)[0].strip()
-        title = first[:60].rstrip("、,・ ")
+        title = first.lstrip("「『").rstrip("、,・ 」』")[:60].strip()
+    if not title:
+        title = text.lstrip("「『")[:60].strip()
     return title, text, quote
 
 

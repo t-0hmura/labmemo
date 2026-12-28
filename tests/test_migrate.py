@@ -187,3 +187,30 @@ class TestMigrate(IsolatedTestCase):
             self.assertTrue(idx.search("imidazole phosphate", shelf_only=True, topic="8yh1"))
             self.assertTrue(idx.search("imidazole phosphate", shelf_only=True, topic="8yh1/phosphoryl-transfer"))
             self.assertFalse(idx.search("imidazole phosphate", shelf_only=True, topic="other"))
+
+    def test_extract_quote_preserves_body_and_title_with_leading_quotes(self) -> None:
+        from labmemo.migrate import _extract_quote
+
+        # Leading multiple quotes followed by decision body
+        t1, b1, q1 = _extract_quote(
+            "· 決定 · D116を置き換え。「前段の指摘」「次の指摘」。要点1は新表現とし、並びを拘束→無拘束へ統一する。"
+        )
+        self.assertTrue(t1)
+        self.assertIn("要点1は新表現", b1)
+        self.assertIn("前段の指摘", q1)
+
+        # Quote-led colon definition with trailing quote
+        t2, b2, q2 = _extract_quote(
+            "· 「実行と結果の 2 欄に統一（推奨）」：execution_status と scientific_status に分ける。「重複欄を整理する」"
+        )
+        self.assertTrue(t2)
+        self.assertIn("execution_status", b2)
+        self.assertIn("重複欄を整理する", q2)
+
+        # Standard trailing attribution after middle dot
+        t3, b3, q3 = _extract_quote(
+            "· 【計算条件】PBE0/def2-TZVP を採用する · 「PBE0 で統一しよう」"
+        )
+        self.assertEqual(t3, "計算条件")
+        self.assertEqual(b3, "PBE0/def2-TZVP を採用する")
+        self.assertEqual(q3, "「PBE0 で統一しよう」")
