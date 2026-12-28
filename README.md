@@ -80,7 +80,7 @@ With recent Claude, Codex, or Gemini models, a single prompt can handle both set
 
 > I want to start running agents with `https://github.com/t-0hmura/labmemo`. Organize our past research records by analyzing `<paths to drafts, DOCX/PPTX revisions, minutes, and papers>` together with our Claude, Codex, and Gemini session logs in parallel, and migrate them into `labmemo`.
 
-Original files stay untouched. Imported records start unverified (`generated` only), so review their content and check for private details before sharing. Because records follow the vendor-neutral [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format), your agentic memory stays readable Markdown even if you later move to tools other than `labmemo`.
+Original files stay untouched. Imported records start unverified (`generated` only), so review their content and check for private details before sharing. Because records follow the vendor-neutral [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format), your agentic memory stays readable Markdown even if you later move to tools other than `labmemo`. If you want to inspect and manage records directly, opening `~/.labmemo/` (or a shared bundle) in Obsidian or a similar Markdown app is a convenient option; hidden directories such as `.obsidian/` are ignored by `labmemo` and excluded in `.gitignore`.
 
 ## Usage & Examples
 

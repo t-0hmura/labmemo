@@ -145,7 +145,7 @@ labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "触媒
 
 > `https://github.com/t-0hmura/labmemo` を使用したエージェントの運用を開始したい。これに伴い、これまでの研究記録も整理したいので、`<資料フォルダや DOCX・PPTX のパス>` などの資料と、Claude・Codex・Gemini のセッションログを並列に分析して、`labmemo` に移行しておいて。
 
-元のファイルはそのまま残ります。取り込んだ直後の記録は未確認（`unverified`）状態になるため、共有前に内容と機密の有無を確認してください。ベンダー中立な [Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) の Markdown として整理しておけば、将来 `labmemo` 以外のツールへ移る場合でもそのまま読める Markdown として残ります。
+元のファイルはそのまま残ります。取り込んだ直後の記録は未確認（`unverified`）状態になるため、共有前に内容と機密の有無を確認してください。ベンダー中立な [Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) の Markdown として整理しておけば、将来 `labmemo` 以外のツールへ移る場合でもそのまま読める Markdown として残ります。記録の中身を人間が見て管理したい場合は、Obsidian やそれに類する Markdown ノートアプリで `~/.labmemo/` や共有バンドルを開くのもおすすめです（`.obsidian/` などの隠しディレクトリは `labmemo` が自動除外し、`.gitignore` にも含まれます）。
 
 ### その他の環境・チームでの導入
 

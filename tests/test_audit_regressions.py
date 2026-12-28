@@ -46,7 +46,9 @@ class TestAuditRegressions(IsolatedTestCase):
             idx_mode = stat.S_IMODE((shared / "index.md").stat().st_mode)
             self.assertEqual(idx_mode & 0o044, 0o044)
             self.assertTrue((shared / ".gitignore").is_file())
-            self.assertIn(".labmemo.lock", (shared / ".gitignore").read_text(encoding="utf-8"))
+            gi_txt = (shared / ".gitignore").read_text(encoding="utf-8")
+            self.assertIn(".labmemo.lock", gi_txt)
+            self.assertIn(".obsidian/", gi_txt)
             self.assertTrue((shared / ".gitattributes").is_file())
             self.assertIn("merge=union", (shared / ".gitattributes").read_text(encoding="utf-8"))
 

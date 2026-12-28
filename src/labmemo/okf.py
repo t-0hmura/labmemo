@@ -502,7 +502,7 @@ def init_bundle(bundle_root: Path, *, title: str = "", description: str = "", la
             atomic_write(log_path, f"# Update Log\n\n## {utc_today()}\n* **Creation**: Initialized OKF v0.3 bundle.\n")
         gi_path = bundle_root / ".gitignore"
         if not gi_path.exists():
-            atomic_write(gi_path, ".labmemo.lock\n.tmp-*\n")
+            atomic_write(gi_path, ".labmemo.lock\n.tmp-*\n.obsidian/\n")
         ga_path = bundle_root / ".gitattributes"
         if not ga_path.exists():
             atomic_write(ga_path, "log.md merge=union\n**/log.md merge=union\n")
