@@ -21,7 +21,7 @@ jobs:
           python-version: '3.12'
       - name: Build the wheel and the source distribution
         run: |
-          python -m pip install build
+          python -m pip install build PyYAML
           python scripts/verify.py --pin-readme-links
           python -m build
       - name: Compare the release tag with the version and install both artifacts outside the tree

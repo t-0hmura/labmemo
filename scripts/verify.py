@@ -165,17 +165,20 @@ def run_isolated_tests_and_bench(errors: list[str]) -> None:
 def pin_readme_links() -> None:
     ver = tomllib.loads(_read(REPO_ROOT, "pyproject.toml"))["project"]["version"]
     tag = f"v{ver}"
-    base = f"https://github.com/t-0hmura/labmemo/blob/{tag}/"
+    blob_base = f"https://github.com/t-0hmura/labmemo/blob/{tag}/"
+    raw_base = f"https://raw.githubusercontent.com/t-0hmura/labmemo/{tag}/"
     p = os.path.join(REPO_ROOT, "README.md")
     text = _read(p)
 
     def _sub(m: re.Match[str]) -> str:
-        target = m.group(1)
-        if not target or "://" in target or target.startswith("#"):
+        target = m.group(1) or m.group(2) or ""
+        if not target or "://" in target or target.startswith(("#", "mailto:")):
             return m.group(0)
-        return m.group(0).replace(f"({target})", f"({base}{target})")
+        if m.group(2):
+            return m.group(0).replace(f'src="{target}"', f'src="{raw_base}{target}"')
+        return m.group(0).replace(f"({target})", f"({blob_base}{target})")
 
-    updated = re.sub(r"\]\(([^)\s]+)\)", _sub, text)
+    updated = LINK_RE.sub(_sub, text)
     with open(p, "w", encoding="utf-8") as fh:
         fh.write(updated)
 
