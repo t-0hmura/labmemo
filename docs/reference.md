@@ -8,18 +8,22 @@ All commands except `hook` support `--json` for machine-readable output.
 
 ### Setup and structure
 - `labmemo init [DIR] [--name NAME] [--title TITLE] [--description DESC] [--language en|ja] [--no-register]`
-  Initialize an OKF v0.3 bundle (default `~/.labmemo/`).
+  Initialize an OKF v0.3 bundle (default `~/.labmemo/`), including `.gitignore` and `.gitattributes`.
+- `labmemo skill-path`
+  Print the installed path of the bundled `SKILL.md`.
 - `labmemo project add <name> [--dir PATH] [--alias ALIAS ...] [--purpose TEXT] [--bundle BUNDLE]`
-  Create `projects/<name>/` (`index.md`, `rules/constraints.md`, `decisions/`, `incidents/`, `log.md`) and bind its working directory.
+  Create `projects/<name>/` (`index.md`, `rules/constraints.md`, `decisions/`, `incidents/`, `log.md`) and bind its working directory in `~/.config/labmemo/config.json`. If the project already exists in the bundle, only the local binding is updated (works with `--readonly` bundles).
 - `labmemo project list` / `labmemo project remove <name>`
   List or unregister project bindings without deleting Markdown files.
 - `labmemo bundle add <path> [--name NAME] [--readonly]` / `labmemo bundle list` / `labmemo bundle remove <name>`
   Manage additional OKF v0.3 bundles such as shared laboratory repositories.
 
+When two bundles contain a project of the same name, disambiguate with `--bundle BUNDLE` or `<bundle>/<project>` (for example, `chem-lab/solubility-qsar`).
+
 ### Record
-- `labmemo record decide <project> <decision> [quote] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF ...] [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG ...] [--by agent|user] [--verified]`
-  Write `decisions/<topic>/<slug>.md`, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records.
-- `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--reopen-when TEXT] [--tags TAG ...] [--verified]`
+- `labmemo record decide <project> <decision> [quote] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF ...] [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG ...] [--bundle BUNDLE] [--by agent|user] [--verified]`
+  Write `decisions/<topic>/<slug>.md` (defaults to `--by agent`, `unverified` unless `--verified` is passed), normalize `--depends` to bundle-root paths, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records.
+- `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG ...] [--bundle BUNDLE] [--verified]`
   Write `decisions/rejected/<slug>.md`.
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
   Append one invariant constraint bullet to `projects/<project>/rules/constraints.md` (or shared `rules/<topic>.md`).
@@ -29,15 +33,17 @@ All commands except `hook` support `--json` for machine-readable output.
   Write cross-project know-how under root `notes/` or project protocol notes under `projects/<project>/notes/`.
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   Append one newest-first bullet to `log.md`.
-- `labmemo record retract <project> <ref> <reason>`
+- `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   Mark a concept `status: deprecated` with `x-labmemo-retracted-reason` without deleting it.
+- `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
+  Mark any concept human-reviewed (`verified: {by: human:<user>, at: ...}`).
 
 ### Recall (pull-first)
 - `labmemo map` — overview of configured bundles, projects, record counts, and directory bindings.
-- `labmemo status [project]` — show `projects/<name>/index.md`, `rules/constraints.md`, and recent `log.md` items.
+- `labmemo status [project]` — show `projects/<name>/index.md`, `rules/constraints.md` body, and recent `log.md` items.
 - `labmemo search <query> [--project P] [--bundle B] [--type T ...] [--include-deprecated] [--no-logs] [--limit N]` — cross-bundle SQLite FTS5 search over concepts, bookshelf `pages.txt`, and `log.md` (two-line staged results).
-- `labmemo show <ref>` — display full record, trust tier, outgoing references, and incoming dependents.
-- `labmemo for-path <path> [--error TEXT] [--bundle B]` — list active incident prevention rules matching a path or error substring.
+- `labmemo show <ref>` — display full record, trust tier, outgoing references, and incoming dependents; also accepts `<path>:<line>` returned by log search hits.
+- `labmemo for-path <path> [--error TEXT] [--project P] [--bundle B]` — list active incident prevention rules matching a path or error substring.
 
 ### Bookshelf
 - `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG ...] [--external-only] [--verified] [--bundle B]`
@@ -46,34 +52,41 @@ All commands except `hook` support `--json` for machine-readable output.
 - `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — add human `verified` metadata after reading the original document.
 
 ### Check, migrate, and hook
-- `labmemo check [--bundle B] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — validate OKF v0.3 rules, links, deprecated premises, topic folder sizes (> 20), refresh SQLite cache, and optionally archive prior months of `log.md` to `log/YYYY-MM.md`.
-- `labmemo migrate <old_root> [--to DIR] [--project NAME] [--bookshelf DIR] [--knowledge DIR] [--copy-assets] [--language en|ja] [--dry-run]` — read-only migration from legacy `AGENTS.md`, `DECISIONS.md`, `LOG.md`, `bookshelf`, and `knowledge`.
-- `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude] [--cwd DIR]` — run the minimal read-only hook (always exits 0).
+- `labmemo check [--bundle B] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — validate OKF v0.3 rules, root `okf_version`, relative links and `sources`, deprecated premises, topic folder sizes (> 20), refresh SQLite cache, and optionally archive prior months of `log.md` to `log/YYYY-MM.md`.
+- `labmemo migrate <old_root> [--to DIR] [--project NAME] [--bookshelf DIR] [--knowledge DIR] [--copy-assets] [--language en|ja] [--register] [--dry-run]` — read-only migration from legacy `AGENTS.md`, `DECISIONS.md`, `LOG.md`, `bookshelf`, and `knowledge`.
+- `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude] [--cwd DIR]` — run the minimal read-only hook (exits 0 on valid events; exits non-zero on unknown events or invalid flags).
 
 ## 2. OKF v0.3 schema and `x-labmemo-*` extensions
 
 Standard OKF v0.3 fields used: `okf_version` (root `index.md` only), `type` (required on concepts), `title`, `description`, `resource`, `tags`, `status` (`draft` | `stable` | `deprecated`), `superseded_by`, `stale_after`, `generated`, `verified`, `sources`.
 
-Optional labmemo extension keys (6 keys):
+Optional labmemo extension keys (6 keys; `x-labmemo-retracted-reason` is added automatically by `record retract`):
 
 | Key | Used on | Purpose |
 |---|---|---|
-| `x-labmemo-quote` | `Decision`, `Rule`, `Rejected` | Exact user words |
-| `x-labmemo-depends` | `Decision`, `Rule` | Relative or bundle-root paths to prerequisite concepts |
+| `x-labmemo-quote` | `Decision`, `Rejected` | Exact user words (`record rule` stores inline quotes inside `constraints.md`) |
+| `x-labmemo-depends` | `Decision` | Bundle-root `/...` paths to prerequisite concepts |
 | `x-labmemo-reopen-when` | `Decision`, `Rejected` | Conditions for revisiting the decision or rejection |
-| `x-labmemo-on` | `Incident`, `Rule` | File path or glob patterns for `pretool` warnings |
-| `x-labmemo-rule` | `Incident`, `Rule` | One-line prevention rule emitted by hooks |
+| `x-labmemo-on` | `Incident` | File path or glob patterns for `pretool` warnings |
+| `x-labmemo-rule` | `Incident` | One-line prevention rule emitted by hooks |
 | `x-labmemo-error` | `Incident` | Error substring matched by `posttool` hook |
 
-## 3. Minimal hook limits
+## 3. Minimal hook limits and stdin JSON
 
 | Event | Stdout content | Character cap |
 |---|---|---|
 | `prompt` | None (silently appends redacted prompt to state dir for compaction recovery) | `0` |
-| `start` (`startup` / `resume`) | Active project `rules/constraints.md` + `index.md` path | `1,200` |
+| `start` (`startup` / `resume`) | Active project `rules/constraints.md` + shared `rules/*.md` across configured bundles + `index.md` path | `1,200` |
 | `start` (`compact`) | Constraints (<= 1,200) + verbatim pre-compaction user prompts (<= 1,600) | `2,800` |
-| `pretool` | Up to 3 matching incident rules for edited `file_path` / `path` (no shell parsing, never blocks) | `500` |
+| `pretool` | Up to 3 matching incident rules for edited `file_path` / `path` within active project and shared rules (no shell parsing, never blocks) | `500` |
 | `posttool` | Up to 2 matching incident rules on tool error output | `400` |
+
+Hook stdin JSON fields read by `labmemo hook`:
+- Client wrappers (`claude`, `codex`, `agy`) dispatch by `hook_event_name` or `event` (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`).
+- `start`: `cwd`, `source` or `reason` (`compact` restores saved prompts), `session_id` (falls back to a hash of `cwd`).
+- `prompt`: `cwd`, `session_id`, and `prompt` (or `user_prompt` / `message`).
+- `pretool`: `cwd` and `tool_input.{file_path|path|target_file|TargetFile|Path|notebook_path|AbsolutePath}` (or top-level equivalents).
+- `posttool`: `cwd` and `error` / `stderr` / `tool_response.{exit_code,is_error,error,stderr,output,stdout}`.
 
 ## 4. Configuration and environment variables
 

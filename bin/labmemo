@@ -1,34 +1,24 @@
 #!/bin/sh
 
-# A hook call (`hook` as the first word after the global options) never fails the client: it exits 0 quietly.
-# With `--dry-run` a person or an agent reads the result, so it runs as an ordinary command.
+# A valid client hook call (`labmemo hook <start|prompt|pretool|posttool|claude|codex|agy>`)
+# never fails the client: it exits 0 quietly if Python or a bundle is unavailable.
 is_hook=
-skip=
-for arg in "$@"; do
-    if [ -n "$skip" ]; then
-        skip=
-        continue
-    fi
-    if [ -n "$is_hook" ]; then
-        case "$arg" in
-            --dry*)
-                is_hook=
-                break
-                ;;
-        esac
-        continue
-    fi
-    case "$arg" in
-        --config | --space) skip=1 ;;
-        --config=* | --space=*) ;;
-        hook) is_hook=1 ;;
-        *) break ;;
+if [ "${1:-}" = "hook" ]; then
+    case "${2:-}" in
+        start | prompt | pretool | posttool | claude | codex | agy)
+            is_hook=1
+            for arg in "$@"; do
+                case "$arg" in
+                    -h | --help) is_hook= ; break ;;
+                esac
+            done
+            ;;
     esac
-done
+fi
 
-# LABMEMO_PYTHON names the interpreter when none of the usual names is Python 3.11 or later.
+# LABMEMO_PYTHON names the interpreter when none of the usual names is Python 3.11+ with PyYAML.
 for python in ${LABMEMO_PYTHON:+"$LABMEMO_PYTHON"} python3 python3.15 python3.14 python3.13 python3.12 python3.11; do
-    if "$python" -I -S -c 'import sys; sys.exit(sys.version_info < (3, 11))' </dev/null >/dev/null 2>&1; then
+    if "$python" -c 'import sys, yaml; sys.exit(sys.version_info < (3, 11))' </dev/null >/dev/null 2>&1; then
         case "$0" in
             */*) launcher_dir=${0%/*} ;;
             *) launcher_dir=. ;;
@@ -46,5 +36,5 @@ for python in ${LABMEMO_PYTHON:+"$LABMEMO_PYTHON"} python3 python3.15 python3.14
 done
 
 [ -n "$is_hook" ] && exit 0
-printf '%s\n' 'labmemo: Python 3.11 or later was not found. Put it on PATH or set LABMEMO_PYTHON to its path.' >&2
+printf '%s\n' 'labmemo: Python 3.11+ with PyYAML was not found. Put it on PATH or set LABMEMO_PYTHON to its path.' >&2
 exit 1

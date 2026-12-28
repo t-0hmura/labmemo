@@ -20,6 +20,21 @@ labmemo check
 
 既定では `~/.labmemo/` にバンドルを作成します。環境変数 `LABMEMO_HOME` または `labmemo init DIR` で任意のフォルダや Git リポジトリを指定できます。
 
+### エージェントへのスキル登録
+
+`pip install` で同梱される `SKILL.md` のパスは `labmemo skill-path` で取得できます。利用するエージェントのスキルフォルダへリンクを貼るか、リポジトリ同梱の `.claude-plugin/`・`.codex-plugin/` をプラグインとして導入します。
+
+```bash
+# Claude Code
+mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md
+
+# Codex CLI
+mkdir -p ~/.agents/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md
+
+# Antigravity (agy) — 利用環境のスキルフォルダへリンク
+mkdir -p ~/.gemini/antigravity/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/antigravity/skills/labmemo/SKILL.md
+```
+
 ## 2. チーム共有と閲覧境界の考え方
 
 研究室やチームでは、共有 Git リポジトリや共有ディレクトリに OKF v0.3 バンドルを置いて共有します。
@@ -32,7 +47,12 @@ labmemo init ~/shared/chem-lab-memory --title "chem-lab memory" --language ja --
 labmemo bundle add ~/shared/chem-lab-memory --name chem-lab
 # PR 経由で更新したい場合は読み取り専用で登録
 labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
+
+# 既存の共有プロジェクトへ自分の作業ディレクトリを紐づけ（ローカルの config.json のみ更新、--readonly でも動作）
+labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 ```
+
+`labmemo init` は Git 運用向けに `.gitignore`（`.labmemo.lock`・`.tmp-*` 除外）と `.gitattributes`（`log.md merge=union`）を生成し、共有ファイルには `0600` を強制せず環境の `umask` を保ちます。個人の作業ディレクトリパスは各メンバーの `~/.config/labmemo/config.json` にだけ保存され、共有の `index.md` には書き込まれません。並列 PR のマージ後は `labmemo check --reindex` で各 `index.md` の一覧と件数を再生成できます。
 
 閲覧の分離は OS の権限・別ディレクトリ・別マシン・クライアント側の設定に委ねます。labmemo は `~/.config/labmemo/config.json` に登録されたバンドル（または作業ディレクトリ配下と `~/.labmemo/`）だけを読みます。外部モデルや別メンバーから隔離したい案件は別ディレクトリにバンドルを分け、その環境の設定に載せないことで分離します。
 
@@ -60,7 +80,8 @@ labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
 
 - `decisions/` は Pull 専用：hook で自動注入されないため、迷ったときは `decisions/` に書く側に倒します。複数案からの選択・手法やパラメータの固定・ユーザーの方針指定は必ず記録し、1 話題が 20 件を超えたらサブフォルダへ分割します（`labmemo check` が通知します）。
 - `log.md` も全文検索対象：単発の実行合図や軽微な操作ミスは `log.md` の 1 行に留めます。`labmemo search` は `log.md` も含めて横断検索するため情報が消えません。
-- 未確認と人間確認済みの区別：OKF の `generated` と `verified` により、AI の下書きや原本未読の本棚項目は `unverified` として区別されます。原本を確認したら `labmemo shelf verify` で確定します。
+- `projects/<name>/index.md` の編集規則：「目的と結論」「現在の状態」「残課題」「正本・関連リンク」は現在形へ直接上書き編集します。`## 目次`（または `## Contents`）の節だけは `record`・`check --reindex` 時に自動更新されます（他の `##` 節は保持されます）。
+- 未確認と人間確認済みの区別：OKF の `generated` と `verified` により、AI の下書きや原本未読の本棚項目は `unverified` として区別されます。記録コマンドは既定で `--by agent`（未確認）で書き込み、人間が確認したときに `--verified` を付けるか、後から `labmemo verify <ref>`（本棚は `labmemo shelf verify <ref>`）で確定します。
 
 ## 4. 本棚の使い方
 
@@ -94,7 +115,22 @@ hook を登録しなくても CLI だけで運用できます。圧縮後の制�
 
 ### Codex CLI（`~/.codex/hooks.json`）
 
-同梱の `hooks/codex.json` を使うか、`SessionStart`・`UserPromptSubmit`・`PreToolUse`（`apply_patch|edit_file|write_file`）から `labmemo hook codex` を呼び出します。
+`.codex-plugin/` 経由で導入した場合は同梱の `hooks/codex.json` が読み込まれます。`~/.codex/hooks.json` へ直接書く場合は `labmemo hook codex` を指定します。
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 2800 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 0 }] }],
+    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex" }] }],
+    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex" }] }]
+  }
+}
+```
+
+### Antigravity（`agy`）
+
+Antigravity の hook 設定から各イベント JSON を標準入力経由で `labmemo hook agy`（または個別に `labmemo hook start`・`prompt`・`pretool`・`posttool`）へ渡します。受け取る標準入力 JSON の仕様と出力上限は[参照資料](reference.ja.md)を参照してください。
 
 ## 6. 旧形式（v0.1 / v0.2）からの非破壊移行
 

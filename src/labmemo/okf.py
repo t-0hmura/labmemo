@@ -286,7 +286,14 @@ def format_decision_body(
     return "\n\n".join(parts)
 
 
-def format_rejected_body(proposal: str, reason: str, *, reopen_when: str = "", language: str = "en") -> str:
+def format_rejected_body(
+    proposal: str,
+    reason: str,
+    *,
+    reopen_when: str = "",
+    quote: str = "",
+    language: str = "en",
+) -> str:
     is_ja = language.startswith("ja")
     parts = [
         f"# {'却下した案' if is_ja else 'Rejected Proposal'}\n\n{proposal.strip()}",
@@ -294,6 +301,9 @@ def format_rejected_body(proposal: str, reason: str, *, reopen_when: str = "", l
     ]
     if reopen_when:
         parts.append(f"# {'再検討条件' if is_ja else 'Reopen When'}\n\n{reopen_when.strip()}")
+    if quote:
+        quoted = "\n".join(f"> {ln}" for ln in split_lines(quote.strip()))
+        parts.append(f"# {'ユーザーの言葉' if is_ja else 'User Words'}\n\n{quoted}")
     return "\n\n".join(parts)
 
 
@@ -347,6 +357,12 @@ def init_bundle(bundle_root: Path, *, title: str = "", description: str = "", la
         log_path = bundle_root / "log.md"
         if not log_path.exists():
             atomic_write(log_path, f"# Update Log\n\n## {utc_today()}\n* **Creation**: Initialized OKF v0.3 bundle.\n")
+        gi_path = bundle_root / ".gitignore"
+        if not gi_path.exists():
+            atomic_write(gi_path, ".labmemo.lock\n.tmp-*\n")
+        ga_path = bundle_root / ".gitattributes"
+        if not ga_path.exists():
+            atomic_write(ga_path, "log.md merge=union\n**/log.md merge=union\n")
         regenerate_indexes(bundle_root, language=language)
     return bundle_root
 
@@ -372,7 +388,7 @@ def init_project(
                     f"## 目的と結論\n\n{purpose or '目的を 2〜4 文で記載する。'}\n\n"
                     "## 現在の状態\n\n- 初期登録済み。\n\n"
                     "## 残課題\n\n"
-                    f"## 正本・関連リンク\n\n{f'- 作業ディレクトリ：`{repo_link}`' if repo_link else ''}\n\n"
+                    f"## 正本・関連リンク\n\n{f'- リポジトリ：{repo_link}' if repo_link else ''}\n\n"
                     "## 目次\n\n* [制約](rules/constraints.md)\n* [決定と却下](decisions/index.md)\n* [失敗記録](incidents/index.md)\n* [更新履歴](log.md)\n"
                 )
             else:
@@ -381,7 +397,7 @@ def init_project(
                     f"## Purpose and Conclusion\n\n{purpose or 'Describe the goal and current conclusion in 2-4 sentences.'}\n\n"
                     "## Current State\n\n- Initialized.\n\n"
                     "## Open Work\n\n"
-                    f"## Sources and Links\n\n{f'- Working directory: `{repo_link}`' if repo_link else ''}\n\n"
+                    f"## Sources and Links\n\n{f'- Repository: {repo_link}' if repo_link else ''}\n\n"
                     "## Contents\n\n* [Constraints](rules/constraints.md)\n* [Decisions](decisions/index.md)\n* [Incidents](incidents/index.md)\n* [Update Log](log.md)\n"
                 )
             atomic_write(idx, body)
@@ -611,6 +627,21 @@ def _target_dir_for(bundle_root: Path, project: str, concept_type: str, topic: s
     return base / slugify(topic, fallback="topic", max_len=36) if topic else base
 
 
+def normalize_depends(bundle_root: Path, depends: list[str] | None, *, project: str = "") -> list[str]:
+    """Normalize local concept references to bundle-root `/path.md` paths (validating existence)."""
+    out: list[str] = []
+    for raw in depends or []:
+        s = raw.strip()
+        if not s:
+            continue
+        if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", s):
+            out.append(s)
+            continue
+        resolved = resolve_target_concept(bundle_root, s, project=project)
+        out.append("/" + resolved.relative_to(bundle_root).as_posix())
+    return list(dict.fromkeys(out))
+
+
 def write_concept(
     bundle_root: Path,
     *,
@@ -647,6 +678,7 @@ def write_concept(
     if project and not (bundle_root / "projects" / project / "index.md").exists():
         init_project(bundle_root, project, language=language)
 
+    norm_depends = normalize_depends(bundle_root, depends, project=project) if depends else []
     target_dir = _target_dir_for(bundle_root, project, concept_type, topic, shelf=shelf)
     file_slug = slugify(slug or title, fallback=concept_type.lower(), max_len=48)
     now_iso = utc_now_iso()
@@ -671,8 +703,8 @@ def write_concept(
         fm["sources"] = sources
     if quote:
         fm["x-labmemo-quote"] = quote.strip()
-    if depends:
-        fm["x-labmemo-depends"] = depends
+    if norm_depends:
+        fm["x-labmemo-depends"] = norm_depends
     if reopen_when:
         fm["x-labmemo-reopen-when"] = reopen_when.strip()
     if on_paths:
@@ -683,11 +715,11 @@ def write_concept(
         fm["x-labmemo-error"] = error_substr.strip()
 
     with locked_bundle(bundle_root):
+        old_path = resolve_target_concept(bundle_root, supersedes, project=project) if supersedes else None
         target_dir.mkdir(parents=True, exist_ok=True)
         out_path = _unique_path(target_dir, file_slug)
         atomic_write(out_path, dump_frontmatter(fm, body))
-        if supersedes:
-            old_path = resolve_target_concept(bundle_root, supersedes, project=project)
+        if old_path is not None:
             old_fm, old_body, err = split_frontmatter(old_path.read_text(encoding="utf-8"))
             if err or not old_fm:
                 raise ConfigError(f"Cannot supersede malformed concept {old_path}: {err}")
@@ -830,8 +862,13 @@ def regenerate_indexes(bundle_root: Path, *, language: str = "en") -> int:
                 "* [Update Log](log.md)",
             ]
         )
-        toc_re = re.compile(r"(?ms)^##\s+(?:目次|Contents)\b.*$")
-        new_pbody = toc_re.sub("\n".join(toc), pbody) if toc_re.search(pbody) else pbody.rstrip() + "\n\n" + "\n".join(toc)
+        toc_re = re.compile(r"(?ms)^##\s+(?:目次|Contents)\b.*?(?=^##\s|\Z)")
+        if m_toc := toc_re.search(pbody):
+            trailing = pbody[m_toc.end() :]
+            replacement = "\n".join(toc) + ("\n\n" if trailing.strip() else "\n")
+            new_pbody = pbody[: m_toc.start()] + replacement + trailing
+        else:
+            new_pbody = pbody.rstrip() + "\n\n" + "\n".join(toc)
         atomic_write(pidx, new_pbody.rstrip() + "\n")
         updated += 1
 
@@ -913,8 +950,11 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20) -> dict[str
             indexes += 1
             if p.parent != bundle_root and fm is not None:
                 errors.append(f"{rel.as_posix()}: subdirectory index.md must not have frontmatter (OKF §8)")
-            if p.parent == bundle_root and fm is not None and "okf_version" in fm and not isinstance(fm["okf_version"], str):
-                errors.append(f"{rel.as_posix()}: okf_version must be a quoted string (OKF §4)")
+            if p.parent == bundle_root:
+                if fm is None or "okf_version" not in fm:
+                    errors.append(f"{rel.as_posix()}: root index.md missing required okf_version (OKF §8.1)")
+                elif not isinstance(fm["okf_version"], str):
+                    errors.append(f"{rel.as_posix()}: okf_version must be a quoted string (OKF §4)")
             continue
         if p.name == "log.md":
             logs += 1
@@ -942,9 +982,17 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20) -> dict[str
                 errors.append(f"{doc.rel_path}: generated missing required key 'by'")
             if fm["generated"].get("at") and parse_timestamp(fm["generated"]["at"]) is None:
                 errors.append(f"{doc.rel_path}: invalid RFC 3339 generated.at")
+        src_targets = [
+            ("source", str(s.get("resource") or "").strip())
+            for s in doc.sources
+            if str(s.get("resource") or "").strip() and not Path(str(s.get("resource") or "").strip()).is_absolute()
+        ]
+        if doc.resource and not Path(doc.resource).is_absolute():
+            src_targets.append(("resource", doc.resource))
         targets = (
             ([("superseded_by", doc.superseded_by)] if doc.superseded_by else [])
             + [("depends", d) for d in doc.depends]
+            + src_targets
             + [("link", lk) for lk in doc.links]
         )
         for field_name, target in targets:

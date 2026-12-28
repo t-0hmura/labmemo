@@ -20,6 +20,21 @@ labmemo check
 
 By default, `labmemo init` creates `~/.labmemo/`. Set `LABMEMO_HOME` or pass any directory to `labmemo init DIR` to use a visible folder or a Git repository instead.
 
+### Registering the skill with your agent
+
+`pip install` places `SKILL.md` inside the Python environment (`labmemo skill-path` prints its path). Link it into your agent's skills directory (or install this repository as a Claude Code / Codex plugin using `.claude-plugin/` or `.codex-plugin/`):
+
+```bash
+# Claude Code
+mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md
+
+# Codex CLI
+mkdir -p ~/.agents/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md
+
+# Antigravity (agy) — link into your configured skills directory
+mkdir -p ~/.gemini/antigravity/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/antigravity/skills/labmemo/SKILL.md
+```
+
 ## 2. Team sharing and access boundaries
 
 Share records across a laboratory or team by keeping an OKF v0.3 bundle in a Git repository or shared directory:
@@ -32,7 +47,12 @@ labmemo init ~/shared/chem-lab-memory --title "chem-lab memory" --no-register
 labmemo bundle add ~/shared/chem-lab-memory --name chem-lab
 # Or mount read-only when members propose changes through pull requests
 labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
+
+# Bind your local working directory to an existing shared project (updates local config.json only; works with --readonly)
+labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 ```
+
+`labmemo init` creates `.gitignore` (excluding `.labmemo.lock` and `.tmp-*`) and `.gitattributes` (`log.md merge=union`) for Git repositories, and preserves your `umask` on shared files rather than forcing `0600`. Local working-directory paths stay in each member's `~/.config/labmemo/config.json` and are never written into shared `index.md` files. After merging parallel pull requests, run `labmemo check --reindex` to refresh directory indexes and counts.
 
 Access separation relies on OS permissions, separate directories or machines, and client rules: labmemo reads only bundles listed in `~/.config/labmemo/config.json` (plus `~/.labmemo/` or a bundle discovered in the current working tree). To isolate confidential work from external models or accounts, keep it in a separate bundle directory and omit it from that environment's config.
 
@@ -60,7 +80,8 @@ Access separation relies on OS permissions, separate directories or machines, an
 
 - `decisions/` is pull-only: decisions are never auto-injected by hooks, so err on the side of writing a decision file whenever a choice among options, a method/parameter/scope rule, or an explicit user direction occurs. Split a topic folder when it exceeds 20 files (`labmemo check` warns automatically).
 - `log.md` is searchable: single-shot execution triggers and minor missteps stay as one line in `log.md`, and `labmemo search` searches `log.md` alongside concepts and bookshelf pages so nothing is lost.
-- Unverified vs human-reviewed: OKF `generated` and `verified` fields separate agent drafts from human-confirmed records. Bookshelf items remain `unverified` until the original document is inspected and confirmed with `labmemo shelf verify`.
+- `projects/<name>/index.md`: edit the prose sections (`Purpose and Conclusion`, `Current State`, `Open Work`, `Sources and Links`) directly in place. Keep `## Contents` managed by labmemo; `record` and `check --reindex` refresh the `## Contents` block while preserving other `##` sections.
+- Unverified vs human-reviewed: OKF `generated` and `verified` fields separate agent drafts from human-confirmed records. Commands default to `--by agent` (`unverified`); pass `--verified` when the user confirms a record, or confirm any concept later with `labmemo verify <ref>` (`labmemo shelf verify <ref>` for bookshelf items).
 
 ## 4. Bookshelf workflow
 
@@ -94,7 +115,22 @@ labmemo works completely pull-first without hooks. To enable the minimal read-on
 
 ### Codex CLI (`~/.codex/hooks.json`)
 
-Use the bundled `hooks/codex.json` or call `labmemo hook codex` on `SessionStart`, `UserPromptSubmit`, and `PreToolUse` (`apply_patch|edit_file|write_file`).
+When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`. For standalone setup in `~/.codex/hooks.json`, call `labmemo hook codex` directly:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 2800 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 0 }] }],
+    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex" }] }],
+    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex" }] }]
+  }
+}
+```
+
+### Antigravity (`agy`)
+
+Configure your Antigravity hook runner to pipe event JSON on stdin to `labmemo hook agy` (or directly to `labmemo hook start`, `labmemo hook prompt`, `labmemo hook pretool`, and `labmemo hook posttool`). See the [reference](reference.md) for the expected stdin JSON fields and character caps.
 
 ## 6. Migrating from labmemo v0.1 / v0.2
 

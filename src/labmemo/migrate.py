@@ -230,6 +230,7 @@ def _migrate_bookshelf(
     *,
     copy_assets: bool,
     user: str,
+    language: str = "ja",
     dry_run: bool,
 ) -> dict[str, int]:
     count = verified_cnt = unverified_cnt = pages_cnt = 0
@@ -305,7 +306,7 @@ def _migrate_bookshelf(
             fm_new["verified"] = {"by": f"human:{user}", "at": now_iso}
         if sources:
             fm_new["sources"] = sources
-        body_clean = body_old.strip() or format_shelf_body(title, language="ja")
+        body_clean = body_old.strip() or format_shelf_body(title, language=language)
         out_md = out_dir / f"{item_slug}.md"
 
         def _sanitize_link(m: re.Match[str]) -> str:
@@ -419,6 +420,7 @@ def migrate_project(
         bundle_root,
         copy_assets=copy_assets,
         user=user,
+        language=language,
         dry_run=dry_run,
     )
     know_count = _migrate_knowledge(
@@ -449,9 +451,10 @@ def migrate_project(
         return report
 
     init_bundle(bundle_root, language=language)
-    init_project(bundle_root, proj, purpose=agents["purpose"], repo_link=str(src), language=language)
+    init_project(bundle_root, proj, purpose=agents["purpose"], repo_link="", language=language)
 
-    # Write projects/<proj>/index.md (1-screen summary; older status lines go to log/migrated-status.md if > 8)
+    # Write projects/<proj>/index.md (1-screen summary; older status lines go to log/0000-00.md if > 6)
+    is_ja = language.startswith("ja")
     status_keep = agents["status"][:6]
     status_arch = agents["status"][6:]
     if status_arch:
@@ -459,29 +462,52 @@ def migrate_project(
         arch_dir.mkdir(parents=True, exist_ok=True)
         atomic_write(arch_dir / "0000-00.md", "# Migrated Historical Status\n\n" + "\n".join(status_arch) + "\n")
 
-    idx_lines = [
-        f"# {proj}",
-        "",
-        "## 目的と結論",
-        "",
-        agents["purpose"] or "（移行元 AGENTS.md から抽出）",
-        "",
-        "## 現在の状態",
-        "",
-        *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in status_keep] or ["- 移行済み。"]),
-        "",
-        "## 残課題",
-        "",
-        *(agents["open_work"] or ["- なし"]),
-        "",
-        "## 正本・関連リンク",
-        "",
-        f"- 移行元ディレクトリ：`{src}`",
-        *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in agents["references"][:8]]),
-        "",
-        "## 目次",
-        "",
-    ]
+    if is_ja:
+        idx_lines = [
+            f"# {proj}",
+            "",
+            "## 目的と結論",
+            "",
+            agents["purpose"] or "（移行元 AGENTS.md から抽出）",
+            "",
+            "## 現在の状態",
+            "",
+            *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in status_keep] or ["- 移行済み。"]),
+            "",
+            "## 残課題",
+            "",
+            *(agents["open_work"] or ["- なし"]),
+            "",
+            "## 正本・関連リンク",
+            "",
+            *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in agents["references"][:8]] or ["- なし"]),
+            "",
+            "## 目次",
+            "",
+        ]
+    else:
+        idx_lines = [
+            f"# {proj}",
+            "",
+            "## Purpose and Conclusion",
+            "",
+            agents["purpose"] or "(Extracted from legacy AGENTS.md)",
+            "",
+            "## Current State",
+            "",
+            *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in status_keep] or ["- Migrated."]),
+            "",
+            "## Open Work",
+            "",
+            *(agents["open_work"] or ["- None"]),
+            "",
+            "## Sources and Links",
+            "",
+            *([ln if ln.startswith(("- ", "* ")) else f"- {ln}" for ln in agents["references"][:8]] or ["- None"]),
+            "",
+            "## Contents",
+            "",
+        ]
     atomic_write(bundle_root / "projects" / proj / "index.md", "\n".join(idx_lines) + "\n")
 
     # Write projects/<proj>/rules/constraints.md
@@ -489,14 +515,19 @@ def migrate_project(
         now_iso = utc_now_iso()
         c_fm = {
             "type": "Rule",
-            "title": f"{proj} プロジェクト固有の制約",
-            "description": f"圧縮後も常に守る {proj} の不変条件（{len(agents['constraints'])} 件）。",
+            "title": f"{proj} プロジェクト固有の制約" if is_ja else f"{proj} project constraints",
+            "description": (
+                f"圧縮後も常に守る {proj} の不変条件（{len(agents['constraints'])} 件）。"
+                if is_ja
+                else f"Invariant constraints for {proj} preserved across compaction ({len(agents['constraints'])} items)."
+            ),
             "status": "stable",
             "generated": {"by": "agent/labmemo-migrate", "at": now_iso},
             "verified": {"by": f"human:{user}", "at": now_iso},
         }
         c_lines = [
-            f"- **{sid}**：{txt}" if sid else f"- {txt}" for sid, txt in agents["constraints"]
+            (f"- **{sid}**：{txt}" if is_ja else f"- **{sid}**: {txt}") if sid else f"- {txt}"
+            for sid, txt in agents["constraints"]
         ]
         atomic_write(bundle_root / "projects" / proj / "rules" / "constraints.md", dump_frontmatter(c_fm, "\n".join(c_lines)))
 

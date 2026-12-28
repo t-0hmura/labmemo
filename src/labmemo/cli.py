@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
+import re
 import sys
+import sysconfig
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +19,7 @@ from .config import (
     ProjectBinding,
     default_bundle_dir,
     expand,
+    is_within,
     load_config,
     save_config,
 )
@@ -32,10 +36,13 @@ from .okf import (
     init_bundle,
     init_project,
     iter_concepts,
+    normalize_depends,
     parse_log_entries,
     regenerate_indexes,
+    resolve_target_concept,
     retract_concept,
     rotate_log,
+    split_frontmatter,
     validate_bundle,
     verify_concept,
     write_concept,
@@ -43,6 +50,37 @@ from .okf import (
 from .shelf import add_shelf_item
 
 CLI_DESCRIPTION = "Decisions, rules and know-how across projects, for coding agents."
+_LINE_REF_RE = re.compile(r"^(.+):(\d+)$")
+
+
+def _locate_skill_file() -> Path | None:
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[2] / "skills" / "labmemo" / "SKILL.md",
+        Path(sys.prefix) / "share" / "labmemo" / "skill" / "labmemo" / "SKILL.md",
+    ]
+    data_dir = sysconfig.get_path("data")
+    if data_dir:
+        candidates.append(Path(data_dir) / "share" / "labmemo" / "skill" / "labmemo" / "SKILL.md")
+    for cand in candidates:
+        if cand.is_file():
+            return cand.resolve()
+    return None
+
+
+def _default_description(text: str, max_len: int = 140) -> str:
+    clean = " ".join(text.strip().splitlines()).strip()
+    if len(clean) <= max_len:
+        return clean
+    return clean[: max_len - 1].rstrip() + "…"
+
+
+def _ensure_project_exists(bundle: BundleConfig, proj: str) -> None:
+    if proj and not (bundle.path / "projects" / proj / "index.md").is_file():
+        raise ConfigError(
+            f"Project {proj!r} does not exist in bundle {bundle.name!r} ({bundle.path}); "
+            f"create it first with `labmemo project add {proj}`"
+        )
 
 
 def _emit(data: Any, as_json: bool, text_lines: list[str]) -> int:
@@ -71,37 +109,66 @@ def _cmd_init(args: argparse.Namespace) -> int:
         if args.language:
             cfg.language = args.language
         save_config(cfg)
+    skill_path = _locate_skill_file()
+    lines = [f"Initialized OKF v0.3 bundle {bname!r} at {target}"]
+    if skill_path:
+        lines.append(f"Skill file: {skill_path} (see `labmemo skill-path` to link into your agent skills dir)")
     return _emit(
-        {"bundle": bname, "path": str(target), "config": str(cfg.config_path)},
+        {
+            "bundle": bname,
+            "path": str(target),
+            "config": str(cfg.config_path),
+            "skill_path": str(skill_path) if skill_path else None,
+        },
         args.json,
-        [f"Initialized OKF v0.3 bundle {bname!r} at {target}"],
+        lines,
     )
+
+
+def _cmd_skill_path(args: argparse.Namespace) -> int:
+    skill_path = _locate_skill_file()
+    if skill_path is None:
+        raise ConfigError("Bundled SKILL.md was not found in this installation")
+    return _emit({"skill_path": str(skill_path)}, args.json, [str(skill_path)])
 
 
 def _cmd_project(args: argparse.Namespace) -> int:
     cfg = load_config()
     if args.project_cmd == "add":
         bundle = cfg.resolve_bundle(args.bundle)
-        _ensure_write_allowed(bundle)
-        if not (bundle.path / "index.md").is_file():
-            init_bundle(bundle.path, language=cfg.language)
+        pdir = bundle.path / "projects" / args.name
         root = Path(expand(args.dir)).resolve() if args.dir else None
-        pdir = init_project(
-            bundle.path,
-            args.name,
-            purpose=args.purpose or "",
-            repo_link=str(root) if root else "",
-            language=cfg.language,
-        )
-        cfg.projects = [p for p in cfg.projects if p.name.lower() != args.name.lower()]
+        created = False
+        if not (pdir / "index.md").is_file():
+            _ensure_write_allowed(bundle)
+            if not (bundle.path / "index.md").is_file():
+                init_bundle(bundle.path, language=cfg.language)
+            pdir = init_project(
+                bundle.path,
+                args.name,
+                purpose=args.purpose or "",
+                repo_link="",
+                language=cfg.language,
+            )
+            created = True
+        cfg.projects = [
+            p for p in cfg.projects if not (p.name.lower() == args.name.lower() and p.bundle.lower() == bundle.name.lower())
+        ]
         cfg.projects.append(ProjectBinding(name=args.name, bundle=bundle.name, root=root, aliases=tuple(args.alias or [])))
         if not any(b.path == bundle.path for b in cfg.bundles):
             cfg.bundles.append(bundle)
         save_config(cfg)
+        verb = "Registered" if created else "Bound existing"
         return _emit(
-            {"project": args.name, "bundle": bundle.name, "path": str(pdir), "root": str(root) if root else None},
+            {
+                "project": args.name,
+                "bundle": bundle.name,
+                "path": str(pdir),
+                "root": str(root) if root else None,
+                "created": created,
+            },
             args.json,
-            [f"Registered project {args.name!r} in {pdir}" + (f" (dir: {root})" if root else "")],
+            [f"{verb} project {args.name!r} in {pdir}" + (f" (dir: {root})" if root else "")],
         )
     if args.project_cmd == "list":
         rows = [
@@ -166,16 +233,28 @@ def _resolve_scope(cfg, scope: str, bundle_opt: str | None) -> tuple[BundleConfi
     return cfg.resolve_project(scope)
 
 
+def _resolve_project_with_bundle(cfg, project: str, bundle_opt: str | None) -> tuple[BundleConfig, str]:
+    if bundle_opt:
+        return cfg.resolve_bundle(bundle_opt), project.strip()
+    return cfg.resolve_project(project)
+
+
 def _cmd_record(args: argparse.Namespace) -> int:
     cfg = load_config()
     rc = args.record_cmd
     if rc == "decide":
-        bundle, proj = cfg.resolve_project(args.project)
+        bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None)
         _ensure_write_allowed(bundle)
+        _ensure_project_exists(bundle, proj)
         quote = args.quote or ""
         title = args.title or args.decision.split("\n", 1)[0][:60]
-        depends = list(args.depends or [])
-        verified_by = cfg.user if (args.verified or (quote and args.by != "agent")) else ""
+        description = args.description or _default_description(args.decision)
+        depends = normalize_depends(bundle.path, list(args.depends or []), project=proj)
+        old_uid = ""
+        if args.supersedes:
+            old_path = resolve_target_concept(bundle.path, args.supersedes, project=proj)
+            old_uid = f"{bundle.name}:{old_path.relative_to(bundle.path).as_posix()[:-3]}"
+        verified_by = cfg.user if args.verified else ""
         actor = f"human:{cfg.user}" if args.by == "user" else "agent/labmemo"
         body = format_decision_body(
             args.decision, evidence=args.evidence or "", depends=depends, quote=quote, language=cfg.language
@@ -184,7 +263,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             bundle.path,
             concept_type="Decision",
             title=title,
-            description=args.description or title,
+            description=description,
             body=body,
             project=proj,
             topic=args.topic or "general",
@@ -201,8 +280,8 @@ def _cmd_record(args: argparse.Namespace) -> int:
         impacted: list[dict[str, Any]] = []
         with MemoIndex(cfg) as idx:
             idx.sync()
-            if args.supersedes:
-                impacted = idx.dependents(args.supersedes)
+            if old_uid:
+                impacted = idx.dependents(old_uid)
         lines = [f"Recorded decision: {out}"]
         if impacted:
             lines.append("Check dependent active records:")
@@ -211,18 +290,23 @@ def _cmd_record(args: argparse.Namespace) -> int:
         return _emit({"path": str(out), "impacted": [d["uid"] for d in impacted]}, args.json, lines)
 
     if rc == "reject":
-        bundle, proj = cfg.resolve_project(args.project)
+        bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None)
         _ensure_write_allowed(bundle)
+        _ensure_project_exists(bundle, proj)
+        quote = args.quote or ""
         title = args.title or args.proposal[:60]
-        body = format_rejected_body(args.proposal, args.reason, reopen_when=args.reopen_when or "", language=cfg.language)
+        body = format_rejected_body(
+            args.proposal, args.reason, reopen_when=args.reopen_when or "", quote=quote, language=cfg.language
+        )
         out = write_concept(
             bundle.path,
             concept_type="Rejected",
             title=title,
-            description=args.reason[:120],
+            description=_default_description(args.reason, 120),
             body=body,
             project=proj,
             tags=list(dict.fromkeys(["rejected", *(args.tags or [])])),
+            quote=quote,
             reopen_when=args.reopen_when or "",
             verified_by=cfg.user if args.verified else "",
             language=cfg.language,
@@ -232,6 +316,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
     if rc == "rule":
         bundle, proj = _resolve_scope(cfg, args.scope, args.bundle)
         _ensure_write_allowed(bundle)
+        _ensure_project_exists(bundle, proj)
         out = append_rule(
             bundle.path,
             args.text,
@@ -239,7 +324,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             label=args.label or "",
             quote=args.quote or "",
             topic=args.topic or "core",
-            verified_by=cfg.user if (args.verified or args.quote) else "",
+            verified_by=cfg.user if args.verified else "",
             language=cfg.language,
         )
         return _emit({"path": str(out)}, args.json, [f"Recorded constraint in: {out}"])
@@ -247,6 +332,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
     if rc == "incident":
         bundle, proj = _resolve_scope(cfg, args.scope, args.bundle)
         _ensure_write_allowed(bundle)
+        _ensure_project_exists(bundle, proj)
         body = format_incident_body(args.what, args.cause or "", args.resolution or args.rule or "", language=cfg.language)
         out = write_concept(
             bundle.path,
@@ -261,11 +347,15 @@ def _cmd_record(args: argparse.Namespace) -> int:
             error_substr=args.error or "",
             language=cfg.language,
         )
-        return _emit({"path": str(out)}, args.json, [f"Recorded incident: {out}"])
+        lines = [f"Recorded incident: {out}"]
+        if not args.on and not args.error:
+            lines.append("Hint: pass --on <glob> or --error <substring> so pretool/posttool hooks and for-path can surface this rule.")
+        return _emit({"path": str(out)}, args.json, lines)
 
     if rc == "note":
         bundle, proj = _resolve_scope(cfg, args.scope, args.bundle)
         _ensure_write_allowed(bundle)
+        _ensure_project_exists(bundle, proj)
         body = format_note_body(args.summary, args.details or "", language=cfg.language)
         out = write_concept(
             bundle.path,
@@ -283,17 +373,31 @@ def _cmd_record(args: argparse.Namespace) -> int:
     if rc == "log":
         bundle, proj = _resolve_scope(cfg, args.scope, args.bundle)
         _ensure_write_allowed(bundle)
+        _ensure_project_exists(bundle, proj)
         log_path = (bundle.path / "projects" / proj / "log.md") if proj else (bundle.path / "log.md")
         append_log(log_path, bundle.path, args.kind, args.summary, date_str=args.date)
         return _emit({"path": str(log_path)}, args.json, [f"Appended {args.kind} to: {log_path}"])
 
     if rc == "retract":
-        bundle, proj = cfg.resolve_project(args.project)
+        bundle, proj = _resolve_scope(cfg, args.scope, args.bundle)
         _ensure_write_allowed(bundle)
+        _ensure_project_exists(bundle, proj)
         out = retract_concept(bundle.path, args.ref, args.reason, project=proj, language=cfg.language)
         return _emit({"path": str(out)}, args.json, [f"Retracted (deprecated): {out}"])
 
     raise ConfigError(f"Unknown record command: {rc}")
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    cfg = load_config(cwd=os.getcwd())
+    proj = ""
+    if args.project:
+        bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None)
+    else:
+        bundle = cfg.resolve_bundle(args.bundle or None)
+    _ensure_write_allowed(bundle)
+    out = verify_concept(bundle.path, args.ref, args.by or cfg.user, project=proj)
+    return _emit({"path": str(out), "verified_by": args.by or cfg.user}, args.json, [f"Verified: {out}"])
 
 
 def _cmd_map(args: argparse.Namespace) -> int:
@@ -337,12 +441,23 @@ def _cmd_status(args: argparse.Namespace) -> int:
         raise ConfigError(f"Project not found: {proj!r} in {bundle.path}")
     index_text = idx_file.read_text(encoding="utf-8", errors="replace").strip()
     cfile = pdir / "rules" / "constraints.md"
-    constraints_text = cfile.read_text(encoding="utf-8", errors="replace").strip() if cfile.is_file() else ""
+    constraints_body = ""
+    if cfile.is_file():
+        _, raw_cbody, _ = split_frontmatter(cfile.read_text(encoding="utf-8", errors="replace"))
+        constraints_body = raw_cbody.strip()
     recent_logs = parse_log_entries(pdir / "log.md")[:5]
-    payload = {"bundle": bundle.name, "project": proj, "index": str(idx_file), "recent_logs": recent_logs}
+    payload = {
+        "bundle": bundle.name,
+        "project": proj,
+        "index": str(idx_file),
+        "index_text": index_text,
+        "constraints_path": str(cfile) if cfile.is_file() else None,
+        "constraints": constraints_body,
+        "recent_logs": recent_logs,
+    }
     lines = [index_text]
-    if constraints_text:
-        lines.extend(["", "---", f"# Constraints ({cfile})", constraints_text])
+    if constraints_body:
+        lines.extend(["", "---", f"# Constraints ({cfile})", constraints_body])
     if recent_logs:
         lines.extend(["", "---", "# Recent log"])
         for lg in recent_logs:
@@ -381,6 +496,22 @@ def _cmd_search(args: argparse.Namespace) -> int:
 
 def _cmd_show(args: argparse.Namespace) -> int:
     cfg = load_config(cwd=os.getcwd())
+    if m_line := _LINE_REF_RE.match(args.ref.strip()):
+        raw_p, lineno = m_line.group(1), int(m_line.group(2))
+        cand_paths = [Path(expand(raw_p))]
+        for b in cfg.bundles:
+            cand_paths.append(b.path / raw_p.lstrip("/"))
+        for cp in cand_paths:
+            rc = cp.resolve()
+            if rc.is_file() and any(is_within(rc, b.path) for b in cfg.bundles):
+                file_lines = rc.read_text(encoding="utf-8", errors="replace").splitlines()
+                start = max(1, lineno - 5)
+                end = min(len(file_lines), lineno + 5)
+                excerpt = [f"{'>' if i == lineno else ' '} {i:4d}: {file_lines[i - 1]}" for i in range(start, end + 1)]
+                target_line = file_lines[lineno - 1] if 1 <= lineno <= len(file_lines) else ""
+                data = {"path": str(rc), "line_no": lineno, "line": target_line, "excerpt": excerpt}
+                return _emit(data, args.json, [f"# {rc}:{lineno}", "", *excerpt])
+
     with MemoIndex(cfg) as idx:
         idx.sync()
         doc = idx.get_concept(args.ref)
@@ -407,7 +538,12 @@ def _cmd_for_path(args: argparse.Namespace) -> int:
     cfg = load_config(cwd=os.getcwd())
     with MemoIndex(cfg) as idx:
         idx.sync()
-        hits = idx.rules_for_path(args.path, bundle=args.bundle or "", error_text=args.error or "")
+        hits = idx.rules_for_path(
+            args.path,
+            bundle=args.bundle or "",
+            project=args.project or "",
+            error_text=args.error or "",
+        )
     lines = [f"- {h['rule']} ({h['abs_path']})" for h in hits] or ["(no matching incident rules)"]
     return _emit(hits, args.json, lines)
 
@@ -449,14 +585,12 @@ def _cmd_shelf(args: argparse.Namespace) -> int:
             hits = idx.search(
                 args.query,
                 bundle=bundle_name,
+                topic=args.topic or "",
                 types=list(args.type or []) or None,
                 shelf_only=True,
                 include_logs=False,
                 limit=args.limit,
             )
-            if args.topic:
-                ts = args.topic.strip().lower()
-                hits = [h for h in hits if f"bookshelf/{ts}/" in h.get("rel_path", "").lower()]
         return _emit(hits, args.json, _format_search_hits(hits))
 
     if sc == "verify":
@@ -504,11 +638,15 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
     broken: list[dict[str, Any]] = []
     if bundles:
-        with MemoIndex(cfg) as idx:
+        idx_cfg = dataclasses.replace(cfg, bundles=bundles)
+        with MemoIndex(idx_cfg) as idx:
             idx.sync()
-            broken = idx.broken_premises(args.bundle or "")
-            for bp in broken:
-                lines.append(f"  PREMISE: {bp['dependent_uid']} depends on deprecated {bp['premise_uid']} (-> {bp['superseded_by']})")
+            for b in bundles:
+                for bp in idx.broken_premises(b.name):
+                    broken.append(bp)
+                    lines.append(
+                        f"  PREMISE: {bp['dependent_uid']} depends on deprecated {bp['premise_uid']} (-> {bp['superseded_by']})"
+                    )
     _emit({"bundles": reports, "broken_premises": broken}, args.json, lines or ["(no bundles to check)"])
     return 1 if has_error else 0
 
@@ -539,6 +677,23 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
             f"  OKF check: concepts={v['concepts']} indexes={v['indexes']} logs={v['logs']} assets={v['assets']} "
             f"errors={len(v['errors'])} warnings={len(v['warnings'])}"
         )
+    if not rep["dry_run"]:
+        if args.register:
+            bname = dest.name.lstrip(".") or "bundle"
+            if not any(b.path == dest for b in cfg.bundles):
+                cfg.bundles.append(BundleConfig(name=bname, path=dest))
+            else:
+                bname = next(b.name for b in cfg.bundles if b.path == dest)
+            src_resolved = Path(rep["source"]).resolve()
+            proj_name = rep["project"]
+            cfg.projects = [
+                p for p in cfg.projects if not (p.name.lower() == proj_name.lower() and p.bundle.lower() == bname.lower())
+            ]
+            cfg.projects.append(ProjectBinding(name=proj_name, bundle=bname, root=src_resolved))
+            save_config(cfg)
+            lines.append(f"  Registered bundle {bname!r} and project {proj_name!r} -> {src_resolved}")
+        else:
+            lines.append(f"  Next: labmemo bundle add {dest} && labmemo project add {rep['project']} --dir {rep['source']}")
     return _emit(rep, args.json, lines)
 
 
@@ -557,6 +712,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--no-register", action="store_true", help="Do not update config.json")
     p_init.add_argument("--json", action="store_true")
     p_init.set_defaults(func=_cmd_init)
+
+    p_sp = sub.add_parser("skill-path", help="Print the installed path to the bundled SKILL.md")
+    p_sp.add_argument("--json", action="store_true")
+    p_sp.set_defaults(func=_cmd_skill_path)
 
     p_proj = sub.add_parser("project", help="Register, list, or unregister projects")
     sp_proj = p_proj.add_subparsers(dest="project_cmd", required=True)
@@ -609,7 +768,8 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--reopen-when", default="")
     rd.add_argument("--supersedes", default="")
     rd.add_argument("--tags", action="append", default=[])
-    rd.add_argument("--by", choices=["agent", "user"], default="user")
+    rd.add_argument("--bundle", default="")
+    rd.add_argument("--by", choices=["agent", "user"], default="agent")
     rd.add_argument("--verified", action="store_true")
     rd.add_argument("--json", action="store_true")
     rd.set_defaults(func=_cmd_record)
@@ -619,8 +779,10 @@ def build_parser() -> argparse.ArgumentParser:
     rrj.add_argument("proposal")
     rrj.add_argument("reason")
     rrj.add_argument("--title", default="")
+    rrj.add_argument("--quote", default="", help="Exact user words")
     rrj.add_argument("--reopen-when", default="")
     rrj.add_argument("--tags", action="append", default=[])
+    rrj.add_argument("--bundle", default="")
     rrj.add_argument("--verified", action="store_true")
     rrj.add_argument("--json", action="store_true")
     rrj.set_defaults(func=_cmd_record)
@@ -671,11 +833,20 @@ def build_parser() -> argparse.ArgumentParser:
     rl.set_defaults(func=_cmd_record)
 
     rret = sp_rec.add_parser("retract", help="Non-destructively deprecate/retract a concept")
-    rret.add_argument("project")
+    rret.add_argument("scope", help="Project name or `common`")
     rret.add_argument("ref")
     rret.add_argument("reason")
+    rret.add_argument("--bundle", default="")
     rret.add_argument("--json", action="store_true")
     rret.set_defaults(func=_cmd_record)
+
+    pv = sub.add_parser("verify", help="Mark any concept human-reviewed (sets verified.by / verified.at)")
+    pv.add_argument("ref")
+    pv.add_argument("--by", default="")
+    pv.add_argument("--project", "-p", default="")
+    pv.add_argument("--bundle", "-b", default="")
+    pv.add_argument("--json", action="store_true")
+    pv.set_defaults(func=_cmd_verify)
 
     # 3. recall (map / status / search / show / for-path)
     pm = sub.add_parser("map", help="Show overview of all bundles and projects")
@@ -706,6 +877,7 @@ def build_parser() -> argparse.ArgumentParser:
     pfp = sub.add_parser("for-path", help="List incident prevention rules matching a file path or error")
     pfp.add_argument("path")
     pfp.add_argument("--error", default="")
+    pfp.add_argument("--project", "-p", default="")
     pfp.add_argument("--bundle", default="")
     pfp.add_argument("--json", action="store_true")
     pfp.set_defaults(func=_cmd_for_path)
@@ -765,6 +937,7 @@ def build_parser() -> argparse.ArgumentParser:
     pmig.add_argument("--knowledge", default=None)
     pmig.add_argument("--copy-assets", action="store_true")
     pmig.add_argument("--language", choices=["en", "ja"], default="ja")
+    pmig.add_argument("--register", action="store_true", help="Register the migrated bundle and project in config.json")
     pmig.add_argument("--dry-run", action="store_true")
     pmig.add_argument("--json", action="store_true")
     pmig.set_defaults(func=_cmd_migrate)

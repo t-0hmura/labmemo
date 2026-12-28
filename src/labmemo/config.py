@@ -8,6 +8,7 @@ import fcntl
 import getpass
 import json
 import os
+import stat
 import tempfile
 from pathlib import Path
 from typing import Iterator
@@ -262,9 +263,7 @@ def save_config(cfg: LabmemoConfig) -> Path:
             for p in cfg.projects
         ],
     }
-    atomic_write(cfg.config_path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    with contextlib.suppress(OSError):
-        os.chmod(cfg.config_path, 0o600)
+    atomic_write(cfg.config_path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", private=True)
     return cfg.config_path
 
 
@@ -275,14 +274,27 @@ def ensure_private_dir(path: Path) -> Path:
     return path
 
 
-def atomic_write(path: Path, text: str) -> None:
+def _default_file_mode() -> int:
+    cur = os.umask(0)
+    os.umask(cur)
+    return 0o666 & ~cur
+
+
+def atomic_write(path: Path, text: str, *, private: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    existing_mode: int | None = None
+    if not private:
+        with contextlib.suppress(OSError):
+            existing_mode = stat.S_IMODE(path.stat().st_mode)
     fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
+        mode = 0o600 if private else (existing_mode if existing_mode is not None else _default_file_mode())
+        with contextlib.suppress(OSError):
+            os.chmod(tmp_name, mode)
         os.replace(tmp_name, path)
     except Exception:
         with contextlib.suppress(OSError):
@@ -294,7 +306,19 @@ def atomic_write(path: Path, text: str) -> None:
 def locked_bundle(bundle_root: Path) -> Iterator[None]:
     bundle_root.mkdir(parents=True, exist_ok=True)
     lock_path = bundle_root / ".labmemo.lock"
-    with open(lock_path, "a+", encoding="utf-8") as fh:
+    created = not lock_path.exists()
+    try:
+        fh = open(lock_path, "a+", encoding="utf-8")
+        if created:
+            with contextlib.suppress(OSError):
+                os.chmod(lock_path, _default_file_mode())
+    except PermissionError:
+        import hashlib
+
+        fallback_dir = ensure_private_dir(default_cache_dir())
+        digest = hashlib.sha256(str(bundle_root.resolve()).encode("utf-8")).hexdigest()[:12]
+        fh = open(fallback_dir / f"bundle-lock-{digest}.lock", "a+", encoding="utf-8")
+    with fh:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
         try:
             yield

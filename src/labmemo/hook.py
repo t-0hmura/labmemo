@@ -15,7 +15,7 @@ from typing import Any
 from .config import ConfigError, atomic_write, ensure_private_dir, load_config
 from .index import MemoIndex
 from .okf import split_frontmatter
-from .text import SECRET_PATTERNS, split_lines
+from .text import SECRET_PATTERNS, short_hash, split_lines
 
 MAX_START_RULES_CHARS = 1200
 MAX_COMPACT_PROMPTS_CHARS = 1600
@@ -25,6 +25,7 @@ MAX_POSTTOOL_CHARS = 400
 MAX_STORED_TURNS = 40
 MAX_TURN_CHARS = 500
 
+VALID_HOOK_EVENTS = frozenset({"start", "prompt", "pretool", "posttool", "claude", "codex", "agy"})
 _PATH_KEYS = ("file_path", "path", "target_file", "TargetFile", "Path", "notebook_path", "AbsolutePath")
 _EVENT_MAP = {
     "sessionstart": "start",
@@ -52,6 +53,13 @@ def _turn_file(state_dir: Path, session_id: str) -> Path:
     return tdir / f"{_safe_session_id(session_id)}.jsonl"
 
 
+def _session_key(payload: dict[str, Any], cwd: str) -> str:
+    raw = str(payload.get("session_id") or payload.get("sessionId") or "").strip()
+    if raw:
+        return _safe_session_id(raw)
+    return f"cwd-{short_hash(str(Path(cwd).resolve()), 10)}"
+
+
 def _record_prompt(state_dir: Path, session_id: str, prompt_text: str) -> None:
     clean = _redact_secrets(re.sub(r"\s+", " ", prompt_text).strip())
     if not clean:
@@ -71,9 +79,7 @@ def _record_prompt(state_dir: Path, session_id: str, prompt_text: str) -> None:
                     lines = [ln for ln in tf.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
             lines.append(rec)
             lines = lines[-MAX_STORED_TURNS:]
-            atomic_write(tf, "\n".join(lines) + "\n")
-            with contextlib.suppress(OSError):
-                os.chmod(tf, 0o600)
+            atomic_write(tf, "\n".join(lines) + "\n", private=True)
         finally:
             fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
 
@@ -152,12 +158,21 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
         for rf in sorted(p_rules_dir.glob("*.md")):
             if rf.name not in ("index.md", "constraints.md"):
                 bullets.extend(_collect_rule_bullets(rf))
-    # Shared bundle constraints next
-    s_rules_dir = bundle.path / "rules"
-    if s_rules_dir.is_dir():
-        for rf in sorted(s_rules_dir.glob("*.md")):
-            if rf.name != "index.md":
-                bullets.extend(_collect_rule_bullets(rf))
+    # Shared constraints across ALL configured bundles (deduplicated)
+    seen_bullets = set(bullets)
+    seen_roots: set[Path] = set()
+    for b_cfg in [bundle, *cfg.bundles]:
+        if b_cfg.path in seen_roots:
+            continue
+        seen_roots.add(b_cfg.path)
+        s_rules_dir = b_cfg.path / "rules"
+        if s_rules_dir.is_dir():
+            for rf in sorted(s_rules_dir.glob("*.md")):
+                if rf.name != "index.md":
+                    for bl in _collect_rule_bullets(rf):
+                        if bl not in seen_bullets:
+                            seen_bullets.add(bl)
+                            bullets.append(bl)
 
     lines = [header]
     if bullets:
@@ -176,7 +191,7 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
 
     source = str(payload.get("source") or payload.get("reason") or "").strip().lower()
     if source == "compact":
-        sid = str(payload.get("session_id") or payload.get("sessionId") or "default")
+        sid = _session_key(payload, here)
         prompts = _read_recent_prompts(cfg.state_dir, sid, MAX_COMPACT_PROMPTS_CHARS)
         if prompts:
             combined = f"{base}\n## user prompts before compaction\n{prompts}"
@@ -204,12 +219,15 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     cfg = load_config(cwd=here)
     if not cfg.bundles:
         return ""
+    active_project = ""
+    with contextlib.suppress(ConfigError):
+        _, active_project = cfg.resolve_project(None, here)
     lines: list[str] = []
     seen: set[str] = set()
     with MemoIndex(cfg) as idx:
         idx.sync()
         for target in paths:
-            for hit in idx.rules_for_path(target):
+            for hit in idx.rules_for_path(target, project=active_project):
                 uid = hit["concept_uid"]
                 if uid in seen:
                     continue
@@ -250,10 +268,13 @@ def build_posttool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     cfg = load_config(cwd=here)
     if not cfg.bundles:
         return ""
+    active_project = ""
+    with contextlib.suppress(ConfigError):
+        _, active_project = cfg.resolve_project(None, here)
     lines: list[str] = []
     with MemoIndex(cfg) as idx:
         idx.sync()
-        for hit in idx.rules_for_path("", error_text=err_text)[:2]:
+        for hit in idx.rules_for_path("", project=active_project, error_text=err_text)[:2]:
             lines.append(f"[labmemo incident] {hit['rule']} ({hit['abs_path']})")
     return _trim("\n".join(lines), MAX_POSTTOOL_CHARS) if lines else ""
 
@@ -269,7 +290,7 @@ def handle_hook(event: str, payload: dict[str, Any], *, client: str = "plain", c
         here = str(payload.get("cwd") or cwd or os.getcwd())
         cfg = load_config(cwd=here)
         prompt_text = str(payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or "")
-        sid = str(payload.get("session_id") or payload.get("sessionId") or "default")
+        sid = _session_key(payload, here)
         _record_prompt(cfg.state_dir, sid, prompt_text)
         return ""
 

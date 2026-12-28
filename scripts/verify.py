@@ -213,6 +213,10 @@ def verify_dist(dist_dir: str, tag: str | None) -> int:
             return 1
         subprocess.run([cli, "init"], env=env, check=True, capture_output=True)
         subprocess.run([cli, "check"], env=env, check=True, capture_output=True)
+        skill_out = subprocess.run([cli, "skill-path"], env=env, check=True, capture_output=True, text=True).stdout.strip()
+        if not os.path.isfile(skill_out) or not skill_out.endswith("SKILL.md"):
+            print(f"ERROR: installed skill-path invalid: {skill_out!r}", file=sys.stderr)
+            return 1
     print(f"OK: dist verification passed for labmemo {ver}")
     return 0
 

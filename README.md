@@ -14,6 +14,8 @@ For running research projects autonomously, labmemo provides three pillars:
 
 labmemo includes a CLI, a skill, and minimal read-only hooks for Claude Code, Codex CLI, and Antigravity (`agy`). It runs on Linux and macOS with Python 3.11 or later and depends only on `PyYAML` (`labmemo[pdf]` adds PDF page extraction via `pypdf`).
 
+<img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with SKILL.md and optional hook config. Center: Local SQLite FTS5 index (concepts, logs, bookshelf pages.txt, and reference edges) serving pull-first search/show and one minimal read-only hook, plus record and shelf writers. Right: Personal OKF v0.3 bundle (~/.labmemo/) and optional shared bundles on Git or a shared directory as the sole source of truth." width="820">
+
 
 ## Examples
 
@@ -58,14 +60,15 @@ pip install labmemo           # core (PyYAML only)
 pip install "labmemo[pdf]"    # with PDF page-text extraction (pypdf)
 ```
 
-Initialize your personal bundle (`~/.labmemo/`) and register a project:
+Initialize your personal bundle (`~/.labmemo/`), link the bundled `SKILL.md` into your agent's skills directory, and register a project:
 
 ```bash
 labmemo init
+mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md
 labmemo project add solubility-qsar --dir ~/work/solubility-qsar --purpose "Aqueous solubility QSAR"
 ```
 
-A laboratory or a team shares its records through a Git repository or shared directory initialized with `labmemo init DIR` and mounted with `labmemo bundle add DIR`. See the [guide](docs/guide.md) for team workflows, minimal hook snippets, and migration.
+For Codex CLI (`~/.agents/skills/labmemo/SKILL.md`), Antigravity, plugin installation, team sharing (`labmemo init DIR` + `labmemo bundle add DIR`), minimal hooks, and migration, see the [guide](docs/guide.md).
 
 
 ## Usage

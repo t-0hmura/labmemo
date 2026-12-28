@@ -14,6 +14,8 @@
 
 labmemoは、CLI、skill、およびClaude Code・Codex CLI・Antigravity（`agy`）向けの極小hookからなります。LinuxとmacOSのPython 3.11以降で動作し、必須依存は `PyYAML` のみです（`labmemo[pdf]` で `pypdf` によるPDF本文抽出を追加できます）。
 
+<img src="docs/figures/overview.ja.svg" alt="左：個人のセッションでClaude Code・Codex・agyがSKILL.mdと任意のhook設定を使う。中央：単一のローカルSQLite索引（概念・log・本棚pages.txt・参照グラフ）がsearch・showへ2行要約一覧を返し、極小hook（読み取り専用）へ最小限の提示を渡し、record・shelfが書き込む。右：個人バンドル（~/.labmemo/）と任意の共有バンドル（Git・共有dir）のOKF v0.3ファイルが唯一の正本となる。" width="820">
+
 
 ## 使用例
 
@@ -58,14 +60,15 @@ pip install labmemo           # コア（PyYAML のみ）
 pip install "labmemo[pdf]"    # PDF の頁テキスト抽出を追加（pypdf）
 ```
 
-個人バンドル（`~/.labmemo/`）を初期化し、プロジェクトを登録します。
+個人バンドル（`~/.labmemo/`）を初期化し、同梱の `SKILL.md` を利用するエージェントのスキルフォルダへ配置して、プロジェクトを登録します。
 
 ```bash
 labmemo init --language ja
+mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md
 labmemo project add solubility-qsar --dir ~/work/solubility-qsar --purpose "水溶解度 QSAR 解析"
 ```
 
-研究室やチームでは、`labmemo init DIR` で作成した共有Gitリポジトリや共有フォルダを各メンバーが `labmemo bundle add DIR` で追加して共有します。チーム運用、hook設定、旧形式からの移行は[ガイド](docs/guide.ja.md)を参照してください。
+Codex CLI（`~/.agents/skills/labmemo/SKILL.md`）・Antigravity・プラグイン導入、チーム共有（`labmemo init DIR` と `labmemo bundle add DIR`）、極小 hook 設定、旧形式からの移行は[ガイド](docs/guide.ja.md)を参照してください。
 
 
 ## 使い方
