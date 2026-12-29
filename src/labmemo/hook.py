@@ -17,6 +17,7 @@ from .config import (
     BundleConfig,
     ConfigError,
     LabmemoConfig,
+    acquire_flock,
     atomic_write,
     ensure_private_dir,
     is_safe_bundle_path,
@@ -130,11 +131,29 @@ def _load_session_state(state_dir: Path, session_id: str) -> dict[str, Any]:
     return _default_session_state()
 
 
+_TASK_NOTIFICATION_RE = re.compile(r"<task-notification\b[^>]*>.*?</task-notification>", re.IGNORECASE | re.DOTALL)
+_SYSTEM_REMINDER_RE = re.compile(r"<system-reminder\b[^>]*>.*?</system-reminder>", re.IGNORECASE | re.DOTALL)
+_UNCLOSED_NOTIFICATION_RE = re.compile(r"^\s*<(?:task-notification|system-reminder)\b.*$", re.IGNORECASE | re.DOTALL)
+
+
+def _strip_system_notifications(text: str) -> str:
+    """Strip client-injected background task/system notifications so only user text remains."""
+    if not text:
+        return ""
+    cleaned = _TASK_NOTIFICATION_RE.sub(" ", text)
+    cleaned = _SYSTEM_REMINDER_RE.sub(" ", cleaned)
+    cleaned = _UNCLOSED_NOTIFICATION_RE.sub("", cleaned)
+    return cleaned.strip()
+
+
 def _update_session_state(state_dir: Path, session_id: str, mutator: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     sf = _session_file(state_dir, session_id)
     lock_p = sf.with_suffix(".lock")
     with open(lock_p, "a+", encoding="utf-8") as lfh:
-        fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
+        if not acquire_flock(lfh.fileno(), timeout=2.0):
+            st = _load_session_state(state_dir, session_id)
+            mutator(st)
+            return st
         try:
             st = _load_session_state(state_dir, session_id)
             mutator(st)
@@ -147,7 +166,10 @@ def _update_session_state(state_dir: Path, session_id: str, mutator: Callable[[d
 
 
 def _record_prompt(state_dir: Path, session_id: str, prompt_text: str) -> None:
-    redacted = _redact_secrets(prompt_text)
+    stripped = _strip_system_notifications(prompt_text)
+    if not stripped:
+        return
+    redacted = _redact_secrets(stripped)
     clean = re.sub(r"\s+", " ", redacted).strip()
     if not clean:
         return
@@ -158,7 +180,8 @@ def _record_prompt(state_dir: Path, session_id: str, prompt_text: str) -> None:
     rec = json.dumps({"ts": now, "prompt": clean}, ensure_ascii=False)
     lock_p = tf.with_suffix(".lock")
     with open(lock_p, "a+", encoding="utf-8") as lfh:
-        fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
+        if not acquire_flock(lfh.fileno(), timeout=2.0):
+            return
         try:
             lines: list[str] = []
             if tf.is_file():
@@ -182,7 +205,7 @@ def _read_recent_prompts(state_dir: Path, session_id: str, budget: int = MAX_COM
                 continue
             with contextlib.suppress(json.JSONDecodeError):
                 obj = json.loads(ln)
-                p = str(obj.get("prompt") or "").strip()
+                p = _strip_system_notifications(str(obj.get("prompt") or ""))
                 ts = str(obj.get("ts") or "").strip()
                 if p:
                     entries.append(f"[{ts}] {p}" if ts else p)
@@ -767,12 +790,13 @@ def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     """Record prompt silently; emit project context ONLY on first mention of an unshown project name/alias."""
     here = str(payload.get("cwd") or cwd or os.getcwd())
     cfg = load_config(cwd=here)
-    prompt_text = str(
+    raw_prompt = str(
         payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or payload.get("lastUserInput") or ""
     )
+    prompt_text = _strip_system_notifications(raw_prompt)
     sid = _session_key(payload, here)
     _record_prompt(cfg.state_dir, sid, prompt_text)
-    if not prompt_text.strip() or not cfg.bundles:
+    if not prompt_text or not cfg.bundles:
         return ""
 
     matched = _match_mentioned_projects(cfg, prompt_text)

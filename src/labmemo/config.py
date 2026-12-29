@@ -4,16 +4,25 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import fcntl
 import getpass
+import hashlib
 import json
 import os
+import random
+import shutil
+import socket
 import stat
 import tempfile
+import time
+import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
 RESERVED_PROJECT_NAMES = frozenset({"common", "shared", "root", "-", ".", ".."})
+DEFAULT_LOCK_TIMEOUT = 30.0
+DEFAULT_LOCK_STALE_SECONDS = 300.0
 _HELD_LOCKS: dict[Path, int] = {}
 
 
@@ -362,8 +371,144 @@ def atomic_write(path: Path, text: str, *, private: bool = False) -> None:
         raise
 
 
+def _default_dir_mode() -> int:
+    cur = os.umask(0)
+    os.umask(cur)
+    return 0o777 & ~cur
+
+
+def _env_float(name: str, default: float, *, minimum: float = 0.05) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+    except ValueError:
+        return default
+    return max(minimum, val)
+
+
+def acquire_flock(fd: int, *, timeout: float = DEFAULT_LOCK_TIMEOUT) -> bool:
+    """Acquire an exclusive flock with bounded retries so a wedged lock never hangs forever."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    delay = 0.01
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError as exc:
+            if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(delay, remaining) * (0.8 + 0.4 * random.random()))
+            delay = min(delay * 1.5, 0.1)
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _read_lock_owner(lock_dir: Path) -> dict[str, Any] | None:
+    owner_path = lock_dir / "owner.json"
+    try:
+        data = json.loads(owner_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except (OSError, json.JSONDecodeError):
+        return None
+    return None
+
+
+def _write_lock_owner(lock_dir: Path, payload: dict[str, Any]) -> None:
+    owner_path = lock_dir / "owner.json"
+    tmp_path = lock_dir / f".owner-{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp"
+    text = json.dumps(payload, ensure_ascii=False) + "\n"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        with contextlib.suppress(OSError):
+            os.chmod(tmp_path, _default_file_mode())
+        os.replace(tmp_path, owner_path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+
+
+def _is_stale_lock_dir(lock_dir: Path, *, my_host: str, stale_seconds: float) -> tuple[bool, str]:
+    try:
+        st = lock_dir.stat()
+    except FileNotFoundError:
+        return False, "released"
+    except OSError as exc:
+        return False, f"stat error: {exc}"
+    age = max(0.0, time.time() - st.st_mtime)
+    owner = _read_lock_owner(lock_dir)
+    if owner is not None:
+        host = str(owner.get("host") or "")
+        pid = owner.get("pid")
+        desc = f"host={host or '?'} pid={pid} age={age:.1f}s"
+        if host and host == my_host and isinstance(pid, int):
+            if _pid_alive(pid):
+                return False, desc
+            if age >= min(1.0, stale_seconds):
+                return True, f"dead owner ({desc})"
+            return False, desc
+        if age >= stale_seconds:
+            return True, f"expired owner ({desc})"
+        return False, desc
+    if age >= min(5.0, stale_seconds):
+        return True, f"incomplete lock dir age={age:.1f}s"
+    return False, f"initializing lock dir age={age:.1f}s"
+
+
+def _reap_lock_dir(lock_dir: Path) -> bool:
+    reap_path = lock_dir.parent / f".tmp-lock-reap-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    try:
+        os.rename(lock_dir, reap_path)
+    except OSError:
+        return False
+    shutil.rmtree(reap_path, ignore_errors=True)
+    return True
+
+
+def _release_lock_dir(lock_dir: Path, token: str) -> None:
+    owner = _read_lock_owner(lock_dir)
+    if owner is not None and owner.get("token") != token:
+        return
+    with contextlib.suppress(OSError):
+        (lock_dir / "owner.json").unlink()
+    try:
+        lock_dir.rmdir()
+    except OSError:
+        # Remove only if we still own the directory (or it has no foreign owner).
+        owner_after = _read_lock_owner(lock_dir)
+        if owner_after is None or owner_after.get("token") == token:
+            _reap_lock_dir(lock_dir)
+
+
 @contextlib.contextmanager
-def locked_bundle(bundle_root: Path) -> Iterator[None]:
+def locked_bundle(
+    bundle_root: Path,
+    *,
+    timeout: float | None = None,
+    stale_seconds: float | None = None,
+) -> Iterator[None]:
+    """Acquire an NFS-safe atomic mkdir lock with bounded wait and stale-lock recovery."""
     key = bundle_root.resolve()
     if _HELD_LOCKS.get(key, 0) > 0:
         _HELD_LOCKS[key] += 1
@@ -373,30 +518,54 @@ def locked_bundle(bundle_root: Path) -> Iterator[None]:
             _HELD_LOCKS[key] -= 1
         return
 
+    eff_timeout = _env_float("LABMEMO_LOCK_TIMEOUT", DEFAULT_LOCK_TIMEOUT) if timeout is None else max(0.0, timeout)
+    eff_stale = (
+        _env_float("LABMEMO_LOCK_STALE_SECONDS", DEFAULT_LOCK_STALE_SECONDS)
+        if stale_seconds is None
+        else max(0.05, stale_seconds)
+    )
     bundle_root.mkdir(parents=True, exist_ok=True)
-    lock_path = bundle_root / ".labmemo.lock"
-    created = not lock_path.exists()
-    fh = None
-    try:
-        fh = open(lock_path, "a+", encoding="utf-8")
-        if created:
-            with contextlib.suppress(OSError):
-                os.chmod(lock_path, _default_file_mode())
-    except PermissionError:
-        if lock_path.exists() and not lock_path.is_symlink() and lock_path.is_file():
-            with contextlib.suppress(OSError):
-                fh = open(lock_path, "r", encoding="utf-8")
-        if fh is None:
-            import hashlib
+    lock_dir = bundle_root / ".labmemo.lock.d"
+    my_host = socket.gethostname()
+    token = uuid.uuid4().hex
+    deadline = time.monotonic() + eff_timeout
+    delay = 0.02
+    used_fallback = False
+    last_holder = "unknown"
 
+    while True:
+        try:
+            os.mkdir(lock_dir)
+            with contextlib.suppress(OSError):
+                os.chmod(lock_dir, _default_dir_mode())
+            _write_lock_owner(
+                lock_dir,
+                {"host": my_host, "pid": os.getpid(), "token": token, "acquired_at": time.time()},
+            )
+            break
+        except PermissionError:
+            if used_fallback:
+                raise
+            used_fallback = True
             fallback_dir = ensure_private_dir(default_cache_dir())
             digest = hashlib.sha256(str(key).encode("utf-8")).hexdigest()[:12]
-            fh = open(fallback_dir / f"bundle-lock-{digest}.lock", "a+", encoding="utf-8")
-    with fh:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-        _HELD_LOCKS[key] = 1
-        try:
-            yield
-        finally:
-            _HELD_LOCKS.pop(key, None)
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            lock_dir = fallback_dir / f"bundle-lock-{digest}.lock.d"
+            continue
+        except FileExistsError:
+            stale, last_holder = _is_stale_lock_dir(lock_dir, my_host=my_host, stale_seconds=eff_stale)
+            if stale and _reap_lock_dir(lock_dir):
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ConfigError(
+                    f"Timed out after {eff_timeout:.1f}s waiting for bundle lock {lock_dir} ({last_holder})"
+                )
+            time.sleep(min(delay, remaining) * (0.8 + 0.4 * random.random()))
+            delay = min(delay * 1.5, 0.2)
+
+    _HELD_LOCKS[key] = 1
+    try:
+        yield
+    finally:
+        _HELD_LOCKS.pop(key, None)
+        _release_lock_dir(lock_dir, token)

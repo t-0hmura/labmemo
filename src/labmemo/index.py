@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Iterator
 
-from .config import BundleConfig, LabmemoConfig, ensure_private_dir, is_safe_bundle_path
+from .config import BundleConfig, ConfigError, LabmemoConfig, acquire_flock, ensure_private_dir, is_safe_bundle_path
 from .okf import (
     MD_LINK_RE,
     infer_project_from_rel,
@@ -123,7 +123,8 @@ class MemoIndex:
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
         with open(self._lock_path, "a+", encoding="utf-8") as fh:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            if not acquire_flock(fh.fileno(), timeout=30.0):
+                raise ConfigError(f"Timed out waiting for index cache lock {self._lock_path}")
             try:
                 yield
             finally:

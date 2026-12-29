@@ -23,6 +23,7 @@ from .config import (
     expand,
     is_within,
     load_config,
+    locked_bundle,
     save_config,
     validate_project_name,
 )
@@ -843,16 +844,26 @@ def _cmd_check(args: argparse.Namespace) -> int:
     has_error = False
 
     for b in bundles:
-        if args.reindex and not b.readonly:
-            regenerate_indexes(b.path, language=detect_bundle_language(b.path, fallback=cfg.language))
         tidy_moves: list[dict[str, Any]] = []
-        if args.tidy:
+        will_write = not b.readonly and (args.reindex or (args.tidy and args.apply))
+        if will_write:
+            with locked_bundle(b.path):
+                if args.reindex:
+                    regenerate_indexes(b.path, language=detect_bundle_language(b.path, fallback=cfg.language))
+                if args.tidy:
+                    log_paths = [b.path / "log.md"] + sorted((b.path / "projects").glob("*/log.md")) if (b.path / "projects").is_dir() else [b.path / "log.md"]
+                    for lp in log_paths:
+                        if lp.is_file():
+                            res = rotate_log(lp, b.path, apply=True)
+                            if res["moved_sections"]:
+                                tidy_moves.append({"log": str(lp), **res, "applied": True})
+        elif args.tidy:
             log_paths = [b.path / "log.md"] + sorted((b.path / "projects").glob("*/log.md")) if (b.path / "projects").is_dir() else [b.path / "log.md"]
             for lp in log_paths:
                 if lp.is_file():
-                    res = rotate_log(lp, b.path, apply=bool(args.apply and not b.readonly))
+                    res = rotate_log(lp, b.path, apply=False)
                     if res["moved_sections"]:
-                        tidy_moves.append({"log": str(lp), **res, "applied": bool(args.apply and not b.readonly)})
+                        tidy_moves.append({"log": str(lp), **res, "applied": False})
         v = validate_bundle(b.path, max_topic_files=args.max_topic_files)
         if v["errors"]:
             has_error = True

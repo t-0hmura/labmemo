@@ -71,6 +71,11 @@ def utc_today() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
 
 
+def local_today() -> str:
+    """Return today's date in the system's local timezone for human-facing log and body dates."""
+    return dt.datetime.now().astimezone().strftime("%Y-%m-%d")
+
+
 def _validate_date_str(day: str) -> str:
     clean = (day or "").strip()
     if not _DATE_STR_RE.match(clean):
@@ -499,10 +504,10 @@ def init_bundle(bundle_root: Path, *, title: str = "", description: str = "", la
             atomic_write(idx_path, dump_frontmatter(fm, body))
         log_path = bundle_root / "log.md"
         if not log_path.exists():
-            atomic_write(log_path, f"# Update Log\n\n## {utc_today()}\n* **Creation**: Initialized OKF v0.3 bundle.\n")
+            atomic_write(log_path, f"# Update Log\n\n## {local_today()}\n* **Creation**: Initialized OKF v0.3 bundle.\n")
         gi_path = bundle_root / ".gitignore"
         if not gi_path.exists():
-            atomic_write(gi_path, ".labmemo.lock\n.tmp-*\n.obsidian/\n")
+            atomic_write(gi_path, ".labmemo.lock\n.labmemo.lock.d/\n.tmp-*\n.obsidian/\n")
         ga_path = bundle_root / ".gitattributes"
         if not ga_path.exists():
             atomic_write(ga_path, "log.md merge=union\n**/log.md merge=union\n")
@@ -563,7 +568,7 @@ def init_project(
             atomic_write(constraints_path, dump_frontmatter(fm, ""))
         log_path = pdir / "log.md"
         if not log_path.exists():
-            atomic_write(log_path, f"# {project} Update Log\n\n## {utc_today()}\n* **Creation**: Registered project `{project}`.\n")
+            atomic_write(log_path, f"# {project} Update Log\n\n## {local_today()}\n* **Creation**: Registered project `{project}`.\n")
         regenerate_indexes(bundle_root, language=eff_lang)
     return pdir
 
@@ -593,7 +598,7 @@ def append_rule(
         if sec := detect_secret(val):
             raise ConfigError(f"Refused to store potential secret ({sec})")
 
-    day = _validate_date_str(date_str) if date_str else utc_today()
+    day = _validate_date_str(date_str) if date_str else local_today()
     eff_lang = detect_bundle_language(bundle_root, fallback=language)
     if project and not (bundle_root / "projects" / project / "index.md").exists():
         init_project(bundle_root, project, language=eff_lang)
@@ -647,10 +652,9 @@ def append_rule(
             lines.append(bullet)
         atomic_write(target, dump_frontmatter(fm, "\n".join(lines)))
         regenerate_indexes(bundle_root, language=eff_lang)
-
-    rel = target.relative_to(bundle_root).as_posix()
-    log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
-    append_log(log_target, bundle_root, "Rule", f"[{clean_label or clean_text[:40]}](/{rel})", date_str=day)
+        rel = target.relative_to(bundle_root).as_posix()
+        log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
+        append_log(log_target, bundle_root, "Rule", f"[{clean_label or clean_text[:40]}](/{rel})", date_str=day)
     return target
 
 
@@ -666,7 +670,7 @@ def append_log(
     if check_secrets:
         if sec := detect_secret(message):
             raise ConfigError(f"Refused to store potential secret ({sec})")
-    day = _validate_date_str(date_str) if date_str else utc_today()
+    day = _validate_date_str(date_str) if date_str else local_today()
     clean_msg = re.sub(r"[\r\n]+", " ", message).strip()
     entry = f"* **{kind.strip()}**: {clean_msg}"
     with locked_bundle(bundle_root):
@@ -715,7 +719,7 @@ def _split_log_sections(lines: list[str]) -> tuple[list[str], list[tuple[str, li
 
 
 def rotate_log(log_path: Path, bundle_root: Path, *, keep_month: str | None = None, apply: bool = False) -> dict[str, int]:
-    cur_month = keep_month or utc_today()[:7]
+    cur_month = keep_month or local_today()[:7]
 
     def _partition(lp: Path) -> tuple[list[str], list[tuple[str, list[str]]], dict[str, list[tuple[str, list[str]]]]]:
         if not lp.exists() or not is_safe_bundle_path(lp, bundle_root):
@@ -984,10 +988,9 @@ def write_concept(
             old_fm["superseded_by"] = "/" + out_path.relative_to(bundle_root).as_posix()
             atomic_write(old_path, dump_frontmatter(old_fm, old_body))
         regenerate_indexes(bundle_root, language=eff_lang)
-
-    rel_new = out_path.relative_to(bundle_root).as_posix()
-    log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
-    append_log(log_target, bundle_root, concept_type, f"[{title.strip()}](/{rel_new})", check_secrets=check_secrets)
+        rel_new = out_path.relative_to(bundle_root).as_posix()
+        log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
+        append_log(log_target, bundle_root, concept_type, f"[{title.strip()}](/{rel_new})", check_secrets=check_secrets)
     return out_path
 
 
@@ -1029,13 +1032,13 @@ def resolve_conflict(
                 target_p = resolve_target_concept(bundle_root, m_clean, project=project)
                 fm["superseded_by"] = "/" + target_p.relative_to(bundle_root).as_posix()
         heading = "解消" if eff_lang.startswith("ja") else "Resolved"
-        body = body.rstrip() + f"\n\n# {heading} ({utc_today()})\n\n{resolution.strip()}\n"
+        body = body.rstrip() + f"\n\n# {heading} ({local_today()})\n\n{resolution.strip()}\n"
         atomic_write(path, dump_frontmatter(fm, body))
         regenerate_indexes(bundle_root, language=eff_lang)
-    rel = path.relative_to(bundle_root).as_posix()
-    proj = project or infer_project_from_rel(rel)
-    log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
-    append_log(log_target, bundle_root, "Resolved", f"Resolved [{fm.get('title', path.stem)}](/{rel}): {resolution.strip()}")
+        rel = path.relative_to(bundle_root).as_posix()
+        proj = project or infer_project_from_rel(rel)
+        log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
+        append_log(log_target, bundle_root, "Resolved", f"Resolved [{fm.get('title', path.stem)}](/{rel}): {resolution.strip()}")
     return path
 
 
@@ -1050,13 +1053,13 @@ def retract_concept(bundle_root: Path, ref: str, reason: str, *, project: str = 
             raise ConfigError(f"Malformed concept {path}: {err}")
         fm["status"] = "deprecated"
         fm["x-labmemo-retracted-reason"] = reason.strip()
-        body = body.rstrip() + f"\n\n# Retracted ({utc_today()})\n\n{reason.strip()}\n"
+        body = body.rstrip() + f"\n\n# Retracted ({local_today()})\n\n{reason.strip()}\n"
         atomic_write(path, dump_frontmatter(fm, body))
         regenerate_indexes(bundle_root, language=eff_lang)
-    rel = path.relative_to(bundle_root).as_posix()
-    proj = project or infer_project_from_rel(rel)
-    log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
-    append_log(log_target, bundle_root, "Deprecation", f"Retracted [{fm.get('title', path.stem)}](/{rel}): {reason.strip()}")
+        rel = path.relative_to(bundle_root).as_posix()
+        proj = project or infer_project_from_rel(rel)
+        log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
+        append_log(log_target, bundle_root, "Deprecation", f"Retracted [{fm.get('title', path.stem)}](/{rel}): {reason.strip()}")
     return path
 
 

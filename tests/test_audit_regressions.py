@@ -48,6 +48,7 @@ class TestAuditRegressions(IsolatedTestCase):
             self.assertTrue((shared / ".gitignore").is_file())
             gi_txt = (shared / ".gitignore").read_text(encoding="utf-8")
             self.assertIn(".labmemo.lock", gi_txt)
+            self.assertIn(".labmemo.lock.d/", gi_txt)
             self.assertIn(".obsidian/", gi_txt)
             self.assertTrue((shared / ".gitattributes").is_file())
             self.assertIn("merge=union", (shared / ".gitattributes").read_text(encoding="utf-8"))
@@ -58,14 +59,13 @@ class TestAuditRegressions(IsolatedTestCase):
             cfg_mode = stat.S_IMODE(load_config().config_path.stat().st_mode)
             self.assertEqual(cfg_mode, 0o600)
 
-            # Readonly .labmemo.lock triggers cache fallback rather than crashing
-            lock_p = shared / ".labmemo.lock"
-            os.chmod(lock_p, 0o444)
+            # Readonly bundle directory triggers cache lock fallback rather than crashing
+            os.chmod(shared, 0o555)
             try:
                 with locked_bundle(shared):
                     pass
             finally:
-                os.chmod(lock_p, 0o644)
+                os.chmod(shared, 0o755)
         finally:
             os.umask(old_umask)
 

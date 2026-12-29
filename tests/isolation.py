@@ -43,6 +43,7 @@ class IsolatedTestCase(unittest.TestCase):
         for patcher in (
             mock.patch.dict(os.environ, private_env(self.home), clear=True),
             mock.patch("labmemo.okf.utc_today", return_value=TODAY),
+            mock.patch("labmemo.okf.local_today", return_value=TODAY),
             mock.patch("labmemo.okf.utc_now_iso", return_value=NOW_ISO),
         ):
             patcher.start()
