@@ -155,7 +155,7 @@ Standardize on water at 298 K instead of ethanol as the reaction solvent.
 - [Guide](docs/guide.md): Individual and team setup, shared Git workflow, bookshelf usage, optional hooks and trigger conditions, and periodic audits.
 - [Reference](docs/reference.md): All CLI commands, OKF v0.3 schema fields, hook limits, and environment variables.
 
-## Feedback and community
+## Feedback
 
 Questions, bug reports, and feature requests are welcome in [Issues](https://github.com/t-0hmura/labmemo/issues).
 
