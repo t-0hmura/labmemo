@@ -105,3 +105,5 @@ labmemo 拡張キー（任意指定 6 種と、`record retract`・`record resolv
 | `LABMEMO_STATE_DIR` | hook の発言履歴保存先を変更 |
 | `LABMEMO_USER` | `verified: human:<user>` に使うユーザー名を変更（`config.json` より優先） |
 | `LABMEMO_PYTHON` | プラグイン起動スクリプト `bin/labmemo` が使う Python 3.11+ のパスを指定 |
+| `LABMEMO_LOCK_TIMEOUT` | バンドル書き込みロック取得の最大待機秒数（既定：`30`） |
+| `LABMEMO_LOCK_STALE_SECONDS` | 別ホスト所有の古いロックディレクトリを自動回収するまでの経過秒数（既定：`300`） |

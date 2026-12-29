@@ -2,7 +2,7 @@
   <img src="docs/figures/labmemo-logo-plate.svg" alt="labmemo" width="546">
 </p>
 
-# `labmemo` skill v1.0.0
+# `labmemo` skill v1.0.1
 
 [![License](https://img.shields.io/github/license/t-0hmura/labmemo)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest) [![PyPI](https://img.shields.io/pypi/v/labmemo)](https://pypi.org/project/labmemo/)
 
@@ -16,67 +16,105 @@
 
 ### 1. Cross-project context（プロジェクト横断の文脈共有）
 
-研究では、複数のプロジェクトに共通するノウハウや別のテーマへ転用できる知見が多く生まれます。`labmemo` は各プロジェクトの記憶を独立して管理しつつ、必要なタイミングでプロジェクトをまたいで参照できるようにします。エージェントを立ち上げるたびにプロジェクトごとの作業ディレクトリへ移動する必要もなくなります。
+各プロジェクトの記憶を独立して管理しつつ、共通のノウハウ・規則・文献をプロジェクト横断で参照できます。エージェント起動のたびに各プロジェクトのディレクトリへ `cd` する必要もありません。
 
-知識は既定の個人バンドル `~/.labmemo/`（または `labmemo init DIR` で作成した任意のフォルダ・共有 Git リポジトリ）にバンドル単位で OKF v0.3 形式の Markdown としてまとまります。
-
-- `projects/<名>/`：プロジェクトごとの記録
-- `rules/`：全プロジェクト共通の規則
-- `notes/`：プロジェクト横断のノート・ノウハウ
-- `incidents/`：共通の失敗記録
-- `bookshelf/`：資料を管理する本棚
-
-チームでの運用では、共有バンドルを `labmemo bundle add DIR` で追加し、個人メモとチーム共有の知識を併用できます。
+- 既定の個人バンドル `~/.labmemo/` に加え、チーム用の共有ディレクトリや Git リポジトリを `labmemo bundle add DIR` で併用できます。
+- プロジェクト固有の `projects/<名>/` と、共通の `rules/`・`notes/`・`incidents/`・`bookshelf/` を明確に分けて管理します。
 
 ### 2. Record & Recall（記録と想起）
 
-セッション中の意思決定や試行錯誤を構造化して残し（**Record**）、別の作業や後日のセッションで必要な情報を検索して呼び出す（**Recall**）Pull 主体（必要なときに検索して読む）の設計です。
+決定・失敗・実行結果をプレーン Markdown として残し（**Record**）、必要なときだけ検索して呼び出す（**Recall**）Pull 主体の設計です。
 
-- **Record（OKF v0.3 Markdown による非破壊の記録）**
-  - ユーザーとエージェントの決定・実行記録・結果を [Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) の Markdown として記録し、`index.md` と作業履歴（`log.md`）を更新します。
-  - 既存のファイルを上書き消去せず履歴を残し（`status: deprecated` + `superseded_by`）、信頼状態（`generated` / `verified`）やユーザーの発言原文・前提・根拠・再発防止規則もあわせて保存します。
-  - 既存の決定を置き換えたときは、その決定を前提として依存している別の有効な記録も知らせます。
-- **Recall（参照グラフ・全文検索・最小限の hook による想起）**
-  - **軽量な参照グラフとローカル SQLite（FTS5）全文検索**：OKF の Markdown リンクによる参照グラフと単一のローカル SQLite FTS5 索引により、各プロジェクトの記録・本棚本文（`pages.txt`）・作業履歴（`log.md`）を横断検索できます。検索時はファイル全文ではなく **1 件 2 行の要約一覧** が返るため、コンテキストを圧迫せずに、進捗状況・手元の文献・ノウハウ・再発防止規則を適切なタイミングで呼び出せます。
-  - **任意の最小限の hook（1 種同梱）**：バンドルのファイルは書き換えず、警告を出すだけでエージェントの操作を拒否しません。コンテキスト圧縮後に制約と直近のユーザー発言（機密マスク済み・ローカル状態へ保存）を復元し、対象ファイルの編集前やツールエラー一致時に該当する再発防止規則を 1 件 1 行で提示することで、プロジェクト固有の同じ失敗を防ぎます。
+- **非破壊の OKF v0.3 Markdown 記録**：ユーザーの発言原文・前提・根拠・信頼状態（`generated` / `verified`）を保存し、置き換え時は消さずに `status: deprecated`＋`superseded_by` を付けて依存レコードを通知します。
+- **2 行要約の全文検索**：単一のローカル SQLite FTS5 索引が、各記録・`log.md`・本棚本文（`pages.txt`）を横断検索し、1 件 2 行の要約一覧だけを返します。
+- **任意の最小限の hook**：バンドルを書き換えず操作も拒否しません。コンテキスト圧縮後に制約と直近のマスク済み発言を復元し、対象ファイル編集前やツールエラー一致時に 1 件 1 行で警告します。
 
 ### 3. Markdown Bookshelf（階層索引付きの本棚）
 
-論文・学位論文・スライド・ポスター・報告書・様式、および独自区分の資料を `bookshelf/` で一元管理できます。対応形式は **PDF**（`labmemo[pdf]` の導入で `pypdf` による本文抽出に対応）・**Office（PPTX / DOCX / XLSX）**・**HTML**・**Markdown** です。
+論文・学位論文・スライド・ポスター・報告書・様式、および独自区分の資料をプロジェクト記憶の隣で一元管理します。
 
-- **4 節の要約 Markdown（`<slug>.md`）**：資料の内容を「要約」「プロジェクトとの関わり」「注意・特筆すべき点」「使った数値・記述と出典」の 4 節で整理し、素早く把握できます。
-- **自動抽出本文（`pages.txt`）**：資料から本文を自動抽出し、ローカル SQLite（FTS5）による横断検索の対象にします。
-- **階層ディレクトリ構造と統一索引（`index.md`）**：`bookshelf/<topic>/<slug>.md`（`<topic>` はプロジェクト名や分野で階層化可能）で資料を配置し、OKF v0.3 と統一された階層ごとの索引（`index.md`）で効率的に管理・参照できます。
+- PDF（`labmemo[pdf]` の `pypdf`）・Office（PPTX / DOCX / XLSX）・HTML・Markdown から検索用の抽出本文（`pages.txt`）を生成します。
+- 各資料を 4 節の要約 Markdown（要約・プロジェクトとの関わり・注意と要点・使った数値と出典）にまとめ、`bookshelf/<topic>/<slug>.md` と各階層の `index.md` で整理します。
+
+## バンドルの中身（実例）
+
+記録はすべて YAML frontmatter と相対リンクを持つプレーン Markdown のため、通常のエディタや Obsidian でもそのまま閲覧・管理できます（`.obsidian/` は自動除外され、`.gitignore` にも含まれます）。
+
+```text
+~/.labmemo/
+├── index.md                             # バンドル全体の地図
+├── rules/                               # 全プロジェクト共通の規則
+├── notes/                               # プロジェクト横断のノウハウ
+├── incidents/                           # 共通の再発防止メモ
+├── bookshelf/<topic>/<slug>.md          # 4 節の要約（+ <slug>/pages.txt）
+└── projects/catalyst-study/
+    ├── index.md                         # 再開時に読む現状と残課題（1 画面）
+    ├── log.md                           # 最新順の履歴
+    ├── rules/constraints.md             # プロジェクト固有の制約
+    ├── decisions/conditions/water-298k.md
+    └── incidents/raw-csv-overwrite.md
+```
+
+決定ファイルの例（`projects/catalyst-study/decisions/conditions/water-298k.md`）：
+
+```markdown
+---
+type: Decision
+title: 298 K 水溶媒での測定
+description: 反応速度の測定はエタノールではなく 298 K の水溶媒で行う。
+status: stable
+generated:
+  by: agent/labmemo
+  at: '2026-12-29T09:50:07Z'
+verified:
+- by: human:alice
+  at: '2026-12-29T09:50:07Z'
+x-labmemo-quote: '反応速度の測定は 298 K の水溶媒で統一して（表 1：収率 92% vs 64%）。'
+---
+
+# 決定
+
+反応速度の測定はエタノールではなく 298 K の水溶媒で行う。
+
+# 根拠・前提
+
+- runs/solvent-check/README.md 表1（収率 92% vs 64%）
+```
+
+## クイックスタート
+
+### 1. AI エージェントから GitHub 経由で導入（推奨）
+
+Claude Code・Codex CLI・Antigravity（`agy`）のいずれかで、次の 1 文をそのまま渡すと、GitHub からの導入・`SKILL.md` 配置・`~/.labmemo/` 初期化・現在のプロジェクト登録までまとめて進められます。
+
+> `https://github.com/t-0hmura/labmemo` を `docs/guide.ja.md` に沿って導入して。このクライアント向けに `SKILL.md` を配置し、`~/.labmemo/` を初期化して、現在のプロジェクトを登録して。
+
+すでに進めている研究テーマの過去資料やセッションログも同時に移行する場合は、次の指示を使います（変更履歴・コメント付きの DOCX・PPTX や、Claude・Codex・Gemini のセッションログを並列分析して移行できます）。
+
+> `https://github.com/t-0hmura/labmemo` を使用したエージェントの運用を開始したい。このクライアント向けに `labmemo` を導入したうえで、`<資料フォルダや DOCX・PPTX のパス>` などの資料と、Claude・Codex・Gemini のセッションログを並列に分析して `labmemo` に移行しておいて。
+
+元のファイルは変更しません。取り込んだ記録は未確認（`generated` のみ）で保存されるため、共有前に内容と機密の有無を確認してください。
+
+### 2. 手動でインストールする場合
+
+```bash
+pip install "labmemo[pdf]"   # PDF 本文抽出が不要なら `pip install labmemo`
+labmemo init --language ja
+labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "触媒反応の速度解析"
+
+# 同梱の SKILL.md を配置（利用クライアントの 1 行を実行）
+mkdir -p ~/.claude/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md        # Claude Code
+mkdir -p ~/.agents/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md        # Codex CLI
+mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md # Antigravity
+```
+
+プラグイン導入（`.claude-plugin/`・`.codex-plugin/`）、最小限の hook 設定、チーム共有バンドル（`labmemo bundle add DIR`）の詳細は [ガイド](docs/guide.ja.md) を参照してください。
 
 ## 使用例
 
-導入後はコマンドを直接打つ必要はなく、エージェントに自然言語で話しかけるだけで、裏側で `labmemo` コマンドを実行して記録（Record）・横断検索（Recall）・本棚登録を進めます。
+`SKILL.md` を配置すれば、普段どおり自然言語で話しかけるだけでエージェントが裏側で `labmemo` を実行します。
 
-### 根拠と発言原文付きの決定記録（Record）
-
-方針が決まると、エージェントが OKF v0.3 の Markdown ファイルへ記録（第 1 引数が決定内容、第 2 引数がユーザーの発言原文）し、`index.md` と `log.md` を更新します。
-
-**ユーザーからの依頼例**
-
-> 反応速度の測定はエタノールではなく 298 K の水溶媒で統一して（表 1：収率 92% vs 64%）。確認済みで記録して
-
-**エージェントが実行するコマンドと出力**
-
-```bash
-labmemo record decide catalyst-study \
-  "反応速度の測定はエタノールではなく 298 K の水溶媒で行う。" \
-  "反応速度の測定はエタノールではなく 298 K の水溶媒で統一して（表 1：収率 92% vs 64%）。確認済みで記録して" \
-  --topic conditions --slug water-298k --title "298 K 水溶媒での測定" \
-  --evidence "runs/solvent-check/README.md 表1（収率 92% vs 64%）" --verified
-```
-
-```text
-Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md
-```
-
-### ほかのプロジェクトの決定の検索（Recall）
-
-方針やパラメータを選ぶ前に、エージェントがプロジェクト横断の記録・本棚本文・作業履歴を検索します。ファイル全文ではなく **1 件 2 行の要約一覧** が返るため、必要な情報だけを効率よく判断できます。
+### ほかのプロジェクトの決定を検索（Recall）
 
 **ユーザーからの依頼例**
 
@@ -93,79 +131,51 @@ labmemo search "反応溶媒"
   # 決定 反応速度の測定はエタノールではなく 298 K の水溶媒で行う。 # 根拠・前提 - runs/solvent-check/README.md 表1（収率 92% vs 64%） …
 ```
 
-### 本棚への資料登録（Markdown Bookshelf）
+### 根拠と発言原文付きの決定記録（Record）
 
-論文やスライドなどの資料を渡すと、エージェントが 4 節の要約 Markdown・抽出本文（`pages.txt`）・階層索引（`index.md`）を作成し、現在のプロジェクトとの関わりとあわせて保存します。
+**ユーザーからの依頼例**
+
+> 反応速度の測定はエタノールではなく 298 K の水溶媒で統一して（表 1：収率 92% vs 64%）。確認済みで記録して
+
+**エージェントが実行するコマンドと出力**
+
+```bash
+labmemo record decide catalyst-study \
+  "反応速度の測定はエタノールではなく 298 K の水溶媒で行う。" \
+  --quote "反応速度の測定は 298 K の水溶媒で統一して（表 1：収率 92% vs 64%）。" \
+  --topic conditions --slug water-298k --title "298 K 水溶媒での測定" \
+  --evidence "runs/solvent-check/README.md 表1（収率 92% vs 64%）" --verified
+```
+
+```text
+Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md
+```
+
+### 本棚への資料登録（Markdown Bookshelf）
 
 **ユーザーからの依頼例**
 
 > この PDF を本棚に保存して、このプロジェクトとの関わりをメモしてください。
 
-## 構成と動作環境
+エージェントが 4 節の要約 Markdown・検索用の抽出本文（`pages.txt`）・`index.md` を作成し、現在のプロジェクトと紐づけて保存します。
+
+## 動作環境
 
 | 項目 | 内容 |
 | --- | --- |
-| 構成要素 | CLI、skill、最小限の hook（任意・バンドル非変更） |
-| 対応エージェント | Claude Code、Codex CLI、Antigravity（`agy`） |
+| 対応エージェント | Claude Code、Codex CLI、Antigravity（`agy`）— CLI・`SKILL.md`・最小限の hook |
 | 動作環境 | Linux / macOS、Python 3.11 以降 |
-| 必須依存 | `PyYAML` のみ |
-| 任意依存 | `labmemo[pdf]`（`pypdf` による PDF 本文抽出を追加） |
-
-## クイックスタート
-
-直接コマンドで導入するか、AI エージェントに [ガイド](docs/guide.ja.md) に沿ってセットアップを依頼してください。
-
-### 1. インストール
-
-```bash
-pip install labmemo           # コア（PyYAML のみ）
-pip install "labmemo[pdf]"    # PDF のページ本文抽出を追加（pypdf）
-```
-
-### 2. 初期化・スキル配置・プロジェクト登録
-
-個人バンドル（`~/.labmemo/`）を初期化し、同梱の `SKILL.md` をエージェントのスキルフォルダへ配置して、プロジェクトを登録します（以下は Claude Code の例です）。
-
-```bash
-# 個人バンドルを初期化
-labmemo init --language ja
-
-# 同梱の SKILL.md を Claude Code のスキルフォルダへ配置
-mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md
-
-# プロジェクトを登録
-labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "触媒反応の速度解析"
-```
-
-### 3. 既存の研究記録・セッションログからの移行
-
-すでに進めている研究テーマへ導入する場合は、過去の資料や AI エージェントのセッションログを複数エージェントに並列で分析させ、まとめて `labmemo` へ移行できます。対象には、これまでの研究資料・文献・論文・議事録に加え、論文や学会発表資料の執筆時に学生と指導教員の間で往復した**変更履歴やコメントを含む DOCX・PPTX**、さらに Claude Code・Codex・Gemini（Antigravity）の既存セッションログも含められます。
-
-最新の Claude・Codex・Gemini モデルを使っていれば、次のような指示を渡すだけで導入と既存記録の整理をまとめて進められます。
-
-> `https://github.com/t-0hmura/labmemo` を使用したエージェントの運用を開始したい。これに伴い、これまでの研究記録も整理したいので、`<資料フォルダや DOCX・PPTX のパス>` などの資料と、Claude・Codex・Gemini のセッションログを並列に分析して、`labmemo` に移行しておいて。
-
-元のファイルはそのまま残ります。取り込んだ直後の記録は未確認（`unverified`）状態になるため、共有前に内容と機密の有無を確認してください。ベンダー中立な [Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) の Markdown として整理しておけば、将来 `labmemo` 以外のツールへ移る場合でもそのまま読める Markdown として残ります。記録の中身を人間が見て管理したい場合は、Obsidian やそれに類する Markdown ノートアプリで `~/.labmemo/` や共有バンドルを開くのもおすすめです（`.obsidian/` などの隠しディレクトリは `labmemo` が自動除外し、`.gitignore` にも含まれます）。
-
-### その他の環境・チームでの導入
-
-以下の手順は [ガイド](docs/guide.ja.md) を参照してください。
-
-- Codex CLI（`~/.agents/skills/labmemo/SKILL.md`）・Antigravity・プラグインによる導入
-- チーム共有バンドルの作成・追加（`labmemo init DIR --no-register`、`labmemo bundle add DIR`）と衝突解決の運用
-- 最小限の hook の設定
+| 依存パッケージ | `PyYAML` のみ（`labmemo[pdf]` で PDF 本文抽出用の `pypdf` を追加） |
 
 ## ドキュメント
 
-より詳しい運用方法や仕様は、次のドキュメントを参照してください。
-
-- **[ガイド](docs/guide.ja.md)**：個人とチームでの運用、共有バンドルの衝突解決、各ファイルの中身の書き方、最小限の hook 設定
-- **[参照資料](docs/reference.ja.md)**：すべてのコマンド、OKF v0.3 規約、hook 上限
-
-## ライセンス
-
-`labmemo` skill は Apache License 2.0 で配布しています。[projectmem](https://github.com/riponcm/projectmem)（MIT License）に着想を得ており、[Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) に準拠しています。詳細は [LICENSE](LICENSE) と [NOTICE](NOTICE) を参照してください。
+- **[ガイド](docs/guide.ja.md)**：個人・チーム導入、共有 Git バンドルの衝突解決、バンドル規約、本棚の運用、Claude Code / Codex CLI / Antigravity 向け最小限 hook 設定、定期的な並列矛盾監査
+- **[参照資料](docs/reference.ja.md)**：すべての CLI コマンド、OKF v0.3 スキーマ、hook 上限、環境変数一覧
 
 ## ヘルプ
 
 質問、不具合の報告、機能の要望は [Issues](https://github.com/t-0hmura/labmemo/issues) に投稿してください。
+
+## ライセンス
+
+`labmemo` skill は [Apache License 2.0](LICENSE) で配布しています（[NOTICE](NOTICE) も参照）。[projectmem](https://github.com/riponcm/projectmem)（MIT License）に着想を得ており、[Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) に準拠しています。

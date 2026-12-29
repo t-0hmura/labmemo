@@ -117,3 +117,39 @@ class TestV100ReleaseFixes(IsolatedTestCase):
         self.assertRegex(s_a, r"^codex-[0-9a-f]{6}$")
         self.assertRegex(s_b, r"^codex-[0-9a-f]{6}$")
         self.assertNotEqual(s_a, s_b)
+
+    def test_posttool_surfaces_incident_for_mentioned_project_from_parent_dir(self) -> None:
+        from labmemo.hook import handle_hook
+
+        parent = Path(self.base) / "work"
+        proj_dir = parent / "catalyst-study"
+        proj_dir.mkdir(parents=True)
+        self.assertEqual(_run_cli("init")[0], 0)
+        self.assertEqual(_run_cli("project", "add", "catalyst-study", "--dir", str(proj_dir), "--alias", "CatStudy")[0], 0)
+        self.assertEqual(
+            _run_cli(
+                "record",
+                "incident",
+                "catalyst-study",
+                "Raw CSV overwrite",
+                "Passed --inplace on raw_uv.csv",
+                "--slug",
+                "raw-csv-overwrite",
+                "--rule",
+                "Never pass --inplace on raw/.",
+                "--error",
+                "raw overwrite",
+            )[0],
+            0,
+        )
+
+        # Before mentioning the project from parent dir, project-specific error rules do not fire
+        before = handle_hook("posttool", {"session_id": "p-post", "cwd": str(parent), "error": "ValueError: raw overwrite"})
+        self.assertEqual(before, "")
+
+        # After mentioning CatStudy from parent dir, PostToolUse matches the surfaced project's incident rule
+        hit_prompt = handle_hook("prompt", {"session_id": "p-post", "cwd": str(parent), "prompt": "Check CatStudy scripts"})
+        self.assertIn("[labmemo] project: catalyst-study", hit_prompt)
+        after = handle_hook("posttool", {"session_id": "p-post", "cwd": str(parent), "error": "ValueError: raw overwrite"})
+        self.assertIn("Never pass --inplace on raw/.", after)
+

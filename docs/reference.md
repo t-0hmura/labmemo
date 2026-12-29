@@ -105,3 +105,5 @@ Config file: `~/.config/labmemo/config.json` (JSON keys: `language`, `user`, `bu
 | `LABMEMO_STATE_DIR` | Override local hook prompt-history state directory |
 | `LABMEMO_USER` | Override actor name used in `verified: human:<user>` (takes precedence over `config.json`) |
 | `LABMEMO_PYTHON` | Override Python 3.11+ interpreter path used by the plugin launcher `bin/labmemo` |
+| `LABMEMO_LOCK_TIMEOUT` | Seconds to wait when acquiring a bundle write lock (default: `30`) |
+| `LABMEMO_LOCK_STALE_SECONDS` | Age in seconds after which a foreign-host lock directory is treated as stale and reclaimed (default: `300`) |

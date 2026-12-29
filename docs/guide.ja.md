@@ -4,6 +4,12 @@
 
 ## 1. クイックスタート（個人）
 
+最短の導入方法は、Claude Code・Codex CLI・Antigravity（`agy`）から GitHub URL を指定してエージェントにセットアップを依頼することです。
+
+> `https://github.com/t-0hmura/labmemo` を `docs/guide.ja.md` に沿って導入して。このクライアント向けに `SKILL.md` を配置し、`~/.labmemo/` を初期化して、現在のプロジェクトを登録して。
+
+手動でコマンドを実行する場合は次のとおりです。
+
 ```bash
 pip install "labmemo[pdf]"
 labmemo init --language ja
@@ -11,14 +17,14 @@ labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "触媒
 labmemo record rule catalyst-study "分光測定の生 CSV ファイルは上書きせず、加工結果は derived/ に保存する" --label "生データ保護" --verified
 labmemo record decide catalyst-study \
   "反応速度の測定はエタノールではなく 298 K の水溶媒で行う。" \
-  "反応速度の測定は 298 K の水溶媒で統一して" \
-  --topic conditions --title "298 K 水溶媒での測定" --verified
+  --quote "反応速度の測定は 298 K の水溶媒で統一して" \
+  --topic conditions --slug water-298k --title "298 K 水溶媒での測定" --verified
 labmemo status catalyst-study
 labmemo search "298 K 水溶媒"
 labmemo check
 ```
 
-既定では `~/.labmemo/` にバンドルを作成します。環境変数 `LABMEMO_HOME` または `labmemo init DIR` で任意のフォルダや Git リポジトリを指定できます。
+既定では `~/.labmemo/` にバンドルを作成します。環境変数 `LABMEMO_HOME` または `labmemo init DIR` で任意のフォルダや Git リポジトリを指定できます。`labmemo record decide` の発言原文は `--quote` または第 3 位置引数のいずれでも渡せます。日本語など非 ASCII のタイトルを記録するときは、短い英字 `--slug` を指定するとファイル名が整理しやすくなります（`decide`・`reject`・`incident`・`note`・`conflict`・`shelf add` 共通）。
 
 ### エージェントへのスキル登録
 
@@ -58,7 +64,7 @@ labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
 labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 ```
 
-`labmemo init` は Git 運用向けに `.gitignore`（`.labmemo.lock`・`.tmp-*`・`.obsidian/` 除外）と `.gitattributes`（`log.md merge=union`）を生成し、共有ファイルの権限は環境の `umask` に従います。個人の作業ディレクトリパスは各メンバーの `~/.config/labmemo/config.json` にだけ保存され、共有の `index.md` には書き込まれません。複数の PR をマージした後は `labmemo check --reindex` で各 `index.md` の一覧・件数とローカル SQLite キャッシュを再生成できます。
+`labmemo init` は Git 運用向けに `.gitignore`（`.labmemo.lock`・`.labmemo.lock.d/`・`.tmp-*`・`.obsidian/` 除外）と `.gitattributes`（`log.md merge=union`）を生成し、共有ファイルの権限は環境の `umask` に従います。個人の作業ディレクトリパスは各メンバーの `~/.config/labmemo/config.json` にだけ保存され、共有の `index.md` には書き込まれません。複数の PR をマージした後は `labmemo check --reindex` で各 `index.md` の一覧・件数とローカル SQLite キャッシュを再生成できます。
 
 ### 人間向けの閲覧・管理 UI（Obsidian など）
 
@@ -80,12 +86,13 @@ OKF v0.3 では決定・失敗記録・ノート・本棚要約が 1 件 1 フ�
      labmemo record conflict team-proj "反応溶媒方針の衝突" \
        "反応溶媒の選定方針について相反する更新が発生" \
        --ours "298 K の水溶媒を使う" --theirs "310 K のエタノールを使う" \
+       --slug solvent-choice-conflict \
        --target projects/team-proj/decisions/conditions/solvent.md
      ```
    - 相手側のエージェントも次回の `git pull` 後、最小限の hook を設定していればプロジェクトのセッション（開始時・プロジェクト名初出時）で自動的に通知します。hook 未設定時は `labmemo status`・`labmemo map`・`labmemo check` で確認できます。
    - ユーザー同士が合意したら対象ファイルをマージして `labmemo check --reindex` を実行し、`record conflict` が表示したパスを指定して解消を記録します。
      ```bash
-     labmemo record resolve team-proj projects/team-proj/conflicts/conflict-ff0382.md \
+     labmemo record resolve team-proj projects/team-proj/conflicts/solvent-choice-conflict.md \
        "298 K の水溶媒で合意" --merged-into projects/team-proj/decisions/conditions/solvent.md
      ```
 
@@ -135,7 +142,7 @@ labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 
 ## 5. 任意の最小限の hook 設定
 
-hook を登録しなくても CLI で必要なときに検索して運用できます。最小限の hook（バンドルは変更せず操作も拒否しません。開始時とコンテキスト圧縮後に制約を提示し、圧縮後はローカル状態へ保存した直近のマスク済み発言も復元、さらに対象ファイル編集前・ツールエラー一致時に 1 件 1 行で警告）を有効にしたい場合は、利用クライアントの設定へ追加します。
+hook を登録しなくても CLI で必要なときに検索して運用できます。最小限の hook（バンドルは変更せず操作も拒否しません。開始時とコンテキスト圧縮後に制約を提示し、圧縮後はローカル状態へ保存した直近のマスク済み発言も復元、さらに対象ファイル編集前・ツールエラー一致時に 1 件 1 行で警告。親ディレクトリ起動時も言及済みプロジェクトのエラー規則を照合）を有効にしたい場合は、利用クライアントの設定へ追加します。venv や conda 環境へ導入していて通常シェルの `PATH` に `labmemo` が無い場合は、`"command"` に `which labmemo` の絶対パスを指定してください。
 
 ### Claude Code（`~/.claude/settings.json`）
 
@@ -164,9 +171,22 @@ hook を登録しなくても CLI で必要なときに検索して運用でき�
 }
 ```
 
-### Antigravity（`agy`）
+### Antigravity（`agy`、`~/.gemini/config/hooks.json`）
 
-Antigravity の hook 設定から `SessionStart`・`PreInvocation`・`PreToolUse`・`PostToolUse` のイベント JSON を標準入力経由で `labmemo hook agy` へ渡します。`PreToolUse`・`PostToolUse` の警告は次回の `PreInvocation` でまとめて配信され、`transcriptPath` の `CHECKPOINT` から圧縮を検出して `injectSteps` JSON で返します。受け取る標準入力 JSON の仕様と出力上限は[参照資料](reference.ja.md)を参照してください。
+`SessionStart`・`PreInvocation`・`PreToolUse`・`PostToolUse` に `labmemo hook agy` を登録します（`PreToolUse`・`PostToolUse` の警告は次回の `PreInvocation` でまとめて配信され、`transcriptPath` の `CHECKPOINT` から圧縮を検出します）。
+
+```json
+{
+  "labmemo": {
+    "SessionStart": [{ "type": "command", "command": "labmemo hook agy", "timeout": 10 }],
+    "PreInvocation": [{ "type": "command", "command": "labmemo hook agy", "timeout": 10 }],
+    "PreToolUse": [{ "matcher": "write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor", "hooks": [{ "type": "command", "command": "labmemo hook agy", "timeout": 10 }] }],
+    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "labmemo hook agy", "timeout": 10 }] }]
+  }
+}
+```
+
+受け取る標準入力 JSON の仕様と出力上限は [参照資料](reference.ja.md) を参照してください。
 
 ## 6. 定期的な並列矛盾監査
 

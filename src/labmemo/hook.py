@@ -975,11 +975,34 @@ def build_posttool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     active_project = ""
     with contextlib.suppress(ConfigError):
         _, active_project = cfg.resolve_project(None, here)
+    target_projects: list[str] = []
+    if active_project:
+        target_projects.append(active_project)
+    else:
+        sid = _session_key(payload, here)
+        st = _load_session_state(cfg.state_dir, sid)
+        for p in st.get("shown_projects") or []:
+            if isinstance(p, str) and p.strip() and p not in target_projects:
+                target_projects.append(p)
     lines: list[str] = []
+    seen_uids: set[str] = set()
     with MemoIndex(cfg) as idx:
-        idx.sync_incidents(projects={active_project} if active_project else set())
-        for hit in idx.rules_for_path("", project=active_project, error_text=err_text, shared_only=not bool(active_project))[:2]:
-            lines.append(f"[labmemo incident] {hit['rule']} ({hit['abs_path']})")
+        idx.sync_incidents(projects=set(target_projects))
+        if target_projects:
+            for proj in target_projects:
+                for hit in idx.rules_for_path("", project=proj, error_text=err_text, shared_only=False):
+                    uid = hit["concept_uid"]
+                    if uid in seen_uids:
+                        continue
+                    seen_uids.add(uid)
+                    lines.append(f"[labmemo incident] {hit['rule']} ({hit['abs_path']})")
+                    if len(lines) >= 2:
+                        break
+                if len(lines) >= 2:
+                    break
+        else:
+            for hit in idx.rules_for_path("", project="", error_text=err_text, shared_only=True)[:2]:
+                lines.append(f"[labmemo incident] {hit['rule']} ({hit['abs_path']})")
     return _trim("\n".join(lines), MAX_POSTTOOL_CHARS) if lines else ""
 
 

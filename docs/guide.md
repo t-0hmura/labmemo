@@ -4,6 +4,12 @@ English | [日本語](guide.ja.md)
 
 ## 1. Quick start (solo)
 
+The fastest way to set up `labmemo` is to ask your agent (Claude Code, Codex CLI, or Antigravity) directly:
+
+> Install `labmemo` from `https://github.com/t-0hmura/labmemo` following `docs/guide.md`, link `SKILL.md` for this client, initialize `~/.labmemo/`, and register my current project.
+
+Or run the setup commands manually:
+
 ```bash
 pip install "labmemo[pdf]"
 labmemo init
@@ -11,14 +17,14 @@ labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "Cataly
 labmemo record rule catalyst-study "Keep raw spectroscopy CSV files read-only; write processed data to derived/." --label "Raw data" --verified
 labmemo record decide catalyst-study \
   "Measure reaction rates in water at 298 K rather than ethanol." \
-  "Measure reaction rates in water at 298 K." \
-  --topic conditions --title "Measure reaction rates in water at 298 K" --verified
+  --quote "Measure reaction rates in water at 298 K." \
+  --topic conditions --slug water-298k --title "Measure reaction rates in water at 298 K" --verified
 labmemo status catalyst-study
 labmemo search "water solvent 298 K"
 labmemo check
 ```
 
-By default, `labmemo init` creates `~/.labmemo/`. Set `LABMEMO_HOME` or pass any directory to `labmemo init DIR` to use a visible folder or a Git repository instead.
+By default, `labmemo init` creates `~/.labmemo/`. Set `LABMEMO_HOME` or pass any directory to `labmemo init DIR` to use a visible folder or a Git repository instead. In `labmemo record decide`, the exact user quote can be passed either via `--quote` or as the third positional argument. Pass a short ASCII `--slug` when recording non-ASCII titles (`decide`, `reject`, `incident`, `note`, `conflict`, `shelf add`).
 
 ### Registering the skill with your agent
 
@@ -58,7 +64,7 @@ labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
 labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 ```
 
-`labmemo init` creates `.gitignore` (excluding `.labmemo.lock`, `.tmp-*`, and `.obsidian/`) and `.gitattributes` (`log.md merge=union`) for Git repositories, and respects your environment `umask` on shared files. Local working-directory paths stay in each member's `~/.config/labmemo/config.json` and are never written into shared `index.md` files. After merging multiple pull requests, run `labmemo check --reindex` to refresh directory indexes, counts, and the local SQLite cache.
+`labmemo init` creates `.gitignore` (excluding `.labmemo.lock`, `.labmemo.lock.d/`, `.tmp-*`, and `.obsidian/`) and `.gitattributes` (`log.md merge=union`) for Git repositories, and respects your environment `umask` on shared files. Local working-directory paths stay in each member's `~/.config/labmemo/config.json` and are never written into shared `index.md` files. After merging multiple pull requests, run `labmemo check --reindex` to refresh directory indexes, counts, and the local SQLite cache.
 
 ### Browsing and managing records (Obsidian and similar apps)
 
@@ -135,7 +141,7 @@ Pass `--external-only` when large PDFs or slide decks live outside Git: `labmemo
 
 ## 5. Optional minimal hooks
 
-`labmemo` works without hooks; agents search on demand via the CLI. To enable the minimal hook (never modifies bundle files and never blocks commands; restores constraints and recent redacted prompts saved in local state after compaction, and surfaces one-line warnings on matching edited files or errors), configure your client below.
+`labmemo` works without hooks; agents search on demand via the CLI. To enable the minimal hook (never modifies bundle files and never blocks commands; restores constraints and recent redacted prompts saved in local state after compaction, and surfaces one-line warnings on matching edited files or tool errors—including surfaced projects when started from a parent directory), configure your client below. If `labmemo` is installed inside a virtual or conda environment that is not on your default shell `PATH`, replace `labmemo` in `"command"` with the absolute path from `which labmemo`.
 
 ### Claude Code (`~/.claude/settings.json`)
 
@@ -164,9 +170,22 @@ When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`.
 }
 ```
 
-### Antigravity (`agy`)
+### Antigravity (`agy`, `~/.gemini/config/hooks.json`)
 
-Register `labmemo hook agy` in your Antigravity hook config for `SessionStart`, `PreInvocation`, `PreToolUse`, and `PostToolUse` (piping each event JSON on stdin). `labmemo hook agy` queues `PreToolUse` / `PostToolUse` warnings for the next `PreInvocation`, detects `CHECKPOINT` compaction in `transcriptPath`, and emits `injectSteps` JSON. See the [Reference](reference.md) for the stdin JSON fields and character caps.
+Register `labmemo hook agy` for `SessionStart`, `PreInvocation`, `PreToolUse`, and `PostToolUse` (`PreToolUse` / `PostToolUse` warnings are queued for the next `PreInvocation`, and compaction is detected via `CHECKPOINT` in `transcriptPath`):
+
+```json
+{
+  "labmemo": {
+    "SessionStart": [{ "type": "command", "command": "labmemo hook agy", "timeout": 10 }],
+    "PreInvocation": [{ "type": "command", "command": "labmemo hook agy", "timeout": 10 }],
+    "PreToolUse": [{ "matcher": "write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|str_replace_editor", "hooks": [{ "type": "command", "command": "labmemo hook agy", "timeout": 10 }] }],
+    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "labmemo hook agy", "timeout": 10 }] }]
+  }
+}
+```
+
+See the [Reference](reference.md) for the stdin JSON fields and character caps.
 
 ## 6. Periodic consistency audits
 
