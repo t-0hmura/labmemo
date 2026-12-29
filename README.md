@@ -8,11 +8,33 @@
 
 English | [日本語](README.ja.md)
 
-This **skill** lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules, know-how and documents** **across projects**. Built on the [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format), it keeps project records, rules, know-how, and document summaries in one portable Markdown bundle for a solo researcher, a laboratory, or a small research team.
+This **skill** lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules, know-how and documents** **across projects**.
 
-<img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with SKILL.md and optional hook config. Center: Local SQLite FTS5 index (concepts, logs, bookshelf pages.txt, and reference edges) serving pull-first search/show and one minimal hook, plus record and shelf writers. Right: Personal OKF v0.3 bundle (~/.labmemo/) and optional shared bundles on Git or a shared directory as the sole source of truth." width="840">
+## Motivation and core pillars
 
-## Quick start
+In AI-assisted research, decisions, trials, results, failures, and documents accumulate quickly and must be recalled at the right moment. Stuffing entire histories into every prompt bloats context, while switching projects or agent clients loses key premises. `labmemo` packages this record-and-recall workflow as a skill backed by plain Markdown bundles in the [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
+
+### 1. Cross-project context
+
+Separates per-project memory (`projects/<name>/`) from shared rules, notes, incidents, and literature. Agents can launch in a parent workspace without `cd`-ing into each project and pull only the relevant context.
+
+### 2. Pull-first record and recall
+
+Stores decisions, incidents, and runs as non-destructive OKF v0.3 Markdown (with exact user quotes, evidence, `verified` state, and `deprecated` links) and searches them via a local SQLite FTS5 index that returns two-line summaries. One optional minimal read-only hook restores constraints after compaction and prints one-line warnings on matching edits or tool errors.
+
+### 3. Markdown bookshelf
+
+Extracts searchable page text (`pages.txt`) and four-section Markdown summaries from PDF (`labmemo[pdf]`), PPTX, DOCX, XLSX, HTML, and Markdown files, linked directly to active projects.
+
+## Solo and team operation
+
+Solo researchers can start with the default `~/.labmemo/` bundle, while laboratories and small research teams can attach a shared Git repository or shared folder with `labmemo bundle add`. Each member records and recalls shared context and literature from Claude Code, Codex CLI, or Antigravity (`agy`).
+
+Existing lab documents (commented DOCX/PPTX revisions, minutes, and papers) and past agent session logs can be imported into standardized OKF records and the Markdown bookshelf. Because every file is plain Markdown with YAML frontmatter and relative links, you can inspect and manage bundles in any editor or Obsidian (`.obsidian/` is automatically ignored and listed in `.gitignore`).
+
+Team Git conflict resolution, hook configurations, and periodic consistency audits are covered in the [Guide](docs/guide.md).
+
+## Installation and usage
 
 ### Install with your AI agent (recommended)
 
@@ -41,19 +63,62 @@ mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.ge
 
 Optional plugins (`.claude-plugin/`, `.codex-plugin/`), minimal hooks, and team Git sharing (`labmemo bundle add DIR`) are covered in the [Guide](docs/guide.md).
 
-## Core capabilities
+### Natural-language usage examples
 
-| Capability | Summary |
-| --- | --- |
-| Cross-project context | Keeps per-project memory (`projects/<name>/`) separate from shared rules, notes, incidents, and literature so agents can launch in a parent directory and pull only what is needed. Supports personal `~/.labmemo/` alongside shared Git bundles (`labmemo bundle add`). |
-| Pull-first record and recall | Stores decisions, incidents, and runs as non-destructive OKF v0.3 Markdown (user quotes, evidence, `verified` state, and `deprecated` links) and searches them via a local SQLite FTS5 index that returns two-line summaries. One optional minimal read-only hook restores constraints after compaction and prints one-line edit or error warnings. |
-| Markdown bookshelf | Extracts searchable page text (`pages.txt`) and four-section Markdown summaries from PDF (`labmemo[pdf]`), PPTX, DOCX, XLSX, HTML, and Markdown files, linked to active projects. |
+Once `SKILL.md` is linked, talk to your agent in natural language; it runs `labmemo` behind the scenes.
 
-Detailed rules, Git conflict resolution, hook configurations, and periodic consistency audits live in the [Guide](docs/guide.md).
+#### Recall across projects
 
-## Bundle layout and example
+Prompt:
 
-Every record is plain Markdown with YAML frontmatter and relative links, readable in any editor or Obsidian (`.obsidian/` is automatically ignored and excluded in `.gitignore`).
+> What did the other projects decide about reaction solvents?
+
+Command and output:
+
+```bash
+labmemo search "reaction solvent"
+```
+
+```text
+[Decision] /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | Measure reaction rates in water at 298 K (stable, human-reviewed)
+  # Decision Measure reaction rates in water at 298 K rather than ethanol. # Basis and Premises - runs/solvent-check/README.md Table 1 (yield 92% vs 64%) …
+```
+
+#### Record a decision
+
+Prompt:
+
+> Measure reaction rates in water at 298 K rather than ethanol (Table 1: yield 92% vs 64%), and record it as verified.
+
+Command and output:
+
+```bash
+labmemo record decide catalyst-study \
+  "Measure reaction rates in water at 298 K rather than ethanol." \
+  --quote "Measure reaction rates in water at 298 K (Table 1: yield 92% vs 64%)." \
+  --topic conditions --slug water-298k --title "Measure reaction rates in water at 298 K" \
+  --evidence "runs/solvent-check/README.md Table 1 (yield 92% vs 64%)" --verified
+```
+
+```text
+Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md
+```
+
+#### File documents on the bookshelf
+
+Prompt:
+
+> File this PDF on the bookshelf and note how it bears on this project.
+
+The agent writes a four-section summary, extracts searchable `pages.txt`, updates `index.md`, and links the entry to the active project.
+
+## Architecture and bundle example
+
+A local SQLite index and an optional minimal read-only hook connect your OKF v0.3 bundles with each AI agent session.
+
+<img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with SKILL.md and optional hook config. Center: Local SQLite FTS5 index (concepts, logs, bookshelf pages.txt, and reference edges) serving pull-first search/show and one minimal hook, plus record and shelf writers. Right: Personal OKF v0.3 bundle (~/.labmemo/) and optional shared bundles on Git or a shared directory as the sole source of truth." width="840">
+
+Bundle layout (`~/.labmemo/`):
 
 ```text
 ~/.labmemo/
@@ -95,55 +160,6 @@ Measure reaction rates in water at 298 K rather than ethanol.
 
 - runs/solvent-check/README.md Table 1 (yield 92% vs 64%)
 ```
-
-## Usage examples
-
-Once `SKILL.md` is linked, talk to your agent in natural language; it runs `labmemo` behind the scenes.
-
-### Recall across projects
-
-Prompt:
-
-> What did the other projects decide about reaction solvents?
-
-Command and output:
-
-```bash
-labmemo search "reaction solvent"
-```
-
-```text
-[Decision] /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | Measure reaction rates in water at 298 K (stable, human-reviewed)
-  # Decision Measure reaction rates in water at 298 K rather than ethanol. # Basis and Premises - runs/solvent-check/README.md Table 1 (yield 92% vs 64%) …
-```
-
-### Record a decision
-
-Prompt:
-
-> Measure reaction rates in water at 298 K rather than ethanol (Table 1: yield 92% vs 64%), and record it as verified.
-
-Command and output:
-
-```bash
-labmemo record decide catalyst-study \
-  "Measure reaction rates in water at 298 K rather than ethanol." \
-  --quote "Measure reaction rates in water at 298 K (Table 1: yield 92% vs 64%)." \
-  --topic conditions --slug water-298k --title "Measure reaction rates in water at 298 K" \
-  --evidence "runs/solvent-check/README.md Table 1 (yield 92% vs 64%)" --verified
-```
-
-```text
-Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md
-```
-
-### File documents on the bookshelf
-
-Prompt:
-
-> File this PDF on the bookshelf and note how it bears on this project.
-
-The agent writes a four-section summary, extracts searchable `pages.txt`, updates `index.md`, and links the entry to the active project.
 
 ## Compatibility
 

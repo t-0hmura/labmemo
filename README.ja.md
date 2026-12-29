@@ -8,11 +8,33 @@
 
 [English](README.md) | 日本語
 
-**`labmemo`** は、研究者・研究チームで運用する AI エージェントが、プロジェクトの進行に伴う決定・実行記録・規則・ノウハウ・資料をプロジェクトをまたいで記録・想起するための skill です。個人での利用はもちろん、研究室や少人数の研究チームで [Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) の Markdown バンドルを共有すれば、共通の知見を AI エージェントに持たせられます。
+**`labmemo`** は、研究者・研究チームで運用する AI エージェントが、プロジェクトの進行に伴う決定・実行記録・規則・ノウハウ・資料をプロジェクトをまたいで記録・想起するための skill です。
 
-<img src="docs/figures/overview.ja.svg" alt="左：個人のセッションでClaude Code・Codex・agyがSKILL.mdと任意のhook設定を使う。中央：単一のローカルSQLite索引（記録・log・本棚pages.txt・参照グラフ）がsearch・showへ1件2行の要約一覧を返し、最小限のhookへ最小限の提示を渡し、record・shelfが書き込む。右：個人バンドル（~/.labmemo/）と任意の共有バンドル（Git・共有dir）のOKF v0.3ファイルが唯一の正本となる。" width="840">
+## 背景と 3 本の柱
 
-## クイックスタート
+AI エージェントを用いた研究では、進行に伴って生じた決定・試行・結果・失敗や、作成した資料を記録しておき、必要な場面で呼び出せることが欠かせません。履歴をそのまま毎回プロンプトへ流し込むと文脈が肥大化し、別プロジェクトや別クライアントへ移るたびに重要な前提が抜けてしまいます。`labmemo` は、この記録と想起の仕組みを [Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) に沿ったプレーン Markdown のバンドルと skill にまとめたものです。
+
+### 1. プロジェクト横断の文脈管理
+
+プロジェクト固有の記録（`projects/<名>/`）と共通の規則・ノウハウ・失敗記録・文献を分けて管理します。エージェントを親ディレクトリから起動しても、必要なプロジェクトの文脈だけを参照できます。
+
+### 2. Pull 主体の記録と想起
+
+決定・失敗記録・実行履歴を非破壊の OKF v0.3 Markdown（発言原文・根拠・`verified`・`deprecated` 付き）で残し、ローカルの SQLite FTS5 索引から 1 件 2 行の要約で検索します。任意の最小限の読み取り専用 hook を使えば、コンテキスト圧縮後の制約復元や編集前・エラー時の 1 行警告にも対応します。
+
+### 3. Markdown 本棚
+
+論文・スライド・報告書・様式などの資料（PDF・PPTX・DOCX・XLSX・HTML・Markdown）から検索用の抽出本文（`pages.txt`）と 4 節の要約 Markdown を生成し、プロジェクトと紐づけて整理します。
+
+## 個人から研究チームまでの運用
+
+個人での利用では既定の `~/.labmemo/` バンドルだけで運用でき、研究室や少人数の研究チームでは共有 Git リポジトリや共有フォルダに OKF バンドルを置いて `labmemo bundle add` で併用できます。各メンバーが普段使う Claude Code・Codex CLI・Antigravity（`agy`）から共通の知見や資料を記録・呼び出しできます。
+
+研究室に蓄積された既存資料（変更履歴・コメント付きの DOCX・PPTX や議事録・論文）や、これまでの AI セッションログも、OKF 形式の記録と「本棚」へまとめて移行できます。記録はすべて YAML frontmatter と相対リンクを持つプレーン Markdown のため、通常のエディタや Obsidian でもそのまま閲覧・管理できます（`.obsidian/` は自動除外され、`.gitignore` にも含まれます）。
+
+チーム運用時の Git 衝突解消、hook 設定、定期的な並列矛盾監査の詳細は [ガイド](docs/guide.ja.md) を参照してください。
+
+## インストールと使い方
 
 ### AI エージェントから導入（推奨）
 
@@ -41,19 +63,62 @@ mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.ge
 
 プラグイン導入（`.claude-plugin/`・`.codex-plugin/`）、最小限の hook 設定、チーム共有バンドル（`labmemo bundle add DIR`）の詳細は [ガイド](docs/guide.ja.md) を参照してください。
 
-## 主な特徴
+### 自然言語での使用例
 
-| 機能 | 概要 |
-| --- | --- |
-| プロジェクト横断の文脈管理 | プロジェクト固有の記録（`projects/<名>/`）と共通の規則・ノウハウ・本棚を分けて管理し、親ディレクトリから起動しても必要な文脈だけを参照できます。個人バンドル `~/.labmemo/` とチーム共有 Git バンドル（`labmemo bundle add`）を併用できます。 |
-| Pull 主体の記録と想起 | 決定・失敗記録・実行履歴を非破壊の OKF v0.3 Markdown（発言原文・根拠・`verified`・`deprecated` 付き）で保存し、ローカル SQLite FTS5 索引から 1 件 2 行の要約で検索します。任意の最小限の読み取り専用 hook で圧縮後の制約復元と編集前・エラー時の 1 行警告にも対応します。 |
-| Markdown 本棚 | 論文・スライド・報告書・様式（PDF・PPTX・DOCX・XLSX・HTML・Markdown）から検索用の抽出本文（`pages.txt`）と 4 節の要約を生成し、プロジェクトと紐づけて整理します。 |
+`SKILL.md` を配置すれば、普段どおり自然言語で話しかけるだけでエージェントが裏側で `labmemo` を実行します。
 
-共有バンドルの衝突解消、hook 設定例、定期的な並列矛盾監査などの詳細は [ガイド](docs/guide.ja.md) にまとめています。
+#### プロジェクト横断の検索（Recall）
 
-## バンドル構成と記録の例
+依頼例：
 
-記録はすべて YAML frontmatter と相対リンクを持つプレーン Markdown のため、通常のエディタや Obsidian でもそのまま閲覧・管理できます（`.obsidian/` は自動除外され、`.gitignore` にも含まれます）。
+> ほかのプロジェクトでは反応溶媒をどう決めましたか？
+
+コマンドと出力：
+
+```bash
+labmemo search "反応溶媒"
+```
+
+```text
+[Decision] /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | 298 K 水溶媒での測定 (stable, human-reviewed)
+  # 決定 反応速度の測定はエタノールではなく 298 K の水溶媒で行う。 # 根拠・前提 - runs/solvent-check/README.md 表1（収率 92% vs 64%） …
+```
+
+#### 決定の記録（Record）
+
+依頼例：
+
+> 反応速度の測定はエタノールではなく 298 K の水溶媒で統一して（表 1：収率 92% vs 64%）。確認済みで記録して
+
+コマンドと出力：
+
+```bash
+labmemo record decide catalyst-study \
+  "反応速度の測定はエタノールではなく 298 K の水溶媒で行う。" \
+  --quote "反応速度の測定は 298 K の水溶媒で統一して（表 1：収率 92% vs 64%）。" \
+  --topic conditions --slug water-298k --title "298 K 水溶媒での測定" \
+  --evidence "runs/solvent-check/README.md 表1（収率 92% vs 64%）" --verified
+```
+
+```text
+Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md
+```
+
+#### 本棚への資料登録
+
+依頼例：
+
+> この PDF を本棚に保存して、このプロジェクトとの関わりをメモしてください。
+
+エージェントが 4 節の要約 Markdown・検索用の抽出本文（`pages.txt`）・`index.md` を作成し、現在のプロジェクトと紐づけて保存します。
+
+## 内部構成とバンドル実例
+
+ローカルの SQLite 索引と任意の最小限の読み取り専用 hook が、OKF v0.3 バンドルと各 AI エージェントのセッションをつなぎます。
+
+<img src="docs/figures/overview.ja.svg" alt="左：個人のセッションでClaude Code・Codex・agyがSKILL.mdと任意のhook設定を使う。中央：単一のローカルSQLite索引（記録・log・本棚pages.txt・参照グラフ）がsearch・showへ1件2行の要約一覧を返し、最小限のhookへ最小限の提示を渡し、record・shelfが書き込む。右：個人バンドル（~/.labmemo/）と任意の共有バンドル（Git・共有dir）のOKF v0.3ファイルが唯一の正本となる。" width="840">
+
+バンドル構成（`~/.labmemo/`）：
 
 ```text
 ~/.labmemo/
@@ -95,55 +160,6 @@ x-labmemo-quote: '反応速度の測定は 298 K の水溶媒で統一して（�
 
 - runs/solvent-check/README.md 表1（収率 92% vs 64%）
 ```
-
-## 使用例
-
-`SKILL.md` を配置すれば、普段どおり自然言語で話しかけるだけでエージェントが裏側で `labmemo` を実行します。
-
-### プロジェクト横断の検索（Recall）
-
-依頼例：
-
-> ほかのプロジェクトでは反応溶媒をどう決めましたか？
-
-コマンドと出力：
-
-```bash
-labmemo search "反応溶媒"
-```
-
-```text
-[Decision] /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | 298 K 水溶媒での測定 (stable, human-reviewed)
-  # 決定 反応速度の測定はエタノールではなく 298 K の水溶媒で行う。 # 根拠・前提 - runs/solvent-check/README.md 表1（収率 92% vs 64%） …
-```
-
-### 決定の記録（Record）
-
-依頼例：
-
-> 反応速度の測定はエタノールではなく 298 K の水溶媒で統一して（表 1：収率 92% vs 64%）。確認済みで記録して
-
-コマンドと出力：
-
-```bash
-labmemo record decide catalyst-study \
-  "反応速度の測定はエタノールではなく 298 K の水溶媒で行う。" \
-  --quote "反応速度の測定は 298 K の水溶媒で統一して（表 1：収率 92% vs 64%）。" \
-  --topic conditions --slug water-298k --title "298 K 水溶媒での測定" \
-  --evidence "runs/solvent-check/README.md 表1（収率 92% vs 64%）" --verified
-```
-
-```text
-Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md
-```
-
-### 本棚への資料登録
-
-依頼例：
-
-> この PDF を本棚に保存して、このプロジェクトとの関わりをメモしてください。
-
-エージェントが 4 節の要約 Markdown・検索用の抽出本文（`pages.txt`）・`index.md` を作成し、現在のプロジェクトと紐づけて保存します。
 
 ## 動作環境
 
