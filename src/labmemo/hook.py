@@ -24,7 +24,7 @@ from .config import (
     load_config,
 )
 from .index import MemoIndex
-from .okf import extract_project_one_liner, split_frontmatter
+from .okf import extract_project_one_liner, frontmatter_trust_tier, split_frontmatter
 from .text import SECRET_PATTERNS, short_hash, split_lines
 
 MAX_START_RULES_CHARS = 1000
@@ -248,6 +248,7 @@ def _collect_rule_bullets(path: Path, bundle_root: Path | None = None) -> list[s
     fm, body, err = split_frontmatter(text)
     if err or (fm and str(fm.get("status") or "stable").lower() == "deprecated"):
         return []
+    is_unverified = frontmatter_trust_tier(fm) == "unverified"
     clean_body = _HTML_COMMENT_RE.sub("", body)
     bullets: list[str] = []
     for ln in split_lines(clean_body):
@@ -261,6 +262,16 @@ def _collect_rule_bullets(path: Path, bundle_root: Path | None = None) -> list[s
         rule_clean = _strip_html_comments(str(fm["x-labmemo-rule"]).strip())
         if rule_clean:
             bullets.append(f"- {rule_clean}")
+    if is_unverified and bullets:
+        tagged: list[str] = []
+        for b in bullets:
+            marker = b[:2]
+            rest = b[2:].lstrip()
+            if not rest.lower().startswith("[unverified]"):
+                tagged.append(f"{marker}[unverified] {rest}")
+            else:
+                tagged.append(b)
+        return tagged
     return bullets
 
 
@@ -720,7 +731,7 @@ def _match_mentioned_projects(cfg: LabmemoConfig, prompt_text: str) -> list[tupl
 
 def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     here = str(payload.get("cwd") or cwd or os.getcwd())
-    cfg = load_config(cwd=here)
+    cfg = load_config(cwd=here, discover_cwd=False)
     if not cfg.bundles:
         return ""
     sid = _session_key(payload, here)
@@ -802,7 +813,7 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
 def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     """Record prompt silently; emit project context ONLY on first mention of an unshown project name/alias."""
     here = str(payload.get("cwd") or cwd or os.getcwd())
-    cfg = load_config(cwd=here)
+    cfg = load_config(cwd=here, discover_cwd=False)
     raw_prompt = str(
         payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or payload.get("lastUserInput") or ""
     )
@@ -883,7 +894,7 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
         return ""
     here = str(payload.get("cwd") or cwd or os.getcwd())
     here_path = Path(here).resolve()
-    cfg = load_config(cwd=here)
+    cfg = load_config(cwd=here, discover_cwd=False)
     if not cfg.bundles:
         return ""
     sid = _session_key(payload, here)
@@ -928,7 +939,8 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
                 uid = hit["concept_uid"]
                 if uid in seen:
                     continue
-                line = f"[labmemo incident] {Path(target).name}: {hit['rule']} ({hit['abs_path']})"
+                tag = "[labmemo incident (unverified)]" if hit.get("trust_tier") == "unverified" else "[labmemo incident]"
+                line = f"{tag} {Path(target).name}: {hit['rule']} ({hit['abs_path']})"
                 cost = len(line) + (1 if lines else 0)
                 if lines and used_chars + cost > MAX_PRETOOL_CHARS:
                     continue
@@ -989,7 +1001,7 @@ def build_posttool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     if not err_text:
         return ""
     here = str(payload.get("cwd") or cwd or os.getcwd())
-    cfg = load_config(cwd=here)
+    cfg = load_config(cwd=here, discover_cwd=False)
     if not cfg.bundles:
         return ""
     active_bundle = ""
@@ -1022,14 +1034,16 @@ def build_posttool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
                     if uid in seen_uids:
                         continue
                     seen_uids.add(uid)
-                    lines.append(f"[labmemo incident] {hit['rule']} ({hit['abs_path']})")
+                    tag = "[labmemo incident (unverified)]" if hit.get("trust_tier") == "unverified" else "[labmemo incident]"
+                    lines.append(f"{tag} {hit['rule']} ({hit['abs_path']})")
                     if len(lines) >= 2:
                         break
                 if len(lines) >= 2:
                     break
         else:
             for hit in idx.rules_for_path("", project="", error_text=err_text, shared_only=True)[:2]:
-                lines.append(f"[labmemo incident] {hit['rule']} ({hit['abs_path']})")
+                tag = "[labmemo incident (unverified)]" if hit.get("trust_tier") == "unverified" else "[labmemo incident]"
+                lines.append(f"{tag} {hit['rule']} ({hit['abs_path']})")
     return _trim("\n".join(lines), MAX_POSTTOOL_CHARS) if lines else ""
 
 
@@ -1102,7 +1116,7 @@ def _handle_agy_hook(payload: dict[str, Any], *, cwd: str = "") -> str:
     if root_id:
         norm_payload["session_id"] = root_id
 
-    cfg = load_config(cwd=here)
+    cfg = load_config(cwd=here, discover_cwd=False)
     if not cfg.bundles:
         return ""
     sid = _session_key(norm_payload, here)

@@ -76,12 +76,14 @@ Labmemo extension keys (6 optional keys, plus `x-labmemo-retracted-reason` added
 
 ## 3. Minimal hook limits and stdin JSON
 
+Hooks load only configured or explicit bundles (`config.json`, `LABMEMO_HOME`/`LABMEMO_BUNDLE`, or default `~/.labmemo/`) and never auto-discover unregistered `.labmemo/` directories in the working tree. Unverified rules and incidents are labeled with `[unverified]` / `(unverified)`.
+
 | Event | Context text emitted | Context cap |
 |---|---|---|
 | `start` (`startup` / `resume` / `clear`, inside project) | Active project overview (`index.md` summary), open conflicts (if any), `rules/constraints.md` + shared `rules/*.md`, and directory memory index read from generated `index.md` files (decision topic headings, rejected count, project notes, incident count) | `2,200` |
 | `start` (`startup` / `resume` / `clear`, parent/other dir) | Open conflicts across bundles (up to 4) + shared constraints + project list (names, aliases, one-line purposes; truncated with `+N more` over the cap) + shared notes and bookshelf topic index | `2,500` |
 | `start` (`compact`) | Active or previously surfaced project context(s) + recent redacted pre-compaction user prompts from local state (<= 1,600) | `4,000` |
-| `prompt` | Normally `0` chars (silently logs redacted prompt to local state dir; each stored prompt is capped at `500` chars, keeping the latest `40` turns). Emits a project's overview, open conflicts (if any), constraints, and directory index once per project per session on first mention of its name or alias | `0` / `2,200` |
+| `prompt` | Normally `0` chars (silently logs prompts with 7 standard secret patterns redacted to local `0600` state dir; each stored prompt is capped at `500` chars, keeping the latest `40` turns). Emits a project's overview, open conflicts (if any), constraints, and directory index once per project per session on first mention of its name or alias | `0` / `2,200` |
 | `pretool` | Up to 3 matching incident rules for edited `file_path` / `path` / `apply_patch` targets, emitted at most once per incident per session (no shell parsing, never blocks) | `500` |
 | `posttool` | Up to 2 matching incident rules on tool error output (Claude Code `PostToolUseFailure`, Codex CLI `PostToolUse` on `Bash`, and Antigravity `PostToolUse`) | `400` |
 

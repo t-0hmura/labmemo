@@ -81,6 +81,7 @@ class LabmemoConfig:
     extra_config: dict[str, Any] = dataclasses.field(default_factory=dict, repr=False)
     _discovered_paths: set[Path] = dataclasses.field(default_factory=set, repr=False)
     _raw_user: str = dataclasses.field(default="", repr=False)
+    _allow_cwd_discovery: bool = dataclasses.field(default=True, repr=False)
 
     def register_bundle(self, bundle: BundleConfig) -> None:
         self._discovered_paths.discard(bundle.path)
@@ -101,7 +102,7 @@ class LabmemoConfig:
             raise ConfigError(f"Unknown bundle: {ref!r}")
         if cwd:
             here = Path(expand(str(cwd))).resolve()
-            if auto := discover_bundle(here):
+            if self._allow_cwd_discovery and (auto := discover_bundle(here)):
                 for b in self.bundles:
                     if b.path == auto.path:
                         return b
@@ -280,7 +281,12 @@ def _unique_bundle_name(base: str, seen_names: set[str]) -> str:
     return cand
 
 
-def load_config(config_path: str | Path | None = None, cwd: str | Path | None = None) -> LabmemoConfig:
+def load_config(
+    config_path: str | Path | None = None,
+    cwd: str | Path | None = None,
+    *,
+    discover_cwd: bool = True,
+) -> LabmemoConfig:
     cfg_path = Path(expand(str(config_path))).resolve() if config_path else default_config_path()
     data: dict[str, Any] = {}
     if cfg_path.is_file():
@@ -311,7 +317,7 @@ def load_config(config_path: str | Path | None = None, cwd: str | Path | None = 
         seen_paths.add(bpath)
 
     configured_default_bname = bundles[0].name if bundles else ""
-    if cwd:
+    if cwd and discover_cwd:
         auto = discover_bundle(Path(expand(str(cwd))).resolve())
         if auto and auto.path not in seen_paths:
             auto_name = _unique_bundle_name(auto.name, seen_names)
@@ -359,6 +365,7 @@ def load_config(config_path: str | Path | None = None, cwd: str | Path | None = 
         extra_config=extra,
         _discovered_paths=discovered_paths,
         _raw_user=raw_user,
+        _allow_cwd_discovery=discover_cwd,
     )
 
 

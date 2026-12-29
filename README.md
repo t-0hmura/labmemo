@@ -16,7 +16,7 @@ The **`labmemo`** skill lets the **AI agents** of an individual researcher or re
 
 Autonomous and AI-assisted research generates decisions, experimental conditions, failed attempts, and reference documents across sessions. In standard workflows, however, these records remain scattered across chats and separate projects rather than carrying over to later sessions, other studies, or teammates.
 
-`labmemo` packages this record-and-recall framework into an agent skill backed by plain Markdown bundles (directories) following Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format). Because the records themselves are plain Markdown, no dedicated application is required; users can browse and share them directly with any text editor, Obsidian, or Git.
+`labmemo` packages this record-and-recall framework into an agent skill backed by plain Markdown bundles (directories) following the [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format) (originally introduced by Google Cloud). Because the records themselves are plain Markdown, no dedicated application is required; users can browse and share them directly with any text editor, Obsidian, or Git.
 
 ### 1. Cross-project context
 
@@ -26,11 +26,15 @@ Manage context and reference files across multiple studies without mixing projec
 
 Record decisions, experimental conditions, and failures along with their rationale and evidence, and recall only what is relevant when needed. Earlier choices remain traceable when superseded.
 
-With `labmemo`'s lightweight hook enabled, it runs at session start, after context compaction, on first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents.
+With `labmemo`'s lightweight hook enabled, it runs at session start, after context compaction, on first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents. The hook loads only configured bundles and labels unverified rules; to restore context after compaction, it saves recent user prompts locally with standard secret patterns (such as API keys) redacted (see the [Guide](docs/guide.md) for details).
 
 ### 3. Document bookshelf
 
 Organize PDF papers, slides, reports, and working documents alongside project memory, with structured summaries and full-text search. Linking each document to the projects it informs simplifies tracing supporting data, methods, and citations.
+
+## How it differs from `CLAUDE.md` and built-in memory
+
+Static instruction files such as `CLAUDE.md` and `AGENTS.md` are loaded in full every session. `labmemo` instead injects only constraints and incident rules automatically, while agents pull decisions, rejections, and papers on demand via search. Unlike built-in memory tied to a single client or workspace, `labmemo` shares one plain Markdown bundle (following the open OKF v0.3 format) across Claude Code, Codex CLI, and Antigravity, across projects, and across teammates—so your records stay readable and portable across future updates or other tools.
 
 ## For individuals and research teams
 
@@ -161,4 +165,4 @@ Questions, bug reports, and feature requests are welcome in [Issues](https://git
 
 ## License
 
-The `labmemo` skill is distributed under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). It includes ideas adapted from [projectmem](https://github.com/riponcm/projectmem) (MIT License) and follows Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
+The `labmemo` skill is distributed under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). It includes ideas adapted from [projectmem](https://github.com/riponcm/projectmem) (MIT License) and follows the [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format) (originally introduced by Google Cloud).

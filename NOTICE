@@ -29,7 +29,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The figures docs/figures/overview.svg and docs/figures/overview.ja.svg embed subsets of the typefaces Arimo
-(version 1.341, Copyright 2020 The Arimo Project Authors, https://github.com/googlefonts/arimo) and IBM Plex Sans JP
-(version 1.001, Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"). Both are distributed under the
-SIL Open Font License, Version 1.1; its text is in docs/figures/OFL.txt.
+The figures docs/figures/overview.svg, docs/figures/overview.ja.svg, docs/figures/motivation.svg, and
+docs/figures/motivation.ja.svg embed subsets of the typefaces Arimo (version 1.341, Copyright 2020 The Arimo Project
+Authors, https://github.com/googlefonts/arimo) and IBM Plex Sans JP (version 1.001, Copyright © 2017 IBM Corp. with
+Reserved Font Name "Plex"; overview.ja.svg and motivation.ja.svg only). Both are distributed under the SIL Open Font
+License, Version 1.1; its text is in docs/figures/OFL.txt.

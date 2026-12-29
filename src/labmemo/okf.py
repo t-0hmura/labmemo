@@ -206,6 +206,23 @@ def compute_trust_tier(generated: dict[str, str], verified: list[dict[str, str]]
     return "unverified"
 
 
+def frontmatter_trust_tier(fm: dict[str, Any] | None) -> str:
+    """Compute OKF trust tier directly from parsed frontmatter."""
+    if not isinstance(fm, dict):
+        return "unverified"
+    raw_gen = fm.get("generated")
+    generated: dict[str, str] = {}
+    if isinstance(raw_gen, dict):
+        if raw_gen.get("by"):
+            generated["by"] = str(raw_gen["by"]).strip()
+        if raw_gen.get("at") is not None:
+            ts = _timestamp_str(raw_gen["at"])
+            if ts:
+                generated["at"] = ts
+    verified = _as_verified_list(fm.get("verified"))
+    return compute_trust_tier(generated, verified)
+
+
 def compute_is_stale(stale_after: str, now: dt.datetime | None = None) -> bool:
     if not stale_after:
         return False

@@ -1,9 +1,9 @@
-The figures overview.svg and overview.ja.svg in this directory embed subsets of two typefaces:
+The figures overview.svg, overview.ja.svg, motivation.svg, and motivation.ja.svg in this directory embed subsets of two typefaces:
 
 Arimo, version 1.341
 Copyright 2020 The Arimo Project Authors (https://github.com/googlefonts/arimo)
 
-IBM Plex Sans JP, version 1.001 (overview.ja.svg only)
+IBM Plex Sans JP, version 1.001 (overview.ja.svg and motivation.ja.svg only)
 Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

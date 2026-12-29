@@ -724,16 +724,21 @@ class MemoIndex:
         where = ["1=1"]
         params: list[Any] = []
         if bundle:
-            where.append("bundle = ?")
+            where.append("pr.bundle = ?")
             params.append(bundle)
         if project:
-            where.append("(project = '' OR project = ?)")
+            where.append("(pr.project = '' OR pr.project = ?)")
             params.append(project)
         elif shared_only:
-            where.append("project = ''")
+            where.append("pr.project = ''")
         matched: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for r in self.conn.execute(f"SELECT * FROM path_rules WHERE {' AND '.join(where)}", params).fetchall():
+        sql = (
+            "SELECT pr.*, COALESCE(c.trust_tier, 'unverified') AS trust_tier "
+            "FROM path_rules pr LEFT JOIN concepts c ON c.uid = pr.concept_uid "
+            f"WHERE {' AND '.join(where)}"
+        )
+        for r in self.conn.execute(sql, params).fetchall():
             pat = (r["pattern"] or "").replace("\\", "/").strip().rstrip("/")
             while pat.startswith("./"):
                 pat = pat[2:]
