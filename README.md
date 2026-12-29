@@ -8,35 +8,35 @@
 
 English | [日本語](README.ja.md)
 
-This **skill** lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules, know-how and documents** **across projects**.
+The **`labmemo`** skill lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules, know-how, and documents** **across projects**.
 
-## Motivation and core pillars
+## Motivation and core components
 
-<img src="docs/figures/motivation.svg" alt="Left: Without labmemo, each project (A, B, C) traps its own chats, memory, and documents in isolation, unavailable across studies or teammates. Center: labmemo. Right: With labmemo, researchers and lab teams record decisions, failures, and documents into one shared Markdown bundle (OKF v0.3) and recall only what is needed on demand, combining cross-project context, record and recall, and a document bookshelf." width="840">
+<img src="docs/figures/motivation.svg" alt="Left: Without labmemo, chats, memory, and documents stay siloed in each project (A, B, C) and are not shared across projects or teams. Center: labmemo. Right: With labmemo, a researcher or team records decisions and documents into a shared Markdown bundle (OKF v0.3) and recalls relevant context on demand, combining cross-project context, record and recall, and a document bookshelf." width="840">
 
-In AI-assisted research, decisions, trials, results, failures, and documents accumulate quickly and must be recalled at the right moment. Stuffing entire histories into every prompt bloats context, while switching projects or agent clients loses key premises. `labmemo` packages this record-and-recall workflow as a skill built on plain Markdown bundles in Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
+Research with AI agents generates decisions, experimental conditions, failed attempts, and reference documents across sessions. Passing entire chat histories into every prompt bloats the context window, while switching projects or clients drops prior context. `labmemo` brings this workflow into a skill backed by plain Markdown bundles in Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
 
 ### 1. Cross-project context
 
-Keep each project's context separate while reusing shared know-how, conventions, and literature across parallel studies. You can work across multiple projects from one session without switching directories for every task.
+Keep project-specific context isolated while reusing shared conventions, know-how, and literature across projects. You can work across multiple studies in a single session without switching directories.
 
 ### 2. Record and recall
 
-Automatically record decisions, experimental conditions, failures, and caveats alongside their rationale and user intent, then recall only what is needed on demand. Earlier choices stay traceable when superseded, and key constraints and past pitfalls remain available even after long sessions compact.
+Record decisions, experimental conditions, and failures along with their rationale, and recall only what is relevant when you need it. Earlier choices remain traceable when superseded, and key constraints stay intact even after long sessions compact.
 
-A lightweight hook runs on session start, after context compaction, on the first mention of another project, before file edits, and on tool errors, surfacing only the relevant constraints and past failure-prevention rules.
+A lightweight hook runs at session start, after context compaction, when another project is first mentioned, before file edits, and on tool errors, surfacing only the matching constraints and rules from past incidents.
 
 ### 3. Document bookshelf
 
-Organize papers (PDF), slides, reports, and forms alongside your project memory, with both concise summaries and full-text search. Recording how each document relates to a project makes it faster to retrieve supporting evidence and numbers.
+Organize PDF papers, slides, reports, and forms alongside your project memory, with structured summaries and full-text search. Linking each document to the projects it informs makes it quick to look up supporting data and citations.
 
-## Solo and team operation
+## For individuals and research teams
 
-Start individually with a local folder, or keep a shared bundle in a Git repository or shared directory so every member of a lab or small research team can record and recall shared context and documents from Claude Code, Codex CLI, or Antigravity (`agy`).
+Start with a local folder on your own machine, or keep a shared bundle in a Git repository or shared directory so every member of a lab or research team can record and recall shared context from Claude Code, Codex CLI, or Antigravity (`agy`).
 
-Existing lab materials (commented Word/PowerPoint revisions, minutes, and papers) and past agent session logs can be imported together into standardized records and the bookshelf. Because every record is plain Markdown, team members can also read and organize everything directly in any editor or Obsidian.
+Existing lab files (Word and PowerPoint drafts with tracked changes or comments, meeting notes, and papers) and past AI session logs can be migrated into structured records and the bookshelf. Because every record is plain Markdown, team members can also read and edit files directly in any text editor or Obsidian.
 
-Detailed team workflows and setup options are covered in the [Guide](docs/guide.md).
+See the [Guide](docs/guide.md) for team workflows and setup options.
 
 ## Installation and usage
 
@@ -46,15 +46,15 @@ In Claude Code, Codex CLI, or Antigravity (`agy`), send this single prompt:
 
 > Install `https://github.com/t-0hmura/labmemo`.
 
-To also import existing lab documents and past session logs in the same pass:
+To migrate existing lab documents and past session logs at the same time:
 
-> Install `https://github.com/t-0hmura/labmemo`, and migrate the existing materials in `<path to folder>` together with our past Claude, Codex, and Gemini session logs into `labmemo`.
+> Install `https://github.com/t-0hmura/labmemo`, and migrate the existing materials in `<path to folder>` along with past Claude, Codex, and Gemini session logs into `labmemo`.
 
-Original files stay untouched. Imported records are saved as unverified so you can review them before sharing with a team. For manual CLI installation, plugins, optional hooks, and shared team bundles, see the [Guide](docs/guide.md).
+Original files stay untouched. Imported records are marked as unverified so you can review them before sharing with a team. For manual CLI installation, plugins, optional hooks, and shared team bundles, see the [Guide](docs/guide.md).
 
-### Natural-language usage examples
+### Usage examples
 
-Once installed, talk to your agent in natural language; the AI agent runs the `labmemo` commands automatically behind the scenes.
+Once installed, work in plain language; your agent runs the underlying `labmemo` commands automatically.
 
 #### Recall across projects
 
@@ -62,13 +62,13 @@ Your prompt:
 
 > What did the other projects decide about reaction solvents?
 
-Command the AI agent runs automatically:
+Command run by the agent:
 
 ```bash
 labmemo search "reaction solvent"
 ```
 
-Result (the agent pulls a compact two-line summary from the relevant project without loading full histories):
+Result (two-line summary pulled from the relevant project without loading full histories):
 
 ```text
 [Decision] /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | Measure reaction rates in water at 298 K (stable, human-reviewed)
@@ -81,7 +81,7 @@ Your prompt:
 
 > Measure reaction rates in water at 298 K rather than ethanol (Table 1: yield 92% vs 64%), and record it as verified.
 
-Command the AI agent runs automatically:
+Command run by the agent:
 
 ```bash
 labmemo record decide catalyst-study \
@@ -91,7 +91,7 @@ labmemo record decide catalyst-study \
   --evidence "runs/solvent-check/README.md Table 1 (yield 92% vs 64%)" --verified
 ```
 
-Result (a standardized Markdown decision record is saved with the quote and evidence, and indexed for future sessions):
+Result (structured Markdown decision saved with the quote and evidence, indexed for future sessions):
 
 ```text
 Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md
@@ -101,13 +101,13 @@ Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/condit
 
 Your prompt:
 
-> File this PDF on the bookshelf and note how it bears on this project.
+> File this PDF on the bookshelf and note how it relates to this project.
 
-Result: the AI agent runs the bookshelf registration command behind the scenes, writes a structured summary, extracts searchable text, and links the document to the active project.
+Result: the agent registers the document on the bookshelf, writes a structured summary, extracts searchable text, and links it to the active project.
 
 ## Architecture and bundle example
 
-A local SQLite index and an optional lightweight hook connect your OKF v0.3 bundles with each AI agent session.
+A local SQLite index and an optional lightweight hook connect your OKF v0.3 bundles to each AI agent session.
 
 <img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with SKILL.md and optional hook config. Center: Local SQLite FTS5 index (concepts, logs, bookshelf pages.txt, and reference edges) serving on-demand search/show and one minimal hook, plus record and shelf writers. Right: Personal OKF v0.3 bundle (~/.labmemo/) and optional shared bundles on Git or a shared directory as the sole source of truth." width="840">
 
@@ -121,9 +121,9 @@ Bundle layout (`~/.labmemo/`):
 ├── incidents/                           # Shared failure-prevention rules
 ├── bookshelf/<topic>/<slug>.md          # Document summary + extracted text
 └── projects/catalyst-study/
-    ├── index.md                         # Current state & open work
+    ├── index.md                         # Current state and open items
     ├── log.md                           # Newest-first timeline
-    ├── rules/constraints.md             # Project invariant rules
+    ├── rules/constraints.md             # Project constraints
     ├── decisions/conditions/water-298k.md
     └── incidents/raw-csv-overwrite.md
 ```
@@ -164,7 +164,7 @@ Measure reaction rates in water at 298 K rather than ethanol.
 
 ## Documentation
 
-- [Guide](docs/guide.md): Solo and team setup, shared Git workflow, bookshelf usage, optional hook configuration, and periodic audits.
+- [Guide](docs/guide.md): Individual and team setup, shared Git workflow, bookshelf usage, optional hook configuration, and periodic audits.
 - [Reference](docs/reference.md): All CLI commands, OKF v0.3 schema fields, hook limits, and environment variables.
 
 ## Help
