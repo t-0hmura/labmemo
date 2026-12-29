@@ -235,7 +235,7 @@ class TestAuditRegressions(IsolatedTestCase):
         self.assertEqual(_cli("project", "add", "qsar", "--bundle", "team")[0], 0)
         rc_b2, out_b2, _ = _cli("record", "decide", "qsar", "Team-specific decision", "--bundle", "team")
         self.assertEqual(rc_b2, 0)
-        self.assertIn(str(b2), out_b2)
+        self.assertIn(str(b2.resolve()), out_b2)
 
     def test_m9_minor1_minor2_hook_scoping_validation_and_session_isolation(self) -> None:
         wa = Path(self.base) / "work" / "proj-a"

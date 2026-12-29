@@ -252,10 +252,17 @@ def infer_project_from_rel(rel_path: str) -> str:
     return parts[1] if len(parts) >= 3 and parts[0] == "projects" else ""
 
 
+def _rel_to_bundle(path: Path, bundle_root: Path) -> Path:
+    try:
+        return path.relative_to(bundle_root)
+    except ValueError:
+        return path.resolve().relative_to(bundle_root.resolve())
+
+
 def is_bookshelf_asset_dir(bundle_root: Path, directory: Path) -> bool:
     """Return True if directory is a bookshelf/<topic>/<item>/ asset folder alongside <item>.md."""
     try:
-        rel = directory.relative_to(bundle_root / "bookshelf")
+        rel = _rel_to_bundle(directory, bundle_root / "bookshelf")
     except ValueError:
         return False
     return len(rel.parts) >= 2 and directory.with_suffix(".md").is_file()
@@ -263,12 +270,12 @@ def is_bookshelf_asset_dir(bundle_root: Path, directory: Path) -> bool:
 
 def is_bookshelf_asset_file(bundle_root: Path, path: Path) -> bool:
     """Return True if path lives inside a bookshelf item's asset folder."""
-    shelf_root = bundle_root / "bookshelf"
+    shelf_root = (bundle_root / "bookshelf").resolve()
     try:
-        path.relative_to(shelf_root)
-    except ValueError:
+        path.resolve().relative_to(shelf_root)
+    except (OSError, ValueError):
         return False
-    cur = path.parent
+    cur = path.resolve().parent
     while cur != shelf_root and cur != cur.parent:
         if is_bookshelf_asset_dir(bundle_root, cur):
             return True
@@ -280,7 +287,7 @@ def _is_selectable_concept_path(bundle_root: Path, path: Path) -> bool:
     if not is_safe_bundle_path(path, bundle_root):
         return False
     try:
-        rel_parts = path.relative_to(bundle_root).parts
+        rel_parts = _rel_to_bundle(path, bundle_root).parts
     except ValueError:
         return False
     if path.name.lower() in ("index.md", "log.md") or path.suffix.lower() != ".md":
@@ -323,7 +330,7 @@ def parse_concept_file(bundle_name: str, bundle_root: Path, path: Path) -> Conce
     if err or not fm or not str(fm.get("type") or "").strip():
         return None
 
-    rel = path.relative_to(bundle_root).as_posix()
+    rel = _rel_to_bundle(path, bundle_root).as_posix()
     gen_raw = fm.get("generated")
     generated: dict[str, str] = {}
     if isinstance(gen_raw, dict):
@@ -905,7 +912,7 @@ def resolve_target_concept(bundle_root: Path, ref: str, *, project: str = "") ->
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
-        raise ConfigError(f"Ambiguous concept {ref!r}: {[m.relative_to(bundle_root).as_posix() for m in matches]}")
+        raise ConfigError(f"Ambiguous concept {ref!r}: {[_rel_to_bundle(m, bundle_root).as_posix() for m in matches]}")
     raise ConfigError(f"Concept not found: {ref!r}")
 
 
@@ -951,12 +958,12 @@ def normalize_depends(bundle_root: Path, depends: list[str] | None, *, project: 
             out.append(s)
             continue
         resolved = resolve_target_concept(bundle_root, s, project=project)
-        out.append("/" + resolved.relative_to(bundle_root).as_posix())
+        out.append("/" + _rel_to_bundle(resolved, bundle_root).as_posix())
     return list(dict.fromkeys(out))
 
 
 def _ensure_concept_in_scope(bundle_root: Path, path: Path, project: str) -> None:
-    rel = path.relative_to(bundle_root).as_posix()
+    rel = _rel_to_bundle(path, bundle_root).as_posix()
     actual_proj = infer_project_from_rel(rel)
     if project and actual_proj.lower() != project.lower():
         raise ConfigError(f"Concept {rel!r} does not belong to project {project!r}")
@@ -1052,7 +1059,7 @@ def write_concept(
                 raise ConfigError(f"Cannot supersede malformed concept {old_path}: {err}")
             if old_fm.get("superseded_by"):
                 raise ConfigError(
-                    f"Concept {old_path.relative_to(bundle_root).as_posix()!r} is already superseded by {old_fm['superseded_by']!r}"
+                    f"Concept {_rel_to_bundle(old_path, bundle_root).as_posix()!r} is already superseded by {old_fm['superseded_by']!r}"
                 )
         ensure_safe_bundle_path(target_dir, bundle_root, label="target directory")
         log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
@@ -1133,8 +1140,8 @@ def resolve_conflict(
                 target_p = resolve_target_concept(bundle_root, m_clean, project=project)
                 if target_p.resolve() == path.resolve():
                     raise ConfigError(f"Conflict cannot be merged into itself: {path}")
-                fm["superseded_by"] = "/" + target_p.relative_to(bundle_root).as_posix()
-        rel = path.relative_to(bundle_root).as_posix()
+                fm["superseded_by"] = "/" + _rel_to_bundle(target_p, bundle_root).as_posix()
+        rel = _rel_to_bundle(path, bundle_root).as_posix()
         proj = project or infer_project_from_rel(rel)
         log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
         ensure_safe_bundle_path(log_target, bundle_root, label="log")
@@ -1165,7 +1172,7 @@ def retract_concept(bundle_root: Path, ref: str, reason: str, *, project: str = 
         fm, body, err = split_frontmatter(orig_raw)
         if err or not fm:
             raise ConfigError(f"Malformed concept {path}: {err}")
-        rel = path.relative_to(bundle_root).as_posix()
+        rel = _rel_to_bundle(path, bundle_root).as_posix()
         proj = project or infer_project_from_rel(rel)
         log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
         ensure_safe_bundle_path(log_target, bundle_root, label="log")

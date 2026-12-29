@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 
@@ -29,6 +30,7 @@ def _silence_broken_pipe() -> None:
         devnull = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull, sys.stdout.fileno())
         os.close(devnull)
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
     except Exception:
         pass
 
@@ -47,9 +49,12 @@ def _fast_main(argv: list[str] | None = None) -> int:
         from .cli import main
 
         rc = main(args)
-    except BrokenPipeError:
-        _silence_broken_pipe()
-        rc = 0
+    except OSError as exc:
+        if isinstance(exc, BrokenPipeError) or (os.name == "nt" and exc.errno in (errno.EINVAL, errno.EPIPE)):
+            _silence_broken_pipe()
+            rc = 0
+        else:
+            raise
     if argv is None:
         raise SystemExit(rc)
     return rc

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import errno
 import json
 import os
 import re
@@ -109,12 +110,17 @@ def _ensure_project_exists(bundle: BundleConfig, proj: str) -> None:
 
 
 def _emit(data: Any, as_json: bool, text_lines: list[str]) -> int:
-    if as_json:
-        print(json.dumps(data, ensure_ascii=False, indent=2))
-    else:
-        for ln in text_lines:
-            print(ln)
-    sys.stdout.flush()
+    try:
+        if as_json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            for ln in text_lines:
+                print(ln)
+        sys.stdout.flush()
+    except OSError as exc:
+        if isinstance(exc, BrokenPipeError) or (os.name == "nt" and exc.errno in (errno.EINVAL, errno.EPIPE)):
+            raise BrokenPipeError from exc
+        raise
     return 0
 
 
@@ -430,7 +436,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
         old_uid = ""
         if args.supersedes:
             old_path = resolve_target_concept(bundle.path, args.supersedes, project=proj)
-            old_uid = f"{bundle.name}:{old_path.relative_to(bundle.path).as_posix()[:-3]}"
+            old_uid = f"{bundle.name}:{old_path.resolve().relative_to(bundle.path.resolve()).as_posix()[:-3]}"
         verified_by = cfg.user if args.verified else ""
         actor = f"human:{cfg.user}" if args.by == "user" else "agent/labmemo"
         eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
@@ -1326,6 +1332,7 @@ def main(argv: list[str] | None = None) -> int:
             devnull = os.open(os.devnull, os.O_WRONLY)
             os.dup2(devnull, sys.stdout.fileno())
             os.close(devnull)
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
         except Exception:
             pass
         return 0

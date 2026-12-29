@@ -371,14 +371,16 @@ class TestV100ReleaseFixes(IsolatedTestCase):
         for i in range(6):
             self.assertIn(f"conc-{i}", reg_names)
 
-        # A9: case-variant extension collision (.md and .MD) does not crash sync and warns in validate_bundle
+        # A9: case-variant extension collision (.md and .MD) does not crash sync and warns on case-sensitive FS
         (bundle_dir / "notes" / "caseclash.md").write_text("---\ntype: Note\ntitle: Lower\n---\nlower\n", encoding="utf-8")
         (bundle_dir / "notes" / "caseclash.MD").write_text("---\ntype: Note\ntitle: Upper\n---\nupper\n", encoding="utf-8")
+        clash_files = [p for p in (bundle_dir / "notes").iterdir() if p.stem.lower() == "caseclash"]
         with MemoIndex(load_config()) as idx:
             idx.sync()
         val_clash = validate_bundle(bundle_dir)
-        self.assertTrue(any("case-insensitive stem" in w for w in val_clash["warnings"]))
-        (bundle_dir / "notes" / "caseclash.MD").unlink()
+        if len(clash_files) == 2:
+            self.assertTrue(any("case-insensitive stem" in w for w in val_clash["warnings"]))
+            (bundle_dir / "notes" / "caseclash.MD").unlink()
 
         # A10 & A11: same-named project across two bundles stays isolated in hooks; outside-project edit matches shared only
         tb = Path(self.base) / "team_bundle"
