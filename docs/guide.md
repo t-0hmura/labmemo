@@ -149,7 +149,21 @@ Pass `--external-only` when large PDFs or slide decks live outside Git: `labmemo
 
 ## 5. Optional minimal hooks
 
-`labmemo` works without hooks; agents search on demand via the CLI. To enable the minimal hook (never modifies bundle files and never blocks commands; restores constraints and recent redacted prompts saved in local state after compaction, and surfaces one-line warnings on matching edited files or tool errors—including surfaced projects when started from a parent directory), configure your client below. If `labmemo` is installed inside a virtual or conda environment that is not on your default shell `PATH`, replace `labmemo` in `"command"` with the absolute path from `which labmemo`.
+`labmemo` works without hooks; agents search on demand via the CLI. To automatically surface constraints and past incident warnings on session start, compaction, project switches, file edits, and tool errors, configure your client below. If `labmemo` is installed inside a virtual or conda environment that is not on your default shell `PATH`, replace `labmemo` in `"command"` with the absolute path from `which labmemo`.
+
+### Trigger conditions
+
+The hook is strictly read-only on bundle files and never blocks commands or file edits. Decision bodies under `decisions/` are never auto-injected; agents pull them on demand via the CLI.
+
+| Trigger | Condition | Surfaced context | Deduplication, limits, and notes |
+| --- | --- | --- | --- |
+| Session start (`SessionStart`: `startup`, `clear`, `resume`) | At least one bundle is configured | Inside a project: project overview, constraints, memory index, and shared constraints. Outside a project (e.g., parent directory): shared constraints, project list, and shared index. Includes a one-line notice for any open `conflicts/` | Up to 2,200 chars inside a project or 2,500 chars outside; resets per-session shown state |
+| After context compaction (`SessionStart`: `compact`, or `CHECKPOINT` in Antigravity `transcriptPath`) | First turn after compaction | Same overview, constraints, and index (when started from a parent directory, also restores up to the last two surfaced projects), plus recent user prompts saved in local state (secret patterns redacted to `[REDACTED]`; system notifications stripped) | Up to 4,000 chars total (up to 1,600 chars for recent prompts) |
+| First mention of another project (`UserPromptSubmit`, or `PreInvocation` in Antigravity) | User prompt mentions a project name or alias not yet surfaced in the current session | Overview, constraints, index, and open-conflict notice for each newly mentioned project (up to two per turn) | Up to 2,200 chars; emitted once per project per session (restored after compaction) |
+| Before file edits (`PreToolUse`) | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `apply_patch`, `edit_file`, `write_file`, etc.) targets a path matching an incident's `x-labmemo-on` pattern | Up to three one-line warnings: `[labmemo incident] <filename>: <rule> (<abs_path>)` | Up to 500 chars; each incident is shown at most once per session (reset on compaction). Paths outside any project match shared incidents only |
+| On tool or command errors (`PostToolUseFailure`, or `PostToolUse` in Antigravity) | A non-zero exit code or error response matches an incident's `x-labmemo-error` pattern (from a parent directory, matches incidents in projects already surfaced in the session plus shared incidents) | Up to two one-line warnings: `[labmemo incident] <rule> (<abs_path>)` | Up to 400 chars; supported in Claude Code and Antigravity (Codex CLI does not emit tool-failure events) |
+
+In Antigravity (`agy`), `PreToolUse` and `PostToolUse` warnings are queued and delivered together on the next `PreInvocation`.
 
 ### Claude Code (`~/.claude/settings.json`)
 
