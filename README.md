@@ -18,7 +18,7 @@ In AI-assisted research, decisions, trials, results, failures, and documents acc
 
 Separates per-project memory (`projects/<name>/`) from shared rules, notes, incidents, and literature. Agents can launch in a parent workspace without `cd`-ing into each project and pull only the relevant context.
 
-### 2. Pull-first record and recall
+### 2. Record and recall
 
 Stores decisions, incidents, and runs as non-destructive OKF v0.3 Markdown (with exact user quotes, evidence, `verified` state, and `deprecated` links) and searches them via a local SQLite FTS5 index that returns two-line summaries. One optional minimal read-only hook restores constraints after compaction and prints one-line warnings on matching edits or tool errors.
 
@@ -116,7 +116,7 @@ The agent writes a four-section summary, extracts searchable `pages.txt`, update
 
 A local SQLite index and an optional minimal read-only hook connect your OKF v0.3 bundles with each AI agent session.
 
-<img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with SKILL.md and optional hook config. Center: Local SQLite FTS5 index (concepts, logs, bookshelf pages.txt, and reference edges) serving pull-first search/show and one minimal hook, plus record and shelf writers. Right: Personal OKF v0.3 bundle (~/.labmemo/) and optional shared bundles on Git or a shared directory as the sole source of truth." width="840">
+<img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with SKILL.md and optional hook config. Center: Local SQLite FTS5 index (concepts, logs, bookshelf pages.txt, and reference edges) serving on-demand search/show and one minimal hook, plus record and shelf writers. Right: Personal OKF v0.3 bundle (~/.labmemo/) and optional shared bundles on Git or a shared directory as the sole source of truth." width="840">
 
 Bundle layout (`~/.labmemo/`):
 
