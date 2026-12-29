@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
 _VALID_HOOK_EVENTS = frozenset({"start", "prompt", "pretool", "posttool", "claude", "codex", "agy"})
@@ -23,19 +24,32 @@ def _is_valid_fast_hook(rest: list[str]) -> bool:
     return True
 
 
+def _silence_broken_pipe() -> None:
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+    except Exception:
+        pass
+
+
 def _fast_main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if args and args[0] == "hook" and _is_valid_fast_hook(args[1:]):
-        from .hook import fast_hook_main
+    try:
+        if args and args[0] == "hook" and _is_valid_fast_hook(args[1:]):
+            from .hook import fast_hook_main
 
-        rc = fast_hook_main(args[1:])
-        if argv is None:
-            raise SystemExit(rc)
-        return rc
+            rc = fast_hook_main(args[1:])
+            if argv is None:
+                raise SystemExit(rc)
+            return rc
 
-    from .cli import main
+        from .cli import main
 
-    rc = main(args)
+        rc = main(args)
+    except BrokenPipeError:
+        _silence_broken_pipe()
+        rc = 0
     if argv is None:
         raise SystemExit(rc)
     return rc

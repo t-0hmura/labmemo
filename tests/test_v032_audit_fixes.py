@@ -51,17 +51,19 @@ def _cli(*args: str) -> tuple[int, str, str]:
 
 class TestV032AuditFixes(IsolatedTestCase):
     def test_01_shelf_duplicate_slug_readd_permissions_and_file_uri(self) -> None:
-        old_umask = os.umask(0o022)
+        old_umask = os.umask(0o022) if os.name != "nt" else None
         try:
             self.assertEqual(_cli("init")[0], 0)
             broot = default_bundle_dir()
             src1 = Path(self.base) / "doc1.txt"
             src1.write_text("[Page 1]\nOLD_UNIQUE_TOKEN alpha.\n", encoding="utf-8")
-            os.chmod(src1, 0o600)
+            if os.name != "nt":
+                os.chmod(src1, 0o600)
 
             r1 = add_shelf_item(broot, topic="catalyst", title="Dup Doc", slug="dup-doc", file_path=src1)
             copied1 = Path(r1["copied_path"])
-            self.assertEqual(stat.S_IMODE(copied1.stat().st_mode) & 0o044, 0o044)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(copied1.stat().st_mode) & 0o044, 0o044)
 
             retract_concept(broot, r1["concept_path"], "Replaced by revised edition")
 
@@ -85,7 +87,8 @@ class TestV032AuditFixes(IsolatedTestCase):
             assert doc_ext is not None
             self.assertTrue(doc_ext.resource.startswith("file://"))
         finally:
-            os.umask(old_umask)
+            if old_umask is not None:
+                os.umask(old_umask)
 
     def test_02_reserved_stems_index_and_log_never_clobbered(self) -> None:
         self.assertEqual(_cli("init")[0], 0)
@@ -602,30 +605,39 @@ class TestV032AuditFixes(IsolatedTestCase):
         bad_b.mkdir()
         outside = Path(self.base) / "outside_dir"
         outside.mkdir()
-        os.symlink(outside, bad_b / "escape_dir")
+        sym_created = True
+        try:
+            os.symlink(outside, bad_b / "escape_dir")
+        except OSError:
+            if os.name != "nt":
+                raise
+            sym_created = False
         vb = validate_bundle(bad_b)
         self.assertTrue(any("root index.md is missing" in e for e in vb["errors"]))
-        self.assertTrue(any("symlink escapes bundle root" in e for e in vb["errors"]))
+        if sym_created:
+            self.assertTrue(any("symlink escapes bundle root" in e for e in vb["errors"]))
 
-        # Corrupted SQLite DB auto-rebuilds with 0600 permissions
+        # Corrupted SQLite DB auto-rebuilds with 0600 permissions (POSIX)
         with MemoIndex(load_config()) as idx:
             db_p = idx.db_path
         db_p.write_text("CORRUPTED_NOT_SQLITE", encoding="utf-8")
         with MemoIndex(load_config()) as idx2:
             idx2.sync()
-            self.assertEqual(stat.S_IMODE(idx2.db_path.stat().st_mode), 0o600)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(idx2.db_path.stat().st_mode), 0o600)
 
         # bin/labmemo symlink resolution & invalid hook flags exit 1 (never 0 or blocking 2)
-        link_bin = Path(self.base) / "labmemo-symlink"
-        os.symlink(REPO_ROOT / "bin" / "labmemo", link_bin)
-        env = dict(os.environ, LABMEMO_PYTHON=sys.executable)
-        res_ver = subprocess.run([str(link_bin), "--version"], env=env, capture_output=True, text=True)
-        self.assertEqual(res_ver.returncode, 0)
-        from labmemo import __version__
-        self.assertIn(f"labmemo {__version__}", res_ver.stdout)
+        if os.name != "nt":
+            link_bin = Path(self.base) / "labmemo-symlink"
+            os.symlink(REPO_ROOT / "bin" / "labmemo", link_bin)
+            env = dict(os.environ, LABMEMO_PYTHON=sys.executable)
+            res_ver = subprocess.run([str(link_bin), "--version"], env=env, capture_output=True, text=True)
+            self.assertEqual(res_ver.returncode, 0)
+            from labmemo import __version__
+            self.assertIn(f"labmemo {__version__}", res_ver.stdout)
 
-        res_bad = subprocess.run([str(link_bin), "hook", "start", "--bogus"], env=env, capture_output=True, text=True)
-        self.assertEqual(res_bad.returncode, 1)
+            res_bad = subprocess.run([str(link_bin), "hook", "start", "--bogus"], env=env, capture_output=True, text=True)
+            self.assertEqual(res_bad.returncode, 1)
         rc_bad_cli, _, _ = _cli("hook", "bad_event")
         self.assertEqual(rc_bad_cli, 1)
 
@@ -652,7 +664,12 @@ class TestV032AuditFixes(IsolatedTestCase):
         )
         fake_home = Path(self.base) / "fake_home"
         fake_home.mkdir()
-        os.symlink(real_b, fake_home / ".labmemo")
+        try:
+            os.symlink(real_b, fake_home / ".labmemo")
+        except OSError:
+            if os.name == "nt":
+                self.skipTest("Directory symlink creation requires privilege on Windows")
+            raise
 
         # Configure real_b explicitly, then load_config with cwd=fake_home where .labmemo is a symlink to real_b
         cfg_p = Path(self.base) / "sym_config.json"

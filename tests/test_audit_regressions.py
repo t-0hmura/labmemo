@@ -38,13 +38,14 @@ class TestAuditRegressions(IsolatedTestCase):
         self.assertIn("Skill file:", out_i)
 
     def test_m2_shared_permissions_gitignore_gitattributes_and_lock_fallback(self) -> None:
-        old_umask = os.umask(0o022)
+        old_umask = os.umask(0o022) if os.name != "nt" else None
         try:
             shared = Path(self.base) / "shared-mem"
             rc, _, _ = _cli("init", str(shared), "--title", "Shared Lab", "--no-register")
             self.assertEqual(rc, 0)
-            idx_mode = stat.S_IMODE((shared / "index.md").stat().st_mode)
-            self.assertEqual(idx_mode & 0o044, 0o044)
+            if os.name != "nt":
+                idx_mode = stat.S_IMODE((shared / "index.md").stat().st_mode)
+                self.assertEqual(idx_mode & 0o044, 0o044)
             self.assertTrue((shared / ".gitignore").is_file())
             gi_txt = (shared / ".gitignore").read_text(encoding="utf-8")
             self.assertIn(".labmemo.lock", gi_txt)
@@ -53,21 +54,26 @@ class TestAuditRegressions(IsolatedTestCase):
             self.assertTrue((shared / ".gitattributes").is_file())
             self.assertIn("merge=union", (shared / ".gitattributes").read_text(encoding="utf-8"))
 
-            # config.json remains 0600
+            # config.json remains 0600 on POSIX
             rc_p, _, _ = _cli("init")
             self.assertEqual(rc_p, 0)
-            cfg_mode = stat.S_IMODE(load_config().config_path.stat().st_mode)
-            self.assertEqual(cfg_mode, 0o600)
+            if os.name != "nt":
+                cfg_mode = stat.S_IMODE(load_config().config_path.stat().st_mode)
+                self.assertEqual(cfg_mode, 0o600)
 
-            # Readonly bundle directory triggers cache lock fallback rather than crashing
-            os.chmod(shared, 0o555)
-            try:
+                # Readonly bundle directory triggers cache lock fallback rather than crashing
+                os.chmod(shared, 0o555)
+                try:
+                    with locked_bundle(shared):
+                        pass
+                finally:
+                    os.chmod(shared, 0o755)
+            else:
                 with locked_bundle(shared):
                     pass
-            finally:
-                os.chmod(shared, 0o755)
         finally:
-            os.umask(old_umask)
+            if old_umask is not None:
+                os.umask(old_umask)
 
     def test_m3_m4_readonly_bundle_binding_and_cross_bundle_shared_rules(self) -> None:
         shared = Path(self.base) / "shared-chem"
@@ -264,9 +270,10 @@ class TestAuditRegressions(IsolatedTestCase):
         bad = subprocess.run([sys.executable, "-m", "labmemo", "hook", "compact"], env=env, capture_output=True, text=True)
         self.assertNotEqual(bad.returncode, 0)
         self.assertTrue(bad.stderr.strip())
-        bin_ver = subprocess.run([str(repo_root / "bin" / "labmemo"), "--version"], env=env, capture_output=True, text=True)
-        self.assertEqual(bin_ver.returncode, 0)
-        self.assertIn("labmemo ", bin_ver.stdout)
+        if os.name != "nt":
+            bin_ver = subprocess.run([str(repo_root / "bin" / "labmemo"), "--version"], env=env, capture_output=True, text=True)
+            self.assertEqual(bin_ver.returncode, 0)
+            self.assertIn("labmemo ", bin_ver.stdout)
 
     def test_med3_med5_med6_check_bundle_path_migrate_en_status_and_show_log_line(self) -> None:
         # Med 3: unregistered bundle check --bundle <path> detects broken premises, missing okf_version, broken sources

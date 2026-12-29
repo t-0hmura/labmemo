@@ -80,12 +80,13 @@ def _locate_skill_file() -> Path | None:
             candidates.append(Path(user_base) / "share" / "labmemo" / "skill" / "labmemo" / "SKILL.md")
     except Exception:
         pass
-    try:
-        user_data = sysconfig.get_path("data", "posix_user")
-        if user_data:
-            candidates.append(Path(user_data) / "share" / "labmemo" / "skill" / "labmemo" / "SKILL.md")
-    except Exception:
-        pass
+    for scheme in ("posix_user", "nt_user"):
+        try:
+            user_data = sysconfig.get_path("data", scheme)
+            if user_data:
+                candidates.append(Path(user_data) / "share" / "labmemo" / "skill" / "labmemo" / "SKILL.md")
+        except Exception:
+            pass
     for cand in candidates:
         if cand.is_file():
             return cand.resolve()
@@ -113,6 +114,7 @@ def _emit(data: Any, as_json: bool, text_lines: list[str]) -> int:
     else:
         for ln in text_lines:
             print(ln)
+    sys.stdout.flush()
     return 0
 
 
@@ -860,45 +862,71 @@ def _cmd_shelf(args: argparse.Namespace) -> int:
 
 def _cmd_check(args: argparse.Namespace) -> int:
     cfg = load_config(cwd=os.getcwd())
-    bundles = [cfg.resolve_bundle(args.bundle)] if args.bundle else cfg.bundles
+    target_proj = ""
+    if getattr(args, "project", ""):
+        proj_ref = args.project.strip()
+        if args.bundle and "/" not in proj_ref:
+            b_sel = cfg.resolve_bundle(args.bundle)
+            target_proj = validate_project_name(proj_ref)
+            bundles = [b_sel]
+        else:
+            b_sel, target_proj = cfg.resolve_project(proj_ref, os.getcwd())
+            bundles = [b_sel]
+        _ensure_project_exists(bundles[0], target_proj)
+    else:
+        bundles = [cfg.resolve_bundle(args.bundle)] if args.bundle else cfg.bundles
     reports: list[dict[str, Any]] = []
     lines: list[str] = []
     has_error = False
+    quiet_warnings = bool(getattr(args, "quiet_warnings", False))
 
     for b in bundles:
         tidy_moves: list[dict[str, Any]] = []
         will_write = not b.readonly and (args.reindex or (args.tidy and args.apply))
+        if target_proj:
+            log_paths = [b.path / "projects" / target_proj / "log.md"]
+        else:
+            log_paths = (
+                [b.path / "log.md"] + sorted((b.path / "projects").glob("*/log.md"))
+                if (b.path / "projects").is_dir()
+                else [b.path / "log.md"]
+            )
         if will_write:
             with locked_bundle(b.path):
                 if args.reindex:
-                    regenerate_indexes(b.path, language=detect_bundle_language(b.path, fallback=cfg.language))
+                    scope = [b.path / "projects" / target_proj] if target_proj else None
+                    regenerate_indexes(
+                        b.path,
+                        language=detect_bundle_language(b.path, fallback=cfg.language),
+                        scope_dirs=scope,
+                    )
                 if args.tidy:
                     apply_tidy = bool(args.apply)
-                    log_paths = [b.path / "log.md"] + sorted((b.path / "projects").glob("*/log.md")) if (b.path / "projects").is_dir() else [b.path / "log.md"]
                     for lp in log_paths:
                         if lp.is_file():
                             res = rotate_log(lp, b.path, apply=apply_tidy)
                             if res["moved_sections"]:
                                 tidy_moves.append({"log": str(lp), **res, "applied": apply_tidy})
         elif args.tidy:
-            log_paths = [b.path / "log.md"] + sorted((b.path / "projects").glob("*/log.md")) if (b.path / "projects").is_dir() else [b.path / "log.md"]
             for lp in log_paths:
                 if lp.is_file():
                     res = rotate_log(lp, b.path, apply=False)
                     if res["moved_sections"]:
                         tidy_moves.append({"log": str(lp), **res, "applied": False})
-        v = validate_bundle(b.path, max_topic_files=args.max_topic_files)
+        v = validate_bundle(b.path, max_topic_files=args.max_topic_files, project=target_proj)
         if v["errors"]:
             has_error = True
-        reports.append({"bundle": b.name, "path": str(b.path), "validation": v, "tidy": tidy_moves})
+        scope_label = f"{b.name}/{target_proj}" if target_proj else b.name
+        reports.append({"bundle": b.name, "project": target_proj or None, "path": str(b.path), "validation": v, "tidy": tidy_moves})
         lines.append(
-            f"[{b.name}] concepts={v['concepts']} indexes={v['indexes']} logs={v['logs']} assets={v['assets']} "
+            f"[{scope_label}] concepts={v['concepts']} indexes={v['indexes']} logs={v['logs']} assets={v['assets']} "
             f"errors={len(v['errors'])} warnings={len(v['warnings'])}"
         )
         for e in v["errors"]:
             lines.append(f"  ERROR: {e}")
-        for w in v["warnings"]:
-            lines.append(f"  WARN: {w}")
+        if not quiet_warnings:
+            for w in v["warnings"]:
+                lines.append(f"  WARN: {w}")
         for cf in v.get("open_conflicts") or []:
             lines.append(f"  CONFLICT: {cf['rel_path']} | {cf['title']} (needs user agreement)")
         for tm in tidy_moves:
@@ -909,9 +937,9 @@ def _cmd_check(args: argparse.Namespace) -> int:
     if bundles:
         idx_cfg = dataclasses.replace(cfg, bundles=bundles)
         with MemoIndex(idx_cfg) as idx:
-            idx.sync(force=bool(args.reindex))
+            idx.sync(force=bool(args.reindex) and not bool(target_proj))
             for b in bundles:
-                for bp in idx.broken_premises(b.name):
+                for bp in idx.broken_premises(b.name, project=target_proj):
                     broken.append(bp)
                     lines.append(
                         f"  PREMISE: {bp['dependent_uid']} depends on deprecated {bp['premise_uid']} (-> {bp['superseded_by']})"
@@ -1244,7 +1272,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 5. check / migrate
     pc = sub.add_parser("check", help="Validate OKF v0.3 compliance, links, premises, and optionally tidy logs")
-    pc.add_argument("--bundle", default="")
+    pc.add_argument("--bundle", "-b", default="")
+    pc.add_argument("--project", "-p", default="", help="Check only a single project (<project> or <bundle>/<project>)")
+    pc.add_argument("--quiet-warnings", "-q", action="store_true", help="Suppress individual WARN lines (keeps summary counts)")
     pc.add_argument("--reindex", action="store_true")
     pc.add_argument("--tidy", action="store_true")
     pc.add_argument("--apply", action="store_true")
@@ -1291,6 +1321,14 @@ def main(argv: list[str] | None = None) -> int:
         raise
     try:
         return int(args.func(args))
+    except BrokenPipeError:
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+            os.close(devnull)
+        except Exception:
+            pass
+        return 0
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1 if is_hook_cmd else 2

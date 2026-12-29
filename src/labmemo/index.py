@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import fnmatch
 import os
 import re
@@ -11,7 +10,15 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Iterator
 
-from .config import BundleConfig, ConfigError, LabmemoConfig, acquire_flock, ensure_private_dir, is_safe_bundle_path
+from .config import (
+    BundleConfig,
+    ConfigError,
+    LabmemoConfig,
+    acquire_flock,
+    ensure_private_dir,
+    is_safe_bundle_path,
+    release_flock,
+)
 from .okf import (
     MD_LINK_RE,
     compute_is_stale,
@@ -123,13 +130,13 @@ class MemoIndex:
 
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
-        with open(self._lock_path, "a+", encoding="utf-8") as fh:
+        with open(self._lock_path, "a+b") as fh:
             if not acquire_flock(fh.fileno(), timeout=30.0):
                 raise ConfigError(f"Timed out waiting for index cache lock {self._lock_path}")
             try:
                 yield
             finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                release_flock(fh.fileno())
 
     def _open(self) -> sqlite3.Connection:
         with self._locked():
@@ -460,7 +467,7 @@ class MemoIndex:
         s = raw.strip()
         if not s:
             return ""
-        if ":" in s and not re.match(r"^(?:https?|file|mailto):", s, re.I):
+        if ":" in s and not re.match(r"^(?:https?|file|mailto):", s, re.I) and not re.match(r"^[A-Za-z]:[\\/]", s):
             bname, rest = s.split(":", 1)
             rc = rest.strip().lstrip("/")
             return f"{bname.strip()}:{rc[:-3] if rc.endswith('.md') else rc}"
@@ -530,13 +537,37 @@ class MemoIndex:
                 results.append(d)
             return results[:limit]
 
+        results = []
+        by_uid: dict[str, dict[str, Any]] = {}
+
+        # Exact DOI lookup via edges(kind='doi') before FTS5 tokenization noise
+        q_clean = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", "", query.strip(), flags=re.I).strip()
+        doi_matches = [m.group(0).rstrip(".,;)") for m in DOI_RE.finditer(q_clean)]
+        exact_doi_only = bool(doi_matches) and DOI_RE.fullmatch(q_clean.rstrip(".,;)")) is not None
+        if doi_matches:
+            doi_lows = list(dict.fromkeys(d.lower() for d in doi_matches))
+            dsql = (
+                f"SELECT DISTINCT c.* FROM edges e JOIN concepts c ON c.uid = e.src_uid "
+                f"WHERE e.kind = 'doi' AND lower(e.dst_ref) IN ({','.join('?' for _ in doi_lows)}) "
+                f"AND {' AND '.join(where)} ORDER BY c.mtime_ns DESC LIMIT ?"
+            )
+            for r in self.conn.execute(dsql, [*doi_lows, *params, limit]).fetchall():
+                if len(results) >= limit:
+                    break
+                if r["uid"] in by_uid:
+                    continue
+                d = self._refresh_stale(dict(r))
+                d["snippet"] = d["description"] or snippet(r["body"], query)
+                d["match_source"] = "doi"
+                by_uid[d["uid"]] = d
+                results.append(d)
+            if exact_doi_only and results:
+                return results[:limit]
+
         expr_and = fts_query(query, require_all=True)
         expr_or = fts_query(query, require_all=False)
         if not expr_and and not expr_or:
-            return []
-
-        results = []
-        by_uid: dict[str, dict[str, Any]] = {}
+            return results[:limit]
 
         def _collect_pass(match_expr: str) -> None:
             if not match_expr or len(results) >= limit:
@@ -684,12 +715,15 @@ class MemoIndex:
         ).fetchall()
         return [self._refresh_stale(dict(r)) for r in rows]
 
-    def broken_premises(self, bundle: str = "") -> list[dict[str, Any]]:
+    def broken_premises(self, bundle: str = "", *, project: str = "") -> list[dict[str, Any]]:
         where = ["e.kind='depends'", "src.status!='deprecated'", "dst.status='deprecated'"]
         params: list[Any] = []
         if bundle:
             where.append("src.bundle=?")
             params.append(bundle)
+        if project:
+            where.append("src.project=?")
+            params.append(project)
         rows = self.conn.execute(
             f"SELECT src.uid AS dependent_uid, src.title AS dependent_title, src.abs_path AS dependent_path, "
             f"dst.uid AS premise_uid, dst.superseded_by AS superseded_by "

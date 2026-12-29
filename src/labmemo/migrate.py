@@ -57,8 +57,9 @@ _PAGE_NUM_RE = re.compile(r"(\d+)")
 
 def _copy_shared_file(src: Path, dst: Path) -> None:
     shutil.copyfile(src, dst)
-    with contextlib.suppress(OSError):
-        os.chmod(dst, _default_file_mode())
+    if os.name != "nt":
+        with contextlib.suppress(OSError):
+            os.chmod(dst, _default_file_mode())
 
 
 def _extract_quote(rest: str) -> tuple[str, str, str]:

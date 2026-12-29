@@ -285,21 +285,28 @@ class TestV100ReleaseFixes(IsolatedTestCase):
         # A2: internal symlink pointing outside bundle is blocked before mkdir/write/status read
         outside = Path(self.base) / "outside_escape"
         outside.mkdir()
-        (bundle_dir / "projects" / "evilproj").symlink_to(outside)
-        with self.assertRaises(ConfigError):
-            init_project(bundle_dir, "evilproj")
-        self.assertFalse((outside / "rules").exists())
-        (outside / "index.md").write_text("# escaped\n", encoding="utf-8")
-        rc_st, _, err_st = _run_cli("status", "evilproj")
-        self.assertNotEqual(rc_st, 0)
-        self.assertIn("outside bundle root", err_st.lower())
-        (bundle_dir / "projects" / "evilproj").unlink()
+        sym_ok = True
+        try:
+            (bundle_dir / "projects" / "evilproj").symlink_to(outside)
+        except OSError:
+            if os.name != "nt":
+                raise
+            sym_ok = False
+        if sym_ok:
+            with self.assertRaises(ConfigError):
+                init_project(bundle_dir, "evilproj")
+            self.assertFalse((outside / "rules").exists())
+            (outside / "index.md").write_text("# escaped\n", encoding="utf-8")
+            rc_st, _, err_st = _run_cli("status", "evilproj")
+            self.assertNotEqual(rc_st, 0)
+            self.assertIn("outside bundle root", err_st.lower())
+            (bundle_dir / "projects" / "evilproj").unlink()
 
-        (bundle_dir / "bookshelf" / "eviltopic").symlink_to(outside)
-        with self.assertRaises(ConfigError):
-            add_shelf_item(bundle_dir, topic="eviltopic", title="Bad Paper", summary="Nope")
-        self.assertFalse((outside / "bad-paper.md").exists())
-        (bundle_dir / "bookshelf" / "eviltopic").unlink()
+            (bundle_dir / "bookshelf" / "eviltopic").symlink_to(outside)
+            with self.assertRaises(ConfigError):
+                add_shelf_item(bundle_dir, topic="eviltopic", title="Bad Paper", summary="Nope")
+            self.assertFalse((outside / "bad-paper.md").exists())
+            (bundle_dir / "bookshelf" / "eviltopic").unlink()
 
         # A6: resolve / retract / --supersedes reject cross-project explicit paths
         self.assertEqual(

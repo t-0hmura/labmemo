@@ -387,8 +387,9 @@ def add_shelf_item(
                 copy_name = f"source_{src_file.name}" if src_file.name.lower() == "pages.txt" else src_file.name
                 copied_path = ensure_safe_bundle_path(asset_dir / copy_name, bundle_root, label="bookshelf copied file")
                 shutil.copyfile(src_file, copied_path)
-                with contextlib.suppress(OSError):
-                    os.chmod(copied_path, _default_file_mode())
+                if os.name != "nt":
+                    with contextlib.suppress(OSError):
+                        os.chmod(copied_path, _default_file_mode())
                 rel_copy = f"./{item_slug}/{copy_name}"
                 if not resource:
                     resource = rel_copy

@@ -5,12 +5,12 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import errno
-import fcntl
 import getpass
 import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import socket
 import stat
@@ -20,6 +20,15 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Iterator
+
+try:
+    import fcntl  # type: ignore[import-not-found]
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
+
+if os.name == "nt":
+    import ctypes
+    import msvcrt
 
 RESERVED_PROJECT_NAMES = frozenset({"common", "shared", "root", "-", ".", ".."})
 DEFAULT_LOCK_TIMEOUT = 30.0
@@ -243,7 +252,10 @@ def default_cache_dir(raw: str = "") -> Path:
         return Path(expand(env_dir)).resolve()
     if raw:
         return Path(expand(raw)).resolve()
-    uid = os.getuid() if hasattr(os, "getuid") else 0
+    if hasattr(os, "getuid"):
+        uid = str(os.getuid())
+    else:
+        uid = re.sub(r"[^A-Za-z0-9_.-]+", "_", default_user()).strip("._") or "user"
     return (Path(tempfile.gettempdir()) / f"labmemo-okf-{uid}").resolve()
 
 
@@ -399,21 +411,56 @@ def save_config(cfg: LabmemoConfig) -> Path:
 
 def ensure_private_dir(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(OSError):
-        os.chmod(path, 0o700)
+    if os.name != "nt":
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o700)
     return path
 
 
 def _default_file_mode() -> int:
+    if os.name == "nt":
+        return 0o666
     cur = os.umask(0)
     os.umask(cur)
     return 0o666 & ~cur
 
 
+def _replace_with_retry(src: str | Path, dst: str | Path) -> None:
+    if os.name != "nt":
+        os.replace(src, dst)
+        return
+    delay = 0.01
+    for attempt in range(20):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 1.5, 0.08)
+
+
+def _rename_with_retry(src: str | Path, dst: str | Path) -> None:
+    if os.name != "nt":
+        os.rename(src, dst)
+        return
+    delay = 0.01
+    for attempt in range(10):
+        try:
+            os.rename(src, dst)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 1.5, 0.08)
+
+
 def atomic_write(path: Path, text: str, *, private: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     existing_mode: int | None = None
-    if not private:
+    if not private and os.name != "nt":
         with contextlib.suppress(OSError):
             existing_mode = stat.S_IMODE(path.stat().st_mode)
     fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
@@ -422,10 +469,11 @@ def atomic_write(path: Path, text: str, *, private: bool = False) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        mode = 0o600 if private else (existing_mode if existing_mode is not None else _default_file_mode())
-        with contextlib.suppress(OSError):
-            os.chmod(tmp_name, mode)
-        os.replace(tmp_name, path)
+        if os.name != "nt":
+            mode = 0o600 if private else (existing_mode if existing_mode is not None else _default_file_mode())
+            with contextlib.suppress(OSError):
+                os.chmod(tmp_name, mode)
+        _replace_with_retry(tmp_name, path)
     except Exception:
         with contextlib.suppress(OSError):
             os.unlink(tmp_name)
@@ -433,6 +481,8 @@ def atomic_write(path: Path, text: str, *, private: bool = False) -> None:
 
 
 def _default_dir_mode() -> int:
+    if os.name == "nt":
+        return 0o777
     cur = os.umask(0)
     os.umask(cur)
     return 0o777 & ~cur
@@ -450,15 +500,29 @@ def _env_float(name: str, default: float, *, minimum: float = 0.05) -> float:
 
 
 def acquire_flock(fd: int, *, timeout: float = DEFAULT_LOCK_TIMEOUT) -> bool:
-    """Acquire an exclusive flock with bounded retries so a wedged lock never hangs forever."""
+    """Acquire an exclusive file lock with bounded retries on both POSIX and Windows."""
     deadline = time.monotonic() + max(0.0, timeout)
     delay = 0.01
+    if os.name == "nt":
+        try:
+            if os.fstat(fd).st_size == 0:
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.write(fd, b"\0")
+        except OSError:
+            pass
     while True:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            elif os.name == "nt":
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
             return True
         except OSError as exc:
-            if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+            retryable = (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK)
+            if hasattr(errno, "EDEADLK"):
+                retryable = (*retryable, errno.EDEADLK)
+            if exc.errno not in retryable and not isinstance(exc, PermissionError):
                 raise
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -467,9 +531,38 @@ def acquire_flock(fd: int, *, timeout: float = DEFAULT_LOCK_TIMEOUT) -> bool:
             delay = min(delay * 1.5, 0.1)
 
 
+def release_flock(fd: int) -> None:
+    """Release an exclusive file lock acquired by acquire_flock."""
+    if fcntl is not None:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    elif os.name == "nt":
+        with contextlib.suppress(OSError):
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if os.name == "nt":
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        ERROR_ACCESS_DENIED = 5
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+            if not handle:
+                return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+            try:
+                code = ctypes.c_ulong()
+                if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return int(code.value) == STILL_ACTIVE
+                return False
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return False
     try:
         os.kill(pid, 0)
         return True
@@ -501,9 +594,10 @@ def _write_lock_owner(lock_dir: Path, payload: dict[str, Any]) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        with contextlib.suppress(OSError):
-            os.chmod(tmp_path, _default_file_mode())
-        os.replace(tmp_path, owner_path)
+        if os.name != "nt":
+            with contextlib.suppress(OSError):
+                os.chmod(tmp_path, _default_file_mode())
+        _replace_with_retry(tmp_path, owner_path)
     except Exception:
         with contextlib.suppress(OSError):
             tmp_path.unlink()
@@ -562,7 +656,7 @@ def _reap_lock_dir(
     if expected_snapshot is None:
         reap_path = lock_dir.parent / f".tmp-lock-reap-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         try:
-            os.rename(lock_dir, reap_path)
+            _rename_with_retry(lock_dir, reap_path)
         except OSError:
             return False
         shutil.rmtree(reap_path, ignore_errors=True)
@@ -587,7 +681,7 @@ def _reap_lock_dir(
             return False
         reap_path = lock_dir.parent / f".tmp-lock-reap-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         try:
-            os.rename(lock_dir, reap_path)
+            _rename_with_retry(lock_dir, reap_path)
         except OSError:
             return False
         shutil.rmtree(reap_path, ignore_errors=True)
@@ -652,8 +746,9 @@ def _locked_dir(
     while True:
         try:
             os.mkdir(lock_dir)
-            with contextlib.suppress(OSError):
-                os.chmod(lock_dir, 0o700 if private_dir else _default_dir_mode())
+            if os.name != "nt":
+                with contextlib.suppress(OSError):
+                    os.chmod(lock_dir, 0o700 if private_dir else _default_dir_mode())
             _write_lock_owner(
                 lock_dir,
                 {"host": my_host, "pid": os.getpid(), "token": token, "acquired_at": time.time()},

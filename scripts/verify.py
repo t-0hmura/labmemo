@@ -93,7 +93,7 @@ def check_versions_and_docs(errors: list[str]) -> str:
 
     for rel in ("README.md", "README.ja.md"):
         h1_line = next((ln.strip() for ln in _read(REPO_ROOT, rel).splitlines() if ln.startswith("# ")), "")
-        expected = f"# `labmemo` skill v{ver}"
+        expected = "# `labmemo` skill"
         if h1_line != expected:
             errors.append(f"{rel} title {h1_line!r} != {expected!r}")
 
@@ -122,7 +122,7 @@ def check_leaks(errors: list[str]) -> None:
             if fn == ".git" or fn.endswith((".pyc", ".png", ".pdf", ".sqlite")):
                 continue
             full = os.path.join(root, fn)
-            rel = os.path.relpath(full, REPO_ROOT)
+            rel = os.path.relpath(full, REPO_ROOT).replace("\\", "/")
             if rel in ("scripts/verify.py", "tests/test_okf_and_config.py", "tests/test_hook_and_cli.py"):
                 continue
             try:
@@ -144,7 +144,7 @@ def run_isolated_tests_and_bench(errors: list[str]) -> None:
         home = os.path.join(tmp, "home")
         os.makedirs(home, mode=0o700)
         _copy_clean_tree(copy)
-        env = dict(private_env(home), PYTHONPATH=f"{copy}/src:{copy}")
+        env = dict(private_env(home), PYTHONPATH=os.pathsep.join([os.path.join(copy, "src"), copy]))
         for run_no in (1, 2):
             res = subprocess.run(
                 [sys.executable, "-m", "unittest", "discover", "-s", os.path.join(copy, "tests")],
@@ -169,8 +169,9 @@ def run_isolated_tests_and_bench(errors: list[str]) -> None:
         dt_ms = (time.perf_counter() - t0) * 1000
         if "bench" not in res.stdout:
             errors.append("Benchmark hook start did not emit project header")
-        if dt_ms > 500:
-            errors.append(f"Warm hook start took {dt_ms:.1f} ms (> 500 ms limit)")
+        limit_ms = 2000 if os.name == "nt" else 500
+        if dt_ms > limit_ms:
+            errors.append(f"Warm hook start took {dt_ms:.1f} ms (> {limit_ms} ms limit)")
         else:
             print(f"OK: isolated tests (2x) + warm hook start ({dt_ms:.1f} ms)")
 
@@ -222,8 +223,9 @@ def verify_dist(dist_dir: str, tag: str | None) -> int:
             os.makedirs(home, mode=0o700)
             os.makedirs(work, mode=0o700)
             venv.create(vdir, with_pip=True)
-            py = os.path.join(vdir, "bin", "python")
-            cli = os.path.join(vdir, "bin", "labmemo")
+            bin_dir = "Scripts" if os.name == "nt" else "bin"
+            py = os.path.join(vdir, bin_dir, "python.exe" if os.name == "nt" else "python")
+            cli = os.path.join(vdir, bin_dir, "labmemo.exe" if os.name == "nt" else "labmemo")
             env = private_env(home)
             subprocess.run([py, "-m", "pip", "install", "--quiet", artifact], env=env, check=True)
             out = subprocess.run([cli, "--version"], env=env, check=True, capture_output=True, text=True).stdout.strip()

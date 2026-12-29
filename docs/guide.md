@@ -37,17 +37,19 @@ By default, `labmemo init` creates `~/.labmemo/`. Set `LABMEMO_HOME` or pass any
 `pip install` places `SKILL.md` inside the Python environment (`labmemo skill-path` prints its path). Link it into your agent's skills directory (or install this repository as a Claude Code / Codex plugin using `.claude-plugin/` or `.codex-plugin/`):
 
 ```bash
-# Claude Code
+# Claude Code (Linux / macOS)
 mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md
 
-# Codex CLI
+# Codex CLI (Linux / macOS)
 mkdir -p ~/.agents/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md
 
 # Antigravity (agy) — link into your configured skills directory
 mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md
 ```
 
-When using the repository plugin launcher (`bin/labmemo`), set `LABMEMO_PYTHON` if none of `python3` or `python3.11`–`python3.15` on `PATH` is Python 3.11+ with `PyYAML` installed.
+On Windows (PowerShell), copy `SKILL.md` into the matching folder (for example, `New-Item -ItemType Directory -Force "$HOME\.claude\skills\labmemo"; Copy-Item (labmemo skill-path) "$HOME\.claude\skills\labmemo\SKILL.md"` — or `.agents\skills\labmemo` for Codex CLI and `.gemini\config\skills\labmemo` for Antigravity).
+
+When using the POSIX repository plugin launcher (`bin/labmemo`), set `LABMEMO_PYTHON` if none of `python3` or `python3.11`–`python3.15` on `PATH` is Python 3.11+ with `PyYAML` installed. On Windows, install with `pip install "labmemo[pdf]"` and invoke `labmemo` directly.
 
 After registering the skill, configure `labmemo`'s lightweight hook for your client in [Section 5 (Minimal hook setup)](#5-minimal-hook-setup) so constraints and incident rules surface automatically (plugin installs enable the bundled hook automatically).
 
@@ -151,7 +153,7 @@ Pass `--external-only` when large PDFs or slide decks live outside Git: `labmemo
 
 ## 5. Minimal hook setup
 
-Standard setup enables `labmemo`'s lightweight hook below so constraints and past incident warnings surface automatically on session start, compaction, project switches, file edits, and tool errors (`labmemo` also works without hooks via the CLI). If `labmemo` is installed inside a virtual or conda environment that is not on your default shell `PATH`, replace `labmemo` in `"command"` with the absolute path from `which labmemo`.
+Standard setup enables `labmemo`'s lightweight hook below so constraints and past incident warnings surface automatically on session start, compaction, project switches, file edits, and tool errors (`labmemo` also works without hooks via the CLI). If `labmemo` is installed inside a virtual or conda environment that is not on your default shell `PATH`, replace `labmemo` in `"command"` with the absolute path from `which labmemo` (or `where.exe labmemo` on Windows).
 
 ### Trigger conditions
 
@@ -160,7 +162,7 @@ The hook is strictly read-only on bundle files and never blocks commands or file
 | Trigger | Condition | Surfaced context | Deduplication, limits, and notes |
 | --- | --- | --- | --- |
 | Session start (`SessionStart`: `startup`, `clear`, `resume`) | At least one bundle is configured | Inside a project: project overview, constraints, memory index, and shared constraints. Outside a project (e.g., parent directory): shared constraints, project list, and shared index. Lists open conflicts: the project's own inside a project (up to three); all, including bundle-wide ones, outside (up to four) | Up to 2,200 chars inside a project or 2,500 chars outside; resets per-session shown state. Unverified rule files are labeled `[unverified]` |
-| After context compaction (`SessionStart`: `compact`, or `CHECKPOINT` in Antigravity `transcriptPath`) | First turn after compaction | Same overview, constraints, and index (when started from a parent directory, also restores up to the last two surfaced projects), plus recent user prompts saved in local state (7 standard secret patterns redacted to `[REDACTED]`; system notifications stripped) | Up to 4,000 chars total (up to 1,600 chars for recent prompts); constraints are capped at ~1,000 chars, so run `labmemo status <project>` or `labmemo show rules/core.md` for full lists. Prompts stay in local `0600` state files; arbitrary passwords or personal names outside the 7 secret patterns are not redacted |
+| After context compaction (`SessionStart`: `compact`, or `CHECKPOINT` in Antigravity `transcriptPath`) | First turn after compaction | Same overview, constraints, and index (when started from a parent directory, also restores up to the last three surfaced projects), plus recent user prompts saved in local state (7 standard secret patterns redacted to `[REDACTED]`; system notifications stripped) | Up to 4,000 chars total (up to 900 chars for recent prompts, 220 chars per prompt); constraints are capped at ~1,000 chars, so run `labmemo status <project>` or `labmemo show rules/core.md` for full lists. Prompts stay in local `0600` state files; arbitrary passwords or personal names outside the 7 secret patterns are not redacted |
 | First mention of another project (`UserPromptSubmit`, or `PreInvocation` in Antigravity) | User prompt mentions a project name or alias not yet surfaced in the current session | Overview, constraints, index, and open-conflict notice for each newly mentioned project (up to two per turn) | Up to 2,200 chars; emitted once per project per session (restored after compaction) |
 | Before file edits (`PreToolUse`) | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `apply_patch`, `edit_file`, `write_file`, etc.) targets a path matching an incident's `x-labmemo-on` pattern | Up to three one-line warnings: `[labmemo incident] <filename>: <rule> (<abs_path>)` (`[labmemo incident (unverified)]` when unverified) | Up to 500 chars; each incident is shown at most once per session (reset on compaction). Paths outside any project match shared incidents only |
 | On tool or command errors (`PostToolUseFailure` in Claude Code, `PostToolUse` in Codex CLI and Antigravity) | A non-zero exit code, error response, or Bash failure output contains an incident's `x-labmemo-error` substring (case-insensitive; from a parent directory, matches incidents in projects already surfaced in the session plus shared incidents) | Up to two one-line warnings: `[labmemo incident] <rule> (<abs_path>)` (`[labmemo incident (unverified)]` when unverified) | Up to 400 chars; supported in Claude Code, Codex CLI (`Bash`), and Antigravity |

@@ -18,7 +18,7 @@ def clean_env() -> dict[str, str]:
 
 
 def private_env(home: str) -> dict[str, str]:
-    return dict(
+    env = dict(
         clean_env(),
         HOME=home,
         XDG_CONFIG_HOME=os.path.join(home, ".config"),
@@ -28,6 +28,11 @@ def private_env(home: str) -> dict[str, str]:
         LABMEMO_STATE_DIR=os.path.join(home, ".local", "state", "labmemo"),
         LABMEMO_USER="tester",
     )
+    if os.name == "nt":
+        env["USERPROFILE"] = home
+        env["APPDATA"] = os.path.join(home, "AppData", "Roaming")
+        env["LOCALAPPDATA"] = os.path.join(home, "AppData", "Local")
+    return env
 
 
 class IsolatedTestCase(unittest.TestCase):

@@ -2,7 +2,7 @@
   <img src="docs/figures/labmemo-logo-plate.svg" alt="labmemo" width="546">
 </p>
 
-# `labmemo` skill v1.0.1
+# `labmemo` skill
 
 [![License](https://img.shields.io/github/license/t-0hmura/labmemo)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest) [![PyPI](https://img.shields.io/pypi/v/labmemo)](https://pypi.org/project/labmemo/)
 
@@ -26,7 +26,7 @@ Manage context and reference files across multiple studies without mixing projec
 
 Record decisions, experimental conditions, and failures along with their rationale and evidence, and recall only what is relevant when needed. Earlier choices remain traceable when superseded.
 
-With `labmemo`'s lightweight hook enabled, it runs at session start, after context compaction, on first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents. The hook loads only configured bundles and labels unverified rules; to restore context after compaction, it saves recent user prompts locally with standard secret patterns (such as API keys) redacted (see the [Guide](docs/guide.md) for details).
+With `labmemo`'s lightweight hook enabled, it runs at session start, after context compaction, on first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents (0 chars on routine prompts; up to 500 chars before edits). The hook loads only configured bundles and labels unverified rules; to restore context after compaction, it saves recent user prompts locally with standard secret patterns (such as API keys) redacted (see the [Guide](docs/guide.md) for details).
 
 ### 3. Document bookshelf
 
@@ -34,7 +34,7 @@ Organize PDF papers, slides, reports, and working documents alongside project me
 
 ## How it differs from `CLAUDE.md` and built-in memory
 
-Static instruction files such as `CLAUDE.md` and `AGENTS.md` are loaded in full every session. `labmemo` instead injects only constraints and incident rules automatically, while agents pull decisions, rejections, and papers on demand via search. Unlike built-in memory tied to a single client or workspace, `labmemo` shares one plain Markdown bundle (following the open OKF v0.3 format) across Claude Code, Codex CLI, and Antigravity, across projects, and across teammates—so your records stay readable and portable across future updates or other tools.
+Static instruction files such as `CLAUDE.md` and `AGENTS.md` are loaded in full every session. `labmemo` instead injects only constraints and incident rules automatically, while agents pull decisions, rejections, and papers on demand via search. Unlike built-in memory tied to a single client or workspace, `labmemo` shares one plain Markdown bundle (following the open OKF v0.3 format) across Claude Code, Codex CLI, and Antigravity, across projects, and across teammates—so your records stay readable and portable across future updates or other tools. It also distinguishes AI drafts (unverified) from human-verified records.
 
 ## For individuals and research teams
 
@@ -52,7 +52,7 @@ In Claude Code, Codex CLI, or Antigravity (`agy`), send this single prompt:
 
 > Install `https://github.com/t-0hmura/labmemo`.
 
-Supported platforms: Linux and macOS, Python 3.11+. For manual CLI installation, plugins, hook setup, and shared team bundles, see the [Guide](docs/guide.md).
+Supported platforms: Linux, macOS, and Windows (Python 3.11+). Setup installs the package, creates `~/.labmemo/`, registers `SKILL.md`, and adds the hook configuration. For manual CLI installation, plugins, shared team bundles, and [uninstall steps](docs/guide.md#7-maintenance-and-uninstall), see the [Guide](docs/guide.md).
 
 <details>
 <summary>Optional: migrate existing lab materials and past AI session logs during installation</summary>
@@ -88,6 +88,11 @@ Once installed, work in plain language. **You do not need to memorize or run CLI
 **Agent command:** `labmemo search "reaction solvent"`
 
 **Result:** Without loading full chat histories, the agent retrieves a concise summary of the matching decision (water at 298 K rather than ethanol; Table 1: yield 92% vs. 64%) and uses it directly in the response.
+
+```text
+[Decision] ~/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | Use water at 298 K as the reaction solvent (stable, human-reviewed)
+  Standardize on water at 298 K rather than ethanol as the reaction solvent.
+```
 
 #### 3. Add a paper to the bookshelf
 
@@ -139,7 +144,7 @@ generated:
   at: '2026-12-29T09:50:07Z'
 verified:
 - by: human:alice
-  at: '2026-12-29T09:50:07Z'
+  at: '2026-12-29T10:05:12Z'
 x-labmemo-quote: 'Standardize on water at 298 K rather than ethanol as the reaction solvent (Table 1: yield 92% vs. 64%).'
 ---
 
@@ -151,6 +156,8 @@ Standardize on water at 298 K rather than ethanol as the reaction solvent.
 
 - runs/solvent-check/README.md Table 1 (yield 92% vs. 64%)
 ```
+
+AI-created records start with `generated` only (`unverified`); passing `--verified` on user confirmation or running `labmemo verify` adds the `verified` entry.
 
 </details>
 

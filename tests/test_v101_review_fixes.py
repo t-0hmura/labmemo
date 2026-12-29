@@ -36,6 +36,7 @@ class TestV101ReviewFixes(unittest.TestCase):
                 "LABMEMO_STATE_DIR": str(self.state_dir),
                 "LABMEMO_USER": "alice",
                 "HOME": str(self.base / "empty_home"),
+                "USERPROFILE": str(self.base / "empty_home"),
             },
             clear=False,
         )

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import fcntl
 import hashlib
 import json
 import os
@@ -22,6 +21,7 @@ from .config import (
     ensure_private_dir,
     is_safe_bundle_path,
     load_config,
+    release_flock,
 )
 from .index import MemoIndex
 from .okf import extract_project_one_liner, frontmatter_trust_tier, split_frontmatter
@@ -33,7 +33,8 @@ MAX_START_INDEX_CHARS = 650
 MAX_START_PROJECT_CHARS = 2200
 MAX_START_SHARED_CHARS = 2500
 MAX_PROMPT_PROJECT_CHARS = 2200
-MAX_COMPACT_PROMPTS_CHARS = 1600
+MAX_COMPACT_PROMPTS_CHARS = 900
+MAX_COMPACT_SINGLE_PROMPT_CHARS = 220
 MAX_COMPACT_TOTAL_CHARS = 4000
 MAX_PRETOOL_CHARS = 500
 MAX_POSTTOOL_CHARS = 400
@@ -56,6 +57,34 @@ _EDIT_TOOLS = frozenset(
         "multi_replace_file_content",
         "str_replace_editor",
     }
+)
+_SHELL_TOOLS = frozenset(
+    {
+        "bash",
+        "run_command",
+        "shell",
+        "exec_command",
+        "terminal",
+        "command",
+        "powershell",
+        "cmd",
+    }
+)
+_SHELL_OK_RE = re.compile(
+    r"(?:^|\n)\s*(?:Command exited with code 0|Exit code:\s*0|exit status 0|Command running in background)\b",
+    re.I,
+)
+_BULLET_PREFIX_RE = re.compile(r"^\s*[-*]\s+")
+_MD_LINK_URL_RE = re.compile(r"\[([^\]]+)\]\((?:https?|file)://[^)\s]+\)")
+_BARE_URL_RE = re.compile(r"(https?://[^/\s]+)(/[^\s)\]>\"']{20,})")
+_FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
+_INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+_LABMEMO_CLI_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])labmemo\s+(?:init|skill-path|project|bundle|record|verify|map|status|search|show|for-path|shelf|check|migrate|hook|--version|--help)\b",
+    re.I,
+)
+_PATH_SPAN_RE = re.compile(
+    r"(?:https?|file)://\S+|(?:[A-Za-z]:\\|\\\\|\.{1,2}[\\/]|~?[\\/])[^\s`\"'()\[\]{}<>,;]+|[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+"
 )
 _PATCH_FILE_RE = re.compile(r"^\*\*\*\s+(?:(?:Update|Add|Delete)\s+File|Move\s+to):\s*(.+?)\s*$", re.M)
 _EVENT_MAP = {
@@ -159,7 +188,7 @@ def _strip_system_notifications(text: str) -> str:
 def _update_session_state(state_dir: Path, session_id: str, mutator: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     sf = _session_file(state_dir, session_id)
     lock_p = sf.with_suffix(".lock")
-    with open(lock_p, "a+", encoding="utf-8") as lfh:
+    with open(lock_p, "a+b") as lfh:
         if not acquire_flock(lfh.fileno(), timeout=2.0):
             st = _load_session_state(state_dir, session_id)
             mutator(st)
@@ -172,7 +201,7 @@ def _update_session_state(state_dir: Path, session_id: str, mutator: Callable[[d
             atomic_write(sf, json.dumps(st, ensure_ascii=False) + "\n", private=True)
             return st
         finally:
-            fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
+            release_flock(lfh.fileno())
 
 
 def _record_prompt(state_dir: Path, session_id: str, prompt_text: str) -> None:
@@ -189,7 +218,7 @@ def _record_prompt(state_dir: Path, session_id: str, prompt_text: str) -> None:
     now = dt.datetime.now().astimezone().strftime("%m/%d %H:%M")
     rec = json.dumps({"ts": now, "prompt": clean}, ensure_ascii=False)
     lock_p = tf.with_suffix(".lock")
-    with open(lock_p, "a+", encoding="utf-8") as lfh:
+    with open(lock_p, "a+b") as lfh:
         if not acquire_flock(lfh.fileno(), timeout=2.0):
             return
         try:
@@ -201,7 +230,7 @@ def _record_prompt(state_dir: Path, session_id: str, prompt_text: str) -> None:
             lines = lines[-MAX_STORED_TURNS:]
             atomic_write(tf, "\n".join(lines) + "\n", private=True)
         finally:
-            fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
+            release_flock(lfh.fileno())
 
 
 def _read_recent_prompts(state_dir: Path, session_id: str, budget: int = MAX_COMPACT_PROMPTS_CHARS) -> str:
@@ -218,6 +247,8 @@ def _read_recent_prompts(state_dir: Path, session_id: str, budget: int = MAX_COM
                 p = _strip_system_notifications(str(obj.get("prompt") or ""))
                 ts = str(obj.get("ts") or "").strip()
                 if p:
+                    if len(p) > MAX_COMPACT_SINGLE_PROMPT_CHARS:
+                        p = p[: MAX_COMPACT_SINGLE_PROMPT_CHARS - 1].rstrip() + "…"
                     entries.append(f"[{ts}] {p}" if ts else p)
     if not entries:
         return ""
@@ -380,16 +411,22 @@ def _parse_project_overview(pidx: Path, budget: int = MAX_START_OVERVIEW_CHARS, 
             continue
         sections[cur].append(s)
 
+    def _clean_item(raw_item: str) -> str:
+        s_item = _BULLET_PREFIX_RE.sub("", raw_item).strip()
+        s_item = _MD_LINK_URL_RE.sub(r"\1", s_item)
+        s_item = _BARE_URL_RE.sub(r"\1/…", s_item)
+        return s_item
+
     per_field = max(80, min(240, budget // 3))
     lines: list[str] = []
     if sections["purpose"]:
-        p_text = " ".join(x.lstrip("-* ").strip() for x in sections["purpose"][:2])
+        p_text = " ".join(_clean_item(x) for x in sections["purpose"][:2])
         lines.append(f"- purpose: {_trim(p_text, per_field)}")
     if sections["state"]:
-        st_items = [x.lstrip("-* ").strip() for x in sections["state"][:2]]
+        st_items = [_clean_item(x) for x in sections["state"][:2]]
         lines.append(f"- state: {_trim(' / '.join(st_items), per_field)}")
     if sections["open"]:
-        op_items = [x.lstrip("-* ").strip() for x in sections["open"][:3]]
+        op_items = [_clean_item(x) for x in sections["open"][:3]]
         lines.append(f"- open: {_trim(' / '.join(op_items), per_field)}")
     if not lines:
         return []
@@ -703,12 +740,31 @@ def _build_shared_start_context(cfg: LabmemoConfig, budget: int = MAX_START_SHAR
     return _trim("\n".join(lines), budget)
 
 
+def _strip_non_mention_spans(text: str) -> str:
+    """Remove code blocks, command/path inline code, URLs, file paths, and `labmemo <subcmd>` calls."""
+    cleaned = _FENCED_CODE_RE.sub(" ", text)
+
+    def _keep_simple_code(m: re.Match[str]) -> str:
+        inner = m.group(1).strip()
+        if any(ch in inner for ch in (" ", "\t", "/", "\\", "--", ":")):
+            return " "
+        return f" {inner} "
+
+    cleaned = _INLINE_CODE_RE.sub(_keep_simple_code, cleaned)
+    cleaned = _LABMEMO_CLI_RE.sub(" ", cleaned)
+    cleaned = _PATH_SPAN_RE.sub(" ", cleaned)
+    return cleaned
+
+
 def _match_mentioned_projects(cfg: LabmemoConfig, prompt_text: str) -> list[tuple[BundleConfig, str]]:
     """Return projects whose registered name or alias appears in prompt_text (deterministic boundary match)."""
     if not prompt_text.strip():
         return []
+    scan_text = _strip_non_mention_spans(prompt_text)
+    if not scan_text.strip():
+        return []
     matches: list[tuple[BundleConfig, str]] = []
-    low_prompt = prompt_text.lower()
+    low_prompt = scan_text.lower()
     for b_cfg, pname, aliases, _ in _list_all_projects(cfg, include_summaries=False):
         terms = [pname, *aliases]
         hit = False
@@ -718,7 +774,7 @@ def _match_mentioned_projects(cfg: LabmemoConfig, prompt_text: str) -> list[tupl
                 continue
             if _ASCII_WORD_RE.match(t):
                 pat = rf"(?<![A-Za-z0-9_.-]){re.escape(t)}(?![A-Za-z0-9_-]|\.[A-Za-z0-9_])"
-                if re.search(pat, prompt_text, re.IGNORECASE):
+                if re.search(pat, scan_text, re.IGNORECASE):
                     hit = True
                     break
             elif t.lower() in low_prompt:
@@ -776,8 +832,8 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
             else MAX_START_SHARED_CHARS
         )
         if source == "compact" and prev_state["shown_projects"]:
-            targets = prev_state["shown_projects"][-2:]
-            shared_cap = min(900, max(500, total_base_budget // 3))
+            targets = prev_state["shown_projects"][-3:]
+            shared_cap = min(850, max(450, total_base_budget // 4))
             per_proj = max(500, (total_base_budget - shared_cap - 16) // max(1, len(targets)))
             for entry in targets:
                 bname, pname = _parse_project_key(entry)
@@ -971,13 +1027,29 @@ def _extract_error_text(payload: dict[str, Any]) -> str:
     if resp is None and "result" in payload:
         resp = payload.get("result")
     ev_low = str(payload.get("hook_event_name") or payload.get("hookEventName") or "").lower()
+    tname_low = _extract_tool_name(payload).lower()
     top_ok = (
         (isinstance(payload.get("exit_code"), int) and payload["exit_code"] == 0)
         or (isinstance(payload.get("exitCode"), int) and payload["exitCode"] == 0)
     )
+    top_err = bool(
+        payload.get("is_error")
+        or payload.get("isError")
+        or str(payload.get("status") or "").lower() == "error"
+        or (isinstance(payload.get("exit_code"), int) and payload["exit_code"] != 0)
+        or (isinstance(payload.get("exitCode"), int) and payload["exitCode"] != 0)
+    )
+    if isinstance(resp, str):
+        s_resp = resp.strip()
+        if s_resp.startswith("{") and s_resp.endswith("}"):
+            with contextlib.suppress(json.JSONDecodeError):
+                parsed = json.loads(s_resp)
+                if isinstance(parsed, dict):
+                    resp = parsed
     if isinstance(resp, dict):
         is_err = bool(
-            resp.get("is_error")
+            top_err
+            or resp.get("is_error")
             or resp.get("isError")
             or resp.get("error")
             or str(resp.get("status") or "").lower() == "error"
@@ -989,10 +1061,11 @@ def _extract_error_text(payload: dict[str, Any]) -> str:
                 val = resp.get(k)
                 if isinstance(val, str) and val.strip():
                     parts.append(val.strip())
-    elif isinstance(resp, str) and resp.strip() and (
-        ev_low == "posttoolusefailure" or (ev_low == "posttooluse" and not top_ok)
-    ):
-        parts.append(resp.strip())
+    elif isinstance(resp, str) and resp.strip():
+        if ev_low == "posttoolusefailure" or top_err:
+            parts.append(resp.strip())
+        elif ev_low == "posttooluse" and not top_ok and tname_low in _SHELL_TOOLS and not _SHELL_OK_RE.search(resp):
+            parts.append(resp.strip())
     return "\n".join(parts)
 
 

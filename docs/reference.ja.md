@@ -45,7 +45,7 @@
 ### 想起（Recall・Pull 主体）
 - `labmemo map` — 登録バンドル・プロジェクト・件数（未解決衝突がある場合はその件数も）・作業ディレクトリ対応を一覧表示。
 - `labmemo status [project]` — `projects/<name>/index.md`・未解決衝突（ある場合）・`rules/constraints.md` 本文・直近 `log.md` 5 件を表示。
-- `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — 全バンドルの記録（`--type`：`Decision`・`Rejected`・`Rule`・`Incident`・`Note`・`Conflict`・本棚区分）・本棚 `pages.txt`・`log.md` を SQLite FTS5 で横断検索し、1 件 2 行の要約で表示（全文は `show`）。`--project` 指定時は共通の記録と本棚本文を、`--type` 指定時は `log.md` を対象から外します。
+- `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — 全バンドルの記録（`--type`：`Decision`・`Rejected`・`Rule`・`Incident`・`Note`・`Conflict`・本棚区分）・本棚 `pages.txt`・`log.md` を SQLite FTS5 で横断検索し、1 件 2 行の要約で表示（全文は `show`）。DOI を含む検索では `doi` エッジの完全一致を最優先します（DOI 単体クエリで完全一致があれば FTS5 の分割ノイズを除外）。`--project` 指定時は共通の記録と本棚本文を、`--type` 指定時は `log.md` を対象から外します。
 - `labmemo show <ref>` — 全文・信頼状態・参照先・被参照を表示。`log.md` 検索結果の `<path>:<line>` 指定にも対応。
 - `labmemo for-path <path> [--error TEXT] [--project P] [--bundle B]` — 指定パスまたはエラー文字列に一致する有効な再発防止規則を表示。
 
@@ -56,7 +56,7 @@
 - `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — 原本確認後に本棚項目の `verified` リストへ確認記録を追記。
 
 ### 検査・hook
-- `labmemo check [--bundle B] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — OKF v0.3 準拠・ルート `okf_version`・相対リンクと `sources`・`deprecated` になった前提への依存・20 件超の `decisions/` フォルダを検査し、SQLite キャッシュを更新します。終了コード 1 になるのは ERROR があるときのみ（警告・廃止済み前提・未解決衝突のみでは 0）。`--reindex` 時は書き込み可能バンドルの `index.md` 一覧・件数を再生成したうえで SQLite キャッシュを全件再構築します。`--tidy` で前月以前の `log.md` を `log/YYYY-MM.md` へ退避します（既定は事前表示、`--apply` で実行）。
+- `labmemo check [--bundle B] [--project P] [--quiet-warnings] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — OKF v0.3 準拠・ルート `okf_version`・相対リンクと `sources`・`deprecated` になった前提への依存・20 件超の `decisions/` フォルダを検査し、SQLite キャッシュを更新します。終了コード 1 になるのは ERROR があるときのみ（警告・廃止済み前提・未解決衝突のみでは 0）。`--project`（`-p`）で単一プロジェクトのみを検査・`--reindex`・`--tidy` でき、`--quiet-warnings`（`-q`）で個別 `WARN:` 行を抑止して要約件数だけ表示します。`--reindex` 時は書き込み可能バンドルの `index.md` 一覧・件数を再生成したうえで SQLite キャッシュを再構築します。`--tidy` で前月以前の `log.md` を `log/YYYY-MM.md` へ退避します（既定は事前表示、`--apply` で実行）。
 - `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude|codex|agy] [--cwd DIR]` — 最小限の hook を実行します（バンドルは変更せず、有効イベントでは常に終了コード 0、不正なイベントやフラグでは拒否コード 2 を避けて 1 で終了）。
 
 ## 2. OKF v0.3 スキーマと拡張キー
@@ -82,7 +82,7 @@ hook は登録済み・明示指定のバンドル（`config.json`・`LABMEMO_HO
 |---|---|---|
 | `start`（`startup`・`resume`・`clear`・プロジェクト配下） | カレントプロジェクトの概要（`index.md` 要約）・未解決衝突（ある場合）・`rules/constraints.md`＋共通 `rules/*.md`・生成済み `index.md` から読むフォルダ目次（決定トピック見出しと件数・却下件数・ノート題名・失敗記録件数） | `2,200` 字 |
 | `start`（`startup`・`resume`・`clear`・親 dir 等） | 全バンドルの未解決衝突（最大 4 件）＋共通制約＋プロジェクト一覧（名前・別名・1 行目的。上限超過分は `+N more`）＋共通ノートと本棚トピック目次 | `2,500` 字 |
-| `start`（圧縮後 `compact`） | 対象またはセッション内で提示済みのプロジェクト情報＋ローカル状態から復元する圧縮前のマスク済みユーザー発言（1,600 字以内） | `4,000` 字 |
+| `start`（圧縮後 `compact`） | 対象またはセッション内で提示済みのプロジェクト情報（親 dir 起動時は最大 3 件）＋ローカル状態から復元する圧縮前のマスク済みユーザー発言（900 字以内・1 件 220 字まで） | `4,000` 字 |
 | `prompt` | 通常は `0` 字（圧縮後復元用に定型 7 種の秘密情報をマスクした発言を 1 件 500 字・直近 40 件までローカル `0600` 状態へ保存）。未提示のプロジェクト名または別名が発言に出た初回のみ、1 プロジェクトにつき 1 セッション 1 回、概要・未解決衝突（ある場合）・制約・フォルダ目次を出力 | `0` / `2,200` 字 |
 | `pretool` | 編集対象 `file_path` / `path` / `apply_patch` パッチ先パスに一致する再発防止規則を最大 3 件出力（同じ失敗記録の警告は 1 セッション 1 回まで、シェル解析なし・拒否なし） | `500` 字 |
 | `posttool` | ツールエラー出力に一致する再発防止規則を最大 2 件出力（Claude Code の `PostToolUseFailure`、Codex CLI の `Bash` 対象 `PostToolUse`、Antigravity の `PostToolUse`） | `400` 字 |

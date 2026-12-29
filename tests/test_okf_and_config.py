@@ -137,7 +137,12 @@ class TestOkfAndConfig(IsolatedTestCase):
 
         outside = Path(self.base) / "outside.md"
         outside.write_text("---\ntype: Note\n---\nsecret\n", encoding="utf-8")
-        (root / "notes" / "escape.md").symlink_to(outside)
+        try:
+            (root / "notes" / "escape.md").symlink_to(outside)
+        except OSError:
+            if os.name != "nt":
+                raise
+            return
         val2 = validate_bundle(root)
         self.assertTrue(any("symlink escapes" in e for e in val2["errors"]))
 

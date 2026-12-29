@@ -37,17 +37,19 @@ labmemo check
 `pip install` で同梱される `SKILL.md` のパスは `labmemo skill-path` で取得できます。利用するエージェントのスキルフォルダへリンクを貼るか、リポジトリ同梱の `.claude-plugin/`・`.codex-plugin/` をプラグインとして導入します。
 
 ```bash
-# Claude Code
+# Claude Code（Linux / macOS）
 mkdir -p ~/.claude/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md
 
-# Codex CLI
+# Codex CLI（Linux / macOS）
 mkdir -p ~/.agents/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md
 
 # Antigravity (agy) — 利用環境のスキルフォルダへリンク
 mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md
 ```
 
-リポジトリ同梱のプラグイン起動スクリプト（`bin/labmemo`）を使う場合、`PATH` 上の `python3`・`python3.11`〜`python3.15` のいずれも 3.11 以上かつ `PyYAML` 導入済みでないときは、環境変数 `LABMEMO_PYTHON` に実行環境を指定します。
+Windows（PowerShell）では、対応フォルダへ `SKILL.md` をコピーして配置します（例：`New-Item -ItemType Directory -Force "$HOME\.claude\skills\labmemo"; Copy-Item (labmemo skill-path) "$HOME\.claude\skills\labmemo\SKILL.md"`。Codex CLI は `.agents\skills\labmemo`、Antigravity は `.gemini\config\skills\labmemo`）。
+
+リポジトリ同梱の POSIX 向けプラグイン起動スクリプト（`bin/labmemo`）を使う場合、`PATH` 上の `python3`・`python3.11`〜`python3.15` のいずれも 3.11 以上かつ `PyYAML` 導入済みでないときは、環境変数 `LABMEMO_PYTHON` に実行環境を指定します。Windows では `pip install "labmemo[pdf]"` で導入し、`labmemo` コマンドを直接呼び出します。
 
 スキルを登録したら、続けて [第 5 節（最小限の hook 設定）](#5-最小限の-hook-設定) に従い、利用クライアントへ `labmemo` の軽量 hook を設定します（Claude Code・Codex プラグイン導入時は同梱の hook が自動で有効になります）。
 
@@ -152,7 +154,7 @@ labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 
 ## 5. 最小限の hook 設定
 
-標準導入では、セッション開始・圧縮・別プロジェクト言及・ファイル編集前・ツール失敗時に制約や失敗防止ルールを自動提示するため、利用クライアントへ以下の軽量 hook を設定します（hook を設定せず CLI だけで運用することも可能です）。venv や conda 環境へ導入していて通常シェルの `PATH` に `labmemo` が無い場合は、`"command"` に `which labmemo` の絶対パスを指定してください。
+標準導入では、セッション開始・圧縮・別プロジェクト言及・ファイル編集前・ツール失敗時に制約や失敗防止ルールを自動提示するため、利用クライアントへ以下の軽量 hook を設定します（hook を設定せず CLI だけで運用することも可能です）。venv や conda 環境へ導入していて通常シェルの `PATH` に `labmemo` が無い場合は、`"command"` に `which labmemo`（Windows は `where.exe labmemo`）の絶対パスを指定してください。
 
 ### 作動条件
 
@@ -161,7 +163,7 @@ hook はバンドル内のファイルを変更せず、コマンドや編集を
 | 契機 | 作動条件 | 自動提示される内容 | 抑止・上限・備考 |
 | --- | --- | --- | --- |
 | セッション開始（`SessionStart`: `startup` / `clear` / `resume`） | バンドルが 1 件以上登録されているとき | 作業ディレクトリがプロジェクト内ならプロジェクト概要・制約・目次と共通制約、プロジェクト外（親ディレクトリ等）なら共通制約・プロジェクト一覧・共有メモリ目次。未解決衝突は、プロジェクト内ではそのプロジェクト分を最大 3 件、外では共通分を含む全件から最大 4 件表示 | プロジェクト内 最大 2,200 字／プロジェクト外 最大 2,500 字。セッション内の既出状態を初期化。未確認の制約ファイルには `[unverified]` を付与 |
-| 会話の圧縮後（`SessionStart`: `compact`、Antigravity は `CHECKPOINT` 検出時） | コンテキスト圧縮後の初回再開時 | 上記の概要・制約・目次（親ディレクトリ起動時は直近に提示した最大 2 プロジェクトも復元）に加え、ローカル状態へ保存した直近のユーザー発言（定型 7 種の秘密情報パターンを `[REDACTED]` にマスク、システム通知は除外） | 合計 最大 4,000 字（うち直近発言 最大 1,600 字）。制約は約 1,000 字で切り詰めるため、全件確認は `labmemo status <project>` または `labmemo show rules/core.md` を使用。発言はローカル端末に権限 `0600` で保存され、定型以外のパスワードや個人名はマスクされない |
+| 会話の圧縮後（`SessionStart`: `compact`、Antigravity は `CHECKPOINT` 検出時） | コンテキスト圧縮後の初回再開時 | 上記の概要・制約・目次（親ディレクトリ起動時は直近に提示した最大 3 プロジェクトも復元）に加え、ローカル状態へ保存した直近のユーザー発言（定型 7 種の秘密情報パターンを `[REDACTED]` にマスク、システム通知は除外） | 合計 最大 4,000 字（うち直近発言 最大 900 字、1 件あたり最大 220 字）。制約は約 1,000 字で切り詰めるため、全件確認は `labmemo status <project>` または `labmemo show rules/core.md` を使用。発言はローカル端末に権限 `0600` で保存され、定型以外のパスワードや個人名はマスクされない |
 | 別プロジェクトへの初回言及（`UserPromptSubmit`、Antigravity は `PreInvocation`） | ユーザー入力に、現セッションで未提示のプロジェクト名または別名（`aliases`）が含まれるとき | 該当プロジェクトの概要・制約・目次・未解決衝突通知（同ターンで複数一致した場合は最大 2 件） | 最大 2,200 字。同一プロジェクトは同セッション内で再出力しない（圧縮後は再復元） |
 | ファイル編集前（`PreToolUse`） | 編集系ツール（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`apply_patch`/`edit_file`/`write_file` 等）の対象パスが、失敗記録の `x-labmemo-on` パターンに一致するとき | `[labmemo incident] <ファイル名>: <防止ルール> (<絶対パス>)` を最大 3 件（未確認は `[labmemo incident (unverified)]`） | 最大 500 字。同一の失敗記録は 1 セッションにつき 1 回限り（圧縮でリセット）。プロジェクト外のパスは共有失敗記録のみ照合 |
 | ツール・コマンド失敗時（Claude Code は `PostToolUseFailure`、Codex CLI・Antigravity は `PostToolUse`） | 非 0 終了、エラー応答、または `Bash` 失敗出力が失敗記録の `x-labmemo-error` 文字列を含むとき（大文字小文字は区別しない。親ディレクトリ起動時は現セッションで提示済みのプロジェクトと共有失敗記録を照合） | `[labmemo incident] <防止ルール> (<絶対パス>)` を最大 2 件（未確認は `[labmemo incident (unverified)]`） | 最大 400 字。Claude Code・Codex CLI（`Bash`）・Antigravity で動作 |

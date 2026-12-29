@@ -230,11 +230,16 @@ def compute_is_stale(stale_after: str, now: dt.datetime | None = None) -> bool:
     return True if ts is None else (now or dt.datetime.now(dt.timezone.utc)) >= ts
 
 
+_BULLET_PREFIX_RE = re.compile(r"^\s*[-*]\s+")
+_URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
+_EXISTING_COUNT_RE = re.compile(r"^\*\s+\[.+?\]\(([^)\s]+)\)\s*-\s*(?:[^\d\n]*?)(\d+)\b")
+
+
 def resolve_okf_path(bundle_root: Path, src_file: Path, target: str) -> tuple[Path | None, str]:
     clean = target.split("#", 1)[0].strip()
     if not clean:
         return None, "fragment"
-    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", clean):
+    if _URI_SCHEME_RE.match(clean):
         return None, "uri"
     resolved = (
         (bundle_root / clean.lstrip("/")).resolve() if clean.startswith("/") else (src_file.parent / clean).resolve()
@@ -386,11 +391,12 @@ def parse_log_entries(path: Path) -> list[dict[str, Any]]:
     return out
 
 
-def iter_concepts(bundle_name: str, bundle_root: Path) -> list[ConceptDoc]:
-    if not bundle_root.is_dir():
+def iter_concepts(bundle_name: str, bundle_root: Path, *, subdir: Path | None = None) -> list[ConceptDoc]:
+    walk_root = subdir if subdir is not None else bundle_root
+    if not walk_root.is_dir():
         return []
     out: list[ConceptDoc] = []
-    for root_s, dirnames, filenames in os.walk(bundle_root, followlinks=False):
+    for root_s, dirnames, filenames in os.walk(walk_root, followlinks=False):
         rp = Path(root_s)
         dirnames[:] = sorted(
             dn
@@ -604,7 +610,7 @@ def init_project(
         if not log_path.exists():
             atomic_write(log_path, f"# {project} Update Log\n\n## {local_today()}\n* **Creation**: Registered project `{project}`.\n")
         if reindex:
-            regenerate_indexes(bundle_root, language=eff_lang)
+            regenerate_indexes(bundle_root, language=eff_lang, scope_dirs=[pdir])
     return pdir
 
 
@@ -706,7 +712,7 @@ def append_rule(
             raise ConfigError(f"Refused to store potential secret ({sec})")
         atomic_write(target, dump_frontmatter(fm, "\n".join(lines)))
         try:
-            regenerate_indexes(bundle_root, language=eff_lang)
+            regenerate_indexes(bundle_root, language=eff_lang, scope_dirs=[target.parent])
             append_log(log_target, bundle_root, "Rule", log_msg, date_str=day)
         except Exception:
             with contextlib.suppress(OSError):
@@ -860,14 +866,15 @@ def resolve_target_concept(bundle_root: Path, ref: str, *, project: str = "") ->
                 return rc
             raise ConfigError(f"Not a selectable concept record: {ref!r}")
 
-    clean = raw.lstrip("/")
+    raw_norm = raw.replace("\\", "/")
+    clean = raw_norm.lstrip("/")
     if not clean.endswith(".md"):
         clean += ".md"
 
     # 2. Explicit path containing '/' (no filename-only rglob fallback!)
-    if "/" in raw:
+    if "/" in raw_norm:
         cands = [bundle_root / clean]
-        if project and not raw.startswith("/"):
+        if project and not raw_norm.startswith("/"):
             cands.insert(0, bundle_root / "projects" / project / clean)
         for c in cands:
             if c.is_file() and is_safe_bundle_path(c, bundle_root):
@@ -940,7 +947,7 @@ def normalize_depends(bundle_root: Path, depends: list[str] | None, *, project: 
         s = raw.strip()
         if not s:
             continue
-        if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", s):
+        if _URI_SCHEME_RE.match(s):
             out.append(s)
             continue
         resolved = resolve_target_concept(bundle_root, s, project=project)
@@ -1071,7 +1078,8 @@ def write_concept(
                 old_fm["superseded_by"] = "/" + rel_new
                 atomic_write(old_path, dump_frontmatter(old_fm, old_body))
                 old_written = True
-            regenerate_indexes(bundle_root, language=eff_lang)
+            scope = [target_dir, *([old_path.parent] if old_path is not None else [])]
+            regenerate_indexes(bundle_root, language=eff_lang, scope_dirs=scope)
             append_log(log_target, bundle_root, concept_type, log_msg, check_secrets=check_secrets)
         except Exception:
             with contextlib.suppress(OSError):
@@ -1119,7 +1127,7 @@ def resolve_conflict(
         fm["x-labmemo-retracted-reason"] = resolution.strip()
         if merged_into.strip():
             m_clean = merged_into.strip()
-            if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", m_clean):
+            if _URI_SCHEME_RE.match(m_clean):
                 fm["superseded_by"] = m_clean
             else:
                 target_p = resolve_target_concept(bundle_root, m_clean, project=project)
@@ -1137,7 +1145,7 @@ def resolve_conflict(
         body = body.rstrip() + f"\n\n# {heading} ({local_today()})\n\n{resolution.strip()}\n"
         atomic_write(path, dump_frontmatter(fm, body))
         try:
-            regenerate_indexes(bundle_root, language=eff_lang)
+            regenerate_indexes(bundle_root, language=eff_lang, scope_dirs=[path.parent])
             append_log(log_target, bundle_root, "Resolved", log_msg)
         except Exception:
             with contextlib.suppress(OSError):
@@ -1169,7 +1177,7 @@ def retract_concept(bundle_root: Path, ref: str, reason: str, *, project: str = 
         body = body.rstrip() + f"\n\n# Retracted ({local_today()})\n\n{reason.strip()}\n"
         atomic_write(path, dump_frontmatter(fm, body))
         try:
-            regenerate_indexes(bundle_root, language=eff_lang)
+            regenerate_indexes(bundle_root, language=eff_lang, scope_dirs=[path.parent])
             append_log(log_target, bundle_root, "Deprecation", log_msg)
         except Exception:
             with contextlib.suppress(OSError):
@@ -1227,7 +1235,7 @@ def extract_project_one_liner(pidx: Path, max_chars: int = 100) -> str:
             continue
         if s.startswith(("出典：", "出典:", "Sources:", "目的を 2〜4 文", "Describe the goal", "（移行元", "(Extracted from")):
             continue
-        s = s.lstrip("-* ").strip()
+        s = _BULLET_PREFIX_RE.sub("", s).strip()
         if not s:
             continue
         # Split on sentence end only outside parentheses
@@ -1287,12 +1295,99 @@ def _replace_root_managed_sections(body: str, managed_block: str) -> str:
     return "\n\n".join(out_parts)
 
 
-def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int:
-    """Regenerate subdirectory index.md files (no frontmatter per OKF §8) and root/project TOC sections in O(N)."""
+def _parse_existing_index_counts(idx_path: Path) -> dict[str, int]:
+    """Read target -> count mappings from an existing generated index.md for O(1) incremental updates."""
+    counts: dict[str, int] = {}
+    if not idx_path.is_file():
+        return counts
+    try:
+        text = idx_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return counts
+    _, body, _ = split_frontmatter(text)
+    for ln in split_lines(body):
+        if m := _EXISTING_COUNT_RE.match(ln.strip()):
+            counts[m.group(1).strip()] = int(m.group(2))
+    return counts
+
+
+def _classify_scope_dirs(bundle_root: Path, scope_dirs: list[Path]) -> tuple[set[str], set[str]] | None:
+    """Partition scope_dirs into (project_names, shared_top_folders), or None if full rebuild is needed."""
+    root_res = bundle_root.resolve()
+    target_projects: set[str] = set()
+    target_shared: set[str] = set()
+    allowed_shared = set(BUNDLE_FOLDERS) - {"projects"} | {"conflicts"}
+    for sd in scope_dirs:
+        try:
+            rel = sd.resolve().relative_to(root_res)
+        except (OSError, ValueError):
+            return None
+        if not rel.parts:
+            return None
+        top = rel.parts[0]
+        if top == "projects":
+            if len(rel.parts) < 2:
+                return None
+            target_projects.add(rel.parts[1])
+        elif top in allowed_shared:
+            target_shared.add(top)
+        else:
+            return None
+    if not target_projects and not target_shared:
+        return None
+    return target_projects, target_shared
+
+
+def regenerate_indexes(
+    bundle_root: Path,
+    *,
+    language: str | None = None,
+    scope_dirs: list[Path] | None = None,
+) -> int:
+    """Regenerate subdirectory index.md files (no frontmatter per OKF §8) and root/project TOC sections.
+
+    When scope_dirs is provided, only affected projects or top-level shared folders are walked and updated,
+    preserving exact parity with a full rebuild while avoiding O(N_total) scans on large bundles.
+    """
     eff_lang = language if language is not None else detect_bundle_language(bundle_root, fallback="en")
     is_ja = eff_lang.startswith("ja")
     updated = 0
-    concepts = iter_concepts(bundle_root.name, bundle_root)
+
+    project_roots: set[Path] = set()
+    p_base = bundle_root / "projects"
+    if p_base.is_dir() and is_safe_bundle_path(p_base, bundle_root):
+        for pd in sorted(p_base.iterdir()):
+            if pd.is_dir() and not pd.name.startswith(".") and not pd.is_symlink():
+                project_roots.add(pd)
+
+    scoped: tuple[set[str], set[str]] | None = None
+    if scope_dirs is not None:
+        scoped = _classify_scope_dirs(bundle_root, scope_dirs)
+        if scoped is not None:
+            # Incremental mode relies on existing projects/index.md & root index.md for untouched counts;
+            # fall back to a full pass if either top-level index does not exist yet.
+            t_projs, t_shared = scoped
+            if t_projs and (p_base.is_dir() and not (p_base / "index.md").is_file()):
+                scoped = None
+            elif t_shared and not (bundle_root / "index.md").is_file():
+                scoped = None
+
+    if scoped is None:
+        concepts = iter_concepts(bundle_root.name, bundle_root)
+        target_project_roots = project_roots
+        target_shared_folders: set[str] | None = None
+    else:
+        t_projs, t_shared = scoped
+        target_project_roots = {bundle_root / "projects" / p for p in t_projs if (bundle_root / "projects" / p) in project_roots}
+        target_shared_folders = t_shared
+        concepts = []
+        for pd in sorted(target_project_roots):
+            concepts.extend(iter_concepts(bundle_root.name, bundle_root, subdir=pd))
+        for sf in sorted(t_shared):
+            sdir = bundle_root / sf
+            if sdir.is_dir() and not sdir.is_symlink():
+                concepts.extend(iter_concepts(bundle_root.name, bundle_root, subdir=sdir))
+
     by_dir: dict[Path, list[ConceptDoc]] = {}
     active_counts: dict[Path, int] = {}
     proj_dec_counts: dict[str, int] = {}
@@ -1328,33 +1423,47 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
             elif sec == "notes":
                 proj_note_counts[doc.project] = proj_note_counts.get(doc.project, 0) + 1
 
-    project_roots: set[Path] = set()
-    p_base = bundle_root / "projects"
-    if p_base.is_dir() and is_safe_bundle_path(p_base, bundle_root):
-        for pd in sorted(p_base.iterdir()):
-            if pd.is_dir() and not pd.name.startswith(".") and not pd.is_symlink():
-                project_roots.add(pd)
-
     subdirs: set[Path] = set()
-    for folder in (*BUNDLE_FOLDERS, "conflicts"):
-        rf = bundle_root / folder
-        if rf.is_dir() and not rf.is_symlink():
-            subdirs.add(rf)
-            for root_s, dirnames, _ in os.walk(rf, followlinks=False):
-                rp = Path(root_s)
-                kept_dirs: list[str] = []
-                for dn in sorted(dirnames):
-                    if dn.startswith(".") or (dn == "log" and (rp == bundle_root or rp in project_roots)):
-                        continue
-                    p = rp / dn
-                    if p.is_symlink() or is_bookshelf_asset_dir(bundle_root, p):
-                        continue
-                    kept_dirs.append(dn)
-                    if p in project_roots:
-                        continue
-                    if p in non_empty_dirs or p.parent in project_roots or (p / "index.md").is_file():
-                        subdirs.add(p)
-                dirnames[:] = kept_dirs
+    walk_roots: list[Path] = []
+    if scoped is None:
+        for folder in (*BUNDLE_FOLDERS, "conflicts"):
+            rf = bundle_root / folder
+            if rf.is_dir() and not rf.is_symlink():
+                subdirs.add(rf)
+                walk_roots.append(rf)
+    else:
+        t_projs, t_shared = scoped
+        if t_projs and p_base.is_dir() and not p_base.is_symlink():
+            subdirs.add(p_base)
+            # Populate untouched project counts from existing projects/index.md so projects/index.md stays exact
+            prev_p_counts = _parse_existing_index_counts(p_base / "index.md")
+            for pd in project_roots:
+                if pd not in target_project_roots:
+                    active_counts[pd] = prev_p_counts.get(f"{pd.name}/index.md", 0)
+            for pd in sorted(target_project_roots):
+                walk_roots.append(pd)
+        for sf in sorted(t_shared):
+            rf = bundle_root / sf
+            if rf.is_dir() and not rf.is_symlink():
+                subdirs.add(rf)
+                walk_roots.append(rf)
+
+    for rf in walk_roots:
+        for root_s, dirnames, _ in os.walk(rf, followlinks=False):
+            rp = Path(root_s)
+            kept_dirs: list[str] = []
+            for dn in sorted(dirnames):
+                if dn.startswith(".") or (dn == "log" and (rp == bundle_root or rp in project_roots)):
+                    continue
+                p = rp / dn
+                if p.is_symlink() or is_bookshelf_asset_dir(bundle_root, p):
+                    continue
+                kept_dirs.append(dn)
+                if p in project_roots:
+                    continue
+                if p in non_empty_dirs or p.parent in project_roots or (p / "index.md").is_file():
+                    subdirs.add(p)
+            dirnames[:] = kept_dirs
 
     custom_headings: dict[Path, str] = {}
     for d in subdirs:
@@ -1395,7 +1504,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
         if is_safe_bundle_path(idx_out, bundle_root) and _write_if_changed(idx_out, "\n".join(lines).rstrip() + "\n"):
             updated += 1
 
-    for pd in sorted(project_roots):
+    for pd in sorted(target_project_roots):
         pidx = pd / "index.md"
         if not pidx.is_file() or not is_safe_bundle_path(pidx, bundle_root):
             continue
@@ -1440,14 +1549,40 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
             updated += 1
 
     root_idx = bundle_root / "index.md"
-    if root_idx.is_file() and is_safe_bundle_path(root_idx, bundle_root):
+    need_root_update = scoped is None or bool(target_shared_folders)
+    if not need_root_update and root_idx.is_file() and is_safe_bundle_path(root_idx, bundle_root):
+        try:
+            root_text_quick = root_idx.read_text(encoding="utf-8", errors="replace")
+            for pd in target_project_roots:
+                if f"(projects/{pd.name}/index.md)" not in root_text_quick:
+                    need_root_update = True
+                    break
+        except OSError:
+            need_root_update = True
+
+    if need_root_update and root_idx.is_file() and is_safe_bundle_path(root_idx, bundle_root):
         fm, body, err = split_frontmatter(root_idx.read_text(encoding="utf-8"))
         if not err:
-            n_rules = sum(1 for c in concepts if c.rel_path.startswith("rules/") and c.status != "deprecated")
-            n_notes = sum(1 for c in concepts if c.rel_path.startswith("notes/") and c.status != "deprecated")
-            n_inc = sum(1 for c in concepts if c.rel_path.startswith("incidents/") and c.status != "deprecated")
-            n_conf = sum(1 for c in concepts if c.rel_path.startswith("conflicts/") and c.status != "deprecated")
-            n_shelf = sum(1 for c in concepts if c.rel_path.startswith("bookshelf/") and c.status != "deprecated")
+            if scoped is None:
+                n_rules = sum(1 for c in concepts if c.rel_path.startswith("rules/") and c.status != "deprecated")
+                n_notes = sum(1 for c in concepts if c.rel_path.startswith("notes/") and c.status != "deprecated")
+                n_inc = sum(1 for c in concepts if c.rel_path.startswith("incidents/") and c.status != "deprecated")
+                n_conf = sum(1 for c in concepts if c.rel_path.startswith("conflicts/") and c.status != "deprecated")
+                n_shelf = sum(1 for c in concepts if c.rel_path.startswith("bookshelf/") and c.status != "deprecated")
+            else:
+                prev_root_counts = _parse_existing_index_counts(root_idx)
+                t_shared_set = target_shared_folders or set()
+
+                def _shared_cnt(folder: str) -> int:
+                    if folder in t_shared_set:
+                        return sum(1 for c in concepts if c.rel_path.startswith(f"{folder}/") and c.status != "deprecated")
+                    return prev_root_counts.get(f"{folder}/index.md", 0)
+
+                n_rules = _shared_cnt("rules")
+                n_notes = _shared_cnt("notes")
+                n_inc = _shared_cnt("incidents")
+                n_conf = _shared_cnt("conflicts")
+                n_shelf = _shared_cnt("bookshelf")
             proj_lines = []
             for pd in sorted(project_roots):
                 one = extract_project_one_liner(pd / "index.md")
@@ -1489,7 +1624,7 @@ def regenerate_indexes(bundle_root: Path, *, language: str | None = None) -> int
     return updated
 
 
-def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20) -> dict[str, Any]:
+def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20, project: str = "") -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
     concepts: dict[Path, ConceptDoc] = {}
@@ -1497,10 +1632,40 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20) -> dict[str
     stale: list[str] = []
     dir_counts: dict[Path, int] = {}
 
-    if not (bundle_root / "index.md").is_file():
+    walk_root = bundle_root
+    if project:
+        clean_proj = validate_project_name(project)
+        walk_root = bundle_root / "projects" / clean_proj
+        if not walk_root.is_dir():
+            errors.append(f"projects/{clean_proj}: project directory is missing")
+            return {
+                "concepts": 0,
+                "indexes": 0,
+                "logs": 0,
+                "assets": 0,
+                "stale": [],
+                "oversized_dirs": [],
+                "open_conflicts": [],
+                "errors": errors,
+                "warnings": warnings,
+            }
+        if not is_safe_bundle_path(walk_root, bundle_root):
+            errors.append(f"projects/{clean_proj}: symlink escapes bundle root")
+            return {
+                "concepts": 0,
+                "indexes": 0,
+                "logs": 0,
+                "assets": 0,
+                "stale": [],
+                "oversized_dirs": [],
+                "open_conflicts": [],
+                "errors": errors,
+                "warnings": warnings,
+            }
+    elif not (bundle_root / "index.md").is_file():
         errors.append("index.md: root index.md is missing (OKF §8.1)")
 
-    for root_s, dirnames, filenames in os.walk(bundle_root, followlinks=False):
+    for root_s, dirnames, filenames in os.walk(walk_root, followlinks=False):
         rp = Path(root_s)
         kept_dirs: list[str] = []
         for dn in sorted(dirnames):
