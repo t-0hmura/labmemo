@@ -10,7 +10,7 @@ English | [日本語](README.ja.md)
 
 The **`labmemo`** skill lets the **AI agents** of an individual researcher or research team **record and recall** a shared memory of decisions, rules, know-how, and documents **across projects**.
 
-## Why `labmemo`
+## Motivation and core components
 
 <img src="docs/figures/motivation.svg" alt="Left: Without labmemo, chats, memory, and documents stay siloed in each project (A, B, C) and are not shared across projects or teams. Center: labmemo. Right: With labmemo, a researcher or team records decisions and documents into a shared Markdown bundle (OKF v0.3) and recalls relevant context on demand, combining cross-project context, record and recall, and a document bookshelf." width="840">
 
