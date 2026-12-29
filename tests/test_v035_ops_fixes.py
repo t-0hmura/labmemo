@@ -224,15 +224,40 @@ class TestOperationalReliabilityFixes(IsolatedTestCase):
 
 class TestLocalTodayFunction(unittest.TestCase):
     def test_local_today_respects_local_timezone_across_utc_midnight(self) -> None:
+        real_datetime = dt.datetime
         jst = dt.timezone(dt.timedelta(hours=9))
-        fake_local_now = dt.datetime(2026, 12, 29, 1, 5, 0, tzinfo=jst)
+        fake_utc_now = real_datetime(2026, 12, 28, 16, 5, 0, tzinfo=dt.timezone.utc)
 
-        class _FakeDateTime(dt.datetime):
+        class _FakeDateTime(real_datetime):
             @classmethod
             def now(cls, tz=None):
-                if tz is dt.timezone.utc:
-                    return fake_local_now.astimezone(dt.timezone.utc)
-                return fake_local_now
+                if tz is None:
+                    return cls(2026, 12, 29, 1, 5, 0)
+                converted = fake_utc_now.astimezone(tz)
+                return cls(
+                    converted.year,
+                    converted.month,
+                    converted.day,
+                    converted.hour,
+                    converted.minute,
+                    converted.second,
+                    converted.microsecond,
+                    tzinfo=converted.tzinfo,
+                )
+
+            def astimezone(self, tz=None):
+                target = jst if tz is None else tz
+                base = real_datetime(
+                    self.year,
+                    self.month,
+                    self.day,
+                    self.hour,
+                    self.minute,
+                    self.second,
+                    self.microsecond,
+                    tzinfo=self.tzinfo or jst,
+                )
+                return base.astimezone(target)
 
         with mock.patch("labmemo.okf.dt.datetime", _FakeDateTime):
             self.assertEqual(okf_mod.utc_today(), "2026-12-28")
