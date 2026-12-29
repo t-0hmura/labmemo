@@ -70,11 +70,11 @@ labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
 labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 ```
 
-`labmemo init` creates `.gitignore` (excluding `.labmemo.lock`, `.labmemo.lock.d/`, `.tmp-*`, and `.obsidian/`) and `.gitattributes` (`log.md merge=union`) for Git repositories, and respects your environment `umask` on shared files. Local working-directory paths stay in each member's `~/.config/labmemo/config.json` and are never written into shared `index.md` files. After merging multiple pull requests, run `labmemo check --reindex` to refresh directory indexes, counts, and the local SQLite cache.
+`labmemo init` creates Git-friendly `.gitignore` and `.gitattributes` files and respects your environment `umask` on shared files. Local working-directory paths stay in each member's `~/.config/labmemo/config.json` and are never written into shared `index.md` files. After merging multiple pull requests, run `labmemo check --reindex` to refresh directory indexes, counts, and the local SQLite cache.
 
 ### Browsing and managing records (Obsidian and similar apps)
 
-Because an OKF bundle is plain Markdown with YAML frontmatter (`type`, `status`, `tags`, `verified`) and standard relative links, opening `~/.labmemo/` (or any shared bundle) in Obsidian or a similar Markdown app is a convenient option when you want to inspect and manage records directly. `labmemo` ignores hidden dot-directories (such as `.obsidian/`) during indexing, validation, and index generation, and `.gitignore` excludes `.obsidian/` so personal workspace settings stay out of Git diffs.
+Because an OKF bundle is plain Markdown with standard relative links, you can open `~/.labmemo/` (or any shared bundle) directly in Obsidian or any other Markdown note app when you want to inspect and organize records manually.
 
 ### Conflict-safe Git workflow and resolution
 

@@ -70,11 +70,11 @@ labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
 labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 ```
 
-`labmemo init` は Git 運用向けに `.gitignore`（`.labmemo.lock`・`.labmemo.lock.d/`・`.tmp-*`・`.obsidian/` 除外）と `.gitattributes`（`log.md merge=union`）を生成し、共有ファイルの権限は環境の `umask` に従います。個人の作業ディレクトリパスは各メンバーの `~/.config/labmemo/config.json` にだけ保存され、共有の `index.md` には書き込まれません。複数の PR をマージした後は `labmemo check --reindex` で各 `index.md` の一覧・件数とローカル SQLite キャッシュを再生成できます。
+`labmemo init` は Git 運用向けの `.gitignore` と `.gitattributes` を自動生成し、共有ファイルの権限は環境の `umask` に従います。個人の作業ディレクトリパスは各メンバーの `~/.config/labmemo/config.json` にだけ保存され、共有の `index.md` には書き込まれません。複数の PR をマージした後は `labmemo check --reindex` で各 `index.md` の一覧・件数とローカル SQLite キャッシュを再生成できます。
 
 ### 人間向けの閲覧・管理 UI（Obsidian など）
 
-OKF バンドルは YAML frontmatter（`type`・`status`・`tags`・`verified`）と標準的な相対 Markdown リンクだけで構成されているため、記録の中身を人間が見て管理したい場合は、Obsidian やそれに類する Markdown ノートアプリで `~/.labmemo/` や共有バンドルを開くのもおすすめです。`labmemo` の索引・検証・目次生成は `.obsidian/` などの隠しディレクトリを自動除外し、`.gitignore` も `.obsidian/` を除外するため、個人の画面設定が Git 差分に混ざりません。
+OKF バンドルはプレーン Markdown と標準的な相対リンクで構成されているため、記録の中身を人間が閲覧・管理したい場合は Obsidian などの Markdown ノートアプリで `~/.labmemo/` や共有バンドルをそのまま開けます。
 
 ### 共有バンドルの衝突の防ぎ方と解消手順
 

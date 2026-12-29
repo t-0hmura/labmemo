@@ -12,27 +12,27 @@ This **skill** lets the **AI agents** of a research team **record and recall** a
 
 ## Motivation and core pillars
 
-In AI-assisted research, decisions, trials, results, failures, and documents accumulate quickly and must be recalled at the right moment. Stuffing entire histories into every prompt bloats context, while switching projects or agent clients loses key premises. `labmemo` packages this record-and-recall workflow as a skill backed by plain Markdown bundles in the [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
+In AI-assisted research, decisions, trials, results, failures, and documents accumulate quickly and must be recalled at the right moment. Stuffing entire histories into every prompt bloats context, while switching projects or agent clients loses key premises. `labmemo` packages this record-and-recall workflow as a skill built on plain Markdown bundles in Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
 
 ### 1. Cross-project context
 
-Separates per-project memory (`projects/<name>/`) from shared rules, notes, incidents, and literature. Agents can launch in a parent workspace without `cd`-ing into each project and pull only the relevant context.
+Keep each project's context separate while reusing shared know-how, conventions, and literature across parallel studies. You can work across multiple projects from one session without switching directories for every task.
 
 ### 2. Record and recall
 
-Stores decisions, incidents, and runs as non-destructive OKF v0.3 Markdown (with exact user quotes, evidence, `verified` state, and `deprecated` links) and searches them via a local SQLite FTS5 index that returns two-line summaries. One optional minimal read-only hook restores constraints after compaction and prints one-line warnings on matching edits or tool errors.
+Automatically record decisions, experimental conditions, failures, and caveats alongside their rationale and user intent, then recall only what is needed on demand. Earlier choices stay traceable when superseded, and key constraints and past pitfalls remain available even after long sessions compact.
 
 ### 3. Markdown bookshelf
 
-Extracts searchable page text (`pages.txt`) and four-section Markdown summaries from PDF (`labmemo[pdf]`), PPTX, DOCX, XLSX, HTML, and Markdown files, linked directly to active projects.
+Organize papers (PDF), slides, reports, and forms alongside your project memory, with both concise summaries and full-text search. Recording how each document relates to a project makes it faster to retrieve supporting evidence and numbers.
 
 ## Solo and team operation
 
-Solo researchers can start with the default `~/.labmemo/` bundle, while laboratories and small research teams can attach a shared Git repository or shared folder with `labmemo bundle add`. Each member records and recalls shared context and literature from Claude Code, Codex CLI, or Antigravity (`agy`).
+Start individually with a local folder, or keep a shared bundle in a Git repository or shared directory so every member of a lab or small research team can record and recall shared context and documents from Claude Code, Codex CLI, or Antigravity (`agy`).
 
-Existing lab documents (commented DOCX/PPTX revisions, minutes, and papers) and past agent session logs can be imported into standardized OKF records and the Markdown bookshelf. Because every file is plain Markdown with YAML frontmatter and relative links, you can inspect and manage bundles in any editor or Obsidian (`.obsidian/` is automatically ignored and listed in `.gitignore`).
+Existing lab materials (commented Word/PowerPoint revisions, minutes, and papers) and past agent session logs can be imported together into standardized records and the bookshelf. Because every record is plain Markdown, team members can also read and organize everything directly in any editor or Obsidian.
 
-Team Git conflict resolution, hook configurations, and periodic consistency audits are covered in the [Guide](docs/guide.md).
+Detailed team workflows and setup options are covered in the [Guide](docs/guide.md).
 
 ## Installation and usage
 
@@ -46,7 +46,7 @@ To also import existing research documents and session logs in the same pass, us
 
 > I want to start running agents with `https://github.com/t-0hmura/labmemo`. Set up `labmemo` for this client, then analyze `<paths to drafts, DOCX/PPTX revisions with comments, minutes, and papers>` together with our Claude, Codex, and Gemini session logs in parallel and migrate them into `labmemo`.
 
-Original files stay untouched. Imported records start `unverified` (`generated` only), so review them before sharing with a team.
+Original files stay untouched. Imported records are saved as unverified so you can review them before sharing with a team.
 
 ### Manual installation
 
@@ -61,7 +61,7 @@ mkdir -p ~/.agents/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.ag
 mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md # Antigravity
 ```
 
-Optional plugins (`.claude-plugin/`, `.codex-plugin/`), minimal hooks, and team Git sharing (`labmemo bundle add DIR`) are covered in the [Guide](docs/guide.md).
+Plugins, optional hooks, and shared team bundles are covered in the [Guide](docs/guide.md).
 
 ### Natural-language usage examples
 
@@ -110,11 +110,11 @@ Prompt:
 
 > File this PDF on the bookshelf and note how it bears on this project.
 
-The agent writes a four-section summary, extracts searchable `pages.txt`, updates `index.md`, and links the entry to the active project.
+The agent writes a structured summary, extracts searchable text, and links the document to the active project.
 
 ## Architecture and bundle example
 
-A local SQLite index and an optional minimal read-only hook connect your OKF v0.3 bundles with each AI agent session.
+A local SQLite index and an optional lightweight hook connect your OKF v0.3 bundles with each AI agent session.
 
 <img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with SKILL.md and optional hook config. Center: Local SQLite FTS5 index (concepts, logs, bookshelf pages.txt, and reference edges) serving on-demand search/show and one minimal hook, plus record and shelf writers. Right: Personal OKF v0.3 bundle (~/.labmemo/) and optional shared bundles on Git or a shared directory as the sole source of truth." width="840">
 
@@ -126,9 +126,9 @@ Bundle layout (`~/.labmemo/`):
 ├── rules/                               # Shared rules across projects
 ├── notes/                               # Cross-project know-how
 ├── incidents/                           # Shared failure-prevention rules
-├── bookshelf/<topic>/<slug>.md          # 4-section summary (+ <slug>/pages.txt)
+├── bookshelf/<topic>/<slug>.md          # Document summary + extracted text
 └── projects/catalyst-study/
-    ├── index.md                         # 1-screen current state & open work
+    ├── index.md                         # Current state & open work
     ├── log.md                           # Newest-first timeline
     ├── rules/constraints.md             # Project invariant rules
     ├── decisions/conditions/water-298k.md
@@ -165,13 +165,13 @@ Measure reaction rates in water at 298 K rather than ethanol.
 
 | Item | Details |
 | --- | --- |
-| AI agents | Claude Code, Codex CLI, Antigravity (`agy`): CLI, `SKILL.md`, and minimal read-only hooks |
+| AI agents | Claude Code, Codex CLI, Antigravity (`agy`) |
 | Platform | Linux and macOS, Python 3.11+ |
-| Dependencies | `PyYAML` only (`labmemo[pdf]` adds `pypdf` for PDF page extraction) |
+| Dependencies | `PyYAML` only (`labmemo[pdf]` adds `pypdf` for PDF text extraction) |
 
 ## Documentation
 
-- [Guide](docs/guide.md): Solo and team setup, Git sharing and conflict resolution, bundle conventions, bookshelf workflow, minimal hook configs for Claude Code, Codex CLI, and Antigravity, and periodic consistency audits.
+- [Guide](docs/guide.md): Solo and team setup, shared Git workflow, bookshelf usage, optional hook configuration, and periodic audits.
 - [Reference](docs/reference.md): All CLI commands, OKF v0.3 schema fields, hook limits, and environment variables.
 
 ## Help
@@ -180,4 +180,4 @@ Questions, bug reports, and feature requests are welcome in [Issues](https://git
 
 ## License
 
-The `labmemo` skill is distributed under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). It includes ideas adapted from [projectmem](https://github.com/riponcm/projectmem) (MIT License) and follows the [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
+The `labmemo` skill is distributed under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). It includes ideas adapted from [projectmem](https://github.com/riponcm/projectmem) (MIT License) and follows Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
