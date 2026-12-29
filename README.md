@@ -12,7 +12,7 @@ This **skill** lets the **AI agents** of a research team **record and recall** a
 
 ## Motivation and core pillars
 
-<img src="docs/figures/motivation.svg" alt="Left: Without labmemo, each project (A, B, C) traps its own chats, memory, and documents in isolation, unavailable across studies or teammates. Center: labmemo. Right: With labmemo, solo researchers and teams record decisions, failures, and documents into one shared Markdown bundle (OKF v0.3) and recall only what is needed on demand, combining cross-project context, record and recall, and a document bookshelf." width="840">
+<img src="docs/figures/motivation.svg" alt="Left: Without labmemo, each project (A, B, C) traps its own chats, memory, and documents in isolation, unavailable across studies or teammates. Center: labmemo. Right: With labmemo, researchers and lab teams record decisions, failures, and documents into one shared Markdown bundle (OKF v0.3) and recall only what is needed on demand, combining cross-project context, record and recall, and a document bookshelf." width="840">
 
 In AI-assisted research, decisions, trials, results, failures, and documents accumulate quickly and must be recalled at the right moment. Stuffing entire histories into every prompt bloats context, while switching projects or agent clients loses key premises. `labmemo` packages this record-and-recall workflow as a skill built on plain Markdown bundles in Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
 
