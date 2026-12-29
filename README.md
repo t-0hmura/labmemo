@@ -26,7 +26,7 @@ Manage context and reference files across multiple studies without mixing projec
 
 Capture decisions, experimental conditions, and lessons from failed runs along with their rationale and evidence, and pull only what is relevant when you need it. Superseded decisions remain traceable over time.
 
-When you enable the optional lightweight hook, it runs at session start, after context compaction, on the first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents (see the [Guide](docs/guide.md) for full trigger conditions).
+When you enable the optional lightweight hook, it runs at session start, after context compaction, on the first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents.
 
 ### 3. Document bookshelf
 
