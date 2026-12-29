@@ -8,6 +8,12 @@
 
 > `https://github.com/t-0hmura/labmemo` を `docs/guide.ja.md` に沿って導入して。このクライアント向けに `SKILL.md` を配置し、`~/.labmemo/` を初期化して、現在のプロジェクトを登録して。
 
+すでに進めている研究テーマの過去資料（変更履歴・コメント付きの DOCX・PPTX や論文・議事録）と、Claude・Codex・Gemini のセッションログも同時に並列移行する場合は、次の指示を使います。
+
+> `https://github.com/t-0hmura/labmemo` を使用したエージェントの運用を開始したい。このクライアント向けに `labmemo` を導入したうえで、`<資料フォルダや DOCX・PPTX のパス>` などの資料と、Claude・Codex・Gemini のセッションログを並列に分析して `labmemo` に移行しておいて。
+
+元のファイルは変更せず、取り込んだ記録は未確認（`generated` のみ）で保存されるため、チームへ共有する前に内容と機密の有無を確認してください。
+
 手動でコマンドを実行する場合は次のとおりです。
 
 ```bash
@@ -122,12 +128,14 @@ OKF v0.3 では決定・失敗記録・ノート・本棚要約が 1 件 1 フ�
 
 ### 記録漏れとコンテキスト汚染の両方を防ぐ運用
 
-- `decisions/` は Pull 専用：決定本文は hook で自動注入されないため、迷ったら `decisions/` に記録します。複数案からの選択・手法やパラメータの固定・ユーザーの方針指定は必ず記録し、1 話題が 20 件を超えたらサブフォルダへ分割します（`labmemo check` が通知します）。
+- `decisions/` は Pull 専用：決定本文は hook で自動注入されないため、迷ったら `decisions/` に記録します。複数案からの選択・手法やパラメータの固定・ユーザーの方針指定は必ず記録し、既存決定を置き換えるときは消さずに `--supersedes` で `status: deprecated`＋`superseded_by` を付けます（依存する有効レコードがある場合は自動で警告します）。1 話題が 20 件を超えたらサブフォルダへ分割します（`labmemo check` が通知します）。
 - `log.md` も全文検索対象：その場限りの実行指示（「実行して」など）や軽微な操作ミスは `log.md` の 1 行（`labmemo record log`、または `* **Kind**: ...` 形式）に留めます。`labmemo search` は `log.md` も含めて横断検索するため情報が消えません。
 - `projects/<name>/index.md` の編集規則：「目的と結論」「現在の状態」「残課題」「正本・関連リンク」は最新の内容へ直接書き換えます。`## 目次`（または `## Contents`）の節だけは `record`・`check --reindex` 時に自動更新されます（他の `##` 節は保持されます）。
 - 未確認と人間確認済みの区別：OKF の `generated` と `verified` により、AI の下書きや原本未読の本棚項目は `unverified` として区別されます。記録コマンド（`decide`・`reject`・`rule`・`shelf add`）は既定で未確認（`record decide` は `--by agent`）として書き込み、人間が確認したときに `--verified` を付けるか、後から `labmemo verify <ref>`（本棚は `labmemo shelf verify <ref>`）で確定します。
 
 ## 4. 本棚の使い方
+
+`labmemo shelf add` は、PDF（`labmemo[pdf]` の `pypdf`）・Office（PPTX・DOCX・XLSX）・HTML・Markdown から検索用の抽出本文（`pages.txt`）を生成し、各資料を 4 節の要約 Markdown（要約・プロジェクトとの関わり・注意と要点・使った数値と出典）にまとめて `bookshelf/<topic>/<slug>.md` と各階層の `index.md` で整理します。
 
 ```bash
 labmemo shelf add ~/papers/best2005.pdf --topic path-sampling --type paper \

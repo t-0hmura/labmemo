@@ -8,37 +8,52 @@
 
 English | [日本語](README.ja.md)
 
-This **skill** lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules, know-how and documents** **across projects**. Built on the [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format), it stores project records, shared know-how, and document summaries in one portable Markdown bundle for a solo researcher, a laboratory, or a small research team.
+This **skill** lets the **AI agents** of a research team **record and recall** a shared memory of **decisions, rules, know-how and documents** **across projects**. Built on the [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format), it keeps project records, rules, know-how, and document summaries in one portable Markdown bundle for a solo researcher, a laboratory, or a small research team.
 
 <img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with SKILL.md and optional hook config. Center: Local SQLite FTS5 index (concepts, logs, bookshelf pages.txt, and reference edges) serving pull-first search/show and one minimal hook, plus record and shelf writers. Right: Personal OKF v0.3 bundle (~/.labmemo/) and optional shared bundles on Git or a shared directory as the sole source of truth." width="840">
 
-## Core Pillars
+## Quick start
 
-### 1. Cross-Project Context
+### Install with your AI agent (recommended)
 
-Keep each project's context separate while sharing know-how, conventions, and literature across projects. You can launch an agent in a parent workspace without `cd`-ing into each project directory.
+In Claude Code, Codex CLI, or Antigravity (`agy`), paste this single prompt to install `labmemo` from GitHub, link `SKILL.md` for your client, initialize `~/.labmemo/`, and register your current project:
 
-- One portable OKF v0.3 bundle (`~/.labmemo/` by default, or any Git repository / shared folder attached with `labmemo bundle add DIR`).
-- Clean separation between per-project `projects/<name>/` and shared `rules/`, `notes/`, `incidents/`, and `bookshelf/`.
+> Install `labmemo` from `https://github.com/t-0hmura/labmemo` following `docs/guide.md`, link `SKILL.md` for this client, initialize `~/.labmemo/`, and register my current project.
 
-### 2. Record & Recall
+To also import existing research documents and session logs in the same pass, use:
 
-Decisions, failures, and runs are saved as plain Markdown (**Record**) and pulled on demand (**Recall**) instead of stuffing entire histories into every prompt.
+> I want to start running agents with `https://github.com/t-0hmura/labmemo`. Set up `labmemo` for this client, then analyze `<paths to drafts, DOCX/PPTX revisions with comments, minutes, and papers>` together with our Claude, Codex, and Gemini session logs in parallel and migrate them into `labmemo`.
 
-- Non-destructive Markdown records store exact user quotes, premises, evidence, trust state (`generated` / `verified`), and `status: deprecated` + `superseded_by` links; superseding a choice warns about dependent active records.
-- A single local SQLite FTS5 index searches records, `log.md`, and bookshelf `pages.txt`, returning compact two-line summaries per hit.
-- One optional minimal hook never modifies bundle files and never blocks commands; it restores constraints and recent redacted prompts after compaction and shows one-line warnings on matching edited files or tool errors.
+Original files stay untouched. Imported records start `unverified` (`generated` only), so review them before sharing with a team.
 
-### 3. Markdown Bookshelf
+### Manual installation
 
-Keep papers, theses, slides, posters, reports, forms, and custom document types right next to your project memory.
+```bash
+pip install "labmemo[pdf]"   # or `pip install labmemo` without PDF text extraction
+labmemo init
+labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "Catalyst reaction kinetics"
 
-- Extracts searchable page text (`pages.txt`) from PDF (`labmemo[pdf]` via `pypdf`), Office (PPTX/DOCX/XLSX), HTML, and Markdown.
-- Pairs each item with a four-section Markdown summary (Summary, Project Relevance, Caveats and Notes, Numbers and Citations Used) under `bookshelf/<topic>/<slug>.md`.
+# Link the bundled SKILL.md (choose your client)
+mkdir -p ~/.claude/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md        # Claude Code
+mkdir -p ~/.agents/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md        # Codex CLI
+mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md # Antigravity
+```
 
-## Bundle Example
+Optional plugins (`.claude-plugin/`, `.codex-plugin/`), minimal hooks, and team Git sharing (`labmemo bundle add DIR`) are covered in the [Guide](docs/guide.md).
 
-Every record is plain Markdown with YAML frontmatter and relative links—readable in any editor or Obsidian (`.obsidian/` is automatically ignored and excluded in `.gitignore`).
+## Core capabilities
+
+| Capability | Summary |
+| --- | --- |
+| Cross-project context | Keeps per-project memory (`projects/<name>/`) separate from shared rules, notes, incidents, and literature so agents can launch in a parent directory and pull only what is needed. Supports personal `~/.labmemo/` alongside shared Git bundles (`labmemo bundle add`). |
+| Pull-first record and recall | Stores decisions, incidents, and runs as non-destructive OKF v0.3 Markdown (user quotes, evidence, `verified` state, and `deprecated` links) and searches them via a local SQLite FTS5 index that returns two-line summaries. One optional minimal read-only hook restores constraints after compaction and prints one-line edit or error warnings. |
+| Markdown bookshelf | Extracts searchable page text (`pages.txt`) and four-section Markdown summaries from PDF (`labmemo[pdf]`), PPTX, DOCX, XLSX, HTML, and Markdown files, linked to active projects. |
+
+Detailed rules, Git conflict resolution, hook configurations, and periodic consistency audits live in the [Guide](docs/guide.md).
+
+## Bundle layout and example
+
+Every record is plain Markdown with YAML frontmatter and relative links, readable in any editor or Obsidian (`.obsidian/` is automatically ignored and excluded in `.gitignore`).
 
 ```text
 ~/.labmemo/
@@ -81,46 +96,17 @@ Measure reaction rates in water at 298 K rather than ethanol.
 - runs/solvent-check/README.md Table 1 (yield 92% vs 64%)
 ```
 
-## Quick Start
+## Usage examples
 
-### 1. Install with your AI agent (recommended)
-
-In Claude Code, Codex CLI, or Antigravity (`agy`), paste this single prompt to install `labmemo` from GitHub, link `SKILL.md` for your client, initialize `~/.labmemo/`, and register your project:
-
-> Install `labmemo` from `https://github.com/t-0hmura/labmemo` following `docs/guide.md`, link `SKILL.md` for this client, initialize `~/.labmemo/`, and register my current project.
-
-To also organize existing research records and session logs in the same pass, use:
-
-> I want to start running agents with `https://github.com/t-0hmura/labmemo`. Set up `labmemo` for this client, then analyze `<paths to drafts, DOCX/PPTX revisions with comments, minutes, and papers>` together with our Claude, Codex, and Gemini session logs in parallel and migrate them into `labmemo`.
-
-Original files stay untouched. Imported records start `unverified` (`generated` only), so review them before sharing with a team.
-
-### 2. Manual installation
-
-```bash
-pip install "labmemo[pdf]"   # or `pip install labmemo` without PDF text extraction
-labmemo init
-labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "Catalyst reaction kinetics"
-
-# Link the bundled SKILL.md (choose your client)
-mkdir -p ~/.claude/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md        # Claude Code
-mkdir -p ~/.agents/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md        # Codex CLI
-mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md # Antigravity
-```
-
-Optional plugins (`.claude-plugin/`, `.codex-plugin/`), minimal hooks, and team Git sharing (`labmemo bundle add DIR`) are covered in the [Guide](docs/guide.md).
-
-## Usage & Examples
-
-Once `SKILL.md` is linked, talk to your agent in natural language—it runs `labmemo` behind the scenes.
+Once `SKILL.md` is linked, talk to your agent in natural language; it runs `labmemo` behind the scenes.
 
 ### Recall across projects
 
-**Prompt:**
+Prompt:
 
 > What did the other projects decide about reaction solvents?
 
-**Agent runs:**
+Command and output:
 
 ```bash
 labmemo search "reaction solvent"
@@ -133,11 +119,11 @@ labmemo search "reaction solvent"
 
 ### Record a decision
 
-**Prompt:**
+Prompt:
 
 > Measure reaction rates in water at 298 K rather than ethanol (Table 1: yield 92% vs 64%), and record it as verified.
 
-**Agent runs:**
+Command and output:
 
 ```bash
 labmemo record decide catalyst-study \
@@ -153,23 +139,23 @@ Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/condit
 
 ### File documents on the bookshelf
 
-**Prompt:**
+Prompt:
 
 > File this PDF on the bookshelf and note how it bears on this project.
 
-The agent writes a four-section summary, extracts searchable `pages.txt`, updates `index.md`, and links it to the active project.
+The agent writes a four-section summary, extracts searchable `pages.txt`, updates `index.md`, and links the entry to the active project.
 
 ## Compatibility
 
-| | Details |
+| Item | Details |
 | --- | --- |
-| **AI Agents** | Claude Code, Codex CLI, Antigravity (`agy`) — CLI, `SKILL.md`, and minimal read-only hooks |
-| **Platform** | Linux and macOS · Python 3.11+ |
-| **Dependencies** | `PyYAML` only (`labmemo[pdf]` adds `pypdf` for PDF page extraction) |
+| AI agents | Claude Code, Codex CLI, Antigravity (`agy`): CLI, `SKILL.md`, and minimal read-only hooks |
+| Platform | Linux and macOS, Python 3.11+ |
+| Dependencies | `PyYAML` only (`labmemo[pdf]` adds `pypdf` for PDF page extraction) |
 
 ## Documentation
 
-- [Guide](docs/guide.md): Solo and team setup, Git sharing and conflict resolution, bundle conventions, bookshelf workflow, minimal hook configs for Claude Code / Codex CLI / Antigravity, and periodic consistency audits.
+- [Guide](docs/guide.md): Solo and team setup, Git sharing and conflict resolution, bundle conventions, bookshelf workflow, minimal hook configs for Claude Code, Codex CLI, and Antigravity, and periodic consistency audits.
 - [Reference](docs/reference.md): All CLI commands, OKF v0.3 schema fields, hook limits, and environment variables.
 
 ## Help

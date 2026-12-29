@@ -8,6 +8,12 @@ The fastest way to set up `labmemo` is to ask your agent (Claude Code, Codex CLI
 
 > Install `labmemo` from `https://github.com/t-0hmura/labmemo` following `docs/guide.md`, link `SKILL.md` for this client, initialize `~/.labmemo/`, and register my current project.
 
+To also import existing drafts, commented DOCX/PPTX revisions, minutes, papers, and past Claude, Codex, and Gemini session logs in parallel, use:
+
+> I want to start running agents with `https://github.com/t-0hmura/labmemo`. Set up `labmemo` for this client, then analyze `<paths to drafts, DOCX/PPTX revisions with comments, minutes, and papers>` together with our Claude, Codex, and Gemini session logs in parallel and migrate them into `labmemo`.
+
+Original files stay untouched, and imported records start `unverified` (`generated` only) for human review before team sharing.
+
 Or run the setup commands manually:
 
 ```bash
@@ -121,12 +127,14 @@ Access boundaries are not enforced by `config.json`: a shell-capable agent can s
 
 ### Preventing missed records without polluting context
 
-- `decisions/` is pull-only: decision contents are never auto-injected by hooks, so err on the side of writing a decision file whenever a choice among options, a method/parameter/scope rule, or an explicit user direction occurs. Split a topic folder when it exceeds 20 files (`labmemo check` warns automatically).
+- `decisions/` is pull-only: decision contents are never auto-injected by hooks, so err on the side of writing a decision file whenever a choice among options, a method/parameter/scope rule, or an explicit user direction occurs. Replace an earlier choice non-destructively with `--supersedes`, which marks the old record `status: deprecated` with a `superseded_by` link and warns about dependent active records. Split a topic folder when it exceeds 20 files (`labmemo check` warns automatically).
 - `log.md` is searchable: one-off go-aheads (for example, "run it") and minor missteps stay as one line in `log.md` (via `labmemo record log`, or `* **Kind**: ...` bullets), and `labmemo search` searches `log.md` alongside records and bookshelf pages so nothing is lost.
 - `projects/<name>/index.md`: overwrite the prose sections (`Purpose and Conclusion`, `Current State`, `Open Work`, `Sources and Links`) in place with the latest state. Keep `## Contents` managed by labmemo; `record` and `check --reindex` refresh `## Contents` while preserving other `##` sections.
 - Unverified vs human-reviewed: OKF `generated` and `verified` fields separate agent drafts from human-confirmed records. Record commands (`decide`, `reject`, `rule`, `shelf add`) default to `unverified` (`record decide` also defaults to `--by agent`); pass `--verified` when the user confirms a record, or confirm any record later with `labmemo verify <ref>` (`labmemo shelf verify <ref>` for bookshelf items).
 
 ## 4. Bookshelf workflow
+
+`labmemo shelf add` extracts searchable page text (`pages.txt`) from PDF (`labmemo[pdf]` via `pypdf`), Office (PPTX, DOCX, XLSX), HTML, and Markdown files, and pairs each item with a four-section Markdown summary (Summary, Project Relevance, Caveats and Notes, Numbers and Citations Used) under `bookshelf/<topic>/<slug>.md`.
 
 ```bash
 labmemo shelf add ~/papers/best2005.pdf --topic path-sampling --type paper \
