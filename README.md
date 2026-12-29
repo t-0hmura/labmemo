@@ -36,48 +36,35 @@ Detailed team workflows and setup options are covered in the [Guide](docs/guide.
 
 ## Installation and usage
 
-### Install with your AI agent (recommended)
+### Install
 
-In Claude Code, Codex CLI, or Antigravity (`agy`), paste this single prompt to install `labmemo` from GitHub, link `SKILL.md` for your client, initialize `~/.labmemo/`, and register your current project:
+In Claude Code, Codex CLI, or Antigravity (`agy`), send this single prompt:
 
-> Install `labmemo` from `https://github.com/t-0hmura/labmemo` following `docs/guide.md`, link `SKILL.md` for this client, initialize `~/.labmemo/`, and register my current project.
+> Install `https://github.com/t-0hmura/labmemo`.
 
-To also import existing research documents and session logs in the same pass, use:
+To also import existing lab documents and past session logs in the same pass:
 
-> I want to start running agents with `https://github.com/t-0hmura/labmemo`. Set up `labmemo` for this client, then analyze `<paths to drafts, DOCX/PPTX revisions with comments, minutes, and papers>` together with our Claude, Codex, and Gemini session logs in parallel and migrate them into `labmemo`.
+> Install `https://github.com/t-0hmura/labmemo`, and migrate the existing materials in `<path to folder>` together with our past Claude, Codex, and Gemini session logs into `labmemo`.
 
-Original files stay untouched. Imported records are saved as unverified so you can review them before sharing with a team.
-
-### Manual installation
-
-```bash
-pip install "labmemo[pdf]"   # or `pip install labmemo` without PDF text extraction
-labmemo init
-labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "Catalyst reaction kinetics"
-
-# Link the bundled SKILL.md (choose your client)
-mkdir -p ~/.claude/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md        # Claude Code
-mkdir -p ~/.agents/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md        # Codex CLI
-mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md # Antigravity
-```
-
-Plugins, optional hooks, and shared team bundles are covered in the [Guide](docs/guide.md).
+Original files stay untouched. Imported records are saved as unverified so you can review them before sharing with a team. For manual CLI installation, plugins, optional hooks, and shared team bundles, see the [Guide](docs/guide.md).
 
 ### Natural-language usage examples
 
-Once `SKILL.md` is linked, talk to your agent in natural language; it runs `labmemo` behind the scenes.
+Once installed, talk to your agent in natural language; the AI agent runs the `labmemo` commands automatically behind the scenes.
 
 #### Recall across projects
 
-Prompt:
+Your prompt:
 
 > What did the other projects decide about reaction solvents?
 
-Command and output:
+Command the AI agent runs automatically:
 
 ```bash
 labmemo search "reaction solvent"
 ```
+
+Result (the agent pulls a compact two-line summary from the relevant project without loading full histories):
 
 ```text
 [Decision] /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | Measure reaction rates in water at 298 K (stable, human-reviewed)
@@ -86,11 +73,11 @@ labmemo search "reaction solvent"
 
 #### Record a decision
 
-Prompt:
+Your prompt:
 
 > Measure reaction rates in water at 298 K rather than ethanol (Table 1: yield 92% vs 64%), and record it as verified.
 
-Command and output:
+Command the AI agent runs automatically:
 
 ```bash
 labmemo record decide catalyst-study \
@@ -100,17 +87,19 @@ labmemo record decide catalyst-study \
   --evidence "runs/solvent-check/README.md Table 1 (yield 92% vs 64%)" --verified
 ```
 
+Result (a standardized Markdown decision record is saved with the quote and evidence, and indexed for future sessions):
+
 ```text
 Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md
 ```
 
 #### File documents on the bookshelf
 
-Prompt:
+Your prompt:
 
 > File this PDF on the bookshelf and note how it bears on this project.
 
-The agent writes a structured summary, extracts searchable text, and links the document to the active project.
+Result: the AI agent runs the bookshelf registration command behind the scenes, writes a structured summary, extracts searchable text, and links the document to the active project.
 
 ## Architecture and bundle example
 

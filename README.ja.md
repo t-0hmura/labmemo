@@ -36,48 +36,35 @@ AI エージェントを用いた研究では、進行に伴って生じた決�
 
 ## インストールと使い方
 
-### AI エージェントから導入（推奨）
+### 導入
 
-Claude Code・Codex CLI・Antigravity（`agy`）のいずれかで、次の 1 文を渡すと、GitHub からの導入・`SKILL.md` 配置・`~/.labmemo/` 初期化・現在のプロジェクト登録までまとめて進められます。
+Claude Code・Codex CLI・Antigravity（`agy`）のいずれかで、次の 1 行をそのまま伝えてください。
 
-> `https://github.com/t-0hmura/labmemo` を `docs/guide.ja.md` に沿って導入して。このクライアント向けに `SKILL.md` を配置し、`~/.labmemo/` を初期化して、現在のプロジェクトを登録して。
+> `https://github.com/t-0hmura/labmemo` を導入して。
 
-進行中の研究テーマの過去資料やセッションログも同時に移行する場合は、次の指示を使います（変更履歴・コメント付きの DOCX・PPTX や、Claude・Codex・Gemini のセッションログを並列分析して移行できます）。
+すでに研究室にある過去資料や、これまでの AI セッションログもまとめて移行する場合は、次のように伝えます。
 
-> `https://github.com/t-0hmura/labmemo` を使用したエージェントの運用を開始したい。このクライアント向けに `labmemo` を導入したうえで、`<資料フォルダや DOCX・PPTX のパス>` などの資料と、Claude・Codex・Gemini のセッションログを並列に分析して `labmemo` に移行しておいて。
+> `https://github.com/t-0hmura/labmemo` を導入して、`<資料フォルダのパス>` にある過去資料と、これまでの Claude・Codex・Gemini のセッションログも `labmemo` に移行して。
 
-元のファイルは変更しません。取り込んだ記録は未確認のまま保存されるため、共有前に内容と機密の有無を確認してください。
-
-### 手動インストール
-
-```bash
-pip install "labmemo[pdf]"   # PDF 本文抽出が不要なら `pip install labmemo`
-labmemo init --language ja
-labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "触媒反応の速度解析"
-
-# 同梱の SKILL.md を配置（利用クライアントの 1 行を実行）
-mkdir -p ~/.claude/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.claude/skills/labmemo/SKILL.md        # Claude Code
-mkdir -p ~/.agents/skills/labmemo        && ln -sf "$(labmemo skill-path)" ~/.agents/skills/labmemo/SKILL.md        # Codex CLI
-mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md # Antigravity
-```
-
-プラグイン導入、任意の hook 設定、チーム共有バンドルの手順は [ガイド](docs/guide.ja.md) を参照してください。
+元のファイルは変更しません。取り込んだ記録は未確認のまま保存されるため、チームへ共有する前に内容と機密の有無を確認してください。手動でコマンドを実行して導入する場合や、プラグイン・hook 設定・チーム共有の手順は [ガイド](docs/guide.ja.md) を参照してください。
 
 ### 自然言語での使用例
 
-`SKILL.md` を配置すれば、普段どおり自然言語で話しかけるだけでエージェントが裏側で `labmemo` を実行します。
+導入後は普段どおり自然言語で話しかけるだけで、AI エージェントが裏側で `labmemo` コマンドを自動実行します（ユーザーがコマンドを打つ必要はありません）。
 
 #### プロジェクト横断の検索（Recall）
 
-依頼例：
+ユーザーの指示：
 
 > ほかのプロジェクトでは反応溶媒をどう決めましたか？
 
-コマンドと出力：
+AI エージェントが自動で実行するコマンド：
 
 ```bash
 labmemo search "反応溶媒"
 ```
+
+結果（過去の全履歴を読み込まず、該当プロジェクトの決定が 2 行要約で返ります）：
 
 ```text
 [Decision] /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | 298 K 水溶媒での測定 (stable, human-reviewed)
@@ -86,11 +73,11 @@ labmemo search "反応溶媒"
 
 #### 決定の記録（Record）
 
-依頼例：
+ユーザーの指示：
 
 > 反応速度の測定はエタノールではなく 298 K の水溶媒で統一して（表 1：収率 92% vs 64%）。確認済みで記録して
 
-コマンドと出力：
+AI エージェントが自動で実行するコマンド：
 
 ```bash
 labmemo record decide catalyst-study \
@@ -100,17 +87,19 @@ labmemo record decide catalyst-study \
   --evidence "runs/solvent-check/README.md 表1（収率 92% vs 64%）" --verified
 ```
 
+結果（発言原文と根拠付きの Markdown 決定ファイルが保存され、次回以降のセッションから検索できるようになります）：
+
 ```text
 Recorded decision: /home/alice/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md
 ```
 
 #### 本棚への資料登録
 
-依頼例：
+ユーザーの指示：
 
 > この PDF を本棚に保存して、このプロジェクトとの関わりをメモしてください。
 
-エージェントが資料の要約と検索用の抽出本文を作成し、現在のプロジェクトと紐づけて保存します。
+結果：AI エージェントが裏側で本棚登録コマンドを実行し、資料の要約と検索用の抽出本文を作成して、現在のプロジェクトと紐づけて保存します。
 
 ## 内部構成とバンドル実例
 
