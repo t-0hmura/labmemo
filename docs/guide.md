@@ -6,7 +6,7 @@ English | [日本語](guide.ja.md)
 
 The fastest way to set up `labmemo` is to ask your agent (Claude Code, Codex CLI, or Antigravity) directly:
 
-> Install `labmemo` from `https://github.com/t-0hmura/labmemo` following `docs/guide.md`, link `SKILL.md` for this client, initialize `~/.labmemo/`, and register my current project.
+> Install `labmemo` from `https://github.com/t-0hmura/labmemo` following `docs/guide.md`, link `SKILL.md` and configure the lightweight hook (Section 5) for this client, initialize `~/.labmemo/`, and register my current project.
 
 To also import existing drafts, commented DOCX/PPTX revisions, minutes, papers, and past Claude, Codex, and Gemini session logs in parallel, use:
 
@@ -48,6 +48,8 @@ mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.ge
 ```
 
 When using the repository plugin launcher (`bin/labmemo`), set `LABMEMO_PYTHON` if none of `python3` or `python3.11`–`python3.15` on `PATH` is Python 3.11+ with `PyYAML` installed.
+
+After registering the skill, configure `labmemo`'s lightweight hook for your client in [Section 5 (Minimal hook setup)](#5-minimal-hook-setup) so constraints and incident rules surface automatically (plugin installs enable the bundled hook automatically).
 
 ## 2. Team sharing and access boundaries
 
@@ -147,9 +149,9 @@ labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 
 Pass `--external-only` when large PDFs or slide decks live outside Git: `labmemo` still writes the four-section Markdown summary and extracted `pages.txt`, while referencing the external file instead of copying it into the bundle. Custom categories work directly via `--type grant`, `--type protocol`, and similar slugs. Nested topics (such as `--topic catalyst-study/kinetics`, up to three levels) work out of the box.
 
-## 5. Optional minimal hooks
+## 5. Minimal hook setup
 
-`labmemo` works without hooks; agents search on demand via the CLI. To automatically surface constraints and past incident warnings on session start, compaction, project switches, file edits, and tool errors, configure your client below. If `labmemo` is installed inside a virtual or conda environment that is not on your default shell `PATH`, replace `labmemo` in `"command"` with the absolute path from `which labmemo`.
+Standard setup enables `labmemo`'s lightweight hook below so constraints and past incident warnings surface automatically on session start, compaction, project switches, file edits, and tool errors (`labmemo` also works without hooks via the CLI). If `labmemo` is installed inside a virtual or conda environment that is not on your default shell `PATH`, replace `labmemo` in `"command"` with the absolute path from `which labmemo`.
 
 ### Trigger conditions
 

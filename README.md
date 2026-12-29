@@ -26,7 +26,7 @@ Manage context and reference files across multiple studies without mixing projec
 
 Record decisions, experimental conditions, and failures along with their rationale and evidence, and recall only what is relevant when needed. Earlier choices remain traceable when superseded.
 
-When the optional lightweight hook is enabled, it runs at session start, after context compaction, on first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents.
+With `labmemo`'s lightweight hook enabled, it runs at session start, after context compaction, on first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents.
 
 ### 3. Document bookshelf
 
@@ -48,7 +48,7 @@ In Claude Code, Codex CLI, or Antigravity (`agy`), send this single prompt:
 
 > Install `https://github.com/t-0hmura/labmemo`.
 
-Supported platforms: Linux and macOS, Python 3.11+. For manual CLI installation, plugins, optional hooks, and shared team bundles, see the [Guide](docs/guide.md).
+Supported platforms: Linux and macOS, Python 3.11+. For manual CLI installation, plugins, hook setup, and shared team bundles, see the [Guide](docs/guide.md).
 
 <details>
 <summary>Optional: migrate existing lab materials and past AI session logs during installation</summary>
@@ -152,7 +152,7 @@ Standardize on water at 298 K rather than ethanol as the reaction solvent.
 
 ## Documentation
 
-- [Guide](docs/guide.md): Individual and team setup, shared Git workflow, bookshelf usage, optional hooks and trigger conditions, and periodic audits.
+- [Guide](docs/guide.md): Individual and team setup, shared Git workflow, bookshelf usage, hook setup and trigger conditions, and periodic audits.
 - [Reference](docs/reference.md): All CLI commands, OKF v0.3 schema fields, hook limits, and environment variables.
 
 ## Feedback

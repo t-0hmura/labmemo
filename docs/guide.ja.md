@@ -6,7 +6,7 @@
 
 最短の導入方法は、Claude Code・Codex CLI・Antigravity（`agy`）から GitHub URL を指定してエージェントにセットアップを依頼することです。
 
-> `https://github.com/t-0hmura/labmemo` を `docs/guide.ja.md` に沿って導入して。このクライアント向けに `SKILL.md` を配置し、`~/.labmemo/` を初期化して、現在のプロジェクトを登録して。
+> `https://github.com/t-0hmura/labmemo` を `docs/guide.ja.md` に沿って導入して。このクライアント向けに `SKILL.md` の配置と軽量 hook（第 5 節）を設定し、`~/.labmemo/` を初期化して、現在のプロジェクトを登録して。
 
 すでに進めている研究テーマの過去資料（変更履歴・コメント付きの DOCX・PPTX や論文・議事録）と、Claude・Codex・Gemini のセッションログも同時に並列移行する場合は、次の指示を使います。
 
@@ -48,6 +48,8 @@ mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.ge
 ```
 
 リポジトリ同梱のプラグイン起動スクリプト（`bin/labmemo`）を使う場合、`PATH` 上の `python3`・`python3.11`〜`python3.15` のいずれも 3.11 以上かつ `PyYAML` 導入済みでないときは、環境変数 `LABMEMO_PYTHON` に実行環境を指定します。
+
+スキルを登録したら、続けて [第 5 節（最小限の hook 設定）](#5-最小限の-hook-設定) に従い、利用クライアントへ `labmemo` の軽量 hook を設定します（Claude Code・Codex プラグイン導入時は同梱の hook が自動で有効になります）。
 
 ## 2. チーム共有とアクセス範囲
 
@@ -148,9 +150,9 @@ labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 
 大きい PDF やスライドを Git に入れたくない場合は `--external-only` を付けると、原本をコピーせず 4 節の要約・抽出テキスト `pages.txt`・原本の場所（外部参照）を保存します。`--type grant`・`--type protocol` など任意の区分名や、`--topic catalyst-study/kinetics` のような入れ子トピック（3 階層まで）もそのまま使えます。
 
-## 5. 任意の最小限の hook 設定
+## 5. 最小限の hook 設定
 
-hook を登録しなくても CLI で必要なときに検索して運用できます。セッション開始・圧縮・別プロジェクト言及・ファイル編集前・ツール失敗時に自動で制約や失敗防止ルールを提示したい場合は、利用クライアントへ以下の設定を追加します。venv や conda 環境へ導入していて通常シェルの `PATH` に `labmemo` が無い場合は、`"command"` に `which labmemo` の絶対パスを指定してください。
+標準導入では、セッション開始・圧縮・別プロジェクト言及・ファイル編集前・ツール失敗時に制約や失敗防止ルールを自動提示するため、利用クライアントへ以下の軽量 hook を設定します（hook を設定せず CLI だけで運用することも可能です）。venv や conda 環境へ導入していて通常シェルの `PATH` に `labmemo` が無い場合は、`"command"` に `which labmemo` の絶対パスを指定してください。
 
 ### 作動条件
 
