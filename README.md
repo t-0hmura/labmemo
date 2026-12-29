@@ -159,8 +159,6 @@ Standardize on water at 298 K instead of ethanol as the reaction solvent.
 
 Questions, bug reports, and feature requests are welcome in [Issues](https://github.com/t-0hmura/labmemo/issues).
 
-If you are also working on context management for AI-driven research, I would love to hear what approaches you use and any ideas for improving `labmemo`.
-
 ## License
 
 The `labmemo` skill is distributed under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). It draws inspiration from [projectmem](https://github.com/riponcm/projectmem) (MIT License) and follows Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).

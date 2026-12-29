@@ -159,8 +159,6 @@ x-labmemo-quote: '反応溶媒はエタノールではなく 298 K の水で統�
 
 質問、不具合の報告、機能の要望は [Issues](https://github.com/t-0hmura/labmemo/issues) までお寄せください。
 
-AI エージェントを用いた研究で同じようにコンテキスト管理を工夫されている方がいらっしゃれば、普段の運用方法や改良アイデアなどもぜひ共有いただけると嬉しいです。
-
 ## ライセンス
 
 `labmemo` skill は [Apache License 2.0](LICENSE) で配布しています（[NOTICE](NOTICE) も参照）。[projectmem](https://github.com/riponcm/projectmem)（MIT License）に着想を得ており、Google Cloud の [Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) に準拠しています。
