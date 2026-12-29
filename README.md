@@ -24,6 +24,8 @@ Keep each project's context separate while reusing shared know-how, conventions,
 
 Automatically record decisions, experimental conditions, failures, and caveats alongside their rationale and user intent, then recall only what is needed on demand. Earlier choices stay traceable when superseded, and key constraints and past pitfalls remain available even after long sessions compact.
 
+A lightweight hook runs on session start, after context compaction, on the first mention of another project, before file edits, and on tool errors, surfacing only the relevant constraints and past failure-prevention rules.
+
 ### 3. Document bookshelf
 
 Organize papers (PDF), slides, reports, and forms alongside your project memory, with both concise summaries and full-text search. Recording how each document relates to a project makes it faster to retrieve supporting evidence and numbers.
