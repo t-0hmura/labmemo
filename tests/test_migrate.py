@@ -74,8 +74,8 @@ class TestMigrate(IsolatedTestCase):
         self.assertEqual(dry["counts"]["rejected"], 1)
         self.assertEqual(dry["counts"]["constraints"], 2)
         self.assertEqual(dry["counts"]["incidents"], 1)
-        self.assertEqual(dry["counts"]["bookshelf"]["verified"], 1)
-        self.assertEqual(dry["counts"]["bookshelf"]["unverified"], 1)
+        self.assertEqual(dry["counts"]["bookshelf"]["verified"], 0)
+        self.assertEqual(dry["counts"]["bookshelf"]["unverified"], 2)
 
         rep = migrate_project(src, dest, project_name="demo", bookshelf_dir=shelf, knowledge_dir=know, user="alice")
         self.assertEqual(before_src, _dir_digest(src))  # strictly read-only
@@ -86,10 +86,12 @@ class TestMigrate(IsolatedTestCase):
         cfg = load_config()
         cfg.bundles = [BundleConfig(name="migrated", path=dest)]
         # Verify legacy S-numbers are preserved as HTML comments in constraints.md but stripped in hook output,
+        # migrated records start unverified until human review,
         # and original Japanese topic headings are preserved in decisions/index.md and hook Level-1 index.
         c_raw = (dest / "projects" / "demo" / "rules" / "constraints.md").read_text(encoding="utf-8")
         self.assertIn("<!-- legacy: S1 -->", c_raw)
         self.assertNotIn("**S1**", c_raw)
+        self.assertNotIn("verified:", c_raw)
         dec_idx = (dest / "projects" / "demo" / "decisions" / "index.md").read_text(encoding="utf-8")
         self.assertIn("[計算条件](", dec_idx)
 

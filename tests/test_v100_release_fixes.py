@@ -235,3 +235,290 @@ class TestV100ReleaseFixes(IsolatedTestCase):
             else:
                 os.environ["LABMEMO_CONFIG"] = old_cfg
 
+    def test_v101_remaining_audit_fixes_locking_boundaries_and_scoping(self) -> None:
+        import concurrent.futures
+        import datetime as dt
+        import socket
+        import time
+        from unittest import mock
+
+        from labmemo.cli import CLI_DESCRIPTION
+        from labmemo.config import (
+            ConfigError,
+            _is_stale_lock_dir,
+            _reap_lock_dir,
+            _write_lock_owner,
+            load_config,
+        )
+        from labmemo.hook import handle_hook
+        from labmemo.index import MemoIndex
+        from labmemo.migrate import migrate_project
+        from labmemo.okf import append_rule, init_bundle, init_project, parse_concept_file, validate_bundle, write_concept
+        from labmemo.shelf import add_shelf_item
+
+        home_p = Path(self.home)
+        bundle_dir = home_p / ".labmemo"
+        self.assertEqual(_run_cli("init", str(bundle_dir), "--language", "en")[0], 0)
+        self.assertEqual(_run_cli("project", "add", "alpha")[0], 0)
+        self.assertEqual(_run_cli("project", "add", "beta")[0], 0)
+
+        # A1: stale-lock reap with changed owner/snapshot must NOT remove active replacement lock
+        lock_root = Path(self.base) / "lock_race_test"
+        lock_root.mkdir()
+        lock_dir = lock_root / ".labmemo.lock.d"
+        lock_dir.mkdir()
+        _write_lock_owner(lock_dir, {"host": "other-host", "pid": 999999, "token": "old-tok", "acquired_at": 1.0})
+        old_t = time.time() - 600.0
+        os.utime(lock_dir, (old_t, old_t))
+        stale, _, old_snap = _is_stale_lock_dir(lock_dir, my_host=socket.gethostname(), stale_seconds=10.0)
+        self.assertTrue(stale)
+        # Simulate another worker reaping and acquiring a fresh lock
+        (lock_dir / "owner.json").unlink()
+        lock_dir.rmdir()
+        lock_dir.mkdir()
+        _write_lock_owner(lock_dir, {"host": socket.gethostname(), "pid": os.getpid(), "token": "new-tok", "acquired_at": time.time()})
+        self.assertFalse(_reap_lock_dir(lock_dir, old_snap, my_host=socket.gethostname(), stale_seconds=10.0))
+        self.assertTrue(lock_dir.is_dir())
+        (lock_dir / "owner.json").unlink()
+        lock_dir.rmdir()
+
+        # A2: internal symlink pointing outside bundle is blocked before mkdir/write/status read
+        outside = Path(self.base) / "outside_escape"
+        outside.mkdir()
+        (bundle_dir / "projects" / "evilproj").symlink_to(outside)
+        with self.assertRaises(ConfigError):
+            init_project(bundle_dir, "evilproj")
+        self.assertFalse((outside / "rules").exists())
+        (outside / "index.md").write_text("# escaped\n", encoding="utf-8")
+        rc_st, _, err_st = _run_cli("status", "evilproj")
+        self.assertNotEqual(rc_st, 0)
+        self.assertIn("outside bundle root", err_st.lower())
+        (bundle_dir / "projects" / "evilproj").unlink()
+
+        (bundle_dir / "bookshelf" / "eviltopic").symlink_to(outside)
+        with self.assertRaises(ConfigError):
+            add_shelf_item(bundle_dir, topic="eviltopic", title="Bad Paper", summary="Nope")
+        self.assertFalse((outside / "bad-paper.md").exists())
+        (bundle_dir / "bookshelf" / "eviltopic").unlink()
+
+        # A6: resolve / retract / --supersedes reject cross-project explicit paths
+        self.assertEqual(
+            _run_cli("record", "decide", "alpha", "Alpha choice", "--topic", "cond", "--slug", "alpha-c")[0], 0
+        )
+        rc_sup, _, err_sup = _run_cli(
+            "record", "decide", "beta", "Beta choice", "--topic", "cond", "--slug", "beta-c",
+            "--supersedes", "projects/alpha/decisions/cond/alpha-c.md",
+        )
+        self.assertNotEqual(rc_sup, 0)
+        self.assertIn("does not belong to project", err_sup)
+        rc_ret, _, err_ret = _run_cli("record", "retract", "beta", "projects/alpha/decisions/cond/alpha-c.md", "wrong")
+        self.assertNotEqual(rc_ret, 0)
+        self.assertIn("does not belong to project", err_ret)
+        self.assertEqual(
+            _run_cli(
+                "record", "conflict", "alpha", "Alpha cf", "desc", "--ours", "A", "--theirs", "B", "--slug", "alpha-cf"
+            )[0],
+            0,
+        )
+        rc_res, _, err_res = _run_cli("record", "resolve", "beta", "projects/alpha/conflicts/alpha-cf.md", "wrong")
+        self.assertNotEqual(rc_res, 0)
+        self.assertIn("does not belong to project", err_res)
+
+        # A7: auto-discovered bundle with same folder name as registered bundle gets unique alias
+        b1 = Path(self.base) / "dir1" / "shared"
+        b2 = Path(self.base) / "dir2" / "shared"
+        init_bundle(b1)
+        init_bundle(b2)
+        write_concept(b1, concept_type="Note", title="First bundle note", body="alpha_token_111", slug="n1")
+        write_concept(b2, concept_type="Note", title="Second bundle note", body="beta_token_222", slug="n2")
+        self.assertEqual(_run_cli("bundle", "add", str(b1), "--name", "shared")[0], 0)
+        cfg_dup = load_config(cwd=b2)
+        names = [b.name for b in cfg_dup.bundles]
+        self.assertEqual(len(names), len(set(names)))
+        with MemoIndex(cfg_dup) as idx:
+            idx.sync()
+            self.assertTrue(idx.search("alpha_token_111"))
+            self.assertTrue(idx.search("beta_token_222"))
+
+        # A8: concurrent config updates across processes preserve all projects
+        import subprocess
+        import sys
+
+        repo_src = str(Path(__file__).resolve().parents[1] / "src")
+        sub_env = dict(os.environ, PYTHONPATH=repo_src)
+
+        def _add_proj(i: int) -> int:
+            res = subprocess.run(
+                [sys.executable, "-m", "labmemo", "project", "add", f"conc-{i}"],
+                env=sub_env,
+                capture_output=True,
+                text=True,
+            )
+            return res.returncode
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+            rcs = list(ex.map(_add_proj, range(6)))
+        self.assertEqual(rcs, [0] * 6)
+        cfg_after = load_config()
+        reg_names = {p.name for p in cfg_after.projects}
+        for i in range(6):
+            self.assertIn(f"conc-{i}", reg_names)
+
+        # A9: case-variant extension collision (.md and .MD) does not crash sync and warns in validate_bundle
+        (bundle_dir / "notes" / "caseclash.md").write_text("---\ntype: Note\ntitle: Lower\n---\nlower\n", encoding="utf-8")
+        (bundle_dir / "notes" / "caseclash.MD").write_text("---\ntype: Note\ntitle: Upper\n---\nupper\n", encoding="utf-8")
+        with MemoIndex(load_config()) as idx:
+            idx.sync()
+        val_clash = validate_bundle(bundle_dir)
+        self.assertTrue(any("case-insensitive stem" in w for w in val_clash["warnings"]))
+        (bundle_dir / "notes" / "caseclash.MD").unlink()
+
+        # A10 & A11: same-named project across two bundles stays isolated in hooks; outside-project edit matches shared only
+        tb = Path(self.base) / "team_bundle"
+        init_bundle(tb)
+        self.assertEqual(_run_cli("bundle", "add", str(tb), "--name", "team")[0], 0)
+        parent_w = Path(self.base) / "multi_w"
+        p_pers = parent_w / "pers_core"
+        p_team = parent_w / "team_core"
+        p_ext = parent_w / "outside_work"
+        p_pers.mkdir(parents=True)
+        p_team.mkdir(parents=True)
+        p_ext.mkdir(parents=True)
+        self.assertEqual(_run_cli("project", "add", "core", "--bundle", "personal", "--dir", str(p_pers), "--alias", "PersCore")[0], 0)
+        self.assertEqual(_run_cli("project", "add", "core", "--bundle", "team", "--dir", str(p_team), "--alias", "TeamCore")[0], 0)
+        self.assertEqual(_run_cli("record", "rule", "core", "--bundle", "personal", "Personal core rule XYZ")[0], 0)
+        self.assertEqual(_run_cli("record", "rule", "core", "--bundle", "team", "Team core rule ZZZ")[0], 0)
+        self.assertEqual(
+            _run_cli(
+                "record", "incident", "core", "--bundle", "personal", "Pers err", "w",
+                "--on", "target.py", "--rule", "Personal target rule", "--error", "ERR_SHARED_SIG",
+            )[0],
+            0,
+        )
+        self.assertEqual(
+            _run_cli(
+                "record", "incident", "core", "--bundle", "team", "Team err", "w",
+                "--on", "target.py", "--rule", "Team target rule", "--error", "ERR_SHARED_SIG",
+            )[0],
+            0,
+        )
+        self.assertEqual(
+            _run_cli(
+                "record", "incident", "common", "--bundle", "personal", "Shared err", "w",
+                "--on", "global_only.py", "--rule", "Shared global guard",
+            )[0],
+            0,
+        )
+
+        # First mention PersCore, then TeamCore -> both surface cleanly without suppressing each other
+        h1 = handle_hook("prompt", {"session_id": "s-multi", "cwd": str(parent_w), "prompt": "Check PersCore"})
+        self.assertIn("Personal core rule XYZ", h1)
+        h2 = handle_hook("prompt", {"session_id": "s-multi", "cwd": str(parent_w), "prompt": "Check TeamCore"})
+        self.assertIn("Team core rule ZZZ", h2)
+        # Compaction restores both distinct bundles
+        hc = handle_hook("start", {"source": "compact", "session_id": "s-multi", "cwd": str(parent_w)})
+        self.assertIn("Personal core rule XYZ", hc)
+        self.assertIn("Team core rule ZZZ", hc)
+        # PostToolUse inside team_core matches team incident, not personal incident
+        hp_team = handle_hook("posttool", {"session_id": "s-team", "cwd": str(p_team), "error": "ERR_SHARED_SIG"})
+        self.assertIn("Team target rule", hp_team)
+        self.assertNotIn("Personal target rule", hp_team)
+        # A11: editing a file outside any project while cwd is inside pers_core does NOT trigger pers_core incident
+        pre_out = handle_hook(
+            "pretool",
+            {"session_id": "s-ext", "cwd": str(p_pers), "tool_name": "Edit", "tool_input": {"file_path": str(p_ext / "target.py")}},
+        )
+        self.assertEqual(pre_out, "")
+        pre_sh = handle_hook(
+            "pretool",
+            {"session_id": "s-ext", "cwd": str(p_pers), "tool_name": "Edit", "tool_input": {"file_path": str(p_ext / "global_only.py")}},
+        )
+        self.assertIn("Shared global guard", pre_sh)
+
+        # A13: nested bookshelf topic colliding with existing item asset folder is rejected
+        add_shelf_item(bundle_dir, topic="chem", title="Paper One", summary="Base paper", slug="paper-one")
+        with self.assertRaises(ConfigError):
+            add_shelf_item(bundle_dir, topic="chem/paper-one", title="Sub Item", summary="Should fail")
+
+        # A15: rollback new concept and superseded record if append_log raises
+        d_orig = write_concept(bundle_dir, concept_type="Decision", title="Orig Dec", body="body", project="alpha", topic="roll", slug="orig")
+        orig_text = d_orig.read_text(encoding="utf-8")
+        with mock.patch("labmemo.okf.append_log", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                write_concept(
+                    bundle_dir, concept_type="Decision", title="New Dec", body="body2",
+                    project="alpha", topic="roll", slug="new-dec", supersedes=str(d_orig),
+                )
+        self.assertFalse((bundle_dir / "projects" / "alpha" / "decisions" / "roll" / "new-dec.md").exists())
+        self.assertEqual(d_orig.read_text(encoding="utf-8"), orig_text)
+
+        # A16: same-second unverified rule append downgrades trust_tier to unverified
+        fixed_ts = "2026-12-29T12:00:00Z"
+        with mock.patch("labmemo.okf.utc_now_iso", return_value=fixed_ts):
+            rpath = append_rule(bundle_dir, "Verified first rule", project="alpha", verified_by="alice")
+            doc_v = parse_concept_file("personal", bundle_dir, rpath)
+            self.assertEqual(doc_v.trust_tier, "human-reviewed")
+            append_rule(bundle_dir, "Unverified second rule same second", project="alpha", verified_by="")
+            doc_u = parse_concept_file("personal", bundle_dir, rpath)
+            self.assertEqual(doc_u.trust_tier, "unverified")
+
+        # A17: is_stale is evaluated dynamically at query time even without file edit
+        future_iso = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        st_path = write_concept(
+            bundle_dir, concept_type="Note", title="Expiring note", body="stale_dynamic_token",
+            stale_after=future_iso, slug="exp-note",
+        )
+        with MemoIndex(load_config()) as idx:
+            idx.sync()
+            h_fresh = idx.search("stale_dynamic_token")
+            self.assertEqual(h_fresh[0]["is_stale"], 0)
+            with mock.patch("labmemo.index.compute_is_stale", return_value=True):
+                h_expired = idx.search("stale_dynamic_token")
+                self.assertEqual(h_expired[0]["is_stale"], 1)
+                g_expired = idx.get_concept(str(st_path))
+                self.assertEqual(g_expired["is_stale"], 1)
+
+        # C1: Codex PostToolUse returns hookEventName="PostToolUse" on string tool_response and ignores exit_code=0
+        repo_root = Path(__file__).resolve().parents[1]
+        codex_hooks = json.loads((repo_root / "hooks" / "codex.json").read_text(encoding="utf-8"))
+        self.assertIn("PostToolUse", codex_hooks["hooks"])
+        self.assertEqual(codex_hooks["hooks"]["PostToolUse"][0]["matcher"], "Bash")
+        self.assertEqual(codex_hooks["hooks"]["PostToolUse"][0]["hooks"][0]["additionalContextLimit"], 400)
+        cx_post = handle_hook(
+            "codex",
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Bash",
+                "tool_response": "RuntimeError: ERR_SHARED_SIG occurred",
+                "cwd": str(p_team),
+            },
+        )
+        cx_obj = json.loads(cx_post)
+        self.assertEqual(cx_obj["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+        self.assertIn("Team target rule", cx_obj["hookSpecificOutput"]["additionalContext"])
+        cx_ok = handle_hook(
+            "codex",
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Bash",
+                "exit_code": 0,
+                "tool_response": "RuntimeError: ERR_SHARED_SIG occurred",
+                "cwd": str(p_team),
+            },
+        )
+        self.assertEqual(cx_ok, "")
+
+        # C2: CLI_DESCRIPTION matches plugin manifest description
+        plugin_desc = json.loads((repo_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["description"]
+        self.assertEqual(CLI_DESCRIPTION, plugin_desc)
+
+        # C6: migrate_project(..., reindex=False) performs zero implicit index regenerations
+        leg_src = Path(self.base) / "leg_noreindex"
+        leg_src.mkdir()
+        (leg_src / "AGENTS.md").write_text("# nrp\n\n## 目的と結論\nNo reindex test.\n", encoding="utf-8")
+        leg_dst = Path(self.base) / "leg_dst_nr"
+        with mock.patch("labmemo.okf.regenerate_indexes") as m_okf_reg, mock.patch("labmemo.migrate.regenerate_indexes") as m_mig_reg:
+            migrate_project(leg_src, leg_dst, project_name="nrp", reindex=False)
+            self.assertEqual(m_okf_reg.call_count, 0)
+            self.assertEqual(m_mig_reg.call_count, 0)
+

@@ -20,10 +20,12 @@ from .config import (
     ProjectBinding,
     default_bundle_dir,
     discover_bundle,
+    ensure_safe_bundle_path,
     expand,
     is_within,
     load_config,
     locked_bundle,
+    locked_config,
     save_config,
     validate_project_name,
 )
@@ -56,7 +58,10 @@ from .okf import (
 )
 from .shelf import add_shelf_item
 
-CLI_DESCRIPTION = "Decisions, rules and know-how across projects, for coding agents."
+CLI_DESCRIPTION = (
+    "Lets the AI agents of a research team record and recall a shared memory of "
+    "decisions, rules, know-how and documents across projects."
+)
 _LINE_REF_RE = re.compile(r"^(.+):(\d+)$")
 
 
@@ -118,28 +123,30 @@ def _ensure_write_allowed(bundle: BundleConfig) -> None:
 
 def _cmd_init(args: argparse.Namespace) -> int:
     target = Path(expand(args.dir)).resolve() if args.dir else default_bundle_dir()
-    cfg = load_config()
-    lang = args.language or cfg.language
-    bname = args.name or ("personal" if target == default_bundle_dir() else (target.name.lstrip(".") or "bundle"))
-    existing = next((b for b in cfg.bundles if b.path == target), None)
-    if existing is not None:
-        _ensure_write_allowed(existing)
-    if not args.no_register:
-        for b in cfg.bundles:
-            if b.path != target and b.name.lower() == bname.lower():
-                raise ConfigError(
-                    f"Bundle name {bname!r} is already registered for {b.path}; pass --name to choose another name"
-                )
-    init_bundle(target, title=args.title or "", description=args.description or "", language=lang)
-    if not args.no_register:
+    with locked_config():
+        cfg = load_config()
+        lang = args.language or cfg.language
+        bname = args.name or ("personal" if target == default_bundle_dir() else (target.name.lstrip(".") or "bundle"))
+        existing = next((b for b in cfg.bundles if b.path == target), None)
         if existing is not None:
-            bname = existing.name
-            cfg._discovered_paths.discard(target)
-        else:
-            cfg.register_bundle(BundleConfig(name=bname, path=target))
-        if args.language:
-            cfg.language = args.language
-        save_config(cfg)
+            _ensure_write_allowed(existing)
+        if not args.no_register:
+            for b in cfg.bundles:
+                if b.path != target and b.name.lower() == bname.lower():
+                    raise ConfigError(
+                        f"Bundle name {bname!r} is already registered for {b.path}; pass --name to choose another name"
+                    )
+        init_bundle(target, title=args.title or "", description=args.description or "", language=lang)
+        if not args.no_register:
+            if existing is not None:
+                bname = existing.name
+                cfg._discovered_paths.discard(target)
+            else:
+                cfg.register_bundle(BundleConfig(name=bname, path=target))
+            if args.language:
+                cfg.language = args.language
+            save_config(cfg)
+        cfg_path = cfg.config_path
     skill_path = _locate_skill_file()
     lines = [f"Initialized OKF v0.3 bundle {bname!r} at {target}"]
     if skill_path:
@@ -148,7 +155,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
         {
             "bundle": bname,
             "path": str(target),
-            "config": str(cfg.config_path),
+            "config": str(cfg_path),
             "skill_path": str(skill_path) if skill_path else None,
         },
         args.json,
@@ -164,39 +171,40 @@ def _cmd_skill_path(args: argparse.Namespace) -> int:
 
 
 def _cmd_project(args: argparse.Namespace) -> int:
-    cfg = load_config()
     if args.project_cmd == "add":
-        proj_name = validate_project_name(args.name)
-        bundle = cfg.resolve_bundle(args.bundle)
-        pdir = bundle.path / "projects" / proj_name
-        existing = next(
-            (p for p in cfg.projects if p.name.lower() == proj_name.lower() and p.bundle.lower() == bundle.name.lower()),
-            None,
-        )
-        root = Path(expand(args.dir)).resolve() if args.dir else (existing.root if existing else None)
-        if args.alias:
-            merged_aliases = tuple(dict.fromkeys([*(existing.aliases if existing else ()), *args.alias]))
-        else:
-            merged_aliases = existing.aliases if existing else ()
-        created = False
-        if not (pdir / "index.md").is_file():
-            _ensure_write_allowed(bundle)
-            if not (bundle.path / "index.md").is_file():
-                init_bundle(bundle.path, language=cfg.language)
-            pdir = init_project(
-                bundle.path,
-                proj_name,
-                purpose=args.purpose or "",
-                repo_link="",
-                language=cfg.language,
+        with locked_config():
+            cfg = load_config()
+            proj_name = validate_project_name(args.name)
+            bundle = cfg.resolve_bundle(args.bundle)
+            pdir = bundle.path / "projects" / proj_name
+            existing = next(
+                (p for p in cfg.projects if p.name.lower() == proj_name.lower() and p.bundle.lower() == bundle.name.lower()),
+                None,
             )
-            created = True
-        cfg.projects = [
-            p for p in cfg.projects if not (p.name.lower() == proj_name.lower() and p.bundle.lower() == bundle.name.lower())
-        ]
-        cfg.projects.append(ProjectBinding(name=proj_name, bundle=bundle.name, root=root, aliases=merged_aliases))
-        cfg.register_bundle(bundle)
-        save_config(cfg)
+            root = Path(expand(args.dir)).resolve() if args.dir else (existing.root if existing else None)
+            if args.alias:
+                merged_aliases = tuple(dict.fromkeys([*(existing.aliases if existing else ()), *args.alias]))
+            else:
+                merged_aliases = existing.aliases if existing else ()
+            created = False
+            if not (pdir / "index.md").is_file():
+                _ensure_write_allowed(bundle)
+                if not (bundle.path / "index.md").is_file():
+                    init_bundle(bundle.path, language=cfg.language)
+                pdir = init_project(
+                    bundle.path,
+                    proj_name,
+                    purpose=args.purpose or "",
+                    repo_link="",
+                    language=cfg.language,
+                )
+                created = True
+            cfg.projects = [
+                p for p in cfg.projects if not (p.name.lower() == proj_name.lower() and p.bundle.lower() == bundle.name.lower())
+            ]
+            cfg.projects.append(ProjectBinding(name=proj_name, bundle=bundle.name, root=root, aliases=merged_aliases))
+            cfg.register_bundle(bundle)
+            save_config(cfg)
         verb = "Registered" if created else "Bound existing"
         return _emit(
             {
@@ -211,6 +219,7 @@ def _cmd_project(args: argparse.Namespace) -> int:
             [f"{verb} project {proj_name!r} in {pdir}" + (f" (dir: {root})" if root else "")],
         )
     if args.project_cmd == "list":
+        cfg = load_config()
         rows = [
             {"name": p.name, "bundle": p.bundle, "root": str(p.root) if p.root else None, "aliases": list(p.aliases)}
             for p in cfg.projects
@@ -223,19 +232,21 @@ def _cmd_project(args: argparse.Namespace) -> int:
         ] or ["(no registered projects)"]
         return _emit(rows, args.json, lines)
     if args.project_cmd == "remove":
-        b_filter = cfg.resolve_bundle(args.bundle).name.lower() if args.bundle else ""
-        matches = [
-            p
-            for p in cfg.projects
-            if p.name.lower() == args.name.lower() and (not b_filter or p.bundle.lower() == b_filter)
-        ]
-        if not matches:
-            raise ConfigError(f"Project not registered: {args.name!r}")
-        if len(matches) > 1 and not b_filter:
-            bnames = ", ".join(sorted(m.bundle for m in matches))
-            raise ConfigError(f"Project {args.name!r} is registered in multiple bundles ({bnames}); pass --bundle")
-        cfg.projects = [p for p in cfg.projects if p not in matches]
-        save_config(cfg)
+        with locked_config():
+            cfg = load_config()
+            b_filter = cfg.resolve_bundle(args.bundle).name.lower() if args.bundle else ""
+            matches = [
+                p
+                for p in cfg.projects
+                if p.name.lower() == args.name.lower() and (not b_filter or p.bundle.lower() == b_filter)
+            ]
+            if not matches:
+                raise ConfigError(f"Project not registered: {args.name!r}")
+            if len(matches) > 1 and not b_filter:
+                bnames = ", ".join(sorted(m.bundle for m in matches))
+                raise ConfigError(f"Project {args.name!r} is registered in multiple bundles ({bnames}); pass --bundle")
+            cfg.projects = [p for p in cfg.projects if p not in matches]
+            save_config(cfg)
         return _emit(
             {"removed": args.name, "bundle": matches[0].bundle},
             args.json,
@@ -245,51 +256,55 @@ def _cmd_project(args: argparse.Namespace) -> int:
 
 
 def _cmd_bundle(args: argparse.Namespace) -> int:
-    cfg = load_config()
     if args.bundle_cmd == "add":
-        bpath = Path(expand(args.path)).resolve()
-        if not (bpath / "index.md").is_file():
-            raise ConfigError(f"Not an OKF bundle (missing index.md): {bpath}")
-        bname = args.name or bpath.name.lstrip(".") or "bundle"
-        for b in cfg.bundles:
-            if b.path != bpath and b.name.lower() == bname.lower():
-                raise ConfigError(
-                    f"Bundle name {bname!r} is already registered for {b.path}; pass --name or remove it first"
-                )
-        updated = False
-        old_name = ""
-        new_bundles: list[BundleConfig] = []
-        for b in cfg.bundles:
-            if b.path == bpath:
-                old_name = b.name
+        with locked_config():
+            cfg = load_config()
+            bpath = Path(expand(args.path)).resolve()
+            if not (bpath / "index.md").is_file():
+                raise ConfigError(f"Not an OKF bundle (missing index.md): {bpath}")
+            bname = args.name or bpath.name.lstrip(".") or "bundle"
+            for b in cfg.bundles:
+                if b.path != bpath and b.name.lower() == bname.lower():
+                    raise ConfigError(
+                        f"Bundle name {bname!r} is already registered for {b.path}; pass --name or remove it first"
+                    )
+            updated = False
+            old_name = ""
+            new_bundles: list[BundleConfig] = []
+            for b in cfg.bundles:
+                if b.path == bpath:
+                    old_name = b.name
+                    new_bundles.append(BundleConfig(name=bname, path=bpath, readonly=bool(args.readonly)))
+                    updated = True
+                else:
+                    new_bundles.append(b)
+            if not updated:
                 new_bundles.append(BundleConfig(name=bname, path=bpath, readonly=bool(args.readonly)))
-                updated = True
-            else:
-                new_bundles.append(b)
-        if not updated:
-            new_bundles.append(BundleConfig(name=bname, path=bpath, readonly=bool(args.readonly)))
-        cfg.bundles = new_bundles
-        cfg._discovered_paths.discard(bpath)
-        if updated and old_name and old_name != bname:
-            cfg.projects = [
-                dataclasses.replace(p, bundle=bname) if p.bundle == old_name else p for p in cfg.projects
-            ]
-        save_config(cfg)
+            cfg.bundles = new_bundles
+            cfg._discovered_paths.discard(bpath)
+            if updated and old_name and old_name != bname:
+                cfg.projects = [
+                    dataclasses.replace(p, bundle=bname) if p.bundle == old_name else p for p in cfg.projects
+                ]
+            save_config(cfg)
         return _emit(
             {"name": bname, "path": str(bpath), "readonly": bool(args.readonly)},
             args.json,
             [f"Added bundle {bname!r} -> {bpath}" + (" (readonly)" if args.readonly else "")],
         )
     if args.bundle_cmd == "list":
+        cfg = load_config()
         rows = [{"name": b.name, "path": str(b.path), "readonly": b.readonly} for b in cfg.bundles]
         lines = [f"- {r['name']}: {r['path']}" + (" [readonly]" if r["readonly"] else "") for r in rows] or ["(no bundles)"]
         return _emit(rows, args.json, lines)
     if args.bundle_cmd == "remove":
-        before = len(cfg.bundles)
-        cfg.bundles = [b for b in cfg.bundles if b.name.lower() != args.name.lower()]
-        if len(cfg.bundles) == before:
-            raise ConfigError(f"Bundle not registered: {args.name!r}")
-        save_config(cfg)
+        with locked_config():
+            cfg = load_config()
+            before = len(cfg.bundles)
+            cfg.bundles = [b for b in cfg.bundles if b.name.lower() != args.name.lower()]
+            if len(cfg.bundles) == before:
+                raise ConfigError(f"Bundle not registered: {args.name!r}")
+            save_config(cfg)
         return _emit({"removed": args.name}, args.json, [f"Removed bundle {args.name!r} from config"])
     raise ConfigError(f"Unknown bundle command: {args.bundle_cmd}")
 
@@ -297,14 +312,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
 def _resolve_scope(cfg, scope: str, bundle_opt: str | None, *, cwd: str | None = None) -> tuple[BundleConfig, str]:
     if scope.strip().lower() in ("common", "shared", "root", "-"):
         return cfg.resolve_bundle(bundle_opt, cwd=cwd), ""
-    if bundle_opt:
-        bundle = cfg.resolve_bundle(bundle_opt, cwd=cwd)
-        clean = scope.strip()
-        for p in cfg.projects:
-            if p.bundle.lower() == bundle.name.lower() and p.matches(clean):
-                return bundle, p.name
-        return bundle, validate_project_name(clean)
-    return cfg.resolve_project(scope, cwd=cwd)
+    return _resolve_project_with_bundle(cfg, scope, bundle_opt, cwd=cwd)
 
 
 def _resolve_project_with_bundle(
@@ -661,17 +669,21 @@ def _cmd_map(args: argparse.Namespace) -> int:
 def _cmd_status(args: argparse.Namespace) -> int:
     cfg = load_config(cwd=os.getcwd())
     bundle, proj = cfg.resolve_project(args.project, cwd=os.getcwd())
-    pdir = bundle.path / "projects" / proj
-    idx_file = pdir / "index.md"
+    pdir = ensure_safe_bundle_path(bundle.path / "projects" / proj, bundle.path, label="project dir")
+    idx_file = ensure_safe_bundle_path(pdir / "index.md", bundle.path, label="project index")
     if not idx_file.is_file():
         raise ConfigError(f"Project not found: {proj!r} in {bundle.path}")
     index_text = idx_file.read_text(encoding="utf-8", errors="replace").strip()
     cfile = pdir / "rules" / "constraints.md"
     constraints_body = ""
     if cfile.is_file():
+        ensure_safe_bundle_path(cfile, bundle.path, label="constraints")
         _, raw_cbody, _ = split_frontmatter(cfile.read_text(encoding="utf-8", errors="replace"))
         constraints_body = raw_cbody.strip()
-    recent_logs = parse_log_entries(pdir / "log.md")[:5]
+    log_file = pdir / "log.md"
+    if log_file.is_file():
+        ensure_safe_bundle_path(log_file, bundle.path, label="project log")
+    recent_logs = parse_log_entries(log_file)[:5]
     open_conflicts = [
         {"title": c.title, "path": str(c.path), "rel_path": c.rel_path}
         for c in iter_concepts(bundle.name, bundle.path)

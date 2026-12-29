@@ -8,7 +8,7 @@
 
 English | [日本語](README.ja.md)
 
-The **`labmemo`** skill lets the **AI agents** of an **individual researcher or research team** **record and recall** a shared memory of **decisions, rules, know-how, and documents** **across projects**.
+The **`labmemo`** skill lets the **AI agents** of an individual researcher or research team **record and recall** a shared memory of decisions, rules, know-how, and documents **across projects**.
 
 ## Why `labmemo`
 
@@ -16,7 +16,7 @@ The **`labmemo`** skill lets the **AI agents** of an **individual researcher or 
 
 In autonomous and AI-assisted research, every session generates decisions, experimental parameters, failed attempts, and reference files that matter later. In ordinary use, however, these records stay scattered across chats and separate projects, unavailable in later sessions, other studies, or a teammate's workspace.
 
-Refined over roughly two years of everyday research use, `labmemo` packages a practical context-management framework into an agent skill backed by plain Markdown bundles (folders) following Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format). Because everything lives in plain Markdown, your lab memory stays portable, version-controllable, and easy to inspect in any text editor or Obsidian.
+`labmemo` packages this context-management framework into an agent skill backed by plain Markdown bundles (folders) following Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format). Because everything lives in plain Markdown, your lab memory stays portable, version-controllable, and easy to inspect in any text editor or Obsidian.
 
 ### 1. Cross-project context
 

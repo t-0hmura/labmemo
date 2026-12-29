@@ -9,7 +9,15 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from .config import ConfigError, _default_file_mode, atomic_write, is_within, locked_bundle, validate_project_name
+from .config import (
+    ConfigError,
+    _default_file_mode,
+    atomic_write,
+    ensure_safe_bundle_path,
+    is_within,
+    locked_bundle,
+    validate_project_name,
+)
 from .okf import (
     MD_LINK_RE,
     RESERVED_STEMS,
@@ -25,7 +33,7 @@ from .okf import (
     utc_now_iso,
     validate_bundle,
 )
-from .shelf import format_shelf_body, normalize_shelf_type
+from .shelf import ensure_no_shelf_asset_collision, format_shelf_body, normalize_shelf_type
 from .text import shelf_topic_slug, short_hash, slugify, split_lines
 
 _DEC_LINE_RE = re.compile(r"^(?:[-*]\s+)?(D\d+)\s+(\d{4}-\d{2}-\d{2})\s+(.*)$")
@@ -44,7 +52,6 @@ _REP_HEAD_EN_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s+replaced\s+by\s+(D\d+
 _RULE_LINE_RE = re.compile(r"^(?:[-*]\s+)?(S\d+)(?:[:：]|\s+)\s*(.+)$")
 _LOG_HEAD_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s*(.*)$")
 _LEGACY_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])D\d+(?![A-Za-z0-9_])")
-_UNREAD_RE = re.compile(r"(?:未読|abstract\s*only|unread|要本文確認)", re.I)
 _PAGE_NUM_RE = re.compile(r"(\d+)")
 
 
@@ -456,12 +463,8 @@ def _migrate_bookshelf(
             stype = normalize_shelf_type(str(fm_old.get("type") or fm_old.get("category") or "paper"))
         except ConfigError:
             stype = "Paper"
-        is_unread = bool(_UNREAD_RE.search(raw_text))
         count += 1
-        if is_unread:
-            unverified_cnt += 1
-        else:
-            verified_cnt += 1
+        unverified_cnt += 1
 
         ext_pages_dir = (pages_root / rel_dir) if pages_root is not None else None
         pages_text = _read_legacy_pages(item_dir, ext_pages_dir=ext_pages_dir)
@@ -470,6 +473,8 @@ def _migrate_bookshelf(
         if dry_run:
             continue
 
+        ensure_safe_bundle_path(out_dir, bundle_root, label="migrated bookshelf topic")
+        ensure_no_shelf_asset_collision(bundle_root, out_dir, topic)
         out_dir.mkdir(parents=True, exist_ok=True)
         sources: list[dict[str, Any]] = []
         resource = str(fm_old.get("doi") or fm_old.get("resource") or fm_old.get("url") or "").strip()
@@ -479,16 +484,18 @@ def _migrate_bookshelf(
             resource = f"https://doi.org/{resource}"
         if resource:
             sources.append({"id": "source", "resource": resource, "title": title})
-        asset_dir = out_dir / item_slug
+        asset_dir = ensure_safe_bundle_path(out_dir / item_slug, bundle_root, label="migrated bookshelf asset dir")
         if pages_text:
             asset_dir.mkdir(parents=True, exist_ok=True)
-            atomic_write(asset_dir / "pages.txt", pages_text.rstrip() + "\n")
+            pages_out = ensure_safe_bundle_path(asset_dir / "pages.txt", bundle_root, label="migrated pages.txt")
+            atomic_write(pages_out, pages_text.rstrip() + "\n")
             sources.append({"id": "pages", "resource": f"./{item_slug}/pages.txt", "title": "Extracted text"})
         for bin_f in sorted(item_dir.iterdir()):
             if bin_f.is_file() and bin_f.suffix.lower() in (".pdf", ".pptx", ".docx", ".xlsx"):
                 if copy_assets:
                     asset_dir.mkdir(parents=True, exist_ok=True)
-                    _copy_shared_file(bin_f, asset_dir / bin_f.name)
+                    dst_bin = ensure_safe_bundle_path(asset_dir / bin_f.name, bundle_root, label="migrated bookshelf asset")
+                    _copy_shared_file(bin_f, dst_bin)
                     sources.append({"id": "file", "resource": f"./{item_slug}/{bin_f.name}", "title": bin_f.name})
                 else:
                     ext_uri = bin_f.resolve().as_uri()
@@ -507,12 +514,11 @@ def _migrate_bookshelf(
         }
         if resource:
             fm_new["resource"] = resource
-        if not is_unread:
-            fm_new["verified"] = [{"by": f"human:{user}", "at": now_iso}]
         if sources:
             fm_new["sources"] = sources
         body_clean = body_old.strip() or format_shelf_body(title, language=language)
         body_clean = _sanitize_markdown_links(body_clean, bundle_root, out_md)
+        ensure_safe_bundle_path(out_md, bundle_root, label="migrated bookshelf record")
         atomic_write(out_md, dump_frontmatter(fm_new, body_clean))
     return {"items": count, "verified": verified_cnt, "unverified": unverified_cnt, "pages": pages_cnt, "skipped": skipped_cnt}
 
@@ -552,6 +558,7 @@ def _migrate_knowledge(know_src: Path, bundle_root: Path, *, dry_run: bool, forc
         fm_old, body_old, _ = split_frontmatter(raw)
         first_h1 = next((ln[2:].strip() for ln in split_lines(body_old) if ln.startswith("# ")), "")
         title = str((fm_old or {}).get("title") or first_h1 or md.stem).strip()
+        ensure_safe_bundle_path(out_md, bundle_root, label="migrated note")
         out_md.parent.mkdir(parents=True, exist_ok=True)
         fm_new = {
             "type": "Note",
@@ -688,8 +695,8 @@ def migrate_project(
         }
 
     with locked_bundle(bundle_root):
-        init_bundle(bundle_root, language=language)
-        init_project(bundle_root, proj, purpose=agents["purpose"], repo_link="", language=language)
+        init_bundle(bundle_root, language=language, reindex=False)
+        init_project(bundle_root, proj, purpose=agents["purpose"], repo_link="", language=language, reindex=False)
         shelf_stats, (know_count, know_skipped) = _run_write()
 
         # Write projects/<proj>/index.md (1-screen summary; older status lines go to searchable log/0000-00.md if > 6)
@@ -697,11 +704,11 @@ def migrate_project(
         status_keep = agents["status"][:6]
         status_arch = agents["status"][6:]
         if status_arch:
-            arch_dir = bundle_root / "projects" / proj / "log"
+            arch_dir = ensure_safe_bundle_path(bundle_root / "projects" / proj / "log", bundle_root, label="migrated log archive")
             arch_dir.mkdir(parents=True, exist_ok=True)
             arch_bullets = [f"* **Status**: {ln.lstrip('-* ').strip()}" for ln in status_arch if ln.strip()]
             atomic_write(
-                arch_dir / "0000-00.md",
+                ensure_safe_bundle_path(arch_dir / "0000-00.md", bundle_root, label="migrated log archive file"),
                 "# Migrated Historical Status\n\n## 0000-00-00\n" + "\n".join(arch_bullets) + "\n",
             )
 
@@ -751,9 +758,12 @@ def migrate_project(
                 "## Contents",
                 "",
             ]
-        atomic_write(bundle_root / "projects" / proj / "index.md", "\n".join(idx_lines) + "\n")
+        atomic_write(
+            ensure_safe_bundle_path(bundle_root / "projects" / proj / "index.md", bundle_root, label="migrated project index"),
+            "\n".join(idx_lines) + "\n",
+        )
 
-        # Write projects/<proj>/rules/constraints.md
+        # Write projects/<proj>/rules/constraints.md (imported records stay unverified until human review)
         if agents["constraints"]:
             now_iso = utc_now_iso()
             c_fm = {
@@ -766,13 +776,17 @@ def migrate_project(
                 ),
                 "status": "stable",
                 "generated": {"by": "agent/labmemo-migrate", "at": now_iso},
-                "verified": [{"by": f"human:{user}", "at": now_iso}],
             }
             c_lines = [
                 f"- {txt} <!-- legacy: {sid} -->" if sid else f"- {txt}"
                 for sid, txt in agents["constraints"]
             ]
-            atomic_write(bundle_root / "projects" / proj / "rules" / "constraints.md", dump_frontmatter(c_fm, "\n".join(c_lines)))
+            atomic_write(
+                ensure_safe_bundle_path(
+                    bundle_root / "projects" / proj / "rules" / "constraints.md", bundle_root, label="migrated constraints"
+                ),
+                dump_frontmatter(c_fm, "\n".join(c_lines)),
+            )
 
         # Map each replacer ID to the set of legacy IDs it superseded (to avoid false self-dependency)
         superseded_by_id: dict[str, set[str]] = {}
@@ -784,7 +798,7 @@ def migrate_project(
         valid_dec_rels = set(id_to_rel.values())
         for item in active_dec + replaced_dec:
             rel = item["rel"]
-            out_p = bundle_root / rel
+            out_p = ensure_safe_bundle_path(bundle_root / rel, bundle_root, label="migrated decision")
             out_p.parent.mkdir(parents=True, exist_ok=True)
             ts = f"{item['date']}T00:00:00Z"
             own_replaced = superseded_by_id.get(item["id"], set())
@@ -804,7 +818,6 @@ def migrate_project(
                 "tags": [item["topic_slug"], item["id"].lower()],
                 "status": item["status"],
                 "generated": {"by": "agent/labmemo-migrate", "at": ts},
-                "verified": [{"by": f"human:{user}", "at": ts}],
             }
             if item["status"] == "deprecated" and item["replaced_by"] in id_to_rel:
                 fm["superseded_by"] = "/" + id_to_rel[item["replaced_by"]]
@@ -822,7 +835,9 @@ def migrate_project(
             atomic_write(out_p, dump_frontmatter(fm, body))
 
         # Write rejected (collision-safe)
-        rej_dir = bundle_root / "projects" / proj / "decisions" / "rejected"
+        rej_dir = ensure_safe_bundle_path(
+            bundle_root / "projects" / proj / "decisions" / "rejected", bundle_root, label="migrated rejected dir"
+        )
         if rejected:
             rej_dir.mkdir(parents=True, exist_ok=True)
             used_rej: set[Path] = set()
@@ -833,7 +848,7 @@ def migrate_project(
                 while rslug.lower() in RESERVED_STEMS or (rej_dir / f"{rslug}.md") in used_rej:
                     rslug = f"{base_r}-{k}"
                     k += 1
-                out_r = rej_dir / f"{rslug}.md"
+                out_r = ensure_safe_bundle_path(rej_dir / f"{rslug}.md", bundle_root, label="migrated rejected")
                 used_rej.add(out_r)
                 ts = f"{item['date']}T00:00:00Z"
                 fm = {
@@ -843,13 +858,14 @@ def migrate_project(
                     "tags": ["rejected"],
                     "status": "stable",
                     "generated": {"by": "agent/labmemo-migrate", "at": ts},
-                    "verified": [{"by": f"human:{user}", "at": ts}],
                 }
                 body = format_rejected_body(item["proposal"], item["reason"], language=language)
                 atomic_write(out_r, dump_frontmatter(fm, body))
 
         # Write incidents (collision-safe for same-day non-ASCII titles)
-        inc_dir = bundle_root / "projects" / proj / "incidents"
+        inc_dir = ensure_safe_bundle_path(
+            bundle_root / "projects" / proj / "incidents", bundle_root, label="migrated incidents dir"
+        )
         if incidents:
             inc_dir.mkdir(parents=True, exist_ok=True)
             used_inc: set[Path] = set()
@@ -862,7 +878,7 @@ def migrate_project(
                 while islug.lower() in RESERVED_STEMS or (inc_dir / f"{islug}.md") in used_inc:
                     islug = f"{base_i}-{k}"
                     k += 1
-                out_i = inc_dir / f"{islug}.md"
+                out_i = ensure_safe_bundle_path(inc_dir / f"{islug}.md", bundle_root, label="migrated incident")
                 used_inc.add(out_i)
                 ts = f"{item['date']}T00:00:00Z"
                 fm = {

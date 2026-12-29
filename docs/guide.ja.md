@@ -161,8 +161,8 @@ hook はバンドル内のファイルを変更せず、コマンドや編集を
 | セッション開始（`SessionStart`: `startup` / `clear` / `resume`） | バンドルが 1 件以上登録されているとき | 作業ディレクトリがプロジェクト内ならプロジェクト概要・制約・目次と共通制約、プロジェクト外（親ディレクトリ等）なら共通制約・プロジェクト一覧・共有メモリ目次。未解決衝突は、プロジェクト内ではそのプロジェクト分を最大 3 件、外では共通分を含む全件から最大 4 件表示 | プロジェクト内 最大 2,200 字／プロジェクト外 最大 2,500 字。セッション内の既出状態を初期化 |
 | 会話の圧縮後（`SessionStart`: `compact`、Antigravity は `CHECKPOINT` 検出時） | コンテキスト圧縮後の初回再開時 | 上記の概要・制約・目次（親ディレクトリ起動時は直近に提示した最大 2 プロジェクトも復元）に加え、ローカル状態へ保存した直近のユーザー発言（秘密情報は `[REDACTED]` にマスク、システム通知は除外） | 合計 最大 4,000 字（うち直近発言 最大 1,600 字）。制約は約 1,000 字で切り詰めるため、全件確認は `labmemo status <project>` または `labmemo show rules/core.md` を使用 |
 | 別プロジェクトへの初回言及（`UserPromptSubmit`、Antigravity は `PreInvocation`） | ユーザー入力に、現セッションで未提示のプロジェクト名または別名（`aliases`）が含まれるとき | 該当プロジェクトの概要・制約・目次・未解決衝突通知（同ターンで複数一致した場合は最大 2 件） | 最大 2,200 字。同一プロジェクトは同セッション内で再出力しない（圧縮後は再復元） |
-| ファイル編集前（`PreToolUse`） | 編集系ツール（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`apply_patch`/`edit_file`/`write_file` 等）の対象パスが、失敗記録の `x-labmemo-on` パターンに一致するとき | `[labmemo incident] <ファイル名>: <防止ルール> (<絶対パス>)` を最大 3 件 | 最大 500 字。同一の失敗記録は 1 セッションにつき 1 回限り（圧縮でリセット）。パスと作業ディレクトリがともにプロジェクト外のときのみ共有失敗記録だけ照合 |
-| ツール・コマンド失敗時（`PostToolUseFailure`、Antigravity は `PostToolUse`） | 非 0 終了やエラー応答テキストが、失敗記録の `x-labmemo-error` 文字列を含むとき（大文字小文字は区別しない。親ディレクトリ起動時は現セッションで提示済みのプロジェクトと共有失敗記録を照合） | `[labmemo incident] <防止ルール> (<絶対パス>)` を最大 2 件 | 最大 400 字。Claude Code と Antigravity で動作（Codex CLI にはツール失敗イベントがないため非対応） |
+| ファイル編集前（`PreToolUse`） | 編集系ツール（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`apply_patch`/`edit_file`/`write_file` 等）の対象パスが、失敗記録の `x-labmemo-on` パターンに一致するとき | `[labmemo incident] <ファイル名>: <防止ルール> (<絶対パス>)` を最大 3 件 | 最大 500 字。同一の失敗記録は 1 セッションにつき 1 回限り（圧縮でリセット）。プロジェクト外のパスは共有失敗記録のみ照合 |
+| ツール・コマンド失敗時（Claude Code は `PostToolUseFailure`、Codex CLI・Antigravity は `PostToolUse`） | 非 0 終了、エラー応答、または `Bash` 失敗出力が失敗記録の `x-labmemo-error` 文字列を含むとき（大文字小文字は区別しない。親ディレクトリ起動時は現セッションで提示済みのプロジェクトと共有失敗記録を照合） | `[labmemo incident] <防止ルール> (<絶対パス>)` を最大 2 件 | 最大 400 字。Claude Code・Codex CLI（`Bash`）・Antigravity で動作 |
 
 Antigravity（`agy`）では `PreToolUse` と `PostToolUse` の警告をキューへ溜め、直後の `PreInvocation` でまとめて配信します。
 
@@ -183,14 +183,15 @@ Claude Code プラグインとして導入した場合は同梱の `hooks/hooks.
 
 ### Codex CLI（`~/.codex/hooks.json`）
 
-`.codex-plugin/` 経由で導入した場合は同梱の `hooks/codex.json` が読み込まれます。`~/.codex/hooks.json` へ直接書く場合は、対応する 3 イベント（`SessionStart`・`UserPromptSubmit`・`PreToolUse`。Codex CLI にはツール失敗イベントがないため、エラー一致警告は Claude Code と Antigravity で動作します）に `labmemo hook codex` を指定します。
+`.codex-plugin/` 経由で導入した場合は同梱の `hooks/codex.json` が読み込まれます。`~/.codex/hooks.json` へ直接書く場合は、対応する 4 イベント（`SessionStart`・`UserPromptSubmit`・`PreToolUse`・`Bash` 対象の `PostToolUse`）に `labmemo hook codex` を指定します。
 
 ```json
 {
   "hooks": {
     "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 4000 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 2200 }] }],
-    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 500 }] }]
+    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 500 }] }],
+    "PostToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 400 }] }]
   }
 }
 ```

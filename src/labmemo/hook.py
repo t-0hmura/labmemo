@@ -111,6 +111,18 @@ def _session_key(payload: dict[str, Any], cwd: str) -> str:
     return f"cwd-{short_hash(str(Path(cwd).resolve()), 10)}"
 
 
+def _project_key(bundle_name: str, project_name: str) -> str:
+    return f"{bundle_name}/{project_name}"
+
+
+def _parse_project_key(raw: str) -> tuple[str, str]:
+    clean = (raw or "").strip()
+    if "/" in clean:
+        b, p = clean.split("/", 1)
+        return b.strip(), p.strip()
+    return "", ""
+
+
 def _default_session_state() -> dict[str, Any]:
     return {"shown_projects": [], "shown_incidents": []}
 
@@ -738,7 +750,7 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
             used_project = True
 
             def _mark_proj(st: dict[str, Any]) -> None:
-                st["shown_projects"] = [project]
+                st["shown_projects"] = [_project_key(bundle.name, project)]
                 st["shown_incidents"] = []
 
             _update_session_state(cfg.state_dir, sid, _mark_proj)
@@ -756,13 +768,16 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
             targets = prev_state["shown_projects"][-2:]
             shared_cap = min(900, max(500, total_base_budget // 3))
             per_proj = max(500, (total_base_budget - shared_cap - 16) // max(1, len(targets)))
-            for pname in targets:
+            for entry in targets:
+                bname, pname = _parse_project_key(entry)
+                if not bname or not pname:
+                    continue
                 with contextlib.suppress(ConfigError):
-                    b_p, resolved_p = cfg.resolve_project(pname)
+                    b_p, resolved_p = cfg.resolve_project(f"{bname}/{pname}")
                     blk = _build_project_context(cfg, b_p, resolved_p, include_shared_rules=False, budget=per_proj)
                     if blk:
                         restored_blocks.append(blk)
-                        restored_names.append(resolved_p)
+                        restored_names.append(_project_key(b_p.name, resolved_p))
             shared_blk = _build_shared_start_context(cfg, budget=shared_cap if restored_blocks else total_base_budget)
         else:
             shared_blk = _build_shared_start_context(cfg, budget=total_base_budget)
@@ -802,8 +817,8 @@ def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
         return ""
 
     st = _load_session_state(cfg.state_dir, sid)
-    shown_lower = {p.lower() for p in st["shown_projects"]}
-    unshown = [(b, p) for b, p in matched if p.lower() not in shown_lower]
+    shown_keys = {item.strip().lower() for item in st["shown_projects"] if isinstance(item, str) and "/" in item}
+    unshown = [(b, p) for b, p in matched if _project_key(b.name, p).lower() not in shown_keys]
     if not unshown:
         return ""
 
@@ -815,7 +830,7 @@ def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
         blk = _build_project_context(cfg, b_cfg, pname, include_shared_rules=False, budget=per_budget)
         if blk:
             blocks.append(blk)
-            newly_shown.append(pname)
+            newly_shown.append(_project_key(b_cfg.name, pname))
     if not blocks:
         return ""
 
@@ -875,18 +890,17 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     st = _load_session_state(cfg.state_dir, sid)
     already_shown = set(st["shown_incidents"])
 
-    cwd_project = ""
-    with contextlib.suppress(ConfigError):
-        _, cwd_project = cfg.resolve_project(None, here)
-
-    resolved_targets: list[tuple[str, Path, str]] = []
+    resolved_targets: list[tuple[str, Path, str, str]] = []
     target_projects: set[str] = set()
     for target in paths:
         t_path = Path(target)
         resolved_t = t_path.resolve() if t_path.is_absolute() else (here_path / t_path).resolve()
-        proj_obj = cfg.project_for_path(resolved_t)
-        target_project = proj_obj.name if proj_obj else cwd_project
-        resolved_targets.append((target, resolved_t, target_project))
+        target_bundle = ""
+        target_project = ""
+        with contextlib.suppress(ConfigError):
+            b_t, target_project = cfg.resolve_project(None, resolved_t)
+            target_bundle = b_t.name
+        resolved_targets.append((target, resolved_t, target_bundle, target_project))
         if target_project:
             target_projects.add(target_project)
 
@@ -896,7 +910,7 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     used_chars = 0
     with MemoIndex(cfg) as idx:
         idx.sync_incidents(projects=target_projects)
-        for target, resolved_t, target_project in resolved_targets:
+        for target, resolved_t, target_bundle, target_project in resolved_targets:
             hits = idx.rules_for_path(
                 str(resolved_t),
                 project=target_project,
@@ -909,6 +923,8 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
                     shared_only=not bool(target_project),
                 )
             for hit in hits:
+                if target_bundle and hit.get("project") and hit.get("bundle", "").lower() != target_bundle.lower():
+                    continue
                 uid = hit["concept_uid"]
                 if uid in seen:
                     continue
@@ -943,6 +959,10 @@ def _extract_error_text(payload: dict[str, Any]) -> str:
     if resp is None and "result" in payload:
         resp = payload.get("result")
     ev_low = str(payload.get("hook_event_name") or payload.get("hookEventName") or "").lower()
+    top_ok = (
+        (isinstance(payload.get("exit_code"), int) and payload["exit_code"] == 0)
+        or (isinstance(payload.get("exitCode"), int) and payload["exitCode"] == 0)
+    )
     if isinstance(resp, dict):
         is_err = bool(
             resp.get("is_error")
@@ -957,7 +977,9 @@ def _extract_error_text(payload: dict[str, Any]) -> str:
                 val = resp.get(k)
                 if isinstance(val, str) and val.strip():
                     parts.append(val.strip())
-    elif isinstance(resp, str) and ev_low == "posttoolusefailure":
+    elif isinstance(resp, str) and resp.strip() and (
+        ev_low == "posttoolusefailure" or (ev_low == "posttooluse" and not top_ok)
+    ):
         parts.append(resp.strip())
     return "\n".join(parts)
 
@@ -970,25 +992,32 @@ def build_posttool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     cfg = load_config(cwd=here)
     if not cfg.bundles:
         return ""
+    active_bundle = ""
     active_project = ""
     with contextlib.suppress(ConfigError):
-        _, active_project = cfg.resolve_project(None, here)
-    target_projects: list[str] = []
+        b_act, active_project = cfg.resolve_project(None, here)
+        active_bundle = b_act.name
+    target_pairs: list[tuple[str, str]] = []
     if active_project:
-        target_projects.append(active_project)
+        target_pairs.append((active_bundle, active_project))
     else:
         sid = _session_key(payload, here)
         st = _load_session_state(cfg.state_dir, sid)
-        for p in st.get("shown_projects") or []:
-            if isinstance(p, str) and p.strip() and p not in target_projects:
-                target_projects.append(p)
+        for item in st.get("shown_projects") or []:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            pair = _parse_project_key(item)
+            if pair[1] and pair not in target_pairs:
+                target_pairs.append(pair)
     lines: list[str] = []
     seen_uids: set[str] = set()
     with MemoIndex(cfg) as idx:
-        idx.sync_incidents(projects=set(target_projects))
-        if target_projects:
-            for proj in target_projects:
+        idx.sync_incidents(projects={p for _, p in target_pairs})
+        if target_pairs:
+            for bname, proj in target_pairs:
                 for hit in idx.rules_for_path("", project=proj, error_text=err_text, shared_only=False):
+                    if bname and hit.get("project") and hit.get("bundle", "").lower() != bname.lower():
+                        continue
                     uid = hit["concept_uid"]
                     if uid in seen_uids:
                         continue
@@ -1174,9 +1203,9 @@ def handle_hook(event: str, payload: dict[str, Any], *, client: str = "plain", c
     ev = event.strip().lower()
     if ev == "agy" or client == "agy":
         return _handle_agy_hook(payload, cwd=cwd)
+    raw_ev = str(payload.get("hook_event_name") or payload.get("hookEventName") or payload.get("event") or "").strip().lower()
     if ev in ("claude", "codex"):
         client = ev
-        raw_ev = str(payload.get("hook_event_name") or payload.get("hookEventName") or payload.get("event") or "").strip().lower()
         ev = _EVENT_MAP.get(raw_ev, raw_ev)
 
     if ev == "prompt":
@@ -1190,7 +1219,7 @@ def handle_hook(event: str, payload: dict[str, Any], *, client: str = "plain", c
         hook_name = "PreToolUse"
     elif ev == "posttool":
         text = build_posttool_context(payload, cwd=cwd)
-        hook_name = "PostToolUseFailure"
+        hook_name = "PostToolUse" if raw_ev == "posttooluse" else "PostToolUseFailure"
     else:
         return ""
 

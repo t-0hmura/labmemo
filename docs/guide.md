@@ -160,8 +160,8 @@ The hook is strictly read-only on bundle files and never blocks commands or file
 | Session start (`SessionStart`: `startup`, `clear`, `resume`) | At least one bundle is configured | Inside a project: project overview, constraints, memory index, and shared constraints. Outside a project (e.g., parent directory): shared constraints, project list, and shared index. Lists open conflicts: the project's own inside a project (up to three); all, including bundle-wide ones, outside (up to four) | Up to 2,200 chars inside a project or 2,500 chars outside; resets per-session shown state |
 | After context compaction (`SessionStart`: `compact`, or `CHECKPOINT` in Antigravity `transcriptPath`) | First turn after compaction | Same overview, constraints, and index (when started from a parent directory, also restores up to the last two surfaced projects), plus recent user prompts saved in local state (secret patterns redacted to `[REDACTED]`; system notifications stripped) | Up to 4,000 chars total (up to 1,600 chars for recent prompts); constraints are capped at ~1,000 chars, so run `labmemo status <project>` or `labmemo show rules/core.md` for full lists |
 | First mention of another project (`UserPromptSubmit`, or `PreInvocation` in Antigravity) | User prompt mentions a project name or alias not yet surfaced in the current session | Overview, constraints, index, and open-conflict notice for each newly mentioned project (up to two per turn) | Up to 2,200 chars; emitted once per project per session (restored after compaction) |
-| Before file edits (`PreToolUse`) | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `apply_patch`, `edit_file`, `write_file`, etc.) targets a path matching an incident's `x-labmemo-on` pattern | Up to three one-line warnings: `[labmemo incident] <filename>: <rule> (<abs_path>)` | Up to 500 chars; each incident is shown at most once per session (reset on compaction). Only shared incidents match when both the path and session directory are outside any project |
-| On tool or command errors (`PostToolUseFailure`, or `PostToolUse` in Antigravity) | A non-zero exit code or error response contains an incident's `x-labmemo-error` substring (case-insensitive; from a parent directory, matches incidents in projects already surfaced in the session plus shared incidents) | Up to two one-line warnings: `[labmemo incident] <rule> (<abs_path>)` | Up to 400 chars; supported in Claude Code and Antigravity (Codex CLI does not emit tool-failure events) |
+| Before file edits (`PreToolUse`) | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `apply_patch`, `edit_file`, `write_file`, etc.) targets a path matching an incident's `x-labmemo-on` pattern | Up to three one-line warnings: `[labmemo incident] <filename>: <rule> (<abs_path>)` | Up to 500 chars; each incident is shown at most once per session (reset on compaction). Paths outside any project match shared incidents only |
+| On tool or command errors (`PostToolUseFailure` in Claude Code, `PostToolUse` in Codex CLI and Antigravity) | A non-zero exit code, error response, or Bash failure output contains an incident's `x-labmemo-error` substring (case-insensitive; from a parent directory, matches incidents in projects already surfaced in the session plus shared incidents) | Up to two one-line warnings: `[labmemo incident] <rule> (<abs_path>)` | Up to 400 chars; supported in Claude Code, Codex CLI (`Bash`), and Antigravity |
 
 In Antigravity (`agy`), `PreToolUse` and `PostToolUse` warnings are queued and delivered together on the next `PreInvocation`.
 
@@ -182,14 +182,15 @@ When installed via the Claude Code plugin, the bundled `hooks/hooks.json` is loa
 
 ### Codex CLI (`~/.codex/hooks.json`)
 
-When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`. For standalone setup in `~/.codex/hooks.json`, call `labmemo hook codex` directly across the three supported events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`; Codex CLI does not emit `PostToolUseFailure`, so tool-error warnings apply to Claude Code and Antigravity):
+When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`. For standalone setup in `~/.codex/hooks.json`, call `labmemo hook codex` directly across the four supported events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, and `PostToolUse` for `Bash`):
 
 ```json
 {
   "hooks": {
     "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 4000 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 2200 }] }],
-    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 500 }] }]
+    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 500 }] }],
+    "PostToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 400 }] }]
   }
 }
 ```

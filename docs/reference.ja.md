@@ -83,15 +83,15 @@ labmemo 拡張キー（任意指定 6 種と、`record retract`・`record resolv
 | `start`（圧縮後 `compact`） | 対象またはセッション内で提示済みのプロジェクト情報＋ローカル状態から復元する圧縮前のマスク済みユーザー発言（1,600 字以内） | `4,000` 字 |
 | `prompt` | 通常は `0` 字（圧縮後復元用に機密マスク済み発言を 1 件 500 字・直近 40 件までローカル状態へ保存）。未提示のプロジェクト名または別名が発言に出た初回のみ、1 プロジェクトにつき 1 セッション 1 回、概要・未解決衝突（ある場合）・制約・フォルダ目次を出力 | `0` / `2,200` 字 |
 | `pretool` | 編集対象 `file_path` / `path` / `apply_patch` パッチ先パスに一致する再発防止規則を最大 3 件出力（同じ失敗記録の警告は 1 セッション 1 回まで、シェル解析なし・拒否なし） | `500` 字 |
-| `posttool` | ツールエラー出力に一致する再発防止規則を最大 2 件出力（Claude Code の `PostToolUseFailure` と Antigravity の `PostToolUse`） | `400` 字 |
+| `posttool` | ツールエラー出力に一致する再発防止規則を最大 2 件出力（Claude Code の `PostToolUseFailure`、Codex CLI の `Bash` 対象 `PostToolUse`、Antigravity の `PostToolUse`） | `400` 字 |
 
 `labmemo hook` の標準入力 JSON とクライアント別出力形式：
-- `claude`・`codex` は `hook_event_name` または `event`（`SessionStart`・`UserPromptSubmit`・`PreToolUse`、Claude は `PostToolUseFailure` も対応）でイベントを振り分け、`{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` JSON で返します。
+- `claude`・`codex` は `hook_event_name` または `event`（`SessionStart`・`UserPromptSubmit`・`PreToolUse`、Claude は `PostToolUseFailure`、Codex は `PostToolUse`）でイベントを振り分け、入力イベント名に合わせた `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` JSON で返します。
 - `agy` は Antigravity の camelCase 入力（`hookEventName`：`SessionStart`・`PreInvocation`・`PreToolUse`・`PostToolUse`、`conversationId`・`rootConversationId`・`cwd`・`transcriptPath`・`lastUserInput`・`invocationNum`・`toolCall: {name, args}`・`result`）を解釈し、`PreToolUse`・`PostToolUse` の警告を次回 `PreInvocation` 用にキュー保存して `transcriptPath` の `CHECKPOINT` から圧縮を検出し、`{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` JSON で返します。
 - `start`：`cwd`、`source` または `reason`（`compact` のとき保存済み発言を復元）、`session_id`（未指定時は `cwd` のハッシュを使用）。
 - `prompt`：`cwd`、`session_id`、`prompt`（または `user_prompt`・`message`・`lastUserInput`）。
 - `pretool`：`cwd`、`tool_name`（明示された非編集ツールは無視）、`tool_input.{file_path|path|target_file|TargetFile|Path|FilePath|notebook_path|AbsolutePath}`、または `apply_patch` のファイル見出し（`*** Update File:`・`*** Add File:`・`*** Delete File:`・`*** Move to:`）。
-- `posttool`：`cwd`、`error`・`stderr`・`tool_response.{exit_code,is_error,error,stderr,output,stdout}`（または `result`）。
+- `posttool`：`cwd`、`error`・`stderr`・`tool_response`（文字列または `{exit_code,is_error,error,stderr,output,stdout}`、`result` も対応）。
 
 ## 4. 設定ファイルと環境変数
 

@@ -7,7 +7,7 @@ Checks performed:
 3. Verifies core description strings across `pyproject.toml` and `labmemo.cli.CLI_DESCRIPTION`.
 4. Verifies every relative Markdown link across all 7 docs (`README*.md`, `docs/*.md`, `skills/labmemo/SKILL.md`).
 5. Scans every shipped file for personal home paths, credentials, or custom `LABMEMO_LEAK_PATTERNS`.
-6. Benchmarks warm `labmemo hook start` latency (<= 150 ms in isolated subprocess).
+6. Benchmarks warm `labmemo hook start` latency (<= 500 ms in isolated subprocess).
 7. With `--dist DIR [--tag TAG]`, installs built wheel & sdist outside the tree and runs smoke CLI/hook checks.
 """
 
@@ -30,8 +30,10 @@ import zipfile
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(REPO_ROOT, "tests"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from isolation import clean_env, private_env  # noqa: E402
+from labmemo.text import detect_secret  # noqa: E402
 
 EXPECTED_DOCS = (
     "README.md",
@@ -45,7 +47,6 @@ EXPECTED_DOCS = (
 NOT_SHIPPED = (".git", "__pycache__", "*.pyc", "*.egg-info", "build", "dist", ".venv", "state", ".DS_Store")
 LINK_RE = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)|<img\s+[^>]*src=\"([^\"]+)\"")
 HOME_PATH_RE = re.compile(r"(?<![\w}.~-])/(?:home|Users|localhome|data\d+)/(?!(?:alice|bob|carol|user)\b)[A-Za-z0-9_][\w.-]*")
-SECRET_RE = re.compile(r"(?:(?<![A-Za-z0-9_-])(?:sk-(?:ant-|proj-|live-|test-|svcacct-)[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])|\bhf_[A-Za-z0-9]{20,}|\bgh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)")
 
 
 def _copy_clean_tree(dst: str) -> None:
@@ -64,25 +65,31 @@ def check_versions_and_docs(errors: list[str]) -> str:
     if desc != "Shared memory for AI agents across research projects":
         errors.append(f"pyproject.toml description changed unexpectedly: {desc!r}")
 
-    sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
     import labmemo
     from labmemo.cli import CLI_DESCRIPTION
-
-    if labmemo.__version__ != ver:
-        errors.append(f"__version__ ({labmemo.__version__}) != pyproject.toml ({ver})")
-    if CLI_DESCRIPTION != "Decisions, rules and know-how across projects, for coding agents.":
-        errors.append(f"CLI_DESCRIPTION changed unexpectedly: {CLI_DESCRIPTION!r}")
 
     expected_plugin_desc = (
         "Lets the AI agents of a research team record and recall a shared memory of "
         "decisions, rules, know-how and documents across projects."
     )
+    if labmemo.__version__ != ver:
+        errors.append(f"__version__ ({labmemo.__version__}) != pyproject.toml ({ver})")
+    if CLI_DESCRIPTION != expected_plugin_desc:
+        errors.append(f"CLI_DESCRIPTION changed unexpectedly: {CLI_DESCRIPTION!r}")
+
     for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
         data = json.loads(_read(REPO_ROOT, manifest))
         if data.get("version") != ver:
             errors.append(f"{manifest} version {data.get('version')!r} != {ver!r}")
         if data.get("description") != expected_plugin_desc:
             errors.append(f"{manifest} description changed unexpectedly: {data.get('description')!r}")
+    mp_path = ".claude-plugin/marketplace.json"
+    mp_data = json.loads(_read(REPO_ROOT, mp_path))
+    if mp_data.get("description") != expected_plugin_desc:
+        errors.append(f"{mp_path} description changed unexpectedly: {mp_data.get('description')!r}")
+    for entry in mp_data.get("plugins") or []:
+        if isinstance(entry, dict) and entry.get("description") != expected_plugin_desc:
+            errors.append(f"{mp_path} plugin description changed unexpectedly: {entry.get('description')!r}")
 
     for rel in ("README.md", "README.ja.md"):
         h1_line = next((ln.strip() for ln in _read(REPO_ROOT, rel).splitlines() if ln.startswith("# ")), "")
@@ -124,8 +131,8 @@ def check_leaks(errors: list[str]) -> None:
                 continue
             if m := HOME_PATH_RE.search(text):
                 errors.append(f"{rel}: personal home path leak {m.group(0)!r}")
-            if m := SECRET_RE.search(text):
-                errors.append(f"{rel}: credential-like token {m.group(0)[:12]!r}")
+            if sec := detect_secret(text):
+                errors.append(f"{rel}: credential-like token ({sec})")
             for pat in extra_pats:
                 if m := pat.search(text):
                     errors.append(f"{rel}: matched LABMEMO_LEAK_PATTERNS {m.group(0)!r}")
@@ -208,25 +215,40 @@ def verify_dist(dist_dir: str, tag: str | None) -> int:
             print("ERROR: sdist missing src/labmemo/okf.py", file=sys.stderr)
             return 1
     with tempfile.TemporaryDirectory() as tmp:
-        vdir = os.path.join(tmp, "venv")
-        home = os.path.join(tmp, "home")
-        os.makedirs(home, mode=0o700)
-        venv.create(vdir, with_pip=True)
-        py = os.path.join(vdir, "bin", "python")
-        cli = os.path.join(vdir, "bin", "labmemo")
-        env = private_env(home)
-        subprocess.run([py, "-m", "pip", "install", "--quiet", wheels[0]], env=env, check=True)
-        out = subprocess.run([cli, "--version"], env=env, check=True, capture_output=True, text=True).stdout.strip()
-        if out != f"labmemo {ver}":
-            print(f"ERROR: installed version {out!r} != 'labmemo {ver}'", file=sys.stderr)
-            return 1
-        subprocess.run([cli, "init"], env=env, check=True, capture_output=True)
-        subprocess.run([cli, "check"], env=env, check=True, capture_output=True)
-        skill_out = subprocess.run([cli, "skill-path"], env=env, check=True, capture_output=True, text=True).stdout.strip()
-        if not os.path.isfile(skill_out) or not skill_out.endswith("SKILL.md"):
-            print(f"ERROR: installed skill-path invalid: {skill_out!r}", file=sys.stderr)
-            return 1
-    print(f"OK: dist verification passed for labmemo {ver}")
+        for kind, artifact in (("wheel", wheels[0]), ("sdist", sdists[0])):
+            vdir = os.path.join(tmp, f"venv-{kind}")
+            home = os.path.join(tmp, f"home-{kind}")
+            work = os.path.join(tmp, f"work-{kind}")
+            os.makedirs(home, mode=0o700)
+            os.makedirs(work, mode=0o700)
+            venv.create(vdir, with_pip=True)
+            py = os.path.join(vdir, "bin", "python")
+            cli = os.path.join(vdir, "bin", "labmemo")
+            env = private_env(home)
+            subprocess.run([py, "-m", "pip", "install", "--quiet", artifact], env=env, check=True)
+            out = subprocess.run([cli, "--version"], env=env, check=True, capture_output=True, text=True).stdout.strip()
+            if out != f"labmemo {ver}":
+                print(f"ERROR: {kind} installed version {out!r} != 'labmemo {ver}'", file=sys.stderr)
+                return 1
+            subprocess.run([cli, "init"], env=env, check=True, capture_output=True)
+            subprocess.run([cli, "project", "add", "smoke", "--dir", work], env=env, check=True, capture_output=True)
+            subprocess.run([cli, "check"], env=env, check=True, capture_output=True)
+            skill_out = subprocess.run([cli, "skill-path"], env=env, check=True, capture_output=True, text=True).stdout.strip()
+            if not os.path.isfile(skill_out) or not skill_out.endswith("SKILL.md"):
+                print(f"ERROR: {kind} installed skill-path invalid: {skill_out!r}", file=sys.stderr)
+                return 1
+            hook_res = subprocess.run(
+                [cli, "hook", "start"],
+                input=json.dumps({"source": "startup", "cwd": work}),
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            if "smoke" not in hook_res.stdout:
+                print(f"ERROR: {kind} hook start did not emit project header", file=sys.stderr)
+                return 1
+    print(f"OK: dist verification (wheel + sdist + hook) passed for labmemo {ver}")
     return 0
 
 

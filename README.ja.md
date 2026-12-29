@@ -16,7 +16,7 @@
 
 AI エージェントを用いた自動研究をはじめとする研究活動では、進行に伴って生じた決定・試行・結果・失敗や、作成した資料を記録しておき、必要な場面で呼び出せることが欠かせません。しかし通常の運用では、こうした記録が会話やプロジェクトごとに散らばり、別のセッションや別テーマ、チームメンバーへ引き継がれません。
 
-`labmemo` は、実際の研究で AI エージェントを使いやすくするために約 2 年かけて磨き上げてきたコンテキスト管理のフレームワークを、Google Cloud の [Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) に沿ったプレーン Markdown のバンドル（フォルダ）と skill にまとめたものです。特定のアプリに閉じ込められず、人間も普段のエディタや Obsidian、Git でそのまま閲覧・共有できます。
+`labmemo` は、こうした記録と想起のフレームワークを、Google Cloud の [Open Knowledge Format（OKF v0.3）](https://github.com/open-knowledge-format/open-knowledge-format) に沿ったプレーン Markdown のバンドル（フォルダ）と skill にまとめたものです。特定のアプリに閉じ込められず、人間も普段のエディタや Obsidian、Git でそのまま閲覧・共有できます。
 
 ### 1. プロジェクト横断の文脈管理
 

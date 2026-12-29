@@ -83,15 +83,15 @@ Labmemo extension keys (6 optional keys, plus `x-labmemo-retracted-reason` added
 | `start` (`compact`) | Active or previously surfaced project context(s) + recent redacted pre-compaction user prompts from local state (<= 1,600) | `4,000` |
 | `prompt` | Normally `0` chars (silently logs redacted prompt to local state dir; each stored prompt is capped at `500` chars, keeping the latest `40` turns). Emits a project's overview, open conflicts (if any), constraints, and directory index once per project per session on first mention of its name or alias | `0` / `2,200` |
 | `pretool` | Up to 3 matching incident rules for edited `file_path` / `path` / `apply_patch` targets, emitted at most once per incident per session (no shell parsing, never blocks) | `500` |
-| `posttool` | Up to 2 matching incident rules on tool error output (Claude Code `PostToolUseFailure` and Antigravity `PostToolUse`) | `400` |
+| `posttool` | Up to 2 matching incident rules on tool error output (Claude Code `PostToolUseFailure`, Codex CLI `PostToolUse` on `Bash`, and Antigravity `PostToolUse`) | `400` |
 
 Hook stdin JSON fields and client output formats:
-- `claude` and `codex` dispatch by `hook_event_name` or `event` (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, and `PostToolUseFailure` for Claude) and output `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` JSON.
+- `claude` and `codex` dispatch by `hook_event_name` or `event` (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUseFailure` for Claude, and `PostToolUse` for Codex) and output `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` JSON matching the incoming event name.
 - `agy` reads camelCase Antigravity payloads (`hookEventName`: `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`; `conversationId`, `rootConversationId`, `cwd`, `transcriptPath`, `lastUserInput`, `invocationNum`, `toolCall: {name, args}`, `result`), queues `PreToolUse` / `PostToolUse` warnings for the next `PreInvocation`, detects `CHECKPOINT` compaction in `transcriptPath`, and emits `{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` JSON.
 - `start`: `cwd`, `source` or `reason` (`compact` restores saved prompts), `session_id` (falls back to a hash of `cwd`).
 - `prompt`: `cwd`, `session_id`, and `prompt` (or `user_prompt` / `message` / `lastUserInput`).
 - `pretool`: `cwd`, `tool_name` (non-edit tools are ignored when specified), `tool_input.{file_path|path|target_file|TargetFile|Path|FilePath|notebook_path|AbsolutePath}`, or `apply_patch` file headers (`*** Update File:` / `*** Add File:` / `*** Delete File:` / `*** Move to:`).
-- `posttool`: `cwd` and `error` / `stderr` / `tool_response.{exit_code,is_error,error,stderr,output,stdout}` (or `result`).
+- `posttool`: `cwd` and `error` / `stderr` / `tool_response` (string or `{exit_code,is_error,error,stderr,output,stdout}`; also `result`).
 
 ## 4. Configuration and environment variables
 

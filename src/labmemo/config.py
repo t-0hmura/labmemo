@@ -15,6 +15,7 @@ import shutil
 import socket
 import stat
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -23,7 +24,15 @@ from typing import Any, Iterator
 RESERVED_PROJECT_NAMES = frozenset({"common", "shared", "root", "-", ".", ".."})
 DEFAULT_LOCK_TIMEOUT = 30.0
 DEFAULT_LOCK_STALE_SECONDS = 300.0
-_HELD_LOCKS: dict[Path, int] = {}
+_HELD_LOCKS_LOCAL = threading.local()
+
+
+def _held_locks() -> dict[Path, int]:
+    held = getattr(_HELD_LOCKS_LOCAL, "held", None)
+    if held is None:
+        held = {}
+        _HELD_LOCKS_LOCAL.held = held
+    return held
 
 
 class ConfigError(RuntimeError):
@@ -170,6 +179,26 @@ def is_safe_bundle_path(path: Path, bundle_root: Path) -> bool:
         return False
 
 
+def ensure_safe_bundle_path(path: Path, bundle_root: Path, *, label: str = "path") -> Path:
+    """Validate that path (and every existing intermediate component) resolves inside bundle_root."""
+    root_res = bundle_root.resolve()
+    if not is_safe_bundle_path(path, root_res):
+        raise ConfigError(f"Refused to access {label} outside bundle root: {path}")
+    try:
+        rel_parts = path.relative_to(bundle_root).parts
+    except ValueError:
+        try:
+            rel_parts = path.resolve().relative_to(root_res).parts
+        except ValueError as exc:
+            raise ConfigError(f"Refused to access {label} outside bundle root: {path}") from exc
+    cur = bundle_root
+    for part in rel_parts:
+        cur = cur / part
+        if cur.is_symlink() and not is_safe_bundle_path(cur, root_res):
+            raise ConfigError(f"Refused to traverse symlink outside bundle root ({label}): {cur}")
+    return path
+
+
 def is_okf_bundle(directory: Path) -> bool:
     idx = directory / "index.md"
     if not idx.is_file():
@@ -238,6 +267,19 @@ def default_user(raw: str = "") -> str:
         return "user"
 
 
+def _unique_bundle_name(base: str, seen_names: set[str]) -> str:
+    clean = (base or "bundle").strip() or "bundle"
+    if clean.lower() not in seen_names:
+        seen_names.add(clean.lower())
+        return clean
+    i = 2
+    while f"{clean}-{i}".lower() in seen_names:
+        i += 1
+    cand = f"{clean}-{i}"
+    seen_names.add(cand.lower())
+    return cand
+
+
 def load_config(config_path: str | Path | None = None, cwd: str | Path | None = None) -> LabmemoConfig:
     cfg_path = Path(expand(str(config_path))).resolve() if config_path else default_config_path()
     data: dict[str, Any] = {}
@@ -252,6 +294,7 @@ def load_config(config_path: str | Path | None = None, cwd: str | Path | None = 
 
     bundles: list[BundleConfig] = []
     seen_paths: set[Path] = set()
+    seen_names: set[str] = set()
     discovered_paths: set[Path] = set()
     raw_bundles = data.get("bundles", [])
     if not isinstance(raw_bundles, list):
@@ -260,7 +303,10 @@ def load_config(config_path: str | Path | None = None, cwd: str | Path | None = 
         if not isinstance(entry, dict) or not entry.get("path"):
             continue
         bpath = Path(expand(str(entry["path"]))).resolve()
-        name = str(entry.get("name") or bpath.name.lstrip(".") or "bundle").strip()
+        if bpath in seen_paths:
+            continue
+        raw_name = str(entry.get("name") or bpath.name.lstrip(".") or "bundle").strip()
+        name = _unique_bundle_name(raw_name, seen_names)
         bundles.append(BundleConfig(name=name, path=bpath, readonly=bool(entry.get("readonly", False))))
         seen_paths.add(bpath)
 
@@ -268,13 +314,15 @@ def load_config(config_path: str | Path | None = None, cwd: str | Path | None = 
     if cwd:
         auto = discover_bundle(Path(expand(str(cwd))).resolve())
         if auto and auto.path not in seen_paths:
-            bundles.insert(0, auto)
+            auto_name = _unique_bundle_name(auto.name, seen_names)
+            bundles.insert(0, BundleConfig(name=auto_name, path=auto.path, readonly=auto.readonly))
             seen_paths.add(auto.path)
             discovered_paths.add(auto.path)
     def_dir = default_bundle_dir()
     if def_dir not in seen_paths and is_okf_bundle(def_dir):
         if not bundles or os.environ.get("LABMEMO_HOME") or os.environ.get("LABMEMO_BUNDLE"):
-            bundles.insert(0, BundleConfig(name="personal", path=def_dir))
+            def_name = _unique_bundle_name("personal", seen_names)
+            bundles.insert(0, BundleConfig(name=def_name, path=def_dir))
             seen_paths.add(def_dir)
             discovered_paths.add(def_dir)
 
@@ -455,41 +503,91 @@ def _write_lock_owner(lock_dir: Path, payload: dict[str, Any]) -> None:
         raise
 
 
-def _is_stale_lock_dir(lock_dir: Path, *, my_host: str, stale_seconds: float) -> tuple[bool, str]:
+def _lock_snapshot(lock_dir: Path) -> tuple[int, int, str] | None:
+    try:
+        st = lock_dir.stat()
+    except OSError:
+        return None
+    owner = _read_lock_owner(lock_dir)
+    token = str(owner.get("token") or "") if owner is not None else ""
+    return (st.st_ino, st.st_mtime_ns, token)
+
+
+def _is_stale_lock_dir(
+    lock_dir: Path, *, my_host: str, stale_seconds: float
+) -> tuple[bool, str, tuple[int, int, str] | None]:
     try:
         st = lock_dir.stat()
     except FileNotFoundError:
-        return False, "released"
+        return False, "released", None
     except OSError as exc:
-        return False, f"stat error: {exc}"
+        return False, f"stat error: {exc}", None
     age = max(0.0, time.time() - st.st_mtime)
     owner = _read_lock_owner(lock_dir)
+    token = str(owner.get("token") or "") if owner is not None else ""
+    snap = (st.st_ino, st.st_mtime_ns, token)
     if owner is not None:
         host = str(owner.get("host") or "")
         pid = owner.get("pid")
         desc = f"host={host or '?'} pid={pid} age={age:.1f}s"
         if host and host == my_host and isinstance(pid, int):
             if _pid_alive(pid):
-                return False, desc
+                return False, desc, snap
             if age >= min(1.0, stale_seconds):
-                return True, f"dead owner ({desc})"
-            return False, desc
+                return True, f"dead owner ({desc})", snap
+            return False, desc, snap
         if age >= stale_seconds:
-            return True, f"expired owner ({desc})"
-        return False, desc
+            return True, f"expired owner ({desc})", snap
+        return False, desc, snap
     if age >= min(5.0, stale_seconds):
-        return True, f"incomplete lock dir age={age:.1f}s"
-    return False, f"initializing lock dir age={age:.1f}s"
+        return True, f"incomplete lock dir age={age:.1f}s", snap
+    return False, f"initializing lock dir age={age:.1f}s", snap
 
 
-def _reap_lock_dir(lock_dir: Path) -> bool:
-    reap_path = lock_dir.parent / f".tmp-lock-reap-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+def _reap_lock_dir(
+    lock_dir: Path,
+    expected_snapshot: tuple[int, int, str] | None = None,
+    *,
+    my_host: str = "",
+    stale_seconds: float = DEFAULT_LOCK_STALE_SECONDS,
+) -> bool:
+    """Safely reap a stale lock directory using a short reap guard and re-verification."""
+    if expected_snapshot is None:
+        reap_path = lock_dir.parent / f".tmp-lock-reap-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        try:
+            os.rename(lock_dir, reap_path)
+        except OSError:
+            return False
+        shutil.rmtree(reap_path, ignore_errors=True)
+        return True
+
+    reap_guard = lock_dir.parent / f".{lock_dir.name.lstrip('.')}.reap.d"
     try:
-        os.rename(lock_dir, reap_path)
+        os.mkdir(reap_guard)
+    except FileExistsError:
+        with contextlib.suppress(OSError):
+            if time.time() - reap_guard.stat().st_mtime >= 10.0:
+                stale_guard = lock_dir.parent / f".tmp-reap-guard-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+                os.rename(reap_guard, stale_guard)
+                shutil.rmtree(stale_guard, ignore_errors=True)
+        return False
     except OSError:
         return False
-    shutil.rmtree(reap_path, ignore_errors=True)
-    return True
+
+    try:
+        stale_now, _, current_snap = _is_stale_lock_dir(lock_dir, my_host=my_host, stale_seconds=stale_seconds)
+        if not stale_now or current_snap != expected_snapshot:
+            return False
+        reap_path = lock_dir.parent / f".tmp-lock-reap-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        try:
+            os.rename(lock_dir, reap_path)
+        except OSError:
+            return False
+        shutil.rmtree(reap_path, ignore_errors=True)
+        return True
+    finally:
+        with contextlib.suppress(OSError):
+            reap_guard.rmdir()
 
 
 def _release_lock_dir(lock_dir: Path, token: str) -> None:
@@ -508,20 +606,23 @@ def _release_lock_dir(lock_dir: Path, token: str) -> None:
 
 
 @contextlib.contextmanager
-def locked_bundle(
-    bundle_root: Path,
+def _locked_dir(
+    lock_dir: Path,
     *,
+    lock_key: Path,
+    fallback_prefix: str = "bundle-lock",
     timeout: float | None = None,
     stale_seconds: float | None = None,
+    private_dir: bool = False,
 ) -> Iterator[None]:
-    """Acquire an NFS-safe atomic mkdir lock with bounded wait and stale-lock recovery."""
-    key = bundle_root.resolve()
-    if _HELD_LOCKS.get(key, 0) > 0:
-        _HELD_LOCKS[key] += 1
+    """Acquire an NFS-safe atomic mkdir lock with bounded wait and race-safe stale-lock recovery."""
+    held = _held_locks()
+    if held.get(lock_key, 0) > 0:
+        held[lock_key] += 1
         try:
             yield
         finally:
-            _HELD_LOCKS[key] -= 1
+            held[lock_key] -= 1
         return
 
     eff_timeout = _env_float("LABMEMO_LOCK_TIMEOUT", DEFAULT_LOCK_TIMEOUT) if timeout is None else max(0.0, timeout)
@@ -530,8 +631,10 @@ def locked_bundle(
         if stale_seconds is None
         else max(0.05, stale_seconds)
     )
-    bundle_root.mkdir(parents=True, exist_ok=True)
-    lock_dir = bundle_root / ".labmemo.lock.d"
+    if private_dir:
+        ensure_private_dir(lock_dir.parent)
+    else:
+        lock_dir.parent.mkdir(parents=True, exist_ok=True)
     my_host = socket.gethostname()
     token = uuid.uuid4().hex
     deadline = time.monotonic() + eff_timeout
@@ -543,7 +646,7 @@ def locked_bundle(
         try:
             os.mkdir(lock_dir)
             with contextlib.suppress(OSError):
-                os.chmod(lock_dir, _default_dir_mode())
+                os.chmod(lock_dir, 0o700 if private_dir else _default_dir_mode())
             _write_lock_owner(
                 lock_dir,
                 {"host": my_host, "pid": os.getpid(), "token": token, "acquired_at": time.time()},
@@ -554,24 +657,65 @@ def locked_bundle(
                 raise
             used_fallback = True
             fallback_dir = ensure_private_dir(default_cache_dir())
-            digest = hashlib.sha256(str(key).encode("utf-8")).hexdigest()[:12]
-            lock_dir = fallback_dir / f"bundle-lock-{digest}.lock.d"
+            digest = hashlib.sha256(str(lock_key).encode("utf-8")).hexdigest()[:12]
+            lock_dir = fallback_dir / f"{fallback_prefix}-{digest}.lock.d"
             continue
         except FileExistsError:
-            stale, last_holder = _is_stale_lock_dir(lock_dir, my_host=my_host, stale_seconds=eff_stale)
-            if stale and _reap_lock_dir(lock_dir):
+            stale, last_holder, snap = _is_stale_lock_dir(lock_dir, my_host=my_host, stale_seconds=eff_stale)
+            if stale and _reap_lock_dir(lock_dir, snap, my_host=my_host, stale_seconds=eff_stale):
                 continue
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise ConfigError(
-                    f"Timed out after {eff_timeout:.1f}s waiting for bundle lock {lock_dir} ({last_holder})"
+                    f"Timed out after {eff_timeout:.1f}s waiting for lock {lock_dir} ({last_holder})"
                 )
             time.sleep(min(delay, remaining) * (0.8 + 0.4 * random.random()))
             delay = min(delay * 1.5, 0.2)
 
-    _HELD_LOCKS[key] = 1
+    held[lock_key] = 1
     try:
         yield
     finally:
-        _HELD_LOCKS.pop(key, None)
+        held.pop(lock_key, None)
         _release_lock_dir(lock_dir, token)
+
+
+@contextlib.contextmanager
+def locked_bundle(
+    bundle_root: Path,
+    *,
+    timeout: float | None = None,
+    stale_seconds: float | None = None,
+) -> Iterator[None]:
+    """Acquire an NFS-safe atomic mkdir lock with bounded wait and stale-lock recovery."""
+    key = bundle_root.resolve()
+    with _locked_dir(
+        bundle_root / ".labmemo.lock.d",
+        lock_key=key,
+        fallback_prefix="bundle-lock",
+        timeout=timeout,
+        stale_seconds=stale_seconds,
+        private_dir=False,
+    ):
+        yield
+
+
+@contextlib.contextmanager
+def locked_config(
+    config_path: str | Path | None = None,
+    *,
+    timeout: float | None = None,
+    stale_seconds: float | None = None,
+) -> Iterator[None]:
+    """Serialize read-modify-write updates to config.json across concurrent sessions."""
+    cfg_path = Path(expand(str(config_path))).resolve() if config_path else default_config_path().resolve()
+    lock_dir = cfg_path.parent / f".{cfg_path.name}.lock.d"
+    with _locked_dir(
+        lock_dir,
+        lock_key=lock_dir,
+        fallback_prefix="config-lock",
+        timeout=timeout,
+        stale_seconds=stale_seconds,
+        private_dir=True,
+    ):
+        yield

@@ -12,7 +12,15 @@ from typing import Any
 
 import yaml
 
-from .config import ConfigError, atomic_write, is_safe_bundle_path, is_within, locked_bundle, validate_project_name
+from .config import (
+    ConfigError,
+    atomic_write,
+    ensure_safe_bundle_path,
+    is_safe_bundle_path,
+    is_within,
+    locked_bundle,
+    validate_project_name,
+)
 from .text import detect_secret, shelf_topic_slug, slugify, split_lines
 
 OKF_VERSION = "0.3"
@@ -473,12 +481,16 @@ def format_conflict_body(
     return "\n\n".join(parts)
 
 
-def init_bundle(bundle_root: Path, *, title: str = "", description: str = "", language: str = "en") -> Path:
+def init_bundle(
+    bundle_root: Path, *, title: str = "", description: str = "", language: str = "en", reindex: bool = True
+) -> Path:
     bundle_root = bundle_root.resolve()
     with locked_bundle(bundle_root):
         for folder in BUNDLE_FOLDERS:
-            (bundle_root / folder).mkdir(parents=True, exist_ok=True)
-        idx_path = bundle_root / "index.md"
+            fdir = bundle_root / folder
+            ensure_safe_bundle_path(fdir, bundle_root, label="bundle folder")
+            fdir.mkdir(parents=True, exist_ok=True)
+        idx_path = ensure_safe_bundle_path(bundle_root / "index.md", bundle_root, label="root index")
         is_ja = language.startswith("ja")
         if not idx_path.exists():
             label = title or bundle_root.name.lstrip(".") or "labmemo"
@@ -502,16 +514,17 @@ def init_bundle(bundle_root: Path, *, title: str = "", description: str = "", la
                 "* [Shared Incidents](incidents/index.md) - 0 active\n* [Bookshelf](bookshelf/index.md) - 0 items\n* [Update Log](log.md)\n"
             )
             atomic_write(idx_path, dump_frontmatter(fm, body))
-        log_path = bundle_root / "log.md"
+        log_path = ensure_safe_bundle_path(bundle_root / "log.md", bundle_root, label="root log")
         if not log_path.exists():
             atomic_write(log_path, f"# Update Log\n\n## {local_today()}\n* **Creation**: Initialized OKF v0.3 bundle.\n")
-        gi_path = bundle_root / ".gitignore"
+        gi_path = ensure_safe_bundle_path(bundle_root / ".gitignore", bundle_root, label=".gitignore")
         if not gi_path.exists():
-            atomic_write(gi_path, ".labmemo.lock\n.labmemo.lock.d/\n.tmp-*\n.obsidian/\n")
-        ga_path = bundle_root / ".gitattributes"
+            atomic_write(gi_path, ".labmemo.lock\n.labmemo.lock.d/\n.labmemo.lock.d.reap.d/\n.tmp-*\n.obsidian/\n")
+        ga_path = ensure_safe_bundle_path(bundle_root / ".gitattributes", bundle_root, label=".gitattributes")
         if not ga_path.exists():
             atomic_write(ga_path, "log.md merge=union\n**/log.md merge=union\n")
-        regenerate_indexes(bundle_root, language=language)
+        if reindex:
+            regenerate_indexes(bundle_root, language=language)
     return bundle_root
 
 
@@ -522,15 +535,19 @@ def init_project(
     purpose: str = "",
     repo_link: str = "",
     language: str = "en",
+    reindex: bool = True,
 ) -> Path:
     project = validate_project_name(project)
     pdir = bundle_root / "projects" / project
     eff_lang = detect_bundle_language(bundle_root, fallback=language)
     with locked_bundle(bundle_root):
+        ensure_safe_bundle_path(pdir, bundle_root, label="project dir")
         for folder in PROJECT_FOLDERS:
-            (pdir / folder).mkdir(parents=True, exist_ok=True)
+            fdir = pdir / folder
+            ensure_safe_bundle_path(fdir, bundle_root, label="project folder")
+            fdir.mkdir(parents=True, exist_ok=True)
         is_ja = eff_lang.startswith("ja")
-        idx = pdir / "index.md"
+        idx = ensure_safe_bundle_path(pdir / "index.md", bundle_root, label="project index")
         if not idx.exists():
             if is_ja:
                 body = (
@@ -551,7 +568,7 @@ def init_project(
                     "## Contents\n\n* [Constraints](rules/constraints.md)\n* [Decisions](decisions/index.md)\n* [Incidents](incidents/index.md)\n* [Update Log](log.md)\n"
                 )
             atomic_write(idx, body)
-        constraints_path = pdir / "rules" / "constraints.md"
+        constraints_path = ensure_safe_bundle_path(pdir / "rules" / "constraints.md", bundle_root, label="constraints")
         if not constraints_path.exists():
             now_iso = utc_now_iso()
             fm = {
@@ -566,10 +583,11 @@ def init_project(
                 "generated": {"by": "agent/labmemo", "at": now_iso},
             }
             atomic_write(constraints_path, dump_frontmatter(fm, ""))
-        log_path = pdir / "log.md"
+        log_path = ensure_safe_bundle_path(pdir / "log.md", bundle_root, label="project log")
         if not log_path.exists():
             atomic_write(log_path, f"# {project} Update Log\n\n## {local_today()}\n* **Creation**: Registered project `{project}`.\n")
-        regenerate_indexes(bundle_root, language=eff_lang)
+        if reindex:
+            regenerate_indexes(bundle_root, language=eff_lang)
     return pdir
 
 
@@ -618,14 +636,16 @@ def append_rule(
     bullet = f"- {prefix}{clean_text}（{day}{q_part}）" if is_ja else f"- {prefix}{clean_text} ({day}{q_part})"
 
     with locked_bundle(bundle_root):
+        ensure_safe_bundle_path(target, bundle_root, label="rule")
+        log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
+        ensure_safe_bundle_path(log_target, bundle_root, label="log")
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not is_safe_bundle_path(target, bundle_root):
-            raise ConfigError(f"Refused to write rule outside bundle root: {target}")
-        if target.is_file():
-            raw = target.read_text(encoding="utf-8")
-            fm, body, err = split_frontmatter(raw)
+        prev_exists = target.is_file()
+        prev_raw = target.read_text(encoding="utf-8") if prev_exists else ""
+        if prev_exists:
+            fm, body, err = split_frontmatter(prev_raw)
             if err or fm is None:
-                fm, body = {"type": "Rule", "title": target.stem, "status": "stable"}, raw
+                fm, body = {"type": "Rule", "title": target.stem, "status": "stable"}, prev_raw
             elif str(fm.get("status") or "stable").lower() == "deprecated":
                 raise ConfigError(f"Refused to append to deprecated rule file: {target}")
         else:
@@ -644,17 +664,40 @@ def append_rule(
                 "status": "stable",
             }
             body = ""
-        fm["generated"] = {"by": actor, "at": now_iso}
-        if verified_by:
-            fm["verified"] = _append_verified(fm.get("verified"), verified_by, now_iso)
         lines = split_lines(body)
-        if bullet not in lines:
+        added = bullet not in lines
+        if added:
             lines.append(bullet)
-        atomic_write(target, dump_frontmatter(fm, "\n".join(lines)))
-        regenerate_indexes(bundle_root, language=eff_lang)
+        eff_now_iso = now_iso
+        if added or not prev_exists:
+            verified_times = [
+                vat
+                for ev in _as_verified_list(fm.get("verified"))
+                if (vat := parse_timestamp(ev.get("at"))) is not None
+            ]
+            gen_dt = parse_timestamp(eff_now_iso)
+            if verified_times and gen_dt is not None:
+                max_vat = max(verified_times)
+                if gen_dt <= max_vat:
+                    eff_now_iso = (max_vat + dt.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fm["generated"] = {"by": actor, "at": eff_now_iso}
+        if verified_by:
+            fm["verified"] = _append_verified(fm.get("verified"), verified_by, eff_now_iso)
         rel = target.relative_to(bundle_root).as_posix()
-        log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
-        append_log(log_target, bundle_root, "Rule", f"[{clean_label or clean_text[:40]}](/{rel})", date_str=day)
+        log_msg = f"[{clean_label or clean_text[:40]}](/{rel})"
+        if sec := detect_secret(log_msg):
+            raise ConfigError(f"Refused to store potential secret ({sec})")
+        atomic_write(target, dump_frontmatter(fm, "\n".join(lines)))
+        try:
+            regenerate_indexes(bundle_root, language=eff_lang)
+            append_log(log_target, bundle_root, "Rule", log_msg, date_str=day)
+        except Exception:
+            with contextlib.suppress(OSError):
+                if prev_exists:
+                    atomic_write(target, prev_raw)
+                else:
+                    target.unlink(missing_ok=True)
+            raise
     return target
 
 
@@ -888,6 +931,15 @@ def normalize_depends(bundle_root: Path, depends: list[str] | None, *, project: 
     return list(dict.fromkeys(out))
 
 
+def _ensure_concept_in_scope(bundle_root: Path, path: Path, project: str) -> None:
+    rel = path.relative_to(bundle_root).as_posix()
+    actual_proj = infer_project_from_rel(rel)
+    if project and actual_proj.lower() != project.lower():
+        raise ConfigError(f"Concept {rel!r} does not belong to project {project!r}")
+    if not project and actual_proj:
+        raise ConfigError(f"Concept {rel!r} belongs to project {actual_proj!r}, not shared scope")
+
+
 def write_concept(
     bundle_root: Path,
     *,
@@ -966,31 +1018,51 @@ def write_concept(
         old_path: Path | None = None
         old_fm: dict[str, Any] | None = None
         old_body = ""
+        old_raw_backup: str | None = None
         if supersedes:
             old_path = resolve_target_concept(bundle_root, supersedes, project=project)
-            old_fm, old_body, err = split_frontmatter(old_path.read_text(encoding="utf-8"))
+            _ensure_concept_in_scope(bundle_root, old_path, project)
+            old_raw_backup = old_path.read_text(encoding="utf-8")
+            old_fm, old_body, err = split_frontmatter(old_raw_backup)
             if err or not old_fm:
                 raise ConfigError(f"Cannot supersede malformed concept {old_path}: {err}")
             if old_fm.get("superseded_by"):
                 raise ConfigError(
                     f"Concept {old_path.relative_to(bundle_root).as_posix()!r} is already superseded by {old_fm['superseded_by']!r}"
                 )
+        ensure_safe_bundle_path(target_dir, bundle_root, label="target directory")
+        log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
+        ensure_safe_bundle_path(log_target, bundle_root, label="log")
         target_dir.mkdir(parents=True, exist_ok=True)
         raw_topic = topic.strip()
-        if raw_topic and target_dir.name != raw_topic.lower() and not (target_dir / "index.md").exists():
-            atomic_write(target_dir / "index.md", f"# {raw_topic}\n")
+        topic_idx = target_dir / "index.md"
+        if raw_topic and target_dir.name != raw_topic.lower() and not topic_idx.exists():
+            ensure_safe_bundle_path(topic_idx, bundle_root, label="topic index")
+            atomic_write(topic_idx, f"# {raw_topic}\n")
         out_path = _unique_path(target_dir, file_slug)
-        if not is_safe_bundle_path(out_path, bundle_root):
-            raise ConfigError(f"Refused to write concept outside bundle root: {out_path}")
-        atomic_write(out_path, dump_frontmatter(fm, body))
-        if old_path is not None and old_fm is not None:
-            old_fm["status"] = "deprecated"
-            old_fm["superseded_by"] = "/" + out_path.relative_to(bundle_root).as_posix()
-            atomic_write(old_path, dump_frontmatter(old_fm, old_body))
-        regenerate_indexes(bundle_root, language=eff_lang)
+        ensure_safe_bundle_path(out_path, bundle_root, label="concept")
         rel_new = out_path.relative_to(bundle_root).as_posix()
-        log_target = (bundle_root / "projects" / project / "log.md") if project else (bundle_root / "log.md")
-        append_log(log_target, bundle_root, concept_type, f"[{title.strip()}](/{rel_new})", check_secrets=check_secrets)
+        log_msg = f"[{title.strip()}](/{rel_new})"
+        if check_secrets:
+            if sec := detect_secret(log_msg):
+                raise ConfigError(f"Refused to store potential secret ({sec})")
+        atomic_write(out_path, dump_frontmatter(fm, body))
+        old_written = False
+        try:
+            if old_path is not None and old_fm is not None:
+                old_fm["status"] = "deprecated"
+                old_fm["superseded_by"] = "/" + rel_new
+                atomic_write(old_path, dump_frontmatter(old_fm, old_body))
+                old_written = True
+            regenerate_indexes(bundle_root, language=eff_lang)
+            append_log(log_target, bundle_root, concept_type, log_msg, check_secrets=check_secrets)
+        except Exception:
+            with contextlib.suppress(OSError):
+                out_path.unlink(missing_ok=True)
+            if old_written and old_path is not None and old_raw_backup is not None:
+                with contextlib.suppress(OSError):
+                    atomic_write(old_path, old_raw_backup)
+            raise
     return out_path
 
 
@@ -1019,7 +1091,9 @@ def resolve_conflict(
     eff_lang = detect_bundle_language(bundle_root, fallback=language)
     with locked_bundle(bundle_root):
         path = resolve_target_concept(bundle_root, ref, project=project)
-        fm, body, err = split_frontmatter(path.read_text(encoding="utf-8"))
+        _ensure_concept_in_scope(bundle_root, path, project)
+        orig_raw = path.read_text(encoding="utf-8")
+        fm, body, err = split_frontmatter(orig_raw)
         if err or not fm:
             raise ConfigError(f"Malformed concept {path}: {err}")
         if str(fm.get("type") or "").strip().lower() != "conflict":
@@ -1035,14 +1109,23 @@ def resolve_conflict(
                 if target_p.resolve() == path.resolve():
                     raise ConfigError(f"Conflict cannot be merged into itself: {path}")
                 fm["superseded_by"] = "/" + target_p.relative_to(bundle_root).as_posix()
-        heading = "解消" if eff_lang.startswith("ja") else "Resolved"
-        body = body.rstrip() + f"\n\n# {heading} ({local_today()})\n\n{resolution.strip()}\n"
-        atomic_write(path, dump_frontmatter(fm, body))
-        regenerate_indexes(bundle_root, language=eff_lang)
         rel = path.relative_to(bundle_root).as_posix()
         proj = project or infer_project_from_rel(rel)
         log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
-        append_log(log_target, bundle_root, "Resolved", f"Resolved [{fm.get('title', path.stem)}](/{rel}): {resolution.strip()}")
+        ensure_safe_bundle_path(log_target, bundle_root, label="log")
+        log_msg = f"Resolved [{fm.get('title', path.stem)}](/{rel}): {resolution.strip()}"
+        if sec := detect_secret(log_msg):
+            raise ConfigError(f"Refused to store potential secret ({sec})")
+        heading = "解消" if eff_lang.startswith("ja") else "Resolved"
+        body = body.rstrip() + f"\n\n# {heading} ({local_today()})\n\n{resolution.strip()}\n"
+        atomic_write(path, dump_frontmatter(fm, body))
+        try:
+            regenerate_indexes(bundle_root, language=eff_lang)
+            append_log(log_target, bundle_root, "Resolved", log_msg)
+        except Exception:
+            with contextlib.suppress(OSError):
+                atomic_write(path, orig_raw)
+            raise
     return path
 
 
@@ -1052,18 +1135,29 @@ def retract_concept(bundle_root: Path, ref: str, reason: str, *, project: str = 
     eff_lang = detect_bundle_language(bundle_root, fallback=language)
     with locked_bundle(bundle_root):
         path = resolve_target_concept(bundle_root, ref, project=project)
-        fm, body, err = split_frontmatter(path.read_text(encoding="utf-8"))
+        _ensure_concept_in_scope(bundle_root, path, project)
+        orig_raw = path.read_text(encoding="utf-8")
+        fm, body, err = split_frontmatter(orig_raw)
         if err or not fm:
             raise ConfigError(f"Malformed concept {path}: {err}")
+        rel = path.relative_to(bundle_root).as_posix()
+        proj = project or infer_project_from_rel(rel)
+        log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
+        ensure_safe_bundle_path(log_target, bundle_root, label="log")
+        log_msg = f"Retracted [{fm.get('title', path.stem)}](/{rel}): {reason.strip()}"
+        if sec := detect_secret(log_msg):
+            raise ConfigError(f"Refused to store potential secret ({sec})")
         fm["status"] = "deprecated"
         fm["x-labmemo-retracted-reason"] = reason.strip()
         body = body.rstrip() + f"\n\n# Retracted ({local_today()})\n\n{reason.strip()}\n"
         atomic_write(path, dump_frontmatter(fm, body))
-        regenerate_indexes(bundle_root, language=eff_lang)
-        rel = path.relative_to(bundle_root).as_posix()
-        proj = project or infer_project_from_rel(rel)
-        log_target = (bundle_root / "projects" / proj / "log.md") if proj else (bundle_root / "log.md")
-        append_log(log_target, bundle_root, "Deprecation", f"Retracted [{fm.get('title', path.stem)}](/{rel}): {reason.strip()}")
+        try:
+            regenerate_indexes(bundle_root, language=eff_lang)
+            append_log(log_target, bundle_root, "Deprecation", log_msg)
+        except Exception:
+            with contextlib.suppress(OSError):
+                atomic_write(path, orig_raw)
+            raise
     return path
 
 
@@ -1403,6 +1497,7 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20) -> dict[str
             kept_dirs.append(dn)
         dirnames[:] = kept_dirs
 
+        seen_md_stems: dict[str, str] = {}
         for fn in sorted(filenames):
             if fn.startswith("."):
                 continue
@@ -1414,6 +1509,13 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20) -> dict[str
             if is_bookshelf_asset_file(bundle_root, p) or p.suffix.lower() != ".md":
                 assets += 1
                 continue
+            stem_key = p.stem.lower()
+            if stem_key in seen_md_stems:
+                warnings.append(
+                    f"{rel.as_posix()}: collides in case-insensitive stem with {seen_md_stems[stem_key]}"
+                )
+            else:
+                seen_md_stems[stem_key] = rel.as_posix()
             try:
                 text = p.read_text(encoding="utf-8", errors="replace")
             except OSError as exc:

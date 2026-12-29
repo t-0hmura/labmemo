@@ -14,6 +14,7 @@ from typing import Any, Iterator
 from .config import BundleConfig, ConfigError, LabmemoConfig, acquire_flock, ensure_private_dir, is_safe_bundle_path
 from .okf import (
     MD_LINK_RE,
+    compute_is_stale,
     infer_project_from_rel,
     is_bookshelf_asset_file,
     parse_concept_file,
@@ -333,7 +334,9 @@ class MemoIndex:
             self.conn.execute("DELETE FROM log_entries WHERE bundle=? AND rel_path=?", (bname, rel))
         if rel.lower().endswith(".md"):
             uid = f"{bname}:{rel[:-3]}"
-            row = self.conn.execute("SELECT rowid FROM concepts WHERE uid=?", (uid,)).fetchone()
+            row = self.conn.execute(
+                "SELECT rowid FROM concepts WHERE uid=? AND rel_path=?", (uid, rel)
+            ).fetchone()
             if row is not None:
                 self.conn.execute("DELETE FROM concepts_fts WHERE rowid=?", (row[0],))
                 self.conn.execute("DELETE FROM concepts WHERE rowid=?", (row[0],))
@@ -375,6 +378,13 @@ class MemoIndex:
         self.conn.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (bundle.name, rel, mtime_ns, size))
         if doc is None:
             return
+        # Guard against case-variant extension collisions (e.g. note.md and note.MD sharing the same uid)
+        clash = self.conn.execute("SELECT rel_path FROM concepts WHERE uid=?", (uid,)).fetchone()
+        if clash is not None and clash["rel_path"] != rel:
+            return
+        if clash is not None:
+            self._delete_file(bundle.name, rel)
+            self.conn.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (bundle.name, rel, mtime_ns, size))
         cur = self.conn.execute(
             "INSERT INTO concepts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
@@ -460,6 +470,12 @@ class MemoIndex:
             return f"{bundle.name}:{rel[:-3] if rel.endswith('.md') else rel}"
         return s
 
+    @staticmethod
+    def _refresh_stale(row_dict: dict[str, Any]) -> dict[str, Any]:
+        if "stale_after" in row_dict:
+            row_dict["is_stale"] = 1 if compute_is_stale(str(row_dict.get("stale_after") or "")) else 0
+        return row_dict
+
     def search(
         self,
         query: str,
@@ -508,7 +524,7 @@ class MemoIndex:
             sql = f"SELECT c.* FROM concepts c WHERE {' AND '.join(where)} ORDER BY c.mtime_ns DESC LIMIT ?"
             results: list[dict[str, Any]] = []
             for r in self.conn.execute(sql, [*params, limit]).fetchall():
-                d = dict(r)
+                d = self._refresh_stale(dict(r))
                 d["snippet"] = snippet(r["description"] or r["body"], "")
                 d["match_source"] = "concept"
                 results.append(d)
@@ -535,7 +551,7 @@ class MemoIndex:
                     break
                 if r["uid"] in by_uid:
                     continue
-                d = dict(r)
+                d = self._refresh_stale(dict(r))
                 d["snippet"] = d["description"] or snippet(r["body"], query)
                 if query and d["description"] and query.lower() not in d["description"].lower():
                     d["snippet"] = snippet(r["body"] or d["description"], query)
@@ -641,7 +657,7 @@ class MemoIndex:
     def get_concept(self, ref: str) -> dict[str, Any] | None:
         raw = ref.strip()
         clean = raw.lstrip("/")
-        if clean.endswith(".md"):
+        if clean.lower().endswith(".md"):
             clean = clean[:-3]
         resolved_abs = str(Path(raw).resolve()) if Path(raw).is_absolute() else raw
         row = self.conn.execute(
@@ -649,14 +665,14 @@ class MemoIndex:
             (clean, clean, raw, resolved_abs, raw.lstrip("/")),
         ).fetchone()
         if row:
-            return dict(row)
+            return self._refresh_stale(dict(row))
         if ":" in raw or raw.startswith("/"):
             return None
         row2 = self.conn.execute(
             "SELECT * FROM concepts WHERE concept_id LIKE ? ORDER BY status='deprecated', mtime_ns DESC LIMIT 1",
             (f"%/{clean}",),
         ).fetchone()
-        return dict(row2) if row2 else None
+        return self._refresh_stale(dict(row2)) if row2 else None
 
     def dependents(self, ref: str) -> list[dict[str, Any]]:
         cur = self.get_concept(ref)
@@ -666,7 +682,7 @@ class MemoIndex:
             "WHERE e.dst_ref=? AND e.kind IN ('depends','link') AND c.status!='deprecated' ORDER BY c.uid",
             (target,),
         ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._refresh_stale(dict(r)) for r in rows]
 
     def broken_premises(self, bundle: str = "") -> list[dict[str, Any]]:
         where = ["e.kind='depends'", "src.status!='deprecated'", "dst.status='deprecated'"]

@@ -9,8 +9,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from .config import ConfigError, _default_file_mode, atomic_write, locked_bundle
-from .okf import RESERVED_STEMS, detect_bundle_language, write_concept
+from .config import ConfigError, _default_file_mode, atomic_write, ensure_safe_bundle_path, locked_bundle
+from .okf import RESERVED_STEMS, detect_bundle_language, is_bookshelf_asset_dir, write_concept
 from .text import detect_secret, shelf_topic_slug, slugify
 
 SHELF_TYPES = ("paper", "thesis", "slides", "poster", "document", "form")
@@ -290,6 +290,23 @@ def format_shelf_body(
     )
 
 
+def ensure_no_shelf_asset_collision(bundle_root: Path, topic_dir: Path, topic_label: str = "") -> None:
+    """Reject bookshelf topic paths that traverse or equal an existing item's asset folder."""
+    shelf_root = bundle_root / "bookshelf"
+    try:
+        rel_parts = topic_dir.relative_to(shelf_root).parts
+    except ValueError:
+        return
+    cur = shelf_root
+    for part in rel_parts:
+        cur = cur / part
+        if is_bookshelf_asset_dir(bundle_root, cur) or cur.with_suffix(".md").is_file():
+            rel_s = cur.relative_to(bundle_root).as_posix()
+            raise ConfigError(
+                f"Bookshelf topic {topic_label or '/'.join(rel_parts)!r} collides with existing item asset directory {rel_s!r}"
+            )
+
+
 def add_shelf_item(
     bundle_root: Path,
     *,
@@ -341,10 +358,13 @@ def add_shelf_item(
 
     with locked_bundle(bundle_root):
         topic_dir = bundle_root / "bookshelf" / topic_slug
+        ensure_safe_bundle_path(topic_dir, bundle_root, label="bookshelf topic")
+        ensure_no_shelf_asset_collision(bundle_root, topic_dir, topic_slug)
         raw_topic = (topic or "").strip()
         if raw_topic and topic_slug != raw_topic.lower() and not (topic_dir / "index.md").exists():
+            topic_idx = ensure_safe_bundle_path(topic_dir / "index.md", bundle_root, label="bookshelf topic index")
             topic_dir.mkdir(parents=True, exist_ok=True)
-            atomic_write(topic_dir / "index.md", f"# {raw_topic}\n")
+            atomic_write(topic_idx, f"# {raw_topic}\n")
         item_slug = base_slug
         i = 2
         while (
@@ -354,7 +374,7 @@ def add_shelf_item(
         ):
             item_slug = f"{base_slug}-{i}"
             i += 1
-        asset_dir = topic_dir / item_slug
+        asset_dir = ensure_safe_bundle_path(topic_dir / item_slug, bundle_root, label="bookshelf asset dir")
 
         if src_file:
             if external_only:
@@ -365,7 +385,7 @@ def add_shelf_item(
             else:
                 asset_dir.mkdir(parents=True, exist_ok=True)
                 copy_name = f"source_{src_file.name}" if src_file.name.lower() == "pages.txt" else src_file.name
-                copied_path = asset_dir / copy_name
+                copied_path = ensure_safe_bundle_path(asset_dir / copy_name, bundle_root, label="bookshelf copied file")
                 shutil.copyfile(src_file, copied_path)
                 with contextlib.suppress(OSError):
                     os.chmod(copied_path, _default_file_mode())
@@ -376,7 +396,7 @@ def add_shelf_item(
 
         if extracted_text:
             asset_dir.mkdir(parents=True, exist_ok=True)
-            pages_path = asset_dir / "pages.txt"
+            pages_path = ensure_safe_bundle_path(asset_dir / "pages.txt", bundle_root, label="bookshelf extracted text")
             atomic_write(pages_path, extracted_text.rstrip() + "\n")
             sources.append({"id": "pages", "resource": f"./{item_slug}/pages.txt", "title": "Extracted text"})
 
