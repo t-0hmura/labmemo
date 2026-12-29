@@ -14,35 +14,35 @@ The **`labmemo`** skill lets the **AI agents** of an individual researcher or re
 
 <img src="docs/figures/motivation.svg" alt="Left: Without labmemo, chats, memory, and documents stay siloed in each project (A, B, C) and are not shared across projects or teams. Center: labmemo. Right: With labmemo, a researcher or team records decisions and documents into a shared Markdown bundle (OKF v0.3) and recalls relevant context on demand, combining cross-project context, record and recall, and a document bookshelf." width="840">
 
-In autonomous and AI-assisted research, every session generates decisions, experimental parameters, failed attempts, and reference files that matter later. In ordinary use, however, these records stay scattered across chats and separate projects, unavailable in later sessions, other studies, or a teammate's workspace.
+Autonomous and AI-assisted research generates decisions, experimental conditions, failed attempts, and reference documents across sessions. In standard workflows, however, these records remain scattered across chats and separate projects rather than carrying over to later sessions, other studies, or teammates.
 
-`labmemo` packages this context-management framework into an agent skill backed by plain Markdown bundles (folders) following Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format). Because everything lives in plain Markdown, your lab memory stays portable, version-controllable, and easy to inspect in any text editor or Obsidian.
+`labmemo` packages this record-and-recall framework into an agent skill backed by plain Markdown bundles (directories) following Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format). Because the records themselves are plain Markdown, no dedicated application is required; users can browse and share them directly with any text editor, Obsidian, or Git.
 
 ### 1. Cross-project context
 
-Manage context and reference files across multiple studies without mixing project-specific details. Shared conventions, practical insights, and literature remain reusable everywhere, so you can work across projects in a single session without switching directories.
+Manage context and reference files across multiple studies without mixing project-specific details. Shared conventions, know-how, and literature remain reusable across projects, allowing work across multiple studies in a single session without switching directories.
 
 ### 2. Record and recall
 
-Capture decisions, experimental conditions, and lessons from failed runs along with their rationale and evidence, and pull only what is relevant when you need it. Superseded decisions remain traceable over time.
+Record decisions, experimental conditions, and failures along with their rationale and evidence, and recall only what is relevant when needed. Earlier choices remain traceable when superseded.
 
-When you enable the optional lightweight hook, it runs at session start, after context compaction, on the first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents.
+When the optional lightweight hook is enabled, it runs at session start, after context compaction, on first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents.
 
 ### 3. Document bookshelf
 
-Organize PDF papers, slide decks, reports, and working documents right alongside your project memory, with structured summaries and full-text search. Linking each document to the studies it informs makes it quick to trace figures, methods, and citations back to their source.
+Organize PDF papers, slides, reports, and working documents alongside project memory, with structured summaries and full-text search. Linking each document to the projects it informs simplifies tracing supporting data, methods, and citations.
 
-## From solo research to shared team memory
+## For individuals and research teams
 
-Start locally on your own machine in seconds. When collaborating with a lab or small research team, keep a shared bundle in a Git repository or shared folder so every member's agents (Claude Code, Codex CLI, or Antigravity `agy`) can record and draw on the same context and documents.
+Start locally on your own machine, or keep a shared bundle in a Git repository or shared folder so every member of a lab or small research team can record and recall shared context and documents from Claude Code, Codex CLI, or Antigravity (`agy`).
 
-You do not have to start from a blank slate: existing lab archives (papers, meeting notes, slides, and Word or PowerPoint drafts) and past AI session logs can also be migrated into structured OKF records and the bookshelf.
+Existing lab materials (papers, meeting notes, slides, and Word or PowerPoint drafts) and past AI session logs can also be migrated into structured OKF records and the bookshelf.
 
 See the [Guide](docs/guide.md) for team workflows and setup options.
 
 ## Installation and usage
 
-### Install in one line
+### Install
 
 In Claude Code, Codex CLI, or Antigravity (`agy`), send this single prompt:
 
@@ -51,7 +51,7 @@ In Claude Code, Codex CLI, or Antigravity (`agy`), send this single prompt:
 Supported platforms: Linux and macOS, Python 3.11+. For manual CLI installation, plugins, optional hooks, and shared team bundles, see the [Guide](docs/guide.md).
 
 <details>
-<summary>Optional: import existing lab files and past AI session logs during setup</summary>
+<summary>Optional: migrate existing lab materials and past AI session logs during installation</summary>
 
 To migrate existing materials and past session logs at the same time, send:
 
@@ -61,39 +61,39 @@ Original files stay untouched. Imported records are marked as `unverified` so yo
 
 </details>
 
-### How it works in practice
+### Usage examples
 
-Once installed, just talk to your agent in plain language. **You never need to memorize or run CLI commands yourself**; your agent executes `labmemo` behind the scenes.
+Once installed, work in plain language. **You do not need to memorize or run CLI commands manually**; the agent runs `labmemo` commands automatically.
 
-#### 1. Record a decision with its rationale
+#### 1. Record a decision with rationale
 
-**You:**
+**Your prompt:**
 
-> Let's standardize on water at 298 K instead of ethanol as our reaction solvent (Table 1: 92% vs. 64% yield). Please save that decision.
+> Standardize on water at 298 K rather than ethanol as the reaction solvent (Table 1: yield 92% vs. 64%). Record this decision.
 
-**Behind the scenes:** `labmemo record decide catalyst-study ...`
+**Agent command:** `labmemo record decide catalyst-study ...`
 
-**What happens:** A structured Markdown decision record is saved with your wording and supporting evidence, immediately searchable in future sessions and across projects.
+**Result:** A structured Markdown decision record is saved with the original quote and supporting evidence, searchable in future sessions and across projects.
 
 #### 2. Recall a decision from another project
 
-**You:**
+**Your prompt:**
 
-> What reaction solvent did we settle on in our other projects?
+> What did the other projects decide about the reaction solvent?
 
-**Behind the scenes:** `labmemo search "reaction solvent"`
+**Agent command:** `labmemo search "reaction solvent"`
 
-**What happens:** Instead of loading past chat transcripts, the agent pulls a compact summary of the matching decision (water at 298 K instead of ethanol, linked to Table 1: 92% vs. 64% yield) and answers directly.
+**Result:** Without loading full chat histories, the agent retrieves a concise summary of the matching decision (water at 298 K rather than ethanol; Table 1: yield 92% vs. 64%) and uses it directly in the response.
 
 #### 3. Add a paper to the bookshelf
 
-**You:**
+**Your prompt:**
 
 > Add this PDF to the bookshelf and note how it relates to this project.
 
-**Behind the scenes:** `labmemo shelf add ...`
+**Agent command:** `labmemo shelf add ...`
 
-**What happens:** The agent indexes the PDF's searchable text, writes a structured summary, and links it to the active project.
+**Result:** The agent generates a structured summary and searchable extracted text, and links the document to the active project on the bookshelf.
 
 ## Architecture
 
@@ -102,7 +102,7 @@ Once installed, just talk to your agent in plain language. **You never need to m
 Plain Markdown bundles in OKF v0.3 format, stored locally (`~/.labmemo/`) and optionally in a shared Git repository or team folder, serve as the sole source of truth. A lightweight local SQLite index and optional hooks connect those bundles to each AI agent session for fast, targeted recall.
 
 <details>
-<summary>View bundle folder layout and an example decision file</summary>
+<summary>Bundle directory layout and example decision file</summary>
 
 Bundle layout (`~/.labmemo/`):
 
@@ -128,7 +128,7 @@ Example decision file (`projects/catalyst-study/decisions/conditions/water-298k.
 ---
 type: Decision
 title: Use water at 298 K as the reaction solvent
-description: Standardize on water at 298 K instead of ethanol as the reaction solvent.
+description: Standardize on water at 298 K rather than ethanol as the reaction solvent.
 status: stable
 generated:
   by: agent/labmemo
@@ -136,16 +136,16 @@ generated:
 verified:
 - by: human:alice
   at: '2026-12-29T09:50:07Z'
-x-labmemo-quote: "Let's standardize on water at 298 K instead of ethanol as our reaction solvent (Table 1: 92% vs. 64% yield)."
+x-labmemo-quote: 'Standardize on water at 298 K rather than ethanol as the reaction solvent (Table 1: yield 92% vs. 64%).'
 ---
 
 # Decision
 
-Standardize on water at 298 K instead of ethanol as the reaction solvent.
+Standardize on water at 298 K rather than ethanol as the reaction solvent.
 
 # Basis and Premises
 
-- runs/solvent-check/README.md Table 1 (92% vs. 64% yield)
+- runs/solvent-check/README.md Table 1 (yield 92% vs. 64%)
 ```
 
 </details>
@@ -161,4 +161,4 @@ Questions, bug reports, and feature requests are welcome in [Issues](https://git
 
 ## License
 
-The `labmemo` skill is distributed under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). It draws inspiration from [projectmem](https://github.com/riponcm/projectmem) (MIT License) and follows Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
+The `labmemo` skill is distributed under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). It includes ideas adapted from [projectmem](https://github.com/riponcm/projectmem) (MIT License) and follows Google Cloud's [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
