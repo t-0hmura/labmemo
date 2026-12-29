@@ -23,7 +23,6 @@ from .okf import (
     resolve_okf_path,
     split_frontmatter,
     utc_now_iso,
-    utc_today,
     validate_bundle,
 )
 from .shelf import format_shelf_body, normalize_shelf_type

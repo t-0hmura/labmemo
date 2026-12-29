@@ -47,7 +47,7 @@ mkdir -p ~/.agents/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.agents/sk
 mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md
 ```
 
-リポジトリ同梱のプラグイン起動スクリプト（`bin/labmemo`）を使う場合、`PATH` 上の `python3` が 3.11 未満または `PyYAML` 未導入であれば環境変数 `LABMEMO_PYTHON` に実行環境を指定します。
+リポジトリ同梱のプラグイン起動スクリプト（`bin/labmemo`）を使う場合、`PATH` 上の `python3`・`python3.11`〜`python3.15` のいずれも 3.11 以上かつ `PyYAML` 導入済みでないときは、環境変数 `LABMEMO_PYTHON` に実行環境を指定します。
 
 ## 2. チーム共有とアクセス範囲
 
@@ -63,7 +63,7 @@ labmemo project add team-proj --bundle chem-lab --purpose "チーム共有研究
 
 # 各メンバー（clone 後）：個人の ~/.labmemo/ に加えて共有バンドルを登録
 labmemo bundle add ~/shared/chem-lab-memory --name chem-lab
-# この clone への直接記録を防ぎ、別ブランチや PR 経由で更新したい場合は --readonly で登録
+# この clone への直接記録を防ぐ場合は --readonly で登録（更新は書き込み可能な別 clone のブランチ・PR で行う）
 labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
 
 # 既存の共有プロジェクトへ自分の作業ディレクトリを紐づけ（ローカルの config.json のみ更新、--readonly でも動作）
@@ -74,7 +74,7 @@ labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 
 ### 人間向けの閲覧・管理 UI（Obsidian など）
 
-OKF バンドルはプレーン Markdown と標準的な相対リンクで構成されているため、記録の中身を人間が閲覧・管理したい場合は Obsidian などの Markdown ノートアプリで `~/.labmemo/` や共有バンドルをそのまま開けます。
+OKF バンドルはプレーン Markdown と標準的な Markdown リンクで構成されているため、記録の中身を人間が閲覧・管理したい場合は Obsidian などの Markdown ノートアプリで `~/.labmemo/` や共有バンドルをそのまま開けます。
 
 ### 共有バンドルの衝突の防ぎ方と解消手順
 
@@ -102,7 +102,7 @@ OKF v0.3 では決定・失敗記録・ノート・本棚要約が 1 件 1 フ�
        "298 K の水溶媒で合意" --merged-into projects/team-proj/decisions/conditions/solvent.md
      ```
 
-`config.json` は閲覧制限ではありません。シェルを使えるエージェントは同じファイルシステム上のファイルを直接読めるため、機密案件を外部モデルや他メンバーから隔離するには OS の権限・別アカウント・別マシンで分離します。
+`config.json` は閲覧制限ではありません。シェルを使えるエージェントは同じファイルシステム上のファイルを直接読め、`labmemo` も作業ツリー内のバンドルを自動検出するため、機密案件を外部モデルや他メンバーから隔離するには OS の権限・別アカウント・別マシンで分離します。
 
 ## 3. バンドル構造と中身の書き方
 
@@ -135,7 +135,7 @@ OKF v0.3 では決定・失敗記録・ノート・本棚要約が 1 件 1 フ�
 
 ## 4. 本棚の使い方
 
-`labmemo shelf add` は、PDF（`labmemo[pdf]` の `pypdf`）・Office（PPTX・DOCX・XLSX）・HTML・Markdown から検索用の抽出本文（`pages.txt`）を生成し、各資料を 4 節の要約 Markdown（要約・プロジェクトとの関わり・注意と要点・使った数値と出典）にまとめて `bookshelf/<topic>/<slug>.md` と各階層の `index.md` で整理します。
+`labmemo shelf add` は、PDF（`labmemo[pdf]` の `pypdf`）・Office（PPTX・DOCX・XLSX。DOCX は本文テキストのみ抽出し、コメントや変更履歴の削除部分は対象外）・HTML・Markdown から検索用の抽出本文（`pages.txt`）を生成し、各資料を 4 節の要約 Markdown（要約・プロジェクトとの関わり・注意・特筆すべき点・使った数値・記述と出典）にまとめて `bookshelf/<topic>/<slug>.md` と各階層の `index.md` で整理します。
 
 ```bash
 labmemo shelf add ~/papers/best2005.pdf --topic path-sampling --type paper \
@@ -146,7 +146,7 @@ labmemo shelf search "transition path"
 labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 ```
 
-大きい PDF やスライドを Git に入れたくない場合は `--external-only` を付けると、原本をコピーせず 4 節の要約・抽出テキスト `pages.txt`・原本の場所（外部参照）を保存します。`--type grant`・`--type protocol` など任意の区分名や、`--topic catalyst-study/kinetics` のような入れ子トピックもそのまま使えます。
+大きい PDF やスライドを Git に入れたくない場合は `--external-only` を付けると、原本をコピーせず 4 節の要約・抽出テキスト `pages.txt`・原本の場所（外部参照）を保存します。`--type grant`・`--type protocol` など任意の区分名や、`--topic catalyst-study/kinetics` のような入れ子トピック（3 階層まで）もそのまま使えます。
 
 ## 5. 任意の最小限の hook 設定
 
@@ -158,15 +158,17 @@ hook はバンドル内のファイルを変更せず、コマンドや編集を
 
 | 契機 | 作動条件 | 自動提示される内容 | 抑止・上限・備考 |
 | --- | --- | --- | --- |
-| セッション開始（`SessionStart`: `startup` / `clear` / `resume`） | バンドルが 1 件以上登録されているとき | 作業ディレクトリがプロジェクト内ならプロジェクト概要・制約・目次と共通制約、プロジェクト外（親ディレクトリ等）なら共通制約・プロジェクト一覧・共有メモリ目次（未解決衝突があれば 1 行通知） | プロジェクト内 最大 2,200 字／プロジェクト外 最大 2,500 字。セッション内の既出状態を初期化 |
-| 会話の圧縮後（`SessionStart`: `compact`、Antigravity は `CHECKPOINT` 検出時） | コンテキスト圧縮後の初回再開時 | 上記の概要・制約・目次（親ディレクトリ起動時は直近に提示した最大 2 プロジェクトも復元）に加え、ローカル状態へ保存した直近のユーザー発言（秘密情報は `[REDACTED]` にマスク、システム通知は除外） | 合計 最大 4,000 字（うち直近発言 最大 1,600 字） |
+| セッション開始（`SessionStart`: `startup` / `clear` / `resume`） | バンドルが 1 件以上登録されているとき | 作業ディレクトリがプロジェクト内ならプロジェクト概要・制約・目次と共通制約、プロジェクト外（親ディレクトリ等）なら共通制約・プロジェクト一覧・共有メモリ目次。未解決衝突は、プロジェクト内ではそのプロジェクト分を最大 3 件、外では共通分を含む全件から最大 4 件表示 | プロジェクト内 最大 2,200 字／プロジェクト外 最大 2,500 字。セッション内の既出状態を初期化 |
+| 会話の圧縮後（`SessionStart`: `compact`、Antigravity は `CHECKPOINT` 検出時） | コンテキスト圧縮後の初回再開時 | 上記の概要・制約・目次（親ディレクトリ起動時は直近に提示した最大 2 プロジェクトも復元）に加え、ローカル状態へ保存した直近のユーザー発言（秘密情報は `[REDACTED]` にマスク、システム通知は除外） | 合計 最大 4,000 字（うち直近発言 最大 1,600 字）。制約は約 1,000 字で切り詰めるため、全件確認は `labmemo status <project>` または `labmemo show rules/core.md` を使用 |
 | 別プロジェクトへの初回言及（`UserPromptSubmit`、Antigravity は `PreInvocation`） | ユーザー入力に、現セッションで未提示のプロジェクト名または別名（`aliases`）が含まれるとき | 該当プロジェクトの概要・制約・目次・未解決衝突通知（同ターンで複数一致した場合は最大 2 件） | 最大 2,200 字。同一プロジェクトは同セッション内で再出力しない（圧縮後は再復元） |
-| ファイル編集前（`PreToolUse`） | 編集系ツール（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`apply_patch`/`edit_file`/`write_file` 等）の対象パスが、失敗記録の `x-labmemo-on` パターンに一致するとき | `[labmemo incident] <ファイル名>: <防止ルール> (<絶対パス>)` を最大 3 件 | 最大 500 字。同一の失敗記録は 1 セッションにつき 1 回限り（圧縮でリセット）。プロジェクト外のパスは共有失敗記録のみ照合 |
-| ツール・コマンド失敗時（`PostToolUseFailure`、Antigravity は `PostToolUse`） | 非 0 終了やエラー応答テキストが、失敗記録の `x-labmemo-error` パターンに一致するとき（親ディレクトリ起動時は、現セッションで提示済みのプロジェクトと共有失敗記録を照合） | `[labmemo incident] <防止ルール> (<絶対パス>)` を最大 2 件 | 最大 400 字。Claude Code と Antigravity で動作（Codex CLI にはツール失敗イベントがないため非対応） |
+| ファイル編集前（`PreToolUse`） | 編集系ツール（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`apply_patch`/`edit_file`/`write_file` 等）の対象パスが、失敗記録の `x-labmemo-on` パターンに一致するとき | `[labmemo incident] <ファイル名>: <防止ルール> (<絶対パス>)` を最大 3 件 | 最大 500 字。同一の失敗記録は 1 セッションにつき 1 回限り（圧縮でリセット）。パスと作業ディレクトリがともにプロジェクト外のときのみ共有失敗記録だけ照合 |
+| ツール・コマンド失敗時（`PostToolUseFailure`、Antigravity は `PostToolUse`） | 非 0 終了やエラー応答テキストが、失敗記録の `x-labmemo-error` 文字列を含むとき（大文字小文字は区別しない。親ディレクトリ起動時は現セッションで提示済みのプロジェクトと共有失敗記録を照合） | `[labmemo incident] <防止ルール> (<絶対パス>)` を最大 2 件 | 最大 400 字。Claude Code と Antigravity で動作（Codex CLI にはツール失敗イベントがないため非対応） |
 
 Antigravity（`agy`）では `PreToolUse` と `PostToolUse` の警告をキューへ溜め、直後の `PreInvocation` でまとめて配信します。
 
 ### Claude Code（`~/.claude/settings.json`）
+
+Claude Code プラグインとして導入した場合は同梱の `hooks/hooks.json` が自動で読み込まれるため、二重登録を避けるため以下の手動設定は不要です。
 
 ```json
 {
@@ -214,7 +216,7 @@ Antigravity（`agy`）では `PreToolUse` と `PostToolUse` の警告をキュ�
 
 `labmemo check` は構造・frontmatter・リンク切れ・明示的な `superseded_by` の連鎖を機械検証します。一方、「制約と後続決定の意味的矛盾」「`--supersedes` を付け忘れた暗黙の置き換え」「完了済み課題の残存」は、プロジェクトの節目や記録が増えたタイミングで LLM を使ってオンデマンド監査します（毎ターンは実行しません）。
 
-1. **小〜中規模プロジェクト（アクティブ記録 100 件未満）**：`index.md`・`rules/constraints.md`・`status: deprecated|retracted` を除いた `decisions/`・`incidents/` を 1 コマンドでまとめて読み込み、1 体で通読監査します。
+1. **小〜中規模プロジェクト（アクティブ記録 100 件未満）**：`index.md`・`rules/constraints.md`・`status: deprecated` を除いた `decisions/`・`incidents/` を 1 コマンドでまとめて読み込み、1 体で通読監査します。
 2. **大規模プロジェクト（100 件以上、または 10 万字超）**：2 段で並列監査します。まず `rules/constraints.md` と各階層の `index.md`（Level 1 目次）を 1 コマンドで俯瞰して怪しい組を抽出し、次に本文の精査をプロジェクトやトピック単位（大きいトピックは 50〜100 ファイル単位）で重複なく切り分けて複数の読み取り専用エージェントへ並列投入します。
 3. **編集前の仕分け**：後継決定が明確な機械的退役（`--supersedes` による非破壊 `deprecated` 化）と、方針や科学的判断を伴う意味的矛盾を分け、後者は必ずユーザーの承認を得てから更新します。
 
@@ -226,4 +228,4 @@ labmemo check --tidy --apply   # 実際に log/YYYY-MM.md へ移動
 pip uninstall labmemo          # Markdown バンドルはプレーンファイルのまま残ります
 ```
 
-アンインストール後は、クライアントの hook 設定から `labmemo hook ...` の行を外し、作成した `SKILL.md` のシンボリックリンクも削除してください。
+アンインストール後は、クライアントの hook 設定から `labmemo hook ...` の行を外し、作成した `SKILL.md` のシンボリックリンクを削除してください。ローカル設定・hook 状態も不要であれば `~/.config/labmemo` と `~/.local/state/labmemo` を削除します。

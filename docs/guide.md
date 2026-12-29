@@ -47,7 +47,7 @@ mkdir -p ~/.agents/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.agents/sk
 mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md
 ```
 
-When using the repository plugin launcher (`bin/labmemo`), set `LABMEMO_PYTHON` if your default `python3` on `PATH` is older than 3.11 or does not have `PyYAML` installed.
+When using the repository plugin launcher (`bin/labmemo`), set `LABMEMO_PYTHON` if none of `python3` or `python3.11`–`python3.15` on `PATH` is Python 3.11+ with `PyYAML` installed.
 
 ## 2. Team sharing and access boundaries
 
@@ -74,7 +74,7 @@ labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 
 ### Browsing and managing records (Obsidian and similar apps)
 
-Because an OKF bundle is plain Markdown with standard relative links, you can open `~/.labmemo/` (or any shared bundle) directly in Obsidian or any other Markdown note app when you want to inspect and organize records manually.
+Because an OKF bundle is plain Markdown with standard Markdown links, you can open `~/.labmemo/` (or any shared bundle) directly in Obsidian or any other Markdown note app when you want to inspect and organize records manually.
 
 ### Conflict-safe Git workflow and resolution
 
@@ -134,7 +134,7 @@ Access boundaries are not enforced by `config.json`: a shell-capable agent can s
 
 ## 4. Bookshelf workflow
 
-`labmemo shelf add` extracts searchable page text (`pages.txt`) from PDF (`labmemo[pdf]` via `pypdf`), Office (PPTX, DOCX, XLSX), HTML, and Markdown files, and pairs each item with a four-section Markdown summary (Summary, Project Relevance, Caveats and Notes, Numbers and Citations Used) under `bookshelf/<topic>/<slug>.md`.
+`labmemo shelf add` extracts searchable page text (`pages.txt`) from PDF (`labmemo[pdf]` via `pypdf`), Office (PPTX, DOCX, XLSX; DOCX extracts body text only, excluding comments and tracked deletions), HTML, and Markdown files, and pairs each item with a four-section Markdown summary (Summary, Project Relevance, Caveats and Notes, Numbers and Citations Used) under `bookshelf/<topic>/<slug>.md`.
 
 ```bash
 labmemo shelf add ~/papers/best2005.pdf --topic path-sampling --type paper \
@@ -145,7 +145,7 @@ labmemo shelf search "transition path"
 labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 ```
 
-Pass `--external-only` when large PDFs or slide decks live outside Git: `labmemo` still writes the four-section Markdown summary and extracted `pages.txt`, while referencing the external file instead of copying it into the bundle. Custom categories work directly via `--type grant`, `--type protocol`, and similar slugs. Nested topics (such as `--topic catalyst-study/kinetics`) work out of the box.
+Pass `--external-only` when large PDFs or slide decks live outside Git: `labmemo` still writes the four-section Markdown summary and extracted `pages.txt`, while referencing the external file instead of copying it into the bundle. Custom categories work directly via `--type grant`, `--type protocol`, and similar slugs. Nested topics (such as `--topic catalyst-study/kinetics`, up to three levels) work out of the box.
 
 ## 5. Optional minimal hooks
 
@@ -157,15 +157,17 @@ The hook is strictly read-only on bundle files and never blocks commands or file
 
 | Trigger | Condition | Surfaced context | Deduplication, limits, and notes |
 | --- | --- | --- | --- |
-| Session start (`SessionStart`: `startup`, `clear`, `resume`) | At least one bundle is configured | Inside a project: project overview, constraints, memory index, and shared constraints. Outside a project (e.g., parent directory): shared constraints, project list, and shared index. Includes a one-line notice for any open `conflicts/` | Up to 2,200 chars inside a project or 2,500 chars outside; resets per-session shown state |
-| After context compaction (`SessionStart`: `compact`, or `CHECKPOINT` in Antigravity `transcriptPath`) | First turn after compaction | Same overview, constraints, and index (when started from a parent directory, also restores up to the last two surfaced projects), plus recent user prompts saved in local state (secret patterns redacted to `[REDACTED]`; system notifications stripped) | Up to 4,000 chars total (up to 1,600 chars for recent prompts) |
+| Session start (`SessionStart`: `startup`, `clear`, `resume`) | At least one bundle is configured | Inside a project: project overview, constraints, memory index, and shared constraints. Outside a project (e.g., parent directory): shared constraints, project list, and shared index. Lists open conflicts: the project's own inside a project (up to three); all, including bundle-wide ones, outside (up to four) | Up to 2,200 chars inside a project or 2,500 chars outside; resets per-session shown state |
+| After context compaction (`SessionStart`: `compact`, or `CHECKPOINT` in Antigravity `transcriptPath`) | First turn after compaction | Same overview, constraints, and index (when started from a parent directory, also restores up to the last two surfaced projects), plus recent user prompts saved in local state (secret patterns redacted to `[REDACTED]`; system notifications stripped) | Up to 4,000 chars total (up to 1,600 chars for recent prompts); constraints are capped at ~1,000 chars, so run `labmemo status <project>` or `labmemo show rules/core.md` for full lists |
 | First mention of another project (`UserPromptSubmit`, or `PreInvocation` in Antigravity) | User prompt mentions a project name or alias not yet surfaced in the current session | Overview, constraints, index, and open-conflict notice for each newly mentioned project (up to two per turn) | Up to 2,200 chars; emitted once per project per session (restored after compaction) |
-| Before file edits (`PreToolUse`) | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `apply_patch`, `edit_file`, `write_file`, etc.) targets a path matching an incident's `x-labmemo-on` pattern | Up to three one-line warnings: `[labmemo incident] <filename>: <rule> (<abs_path>)` | Up to 500 chars; each incident is shown at most once per session (reset on compaction). Paths outside any project match shared incidents only |
-| On tool or command errors (`PostToolUseFailure`, or `PostToolUse` in Antigravity) | A non-zero exit code or error response matches an incident's `x-labmemo-error` pattern (from a parent directory, matches incidents in projects already surfaced in the session plus shared incidents) | Up to two one-line warnings: `[labmemo incident] <rule> (<abs_path>)` | Up to 400 chars; supported in Claude Code and Antigravity (Codex CLI does not emit tool-failure events) |
+| Before file edits (`PreToolUse`) | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `apply_patch`, `edit_file`, `write_file`, etc.) targets a path matching an incident's `x-labmemo-on` pattern | Up to three one-line warnings: `[labmemo incident] <filename>: <rule> (<abs_path>)` | Up to 500 chars; each incident is shown at most once per session (reset on compaction). Only shared incidents match when both the path and session directory are outside any project |
+| On tool or command errors (`PostToolUseFailure`, or `PostToolUse` in Antigravity) | A non-zero exit code or error response contains an incident's `x-labmemo-error` substring (case-insensitive; from a parent directory, matches incidents in projects already surfaced in the session plus shared incidents) | Up to two one-line warnings: `[labmemo incident] <rule> (<abs_path>)` | Up to 400 chars; supported in Claude Code and Antigravity (Codex CLI does not emit tool-failure events) |
 
 In Antigravity (`agy`), `PreToolUse` and `PostToolUse` warnings are queued and delivered together on the next `PreInvocation`.
 
 ### Claude Code (`~/.claude/settings.json`)
+
+When installed via the Claude Code plugin, the bundled `hooks/hooks.json` is loaded automatically; skip this manual block to avoid duplicate hook registrations.
 
 ```json
 {
@@ -213,7 +215,7 @@ See the [Reference](reference.md) for the stdin JSON fields and character caps.
 
 `labmemo check` validates structure, frontmatter, links, and explicit `superseded_by` chains, whereas semantic contradictions (a new decision conflicting with an older constraint, an unlinked replacement, or stale open work) are caught by periodic on-demand LLM audits at project milestones or after heavy recording:
 
-1. For small to medium projects (<100 active files), dump active records (`index.md`, `rules/constraints.md`, and `decisions/` / `incidents/` files whose frontmatter is not `status: deprecated` or `retracted`) in one command so a single reviewer can read them together.
+1. For small to medium projects (<100 active files), dump active records (`index.md`, `rules/constraints.md`, and `decisions/` / `incidents/` files whose frontmatter is not `status: deprecated`) in one command so a single reviewer can read them together.
 2. For large projects (100+ active files or >100k characters), run a two-stage parallel audit: first inspect `rules/constraints.md` and the compact `index.md` files (Level 1 directory summaries) to flag candidate conflicts, then split active Markdown files by project or topic folder (or chunks of 50-100 files) across parallel read-only agents without overlap.
 3. Before editing records, separate clear mechanical retirements (an explicit newer decision supersedes an older one -> non-destructive `status: deprecated` + `superseded_by`) from genuine policy or scientific contradictions that require user confirmation.
 
@@ -225,4 +227,4 @@ labmemo check --tidy --apply   # move prior months from log.md to log/YYYY-MM.md
 pip uninstall labmemo          # Markdown bundles remain intact as plain files
 ```
 
-After uninstalling, remove any `labmemo hook ...` entries from your client hook configuration and delete the `SKILL.md` symlink so sessions do not invoke a missing command.
+After uninstalling, remove any `labmemo hook ...` entries from your client hook configuration, delete the `SKILL.md` symlink so sessions do not invoke a missing command, and optionally remove local config and hook state directories (`~/.config/labmemo` and `~/.local/state/labmemo`).

@@ -35,7 +35,7 @@ from .text import (
 )
 
 SCHEMA_VERSION = 5
-_PAGE_MARKER_RE = re.compile(r"(?:\[page (\d+)\]|\[slide (\d+)\]|=== page (\d+) ===)", re.I)
+_PAGE_MARKER_RE = re.compile(r"(?:\[page (\d+)\]|\[slide (\d+)(?:\s+notes)?\]|=== page (\d+) ===)", re.I)
 
 
 def _find_page_at(content: str, query: str) -> int | None:
@@ -331,7 +331,7 @@ class MemoIndex:
         if log_rids:
             self.conn.executemany("DELETE FROM log_entries_fts WHERE rowid=?", [(r[0],) for r in log_rids])
             self.conn.execute("DELETE FROM log_entries WHERE bundle=? AND rel_path=?", (bname, rel))
-        if rel.endswith(".md"):
+        if rel.lower().endswith(".md"):
             uid = f"{bname}:{rel[:-3]}"
             row = self.conn.execute("SELECT rowid FROM concepts WHERE uid=?", (uid,)).fetchone()
             if row is not None:
@@ -650,21 +650,13 @@ class MemoIndex:
         ).fetchone()
         if row:
             return dict(row)
-        if ":" in raw:
+        if ":" in raw or raw.startswith("/"):
             return None
-        if "/" in raw:
-            if raw.startswith("/"):
-                return None
-            row2 = self.conn.execute(
-                "SELECT * FROM concepts WHERE concept_id LIKE ? ORDER BY status='deprecated', mtime_ns DESC LIMIT 1",
-                (f"%/{clean}",),
-            ).fetchone()
-            return dict(row2) if row2 else None
-        row3 = self.conn.execute(
+        row2 = self.conn.execute(
             "SELECT * FROM concepts WHERE concept_id LIKE ? ORDER BY status='deprecated', mtime_ns DESC LIMIT 1",
             (f"%/{clean}",),
         ).fetchone()
-        return dict(row3) if row3 else None
+        return dict(row2) if row2 else None
 
     def dependents(self, ref: str) -> list[dict[str, Any]]:
         cur = self.get_concept(ref)
@@ -733,7 +725,6 @@ class MemoIndex:
             hit = False
             if pat and norm:
                 has_glob = any(ch in pat for ch in "*?[")
-                has_slash = "/" in pat
                 if (
                     norm == pat
                     or norm.endswith("/" + pat)

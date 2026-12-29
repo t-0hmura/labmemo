@@ -1022,6 +1022,8 @@ def resolve_conflict(
         fm, body, err = split_frontmatter(path.read_text(encoding="utf-8"))
         if err or not fm:
             raise ConfigError(f"Malformed concept {path}: {err}")
+        if str(fm.get("type") or "").strip().lower() != "conflict":
+            raise ConfigError(f"Target concept {path} is type {fm.get('type')!r}, not 'Conflict'; use `record retract` for other record types")
         fm["status"] = "deprecated"
         fm["x-labmemo-retracted-reason"] = resolution.strip()
         if merged_into.strip():
@@ -1030,6 +1032,8 @@ def resolve_conflict(
                 fm["superseded_by"] = m_clean
             else:
                 target_p = resolve_target_concept(bundle_root, m_clean, project=project)
+                if target_p.resolve() == path.resolve():
+                    raise ConfigError(f"Conflict cannot be merged into itself: {path}")
                 fm["superseded_by"] = "/" + target_p.relative_to(bundle_root).as_posix()
         heading = "解消" if eff_lang.startswith("ja") else "Resolved"
         body = body.rstrip() + f"\n\n# {heading} ({local_today()})\n\n{resolution.strip()}\n"

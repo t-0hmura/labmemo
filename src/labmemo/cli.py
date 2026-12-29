@@ -121,6 +121,9 @@ def _cmd_init(args: argparse.Namespace) -> int:
     cfg = load_config()
     lang = args.language or cfg.language
     bname = args.name or ("personal" if target == default_bundle_dir() else (target.name.lstrip(".") or "bundle"))
+    existing = next((b for b in cfg.bundles if b.path == target), None)
+    if existing is not None:
+        _ensure_write_allowed(existing)
     if not args.no_register:
         for b in cfg.bundles:
             if b.path != target and b.name.lower() == bname.lower():
@@ -129,7 +132,6 @@ def _cmd_init(args: argparse.Namespace) -> int:
                 )
     init_bundle(target, title=args.title or "", description=args.description or "", language=lang)
     if not args.no_register:
-        existing = next((b for b in cfg.bundles if b.path == target), None)
         if existing is not None:
             bname = existing.name
             cfg._discovered_paths.discard(target)
@@ -459,11 +461,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
         bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
-        pos_quote = args.quote or ""
-        opt_quote = getattr(args, "quote_opt", "") or ""
-        if pos_quote and opt_quote and pos_quote != opt_quote:
-            raise ConfigError("Specify quote either positionally or via --quote, not both.")
-        quote = opt_quote or pos_quote
+        quote = args.quote or ""
         title = args.title or args.proposal[:60]
         eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
         body = format_rejected_body(
@@ -863,12 +861,13 @@ def _cmd_check(args: argparse.Namespace) -> int:
                 if args.reindex:
                     regenerate_indexes(b.path, language=detect_bundle_language(b.path, fallback=cfg.language))
                 if args.tidy:
+                    apply_tidy = bool(args.apply)
                     log_paths = [b.path / "log.md"] + sorted((b.path / "projects").glob("*/log.md")) if (b.path / "projects").is_dir() else [b.path / "log.md"]
                     for lp in log_paths:
                         if lp.is_file():
-                            res = rotate_log(lp, b.path, apply=True)
+                            res = rotate_log(lp, b.path, apply=apply_tidy)
                             if res["moved_sections"]:
-                                tidy_moves.append({"log": str(lp), **res, "applied": True})
+                                tidy_moves.append({"log": str(lp), **res, "applied": apply_tidy})
         elif args.tidy:
             log_paths = [b.path / "log.md"] + sorted((b.path / "projects").glob("*/log.md")) if (b.path / "projects").is_dir() else [b.path / "log.md"]
             for lp in log_paths:

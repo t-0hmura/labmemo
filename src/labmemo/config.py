@@ -253,7 +253,10 @@ def load_config(config_path: str | Path | None = None, cwd: str | Path | None = 
     bundles: list[BundleConfig] = []
     seen_paths: set[Path] = set()
     discovered_paths: set[Path] = set()
-    for entry in data.get("bundles", []):
+    raw_bundles = data.get("bundles", [])
+    if not isinstance(raw_bundles, list):
+        raise ConfigError(f"Config {cfg_path}: 'bundles' must be a JSON array")
+    for entry in raw_bundles:
         if not isinstance(entry, dict) or not entry.get("path"):
             continue
         bpath = Path(expand(str(entry["path"]))).resolve()
@@ -277,7 +280,10 @@ def load_config(config_path: str | Path | None = None, cwd: str | Path | None = 
 
     projects: list[ProjectBinding] = []
     default_bname = configured_default_bname or (bundles[0].name if bundles else "personal")
-    for entry in data.get("projects", []):
+    raw_projects = data.get("projects", [])
+    if not isinstance(raw_projects, list):
+        raise ConfigError(f"Config {cfg_path}: 'projects' must be a JSON array")
+    for entry in raw_projects:
         if not isinstance(entry, dict) or not entry.get("name"):
             continue
         root_raw = entry.get("root") or entry.get("path")

@@ -167,7 +167,13 @@ def _extract_docx(path: str) -> str:
             return ""
         for elem in ET.fromstring(zf.read("word/document.xml")).iter():
             if elem.tag.endswith("}p"):
-                para = re.sub(r"\s+", " ", "".join(t.text for t in elem.iter() if t.tag.endswith("}t") and t.text)).strip()
+                chunks: list[str] = []
+                for node in elem.iter():
+                    if node.tag.endswith("}t") and node.text:
+                        chunks.append(node.text)
+                    elif node.tag.endswith(("}tab", "}br", "}cr")):
+                        chunks.append(" ")
+                para = re.sub(r"\s+", " ", "".join(chunks)).strip()
                 if para:
                     out.append(para)
     return "\n".join(out)
@@ -358,11 +364,12 @@ def add_shelf_item(
                 sources.append({"id": "source", "resource": src_uri, "title": src_file.name})
             else:
                 asset_dir.mkdir(parents=True, exist_ok=True)
-                copied_path = asset_dir / src_file.name
+                copy_name = f"source_{src_file.name}" if src_file.name.lower() == "pages.txt" else src_file.name
+                copied_path = asset_dir / copy_name
                 shutil.copyfile(src_file, copied_path)
                 with contextlib.suppress(OSError):
                     os.chmod(copied_path, _default_file_mode())
-                rel_copy = f"./{item_slug}/{src_file.name}"
+                rel_copy = f"./{item_slug}/{copy_name}"
                 if not resource:
                     resource = rel_copy
                 sources.append({"id": "file", "resource": rel_copy, "title": src_file.name})

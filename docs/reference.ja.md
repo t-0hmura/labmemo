@@ -16,9 +16,9 @@
 - `labmemo project list` / `labmemo project remove <name> [--bundle BUNDLE]`
   プロジェクト登録の一覧・解除（Markdown ファイルは削除しません）。
 - `labmemo bundle add <path> [--name NAME] [--readonly]` / `labmemo bundle list` / `labmemo bundle remove <name>`
-  共有リポジトリなど追加の OKF v0.3 バンドルを登録・一覧・解除します。
+  共有リポジトリなど追加の OKF v0.3 バンドルを登録・一覧・解除します。既存パスへ `bundle add` を再実行すると登録名と `--readonly` フラグが上書きされます。
 
-複数バンドルに同名プロジェクトがある場合は、`--bundle BUNDLE`（プロジェクト名に `/` を使えない `project add` では必須）または `<bundle>/<project>`（`status` 等。例：`chem-lab/catalyst-study`）で指定します。
+複数バンドルに同名プロジェクトがある場合は、`--bundle BUNDLE`（プロジェクト名に `/` を使えない `project add` では必須）または `<bundle>/<project>`（`status` 等。例：`chem-lab/catalyst-study`）で指定します。`--bundle` を省略した `common`・`shelf add`・`verify` は、作業ディレクトリのバンドル、なければ既定バンドルを対象にします。`<ref>` は絶対パス・バンドル相対パス・一意なファイル名（拡張子なし）を受け付けます（`<bundle>:<id>` は `show` と `verify` のみ対応）。
 
 ### 記録（Record）
 - `labmemo record decide <project> <decision> [quote] [--quote QUOTE] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--by agent|user] [--verified]`
@@ -26,7 +26,7 @@
 - `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--slug SLUG] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   `decisions/rejected/<slug>.md` を作成します。
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
-  `projects/<project>/rules/constraints.md`（共通はルート `rules/<topic>.md`）へ常に守る制約を 1 行追記します。
+  `projects/<project>/rules/constraints.md`（共通はルート `rules/<topic>.md`）へ常に守る制約を 1 行追記します。確認状態（`verified`）は行ではなくファイル単位で管理されます。
 - `labmemo record incident <project|common> <title> <what> [--slug SLUG] [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
   パスやエラー文字列で警告する再発防止規則付きの失敗記録 `incidents/<slug>.md` を作成します。
 - `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE]`
@@ -34,7 +34,7 @@
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   `log.md` に最新順で 1 行追記します。
 - `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--slug SLUG] [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
-  ユーザー同士の合意が必要な意味的衝突（`type: Conflict`・`status: draft`）を `conflicts/<slug>.md` に記録し、双方のプロジェクトセッションへ自動通知できるようにします。
+  ユーザー同士の合意が必要な意味的衝突（`type: Conflict`・`status: draft`）を `conflicts/<slug>.md` に記録し、双方のプロジェクトセッション（`common` は親ディレクトリ開始・`map`・`check`）へ自動通知できるようにします。
 - `labmemo record resolve <project|common> <ref> <resolution> [--merged-into REF] [--bundle BUNDLE]`
   合意とマージ後に衝突記録を `status: deprecated`（任意で `superseded_by` 付き）へ更新します。
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
@@ -45,18 +45,18 @@
 ### 想起（Recall・Pull 主体）
 - `labmemo map` — 登録バンドル・プロジェクト・件数（未解決衝突がある場合はその件数も）・作業ディレクトリ対応を一覧表示。
 - `labmemo status [project]` — `projects/<name>/index.md`・未解決衝突（ある場合）・`rules/constraints.md` 本文・直近 `log.md` 5 件を表示。
-- `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — 全バンドルの記録（`--type`：`Decision`・`Rejected`・`Rule`・`Incident`・`Note`・`Conflict`・本棚区分）・本棚 `pages.txt`・`log.md` を SQLite FTS5 で横断検索し、1 件 2 行の要約で表示（全文は `show`）。
+- `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — 全バンドルの記録（`--type`：`Decision`・`Rejected`・`Rule`・`Incident`・`Note`・`Conflict`・本棚区分）・本棚 `pages.txt`・`log.md` を SQLite FTS5 で横断検索し、1 件 2 行の要約で表示（全文は `show`）。`--project` 指定時は共通の記録と本棚本文を、`--type` 指定時は `log.md` を対象から外します。
 - `labmemo show <ref>` — 全文・信頼状態・参照先・被参照を表示。`log.md` 検索結果の `<path>:<line>` 指定にも対応。
 - `labmemo for-path <path> [--error TEXT] [--project P] [--bundle B]` — 指定パスまたはエラー文字列に一致する有効な再発防止規則を表示。
 
 ### 本棚（Bookshelf）
 - `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--verified] [--bundle B]`
-  `bookshelf/<topic>/<slug>.md` を作成し、`.pptx`・`.docx`・`.xlsx`・`.html`・`.htm`・`.md`・`.txt`・`.pdf`（任意 `pypdf`）から本文を抽出できた場合は `bookshelf/<topic>/<slug>/pages.txt` に保存します。既定の `--type` は `paper`（標準区分は `paper`・`thesis`・`slides`・`poster`・`document`・`form`、32 文字以内の任意の小文字区分名も利用可能）。
+  `bookshelf/<topic>/<slug>.md` を作成し、`.pptx`・`.docx`・`.xlsx`・`.html`・`.htm`・`.md`・`.txt`・`.pdf`（任意 `pypdf`）から本文を抽出できた場合は `bookshelf/<topic>/<slug>/pages.txt` に保存します。原本は既定でバンドルへコピーします（`--external-only` 指定時はコピーせず絶対パスの `file://` URI を記録）。既定の `--type` は `paper`（標準区分は `paper`・`thesis`・`slides`・`poster`・`document`・`form`、32 文字以内の任意の小文字区分名も利用可能）。
 - `labmemo shelf search <query> [--topic TOPIC] [--type T]... [--bundle B] [--limit N]` — 本棚の要約とページ番号付き抽出本文を検索。
 - `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — 原本確認後に本棚項目の `verified` リストへ確認記録を追記。
 
 ### 検査・hook
-- `labmemo check [--bundle B] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — OKF v0.3 準拠・ルート `okf_version`・相対リンクと `sources`・`deprecated` になった前提への依存・1 話題 20 件超フォルダを検査し、SQLite キャッシュを更新します。`--reindex` 時は書き込み可能バンドルの `index.md` 一覧・件数を再生成したうえで SQLite キャッシュを全件再構築します。`--tidy` で前月以前の `log.md` を `log/YYYY-MM.md` へ退避します（既定は事前表示、`--apply` で実行）。
+- `labmemo check [--bundle B] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — OKF v0.3 準拠・ルート `okf_version`・相対リンクと `sources`・`deprecated` になった前提への依存・20 件超の `decisions/` フォルダを検査し、SQLite キャッシュを更新します。終了コード 1 になるのは ERROR があるときのみ（警告・廃止済み前提・未解決衝突のみでは 0）。`--reindex` 時は書き込み可能バンドルの `index.md` 一覧・件数を再生成したうえで SQLite キャッシュを全件再構築します。`--tidy` で前月以前の `log.md` を `log/YYYY-MM.md` へ退避します（既定は事前表示、`--apply` で実行）。
 - `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude|codex|agy] [--cwd DIR]` — 最小限の hook を実行します（バンドルは変更せず、有効イベントでは常に終了コード 0、不正なイベントやフラグでは拒否コード 2 を避けて 1 で終了）。
 
 ## 2. OKF v0.3 スキーマと拡張キー
@@ -78,15 +78,15 @@ labmemo 拡張キー（任意指定 6 種と、`record retract`・`record resolv
 
 | イベント | 出力するコンテキスト内容 | コンテキスト上限 |
 |---|---|---|
-| `start`（通常開始・`clear`・プロジェクト配下） | カレントプロジェクトの概要（`index.md` 要約）・未解決衝突（ある場合）・`rules/constraints.md`＋共通 `rules/*.md`・生成済み `index.md` から読むフォルダ目次（決定トピック見出しと件数・却下件数・ノート題名・失敗記録件数） | `2,200` 字 |
-| `start`（通常開始・`clear`・親 dir 等） | 全バンドルの未解決衝突（ある場合）＋共通制約＋登録プロジェクト全件一覧（名前・別名・1 行目的）＋共通ノートと本棚トピック目次 | `2,500` 字 |
+| `start`（`startup`・`resume`・`clear`・プロジェクト配下） | カレントプロジェクトの概要（`index.md` 要約）・未解決衝突（ある場合）・`rules/constraints.md`＋共通 `rules/*.md`・生成済み `index.md` から読むフォルダ目次（決定トピック見出しと件数・却下件数・ノート題名・失敗記録件数） | `2,200` 字 |
+| `start`（`startup`・`resume`・`clear`・親 dir 等） | 全バンドルの未解決衝突（最大 4 件）＋共通制約＋プロジェクト一覧（名前・別名・1 行目的。上限超過分は `+N more`）＋共通ノートと本棚トピック目次 | `2,500` 字 |
 | `start`（圧縮後 `compact`） | 対象またはセッション内で提示済みのプロジェクト情報＋ローカル状態から復元する圧縮前のマスク済みユーザー発言（1,600 字以内） | `4,000` 字 |
 | `prompt` | 通常は `0` 字（圧縮後復元用に機密マスク済み発言を 1 件 500 字・直近 40 件までローカル状態へ保存）。未提示のプロジェクト名または別名が発言に出た初回のみ、1 プロジェクトにつき 1 セッション 1 回、概要・未解決衝突（ある場合）・制約・フォルダ目次を出力 | `0` / `2,200` 字 |
 | `pretool` | 編集対象 `file_path` / `path` / `apply_patch` パッチ先パスに一致する再発防止規則を最大 3 件出力（同じ失敗記録の警告は 1 セッション 1 回まで、シェル解析なし・拒否なし） | `500` 字 |
 | `posttool` | ツールエラー出力に一致する再発防止規則を最大 2 件出力（Claude Code の `PostToolUseFailure` と Antigravity の `PostToolUse`） | `400` 字 |
 
 `labmemo hook` の標準入力 JSON とクライアント別出力形式：
-- `claude`・`codex` は `hook_event_name` または `event`（`SessionStart`・`UserPromptSubmit`・`PreToolUse`・`PostToolUse`・`PostToolUseFailure`）でイベントを振り分け、`{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` JSON で返します。
+- `claude`・`codex` は `hook_event_name` または `event`（`SessionStart`・`UserPromptSubmit`・`PreToolUse`、Claude は `PostToolUseFailure` も対応）でイベントを振り分け、`{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` JSON で返します。
 - `agy` は Antigravity の camelCase 入力（`hookEventName`：`SessionStart`・`PreInvocation`・`PreToolUse`・`PostToolUse`、`conversationId`・`rootConversationId`・`cwd`・`transcriptPath`・`lastUserInput`・`invocationNum`・`toolCall: {name, args}`・`result`）を解釈し、`PreToolUse`・`PostToolUse` の警告を次回 `PreInvocation` 用にキュー保存して `transcriptPath` の `CHECKPOINT` から圧縮を検出し、`{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` JSON で返します。
 - `start`：`cwd`、`source` または `reason`（`compact` のとき保存済み発言を復元）、`session_id`（未指定時は `cwd` のハッシュを使用）。
 - `prompt`：`cwd`、`session_id`、`prompt`（または `user_prompt`・`message`・`lastUserInput`）。
@@ -99,10 +99,10 @@ labmemo 拡張キー（任意指定 6 種と、`record retract`・`record resolv
 
 | 環境変数 | 効果 |
 |---|---|
-| `LABMEMO_HOME` | 既定バンドル `~/.labmemo/` の保存先を変更 |
-| `LABMEMO_CONFIG` | 設定 JSON ファイルのパスを変更 |
-| `LABMEMO_CACHE_DIR` | 使い捨てローカル SQLite キャッシュの保存先を変更 |
-| `LABMEMO_STATE_DIR` | hook の発言履歴保存先を変更 |
+| `LABMEMO_HOME` / `LABMEMO_BUNDLE` | 既定バンドル `~/.labmemo/` の保存先を変更 |
+| `LABMEMO_CONFIG` | 設定 JSON ファイルのパスを変更（既定：`$XDG_CONFIG_HOME/labmemo/config.json` または `~/.config/labmemo/config.json`） |
+| `LABMEMO_CACHE_DIR` | 使い捨てローカル SQLite キャッシュの保存先を変更（既定：`<tmp>/labmemo-okf-<uid>`） |
+| `LABMEMO_STATE_DIR` | hook の発言履歴保存先を変更（既定：`$XDG_STATE_HOME/labmemo` または `~/.local/state/labmemo`） |
 | `LABMEMO_USER` | `verified: human:<user>` に使うユーザー名を変更（`config.json` より優先） |
 | `LABMEMO_PYTHON` | プラグイン起動スクリプト `bin/labmemo` が使う Python 3.11+ のパスを指定 |
 | `LABMEMO_LOCK_TIMEOUT` | バンドル書き込みロック取得の最大待機秒数（既定：`30`） |

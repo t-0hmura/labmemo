@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -152,4 +153,85 @@ class TestV100ReleaseFixes(IsolatedTestCase):
         self.assertIn("[labmemo] project: catalyst-study", hit_prompt)
         after = handle_hook("posttool", {"session_id": "p-post", "cwd": str(parent), "error": "ValueError: raw overwrite"})
         self.assertIn("Never pass --inplace on raw/.", after)
+
+    def test_v101_audit_bugfixes(self) -> None:
+        from labmemo.config import ConfigError, load_config
+        from labmemo.index import MemoIndex
+
+        home_p = Path(self.home)
+        bundle_dir = home_p / ".labmemo"
+        # 1. check --reindex --tidy without --apply must NOT move logs
+        self.assertEqual(_run_cli("init", str(bundle_dir), "--language", "en")[0], 0)
+        self.assertEqual(_run_cli("project", "add", "demo")[0], 0)
+        self.assertEqual(_run_cli("record", "log", "demo", "Done", "Old entry", "--date", "2024-01-15")[0], 0)
+        rc, out, err = _run_cli("check", "--reindex", "--tidy")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Would archive (pass --apply)", out)
+        self.assertFalse((bundle_dir / "projects" / "demo" / "log" / "2024-01.md").exists())
+
+        # 2. init refuses to modify a bundle registered as --readonly
+        ro_dir = home_p / "ro_bundle"
+        self.assertEqual(_run_cli("init", str(ro_dir), "--no-register")[0], 0)
+        self.assertEqual(_run_cli("bundle", "add", str(ro_dir), "--name", "ro", "--readonly")[0], 0)
+        rc_ro, _, err_ro = _run_cli("init", str(ro_dir), "--no-register")
+        self.assertNotEqual(rc_ro, 0)
+        self.assertIn("read-only", err_ro.lower())
+
+        # 3. record resolve rejects non-Conflict targets and self-referential --merged-into
+        rc_d, _, _ = _run_cli("record", "decide", "demo", "Use water", "--topic", "cond", "--slug", "use-water")
+        self.assertEqual(rc_d, 0)
+        rc_bad, _, err_bad = _run_cli("record", "resolve", "demo", "projects/demo/decisions/cond/use-water.md", "Nope")
+        self.assertNotEqual(rc_bad, 0)
+        self.assertIn("not 'Conflict'", err_bad)
+
+        rc_cf, _, _ = _run_cli(
+            "record", "conflict", "demo", "Solvent conflict", "Two options",
+            "--ours", "Water", "--theirs", "Ethanol", "--slug", "solv-cf",
+        )
+        self.assertEqual(rc_cf, 0)
+        rc_self, _, err_self = _run_cli(
+            "record", "resolve", "demo", "projects/demo/conflicts/solv-cf.md", "Agreed",
+            "--merged-into", "projects/demo/conflicts/solv-cf.md",
+        )
+        self.assertNotEqual(rc_self, 0)
+        self.assertIn("itself", err_self)
+
+        # 4. shelf add with a source named pages.txt preserves original copy separately from extracted pages.txt
+        src_pages = home_p / "pages.txt"
+        src_pages.write_text("  Original   spacing  \n\nline2\n", encoding="utf-8")
+        rc_sh, _, err_sh = _run_cli("shelf", "add", str(src_pages), "--topic", "notes", "--slug", "pages-item")
+        self.assertEqual(rc_sh, 0, err_sh)
+        asset_dir = bundle_dir / "bookshelf" / "notes" / "pages-item"
+        self.assertTrue((asset_dir / "source_pages.txt").is_file())
+        self.assertEqual((asset_dir / "source_pages.txt").read_text(encoding="utf-8"), "  Original   spacing  \n\nline2\n")
+        self.assertTrue((asset_dir / "pages.txt").is_file())
+
+        # 5. Uppercase .MD file deletion and recreation does not cause IntegrityError in MemoIndex
+        up_md = bundle_dir / "notes" / "UPPER.MD"
+        up_md.write_text("---\ntype: Note\ntitle: Upper Note\n---\n\nhello\n", encoding="utf-8")
+        cfg = load_config()
+        with MemoIndex(cfg) as idx:
+            idx.sync()
+            up_md.unlink()
+            idx.sync()
+            up_md.write_text("---\ntype: Note\ntitle: Upper Note 2\n---\n\nhello again\n", encoding="utf-8")
+            idx.sync()
+
+        # 6. slugify caps single long unspaced tokens within max_len
+        long_slug = slugify("a" * 200, max_len=48)
+        self.assertLessEqual(len(long_slug), 48)
+
+        # 7. config.json with null bundles/projects raises ConfigError instead of TypeError
+        bad_cfg = home_p / "bad_config.json"
+        bad_cfg.write_text('{"bundles": null, "projects": []}', encoding="utf-8")
+        old_cfg = os.environ.get("LABMEMO_CONFIG")
+        os.environ["LABMEMO_CONFIG"] = str(bad_cfg)
+        try:
+            with self.assertRaises(ConfigError):
+                load_config()
+        finally:
+            if old_cfg is None:
+                os.environ.pop("LABMEMO_CONFIG", None)
+            else:
+                os.environ["LABMEMO_CONFIG"] = old_cfg
 

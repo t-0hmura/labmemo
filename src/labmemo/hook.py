@@ -32,7 +32,6 @@ MAX_START_OVERVIEW_CHARS = 700
 MAX_START_INDEX_CHARS = 650
 MAX_START_PROJECT_CHARS = 2200
 MAX_START_SHARED_CHARS = 2500
-MAX_START_TOTAL_CHARS = MAX_START_PROJECT_CHARS
 MAX_PROMPT_PROJECT_CHARS = 2200
 MAX_COMPACT_PROMPTS_CHARS = 1600
 MAX_COMPACT_TOTAL_CHARS = 4000
@@ -41,7 +40,6 @@ MAX_POSTTOOL_CHARS = 400
 MAX_STORED_TURNS = 40
 MAX_TURN_CHARS = 500
 
-VALID_HOOK_EVENTS = frozenset({"start", "prompt", "pretool", "posttool", "claude", "codex", "agy"})
 _PATH_KEYS = ("file_path", "path", "target_file", "TargetFile", "Path", "FilePath", "notebook_path", "AbsolutePath")
 _EDIT_TOOLS = frozenset(
     {
@@ -645,7 +643,7 @@ def _build_shared_start_context(cfg: LabmemoConfig, budget: int = MAX_START_SHAR
             lines.append(b)
             used_r += len(b) + 1
         if omitted:
-            lines.append(f"… {omitted} more (run `labmemo map`)")
+            lines.append(f"… {omitted} more (run `labmemo show rules/core.md` or `labmemo search --type rule \"\"`)")
 
     if projects:
         lines.append("## projects (mention by name or run `labmemo status <name>`)")

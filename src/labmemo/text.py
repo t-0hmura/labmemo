@@ -80,8 +80,12 @@ def slugify(text: str, fallback: str = "item", max_len: int = 48) -> str:
     out: list[str] = []
     for tok in tokens:
         cand = "-".join(out + [tok])
-        if len(cand) > max_len and out:
-            break
+        if len(cand) > max_len:
+            if out:
+                break
+            suffix = short_hash(text or fallback, 6)
+            head = tok[: max(1, max_len - len(suffix) - 1)].rstrip("-")
+            return f"{head}-{suffix}"
         out.append(tok)
     has_non_ascii = any(ord(ch) > 127 for ch in norm)
     if out:
