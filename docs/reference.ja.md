@@ -21,19 +21,19 @@
 複数バンドルに同名プロジェクトがある場合は、`--bundle BUNDLE`（プロジェクト名に `/` を使えない `project add` では必須）または `<bundle>/<project>`（`status` 等。例：`chem-lab/catalyst-study`）で指定します。
 
 ### 記録（Record）
-- `labmemo record decide <project> <decision> [quote] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--by agent|user] [--verified]`
-  `decisions/<topic>/<slug>.md` を作成し（既定は `--by agent`・未確認、`--verified` 指定時のみ人間確認済み）、`--depends` をバンドルルートパスへ正規化し、`log.md` と `index.md` を更新します。`--supersedes` 指定時は旧ファイルを `status: deprecated`＋`superseded_by` へ非破壊更新し、その決定を前提とする有効な記録を警告します。
-- `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
+- `labmemo record decide <project> <decision> [quote] [--quote QUOTE] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--by agent|user] [--verified]`
+  `decisions/<topic>/<slug>.md` を作成し（既定は `--by agent`・未確認、`--verified` 指定時のみ人間確認済み）、`--depends` をバンドルルートパスへ正規化し、`log.md` と `index.md` を更新します。ユーザー発言の原文は位置引数または `--quote` のいずれでも指定できます。`--supersedes` 指定時は旧ファイルを `status: deprecated`＋`superseded_by` へ非破壊更新し、その決定を前提とする有効な記録を警告します。
+- `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--slug SLUG] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   `decisions/rejected/<slug>.md` を作成します。
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
   `projects/<project>/rules/constraints.md`（共通はルート `rules/<topic>.md`）へ常に守る制約を 1 行追記します。
-- `labmemo record incident <project|common> <title> <what> [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
+- `labmemo record incident <project|common> <title> <what> [--slug SLUG] [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
   パスやエラー文字列で警告する再発防止規則付きの失敗記録 `incidents/<slug>.md` を作成します。
-- `labmemo record note <project|common> <title> <summary> [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE]`
+- `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE]`
   横断ノウハウ（ルート `notes/`、`--topic` 指定時は `notes/<topic>/`）またはプロジェクト固有の手順メモ（`projects/<project>/notes/`）を作成します。
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   `log.md` に最新順で 1 行追記します。
-- `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
+- `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--slug SLUG] [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
   ユーザー同士の合意が必要な意味的衝突（`type: Conflict`・`status: draft`）を `conflicts/<slug>.md` に記録し、双方のプロジェクトセッションへ自動通知できるようにします。
 - `labmemo record resolve <project|common> <ref> <resolution> [--merged-into REF] [--bundle BUNDLE]`
   合意とマージ後に衝突記録を `status: deprecated`（任意で `superseded_by` 付き）へ更新します。

@@ -55,18 +55,18 @@ def _make_sample_xlsx(path: Path) -> None:
 class TestIndexAndShelf(IsolatedTestCase):
     def test_bilingual_fts_and_log_safety_net(self) -> None:
         root = init_bundle(Path(self.base) / "mem", language="ja")
-        init_project(root, "fescape", language="ja")
+        init_project(root, "catalyst-study", language="ja")
         write_concept(
             root,
             concept_type="Decision",
             title="QM/MM 静電埋め込み",
             description="gpu4pyscf の QM/MM は静電埋め込みを既定にする",
             body="# 決定\n\nωB97M-V/def2-SVP で静電埋め込み Ewald 和を使う。",
-            project="fescape",
+            project="catalyst-study",
             topic="qmmm",
         )
         # Single-shot note written ONLY to log.md must still be found by search (zero-loss safety net)
-        append_log(root / "projects" / "fescape" / "log.md", root, "Note", "glibc 2.28 で qm-cuda12 へ切り替えた")
+        append_log(root / "projects" / "catalyst-study" / "log.md", root, "Note", "glibc 2.28 で qm-cuda12 へ切り替えた")
 
         cfg = load_config()
         cfg.bundles = [BundleConfig(name="mem", path=root)]
@@ -117,7 +117,7 @@ class TestIndexAndShelf(IsolatedTestCase):
             h2 = idx.search("omega-B97M-V", shelf_only=True, types=["grant"])
             self.assertEqual(len(h2), 1)
 
-        verify_concept(root, r_pptx["concept_path"], "tohmura")
+        verify_concept(root, r_pptx["concept_path"], "alice")
         with MemoIndex(cfg) as idx:
             idx.sync()
             doc = idx.get_concept(r_pptx["concept_path"])

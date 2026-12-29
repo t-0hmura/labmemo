@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-verification for labmemo v0.3 (`python scripts/verify.py`).
+"""Self-verification for labmemo (`python scripts/verify.py`).
 
 Checks performed:
 1. Copies the repository outside `.git` and runs the full isolated unit test suite twice.
@@ -73,10 +73,16 @@ def check_versions_and_docs(errors: list[str]) -> str:
     if CLI_DESCRIPTION != "Decisions, rules and know-how across projects, for coding agents.":
         errors.append(f"CLI_DESCRIPTION changed unexpectedly: {CLI_DESCRIPTION!r}")
 
+    expected_plugin_desc = (
+        "Lets the AI agents of a research team record and recall a shared memory of "
+        "decisions, rules, know-how and documents across projects."
+    )
     for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
         data = json.loads(_read(REPO_ROOT, manifest))
         if data.get("version") != ver:
             errors.append(f"{manifest} version {data.get('version')!r} != {ver!r}")
+        if data.get("description") != expected_plugin_desc:
+            errors.append(f"{manifest} description changed unexpectedly: {data.get('description')!r}")
 
     for rel in ("README.md", "README.ja.md"):
         h1_line = next((ln.strip() for ln in _read(REPO_ROOT, rel).splitlines() if ln.startswith("# ")), "")

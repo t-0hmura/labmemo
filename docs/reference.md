@@ -21,19 +21,19 @@ All commands except `hook` support `--json` for machine-readable output.
 When two bundles contain a project of the same name, disambiguate with `--bundle BUNDLE` (required for `project add`, which disallows `/` in project names) or `<bundle>/<project>` (used by `status` and other commands, for example `chem-lab/catalyst-study`).
 
 ### Record
-- `labmemo record decide <project> <decision> [quote] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--by agent|user] [--verified]`
-  Write `decisions/<topic>/<slug>.md` (defaults to `--by agent`, `unverified` unless `--verified` is passed), normalize `--depends` to bundle-root paths, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records.
-- `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
+- `labmemo record decide <project> <decision> [quote] [--quote QUOTE] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--by agent|user] [--verified]`
+  Write `decisions/<topic>/<slug>.md` (defaults to `--by agent`, `unverified` unless `--verified` is passed), normalize `--depends` to bundle-root paths, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records. The user quote can be passed either positionally or via `--quote`.
+- `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--slug SLUG] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   Write `decisions/rejected/<slug>.md`.
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
   Append one invariant constraint bullet to `projects/<project>/rules/constraints.md` (or shared `rules/<topic>.md`).
-- `labmemo record incident <project|common> <title> <what> [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
+- `labmemo record incident <project|common> <title> <what> [--slug SLUG] [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
   Write `incidents/<slug>.md` for recurring failures, with a prevention rule matched by file path or error text.
-- `labmemo record note <project|common> <title> <summary> [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE]`
+- `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE]`
   Write cross-project know-how under root `notes/` (or `notes/<topic>/` when `--topic` is set) or project protocol notes under `projects/<project>/notes/`.
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   Append one newest-first bullet to `log.md`.
-- `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
+- `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--slug SLUG] [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
   Record an unresolved semantic conflict (`type: Conflict`, `status: draft`) under `conflicts/<slug>.md` so both teammates' agents surface it in project sessions until users agree.
 - `labmemo record resolve <project|common> <ref> <resolution> [--merged-into REF] [--bundle BUNDLE]`
   Mark a conflict record `status: deprecated` with the agreed resolution (and optional `superseded_by`) after merging.

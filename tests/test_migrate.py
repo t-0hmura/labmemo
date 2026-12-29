@@ -77,7 +77,7 @@ class TestMigrate(IsolatedTestCase):
         self.assertEqual(dry["counts"]["bookshelf"]["verified"], 1)
         self.assertEqual(dry["counts"]["bookshelf"]["unverified"], 1)
 
-        rep = migrate_project(src, dest, project_name="demo", bookshelf_dir=shelf, knowledge_dir=know, user="tohmura")
+        rep = migrate_project(src, dest, project_name="demo", bookshelf_dir=shelf, knowledge_dir=know, user="alice")
         self.assertEqual(before_src, _dir_digest(src))  # strictly read-only
         self.assertEqual(rep["validation"]["errors"], [])
         self.assertEqual(rep["validation"]["warnings"], [])
@@ -126,7 +126,7 @@ class TestMigrate(IsolatedTestCase):
             encoding="utf-8",
         )
         shelf = Path(self.base) / "shelf3"
-        item_d = shelf / "8yh1" / "phosphoryl_transfer" / "Admiraal_1999"
+        item_d = shelf / "enzyme-kin" / "phosphoryl_transfer" / "Admiraal_1999"
         item_d.mkdir(parents=True)
         (item_d / "ABSTRACT.md").write_text(
             "# Catalysis of Phosphoryl Transfer\n\n"
@@ -137,7 +137,7 @@ class TestMigrate(IsolatedTestCase):
         )
         (item_d / "Admiraal_1999.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
         ext_pages = Path(self.base) / "ext_pages"
-        p_sub = ext_pages / "8yh1" / "phosphoryl_transfer" / "Admiraal_1999"
+        p_sub = ext_pages / "enzyme-kin" / "phosphoryl_transfer" / "Admiraal_1999"
         p_sub.mkdir(parents=True)
         (p_sub / "Admiraal_1999.pdf.txt").write_text(
             "First page fluoride capture kinetics.\nSecond page imidazole phosphate.\n",
@@ -158,7 +158,7 @@ class TestMigrate(IsolatedTestCase):
             pages_dir=ext_pages,
             knowledge_dir=know,
             copy_assets=False,
-            user="tohmura",
+            user="alice",
         )
         self.assertEqual(rep["counts"]["active_decisions"], 1)
         self.assertEqual(rep["counts"]["replaced_decisions"], 1)
@@ -168,12 +168,12 @@ class TestMigrate(IsolatedTestCase):
         self.assertEqual(rep["validation"]["errors"], [])
         self.assertEqual(rep["validation"]["warnings"], [])
 
-        shelf_md = dest / "bookshelf" / "8yh1" / "phosphoryl-transfer" / "admiraal-1999.md"
+        shelf_md = dest / "bookshelf" / "enzyme-kin" / "phosphoryl-transfer" / "admiraal-1999.md"
         self.assertTrue(shelf_md.is_file())
         s_txt = shelf_md.read_text(encoding="utf-8")
         self.assertIn("https://doi.org/10.1021/ja990903w", s_txt)
         self.assertIn("file://", s_txt)
-        pages_out = (dest / "bookshelf" / "8yh1" / "phosphoryl-transfer" / "admiraal-1999" / "pages.txt").read_text(encoding="utf-8")
+        pages_out = (dest / "bookshelf" / "enzyme-kin" / "phosphoryl-transfer" / "admiraal-1999" / "pages.txt").read_text(encoding="utf-8")
         self.assertIn("[Page 1] First page fluoride capture kinetics.", pages_out)
         self.assertIn("[Page 2] Second page imidazole phosphate.", pages_out)
 
@@ -184,8 +184,8 @@ class TestMigrate(IsolatedTestCase):
         cfg.bundles = [BundleConfig(name="mig", path=dest)]
         with MemoIndex(cfg) as idx:
             idx.sync()
-            self.assertTrue(idx.search("imidazole phosphate", shelf_only=True, topic="8yh1"))
-            self.assertTrue(idx.search("imidazole phosphate", shelf_only=True, topic="8yh1/phosphoryl-transfer"))
+            self.assertTrue(idx.search("imidazole phosphate", shelf_only=True, topic="enzyme-kin"))
+            self.assertTrue(idx.search("imidazole phosphate", shelf_only=True, topic="enzyme-kin/phosphoryl-transfer"))
             self.assertFalse(idx.search("imidazole phosphate", shelf_only=True, topic="other"))
 
     def test_extract_quote_preserves_body_and_title_with_leading_quotes(self) -> None:

@@ -29,25 +29,25 @@ def _run_cli(*args: str) -> tuple[int, str]:
 
 class TestHookAndCli(IsolatedTestCase):
     def test_cli_end_to_end_and_minimal_hooks(self) -> None:
-        work_dir = Path(self.base) / "work" / "fescape"
+        work_dir = Path(self.base) / "work" / "catalyst-study"
         work_dir.mkdir(parents=True)
 
         rc, _ = _run_cli("init", "--language", "ja")
         self.assertEqual(rc, 0)
-        rc, _ = _run_cli("project", "add", "fescape", "--dir", str(work_dir), "--purpose", "Reaction FES MD")
+        rc, _ = _run_cli("project", "add", "catalyst-study", "--dir", str(work_dir), "--purpose", "Reaction FES MD")
         self.assertEqual(rc, 0)
-        rc, _ = _run_cli("record", "rule", "fescape", "MLIP は UMA-S-1.2・fp32 で実行する", "--label", "MLIP 精度", "--verified")
+        rc, _ = _run_cli("record", "rule", "catalyst-study", "MLIP は UMA-S-1.2・fp32 で実行する", "--label", "MLIP 精度", "--verified")
         self.assertEqual(rc, 0)
         rc, _ = _run_cli(
-            "record", "incident", "fescape", "CUDA 衝突", "pip CUDA と衝突",
+            "record", "incident", "catalyst-study", "CUDA 衝突", "pip CUDA と衝突",
             "--on", "environment*.yml",
             "--rule", "conda 側の CUDA を使い import torch を単独確認する",
             "--error", "GLIBCXX_3.4.30",
         )
         self.assertEqual(rc, 0)
-        rc, _ = _run_cli("record", "decide", "fescape", "静電埋め込みを既定にする", "静電埋め込みで", "--topic", "qmmm", "--title", "QM/MM 静電埋め込み")
+        rc, _ = _run_cli("record", "decide", "catalyst-study", "静電埋め込みを既定にする", "静電埋め込みで", "--topic", "qmmm", "--title", "QM/MM 静電埋め込み")
         self.assertEqual(rc, 0)
-        rc, _ = _run_cli("record", "log", "fescape", "Done", "toy model 検証を完了")
+        rc, _ = _run_cli("record", "log", "catalyst-study", "Done", "toy model 検証を完了")
         self.assertEqual(rc, 0)
 
         # 1. start hook (startup in project dir): overview + constraints + O(1) Level-1 memory index, NO prompt history
@@ -63,7 +63,7 @@ class TestHookAndCli(IsolatedTestCase):
         self.assertLessEqual(len(out_start), MAX_START_PROJECT_CHARS)
 
         # 2. prompt hook when project already shown: stdout MUST be empty (0 chars), secret redacted in state log
-        out_p1 = handle_hook("prompt", {"session_id": "s1", "cwd": str(work_dir), "prompt": "fescape の静電埋め込みの勾配を確認して"})
+        out_p1 = handle_hook("prompt", {"session_id": "s1", "cwd": str(work_dir), "prompt": "catalyst-study の静電埋め込みの勾配を確認して"})
         out_p2 = handle_hook("prompt", {"session_id": "s1", "cwd": str(work_dir), "prompt": "key sk-ant-1234567890abcdefghijklmno を使わない"})
         self.assertEqual(out_p1, "")
         self.assertEqual(out_p2, "")
@@ -115,8 +115,8 @@ class TestHookAndCli(IsolatedTestCase):
         # 6. CLI recall commands (map, status, search, show, for-path, check)
         rc, out_map = _run_cli("map")
         self.assertEqual(rc, 0)
-        self.assertIn("fescape", out_map)
-        rc, out_st = _run_cli("status", "fescape")
+        self.assertIn("catalyst-study", out_map)
+        rc, out_st = _run_cli("status", "catalyst-study")
         self.assertEqual(rc, 0)
         self.assertIn("UMA-S-1.2", out_st)
         rc, out_srch = _run_cli("search", "静電埋め込み")
@@ -135,14 +135,14 @@ class TestHookAndCli(IsolatedTestCase):
         parent.mkdir()
         self.assertEqual(_run_cli("init", "--language", "ja")[0], 0)
         self.assertEqual(_run_cli("record", "rule", "common", "投入前にキューと実行時間を確認する")[0], 0)
-        self.assertEqual(_run_cli("record", "note", "common", "yayoi PBS tips", "Use select=1:ngpus=1")[0], 0)
+        self.assertEqual(_run_cli("record", "note", "common", "HPC PBS tips", "Use select=1:ngpus=1")[0], 0)
         self.assertEqual(_run_cli("shelf", "add", "--topic", "path-sampling", "--title", "Best 2005", "--summary", "Committor")[0], 0)
 
         # Register 18 projects (realistic multi-project lab workspace) and verify ALL appear without truncation
         for i in range(1, 19):
             pdir = parent / f"proj{i:02d}"
             pdir.mkdir()
-            aliases = ["--alias", "FEScape"] if i == 1 else []
+            aliases = ["--alias", "CatStudy"] if i == 1 else []
             self.assertEqual(_run_cli("project", "add", f"proj{i:02d}", "--dir", str(pdir), "--purpose", f"Study topic {i}", *aliases)[0], 0)
         self.assertEqual(_run_cli("record", "rule", "proj01", "MLIP は fp32 で固定する")[0], 0)
         self.assertEqual(_run_cli("record", "decide", "proj01", "Swarm string を使う", "--topic", "sampling", "--title", "String method")[0], 0)
@@ -152,7 +152,7 @@ class TestHookAndCli(IsolatedTestCase):
         start_out = handle_hook("start", {"source": "startup", "session_id": "parent-s1", "cwd": str(parent)})
         self.assertIn("[labmemo] shared bundle", start_out)
         self.assertIn("投入前にキューと実行時間を確認する", start_out)
-        self.assertIn("yayoi PBS tips", start_out)
+        self.assertIn("HPC PBS tips", start_out)
         self.assertIn("path-sampling(1)", start_out)
         for i in range(1, 19):
             self.assertIn(f"- proj{i:02d}", start_out)
@@ -162,8 +162,8 @@ class TestHookAndCli(IsolatedTestCase):
         # Unrelated prompt -> strictly 0 chars
         self.assertEqual(handle_hook("prompt", {"session_id": "parent-s1", "cwd": str(parent), "prompt": "今日の進捗を確認して"}), "")
 
-        # First mention by alias ("FEScape") -> emits proj01 overview + constraints + Level-1 index once
-        first_hit = handle_hook("prompt", {"session_id": "parent-s1", "cwd": str(parent), "prompt": "FEScape の初期経路を決めたい"})
+        # First mention by alias ("CatStudy") -> emits proj01 overview + constraints + Level-1 index once
+        first_hit = handle_hook("prompt", {"session_id": "parent-s1", "cwd": str(parent), "prompt": "CatStudy の初期経路を決めたい"})
         self.assertIn("[labmemo] project: proj01", first_hit)
         self.assertIn("Study topic 1", first_hit)
         self.assertIn("MLIP は fp32 で固定する", first_hit)
@@ -184,7 +184,7 @@ class TestHookAndCli(IsolatedTestCase):
         compact_out = handle_hook("start", {"source": "compact", "session_id": "parent-s1", "cwd": str(parent)})
         self.assertIn("[labmemo] project: proj01", compact_out)
         self.assertIn("MLIP は fp32 で固定する", compact_out)
-        self.assertIn("FEScape の初期経路を決めたい", compact_out)
+        self.assertIn("CatStudy の初期経路を決めたい", compact_out)
         self.assertLessEqual(len(compact_out), MAX_COMPACT_TOTAL_CHARS)
 
     def test_char_budget_enforcement_on_large_inputs(self) -> None:

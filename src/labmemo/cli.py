@@ -407,7 +407,11 @@ def _cmd_record(args: argparse.Namespace) -> int:
         bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
-        quote = args.quote or ""
+        pos_quote = args.quote or ""
+        opt_quote = getattr(args, "quote_opt", "") or ""
+        if pos_quote and opt_quote and pos_quote != opt_quote:
+            raise ConfigError("Specify quote either positionally or via --quote, not both.")
+        quote = opt_quote or pos_quote
         title = args.title or args.decision.split("\n", 1)[0][:60]
         description = args.description or _default_description(args.decision)
         depends = normalize_depends(bundle.path, list(args.depends or []), project=proj)
@@ -455,7 +459,11 @@ def _cmd_record(args: argparse.Namespace) -> int:
         bundle, proj = _resolve_project_with_bundle(cfg, args.project, args.bundle or None, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
-        quote = args.quote or ""
+        pos_quote = args.quote or ""
+        opt_quote = getattr(args, "quote_opt", "") or ""
+        if pos_quote and opt_quote and pos_quote != opt_quote:
+            raise ConfigError("Specify quote either positionally or via --quote, not both.")
+        quote = opt_quote or pos_quote
         title = args.title or args.proposal[:60]
         eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
         body = format_rejected_body(
@@ -468,6 +476,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             description=_default_description(args.reason, 120),
             body=body,
             project=proj,
+            slug=getattr(args, "slug", "") or "",
             tags=list(dict.fromkeys(["rejected", *(args.tags or [])])),
             quote=quote,
             reopen_when=args.reopen_when or "",
@@ -505,6 +514,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             description=(args.rule or args.title)[:120],
             body=body,
             project=proj,
+            slug=getattr(args, "slug", "") or "",
             tags=list(dict.fromkeys(["incident", *(args.tags or [])])),
             on_paths=list(args.on or []),
             rule=args.rule or "",
@@ -530,6 +540,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             body=body,
             project=proj,
             topic=args.topic or "",
+            slug=getattr(args, "slug", "") or "",
             tags=list(args.tags or []),
             language=eff_lang,
         )
@@ -562,6 +573,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             description=args.summary[:120],
             body=body,
             project=proj,
+            slug=getattr(args, "slug", "") or "",
             tags=list(dict.fromkeys(["conflict", *(args.tags or [])])),
             status="draft",
             language=eff_lang,
@@ -1033,9 +1045,10 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("project")
     rd.add_argument("decision")
     rd.add_argument("quote", nargs="?", default="", help="Exact user words")
+    rd.add_argument("--quote", dest="quote_opt", default="", help="Exact user words (alternative to positional quote)")
     rd.add_argument("--topic", default="general")
     rd.add_argument("--title", default="")
-    rd.add_argument("--slug", default="")
+    rd.add_argument("--slug", default="", help="ASCII filename slug (recommended for non-ASCII titles)")
     rd.add_argument("--description", default="")
     rd.add_argument("--depends", action="append", default=[])
     rd.add_argument("--evidence", default="")
@@ -1053,6 +1066,7 @@ def build_parser() -> argparse.ArgumentParser:
     rrj.add_argument("proposal")
     rrj.add_argument("reason")
     rrj.add_argument("--title", default="")
+    rrj.add_argument("--slug", default="", help="ASCII filename slug (recommended for non-ASCII titles)")
     rrj.add_argument("--quote", default="", help="Exact user words")
     rrj.add_argument("--reopen-when", default="")
     rrj.add_argument("--tags", action="append", default=[])
@@ -1076,6 +1090,7 @@ def build_parser() -> argparse.ArgumentParser:
     ri.add_argument("scope", help="Project name or `common`")
     ri.add_argument("title")
     ri.add_argument("what")
+    ri.add_argument("--slug", default="", help="ASCII filename slug (recommended for non-ASCII titles)")
     ri.add_argument("--cause", default="")
     ri.add_argument("--resolution", default="")
     ri.add_argument("--on", action="append", default=[], help="Target path or glob pattern")
@@ -1090,6 +1105,7 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("scope", help="Project name or `common`")
     rn.add_argument("title")
     rn.add_argument("summary")
+    rn.add_argument("--slug", default="", help="ASCII filename slug (recommended for non-ASCII titles)")
     rn.add_argument("--details", default="")
     rn.add_argument("--topic", default="")
     rn.add_argument("--tags", action="append", default=[])
@@ -1110,6 +1126,7 @@ def build_parser() -> argparse.ArgumentParser:
     rcf.add_argument("scope", help="Project name or `common`")
     rcf.add_argument("title")
     rcf.add_argument("summary")
+    rcf.add_argument("--slug", default="", help="ASCII filename slug (recommended for non-ASCII titles)")
     rcf.add_argument("--ours", required=True, help="Local proposal / version summary")
     rcf.add_argument("--theirs", required=True, help="Shared / remote proposal / version summary")
     rcf.add_argument("--target", default="", help="Conflicting bundle file path")

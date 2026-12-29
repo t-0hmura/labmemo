@@ -2,7 +2,7 @@
   <img src="docs/figures/labmemo-logo-plate.svg" alt="labmemo" width="546">
 </p>
 
-# `labmemo` skill v0.3.5
+# `labmemo` skill v1.0.0
 
 [![License](https://img.shields.io/github/license/t-0hmura/labmemo)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/labmemo)](https://github.com/t-0hmura/labmemo/releases/latest) [![PyPI](https://img.shields.io/pypi/v/labmemo)](https://pypi.org/project/labmemo/)
 

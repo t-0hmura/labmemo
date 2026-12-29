@@ -31,7 +31,7 @@ class TestOkfAndConfig(IsolatedTestCase):
     def test_init_bundle_and_project_structure(self) -> None:
         root = init_bundle(default_bundle_dir(), language="ja")
         self.assertEqual(root, (Path(self.home) / ".labmemo").resolve())
-        pdir = init_project(root, "fescape", purpose="Reaction free-energy MD tool", language="ja")
+        pdir = init_project(root, "catalyst-study", purpose="Reaction free-energy MD tool", language="ja")
         self.assertTrue((pdir / "index.md").is_file())
         self.assertTrue((pdir / "rules" / "constraints.md").is_file())
         self.assertTrue((pdir / "log.md").is_file())
@@ -51,9 +51,9 @@ class TestOkfAndConfig(IsolatedTestCase):
 
     def test_rules_single_file_and_dedup(self) -> None:
         root = init_bundle(Path(self.base) / "mem", language="ja")
-        cpath = append_rule(root, "MLIP は UMA-S-1.2・fp32 を使う", project="fescape", label="MLIP 精度", quote="fp32", verified_by="tohmura", language="ja")
-        append_rule(root, "MLIP は UMA-S-1.2・fp32 を使う", project="fescape", label="MLIP 精度", quote="fp32", verified_by="tohmura", language="ja")
-        self.assertEqual(cpath, root / "projects" / "fescape" / "rules" / "constraints.md")
+        cpath = append_rule(root, "MLIP は UMA-S-1.2・fp32 を使う", project="catalyst-study", label="MLIP 精度", quote="fp32", verified_by="alice", language="ja")
+        append_rule(root, "MLIP は UMA-S-1.2・fp32 を使う", project="catalyst-study", label="MLIP 精度", quote="fp32", verified_by="alice", language="ja")
+        self.assertEqual(cpath, root / "projects" / "catalyst-study" / "rules" / "constraints.md")
         text = cpath.read_text(encoding="utf-8")
         self.assertEqual(text.count("UMA-S-1.2"), 1)
         doc = parse_concept_file("mem", root, cpath)
@@ -107,9 +107,9 @@ class TestOkfAndConfig(IsolatedTestCase):
     def test_symmetric_notes_and_secret_rejection(self) -> None:
         root = init_bundle(Path(self.base) / "mem")
         n_root = write_concept(root, concept_type="Note", title="PBS GPU tips", body="# Key Points\n\nUse select=1.", project="")
-        n_proj = write_concept(root, concept_type="Note", title="MD protocol", body="# Key Points\n\n200 ns.", project="fur7")
+        n_proj = write_concept(root, concept_type="Note", title="MD protocol", body="# Key Points\n\n200 ns.", project="polymer-md")
         self.assertEqual(n_root.relative_to(root).parts[0], "notes")
-        self.assertEqual(n_proj.relative_to(root).parts[:3], ("projects", "fur7", "notes"))
+        self.assertEqual(n_proj.relative_to(root).parts[:3], ("projects", "polymer-md", "notes"))
 
         with self.assertRaises(ConfigError):
             write_concept(root, concept_type="Note", title="Bad", body="token sk-ant-1234567890abcdefghijklmno", project="")

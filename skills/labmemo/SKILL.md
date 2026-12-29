@@ -35,7 +35,7 @@ labmemo shelf search "transition path" --topic path-sampling
 Write each `title` as a 20-40 character conclusion and keep `description` searchable so search listings work without opening every file.
 
 ## Recording (run in the same turn)
-Ensure the project exists in the target bundle (`labmemo project add <name> [--bundle <bundle>]`); disambiguate across bundles with `--bundle <bundle>` or `<bundle>/<project>`.
+Ensure the project exists in the target bundle (`labmemo project add <name> [--bundle <bundle>]`); disambiguate across bundles with `--bundle <bundle>` or `<bundle>/<project>`. Pass a short ASCII `--slug` for non-ASCII titles (`decide`, `reject`, `incident`, `note`, `conflict`, `shelf add`).
 ```bash
 labmemo record decide catalyst-study "Measure reaction rates in water at 298 K rather than ethanol" "Measure reaction rates in water at 298 K" --topic conditions --title "Measure reaction rates in water at 298 K" --evidence "Table 1 (yield 92% vs 64%)" --verified
 labmemo record reject catalyst-study "Run assays at 310 K" "Catalyst degrades above 305 K" --reopen-when "testing thermostable variants"

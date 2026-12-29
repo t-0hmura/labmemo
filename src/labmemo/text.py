@@ -83,8 +83,19 @@ def slugify(text: str, fallback: str = "item", max_len: int = 48) -> str:
         if len(cand) > max_len and out:
             break
         out.append(tok)
+    has_non_ascii = any(ord(ch) > 127 for ch in norm)
     if out:
-        return "-".join(out)
+        slug = "-".join(out)
+        if has_non_ascii:
+            if all(t.isdigit() for t in out):
+                return f"{fallback}-{short_hash(text or fallback, 6)}"
+            non_ws = sum(1 for ch in norm if not ch.isspace())
+            ascii_alnum = sum(len(t) for t in out)
+            if ascii_alnum * 2 < non_ws and len(slug) < 12:
+                suffix = short_hash(text or fallback, 6)
+                prefix = slug[: max(1, max_len - len(suffix) - 1)].rstrip("-")
+                return f"{prefix}-{suffix}"
+        return slug
     return f"{fallback}-{short_hash(text or fallback, 6)}"
 
 
