@@ -24,6 +24,8 @@ from .config import (
 from .text import detect_secret, shelf_topic_slug, slugify, split_lines
 
 OKF_VERSION = "0.3"
+OVERFLOW_TRIGGER_CHARS = 10_000
+OVERFLOW_TARGET_CHARS = 8_000
 RESERVED_STEMS = frozenset({"index", "log"})
 _DATE_STR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ROOT_MANAGED_HEADINGS = frozenset({"プロジェクト一覧", "共通領域", "projects", "shared"})
@@ -199,11 +201,7 @@ def compute_trust_tier(generated: dict[str, str], verified: list[dict[str, str]]
         for ev in verified
         if (vat := parse_timestamp(ev.get("at"))) is not None and (gen_at is None or vat >= gen_at)
     ]
-    if any(ev["by"].startswith("human:") for ev in current):
-        return "human-reviewed"
-    if current:
-        return "machine-confirmed"
-    return "unverified"
+    return "verified" if current else "unverified"
 
 
 def frontmatter_trust_tier(fm: dict[str, Any] | None) -> str:
@@ -1639,6 +1637,7 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20, project: st
     concepts: dict[Path, ConceptDoc] = {}
     indexes = logs = assets = 0
     stale: list[str] = []
+    oversized_indexes: list[tuple[str, int]] = []
     dir_counts: dict[Path, int] = {}
 
     walk_root = bundle_root
@@ -1654,6 +1653,7 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20, project: st
                 "assets": 0,
                 "stale": [],
                 "oversized_dirs": [],
+                "oversized_indexes": [],
                 "open_conflicts": [],
                 "errors": errors,
                 "warnings": warnings,
@@ -1667,6 +1667,7 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20, project: st
                 "assets": 0,
                 "stale": [],
                 "oversized_dirs": [],
+                "oversized_indexes": [],
                 "open_conflicts": [],
                 "errors": errors,
                 "warnings": warnings,
@@ -1720,6 +1721,14 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20, project: st
                 indexes += 1
                 if p.parent != bundle_root and fm is not None:
                     errors.append(f"{rel.as_posix()}: subdirectory index.md must not have frontmatter (OKF §8)")
+                if len(rel.parts) == 3 and rel.parts[0] == "projects":
+                    n_idx_chars = max(len(text), len(text.encode("utf-16-le")) // 2)
+                    if n_idx_chars > OVERFLOW_TRIGGER_CHARS:
+                        oversized_indexes.append((rel.as_posix(), n_idx_chars))
+                        warnings.append(
+                            f"{rel.as_posix()}: {n_idx_chars} chars exceed {OVERFLOW_TRIGGER_CHARS}; "
+                            f"compact to <= {OVERFLOW_TARGET_CHARS} chars by moving completed items to log.md"
+                        )
                 if p.parent == bundle_root:
                     if fm is None or "okf_version" not in fm:
                         errors.append(f"{rel.as_posix()}: root index.md missing required okf_version (OKF §8.1)")
@@ -1799,6 +1808,7 @@ def validate_bundle(bundle_root: Path, *, max_topic_files: int = 20, project: st
         "assets": assets,
         "stale": stale,
         "oversized_dirs": oversized,
+        "oversized_indexes": oversized_indexes,
         "open_conflicts": open_conflicts,
         "errors": errors,
         "warnings": warnings,

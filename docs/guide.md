@@ -6,7 +6,7 @@ English | [日本語](guide.ja.md)
 
 The fastest way to set up `labmemo` is to ask your agent (Claude Code, Codex CLI, or Antigravity) directly:
 
-> Install `labmemo` from `https://github.com/t-0hmura/labmemo` following `docs/guide.md`, link `SKILL.md` and configure the lightweight hook (Section 5) for this client, initialize `~/.labmemo/`, and register my current project.
+> Install `labmemo` from `https://github.com/t-0hmura/labmemo` following `docs/guide.md`, run `labmemo setup` to initialize `~/.labmemo/`, link `SKILL.md`, configure the lightweight hook, and update my client's global instruction file (`CLAUDE.md` / `AGENTS.md`); then register my current project.
 
 To also import existing drafts, commented DOCX/PPTX revisions, minutes, papers, and past Claude, Codex, and Gemini session logs in parallel, use:
 
@@ -18,7 +18,7 @@ Or run the setup commands manually:
 
 ```bash
 pip install "labmemo[pdf]"
-labmemo init
+labmemo setup
 labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "Catalyst reaction kinetics"
 labmemo record rule catalyst-study "Keep raw spectroscopy CSV files read-only; write processed data to derived/." --label "Raw data" --verified
 labmemo record decide catalyst-study \
@@ -32,9 +32,21 @@ labmemo check
 
 By default, `labmemo init` creates `~/.labmemo/`. Set `LABMEMO_HOME` or pass any directory to `labmemo init DIR` to use a visible folder or a Git repository instead. In `labmemo record decide`, the exact user quote can be passed either via `--quote` or as the third positional argument. Pass a short ASCII `--slug` when recording non-ASCII titles (`decide`, `reject`, `incident`, `note`, `conflict`, `shelf add`).
 
-### Registering the skill with your agent
+### Registering the skill and global instructions (`CLAUDE.md` / `AGENTS.md`)
 
-`pip install` places `SKILL.md` inside the Python environment (`labmemo skill-path` prints its path). Link it into your agent's skills directory (or install this repository as a Claude Code / Codex plugin using `.claude-plugin/` or `.codex-plugin/`):
+Running `labmemo setup` performs all four setup steps idempotently across detected clients (Claude Code, Codex CLI, and Antigravity; or pass `--client claude|codex|agy|all`):
+
+1. Initializes `~/.labmemo/` and registers it in `~/.config/labmemo/config.json` (skip with `--no-init`).
+2. Links `SKILL.md` into each client's skills folder (automatically falling back to file copy when Windows symlink permissions are unavailable or when `--copy-skill` is set).
+3. Merges `labmemo`'s lightweight hook entries into `~/.claude/settings.json`, `~/.codex/hooks.json`, and `~/.gemini/config/hooks.json` without overwriting existing user hooks or settings.
+4. Appends a delimited `<!-- labmemo:start -->` … `<!-- labmemo:end -->` recall-and-record instruction block to each client's global system-prompt file (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/config/AGENTS.md`), skipping insertion if `labmemo` instructions are already present directly or via an `@` include.
+
+```bash
+labmemo setup                            # auto-detect installed clients and configure in one step
+labmemo setup --client claude --dry-run  # preview changes without writing files
+```
+
+To link `SKILL.md` manually instead (`labmemo skill-path` prints its installed path, or install `.claude-plugin/` / `.codex-plugin/` directly):
 
 ```bash
 # Claude Code (Linux / macOS)
@@ -47,11 +59,11 @@ mkdir -p ~/.agents/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.agents/sk
 mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md
 ```
 
-On Windows (PowerShell), copy `SKILL.md` into the matching folder (for example, `New-Item -ItemType Directory -Force "$HOME\.claude\skills\labmemo"; Copy-Item (labmemo skill-path) "$HOME\.claude\skills\labmemo\SKILL.md"` — or `.agents\skills\labmemo` for Codex CLI and `.gemini\config\skills\labmemo` for Antigravity).
+On Windows (PowerShell), either run `labmemo setup` or copy `SKILL.md` into the matching folder (for example, `New-Item -ItemType Directory -Force "$HOME\.claude\skills\labmemo"; Copy-Item (labmemo skill-path) "$HOME\.claude\skills\labmemo\SKILL.md"` — or `.agents\skills\labmemo` for Codex CLI and `.gemini\config\skills\labmemo` for Antigravity).
 
 When using the POSIX repository plugin launcher (`bin/labmemo`), set `LABMEMO_PYTHON` if none of `python3` or `python3.11`–`python3.15` on `PATH` is Python 3.11+ with `PyYAML` installed. On Windows, install with `pip install "labmemo[pdf]"` and invoke `labmemo` directly.
 
-After registering the skill, configure `labmemo`'s lightweight hook for your client in [Section 5 (Minimal hook setup)](#5-minimal-hook-setup) so constraints and incident rules surface automatically (plugin installs enable the bundled hook automatically).
+If you link `SKILL.md` manually rather than running `labmemo setup`, add one or two lines to `CLAUDE.md` / `AGENTS.md` instructing the agent to recall prior decisions and literature via the `labmemo` skill before choosing methods or parameters and to record confirmed choices and constraints in the same turn with `labmemo record`, then configure the lightweight hook in [Section 5 (Minimal hook setup)](#5-minimal-hook-setup).
 
 ## 2. Team sharing and access boundaries
 
@@ -133,8 +145,8 @@ Access boundaries are not enforced by `config.json`: a shell-capable agent can s
 
 - `decisions/` is pull-only: decision contents are never auto-injected by hooks, so err on the side of writing a decision file whenever a choice among options, a method/parameter/scope rule, or an explicit user direction occurs. Replace an earlier choice non-destructively with `--supersedes`, which marks the old record `status: deprecated` with a `superseded_by` link and warns about dependent active records. Split a topic folder when it exceeds 20 files (`labmemo check` warns automatically).
 - `log.md` is searchable: one-off go-aheads (for example, "run it") and minor missteps stay as one line in `log.md` (via `labmemo record log`, or `* **Kind**: ...` bullets), and `labmemo search` searches `log.md` alongside records and bookshelf pages so nothing is lost.
-- `projects/<name>/index.md`: overwrite the prose sections (`Purpose and Conclusion`, `Current State`, `Open Work`, `Sources and Links`) in place with the latest state. Keep `## Contents` managed by labmemo; `record` and `check --reindex` refresh `## Contents` while preserving other `##` sections.
-- Unverified vs human-reviewed: OKF `generated` and `verified` fields separate agent drafts from human-confirmed records. Record commands (`decide`, `reject`, `rule`, `shelf add`) default to `unverified` (`record decide` also defaults to `--by agent`); pass `--verified` when the user confirms a record, or confirm any record later with `labmemo verify <ref>` (`labmemo shelf verify <ref>` for bookshelf items).
+- `projects/<name>/index.md` and its 2,000-character buffer: overwrite the prose sections (`Purpose and Conclusion`, `Current State`, `Open Work`, `Sources and Links`) in place with the latest state while keeping `## Contents` managed by `labmemo`. To avoid compacting on every minor update, `index.md` may grow normally up to 10,000 characters; once it exceeds 10,000 characters (`labmemo check` warns and the hook notifies), move completed details to `log.md` so `index.md` fits within 8,000 characters.
+- `verified` (confirmed high-confidence records) vs `unverified` (unconfirmed drafts): users do not need to run `labmemo verify` manually. Behind the scenes, the agent marks records `verified` (`--verified` or `shelf verify`) when a decision, rejection, or constraint is confirmed in user dialogue or when a bookshelf item is checked against its original document. Bulk `migrate` imports, unread bookshelf entries, and provisional notes created while the user is away default to `unverified` and carry an `[unverified]` label in search results and hooks.
 
 ## 4. Bookshelf workflow
 
@@ -153,17 +165,17 @@ Pass `--external-only` when large PDFs or slide decks live outside Git: `labmemo
 
 ## 5. Minimal hook setup
 
-Standard setup enables `labmemo`'s lightweight hook below so constraints and past incident warnings surface automatically on session start, compaction, project switches, file edits, and tool errors (`labmemo` also works without hooks via the CLI). If `labmemo` is installed inside a virtual or conda environment that is not on your default shell `PATH`, replace `labmemo` in `"command"` with the absolute path from `which labmemo` (or `where.exe labmemo` on Windows).
+Standard setup enables `labmemo`'s lightweight hook below so constraints and past incident warnings surface automatically on session start, compaction, project switches, file edits, and tool errors (`labmemo setup` configures these entries automatically; `labmemo` also works without hooks via the CLI). If `labmemo` is installed inside a virtual or conda environment that is not on your default shell `PATH`, replace `labmemo` in `"command"` with the absolute path from `which labmemo` (or `where.exe labmemo` on Windows).
 
 ### Trigger conditions
 
-The hook is strictly read-only on bundle files and never blocks commands or file edits. It loads only configured/explicit bundles (never auto-discovering unregistered `.labmemo/` directories in the working tree) and labels unverified rules and incidents with `[unverified]` / `(unverified)`. All surfaced bundle records (hand-written `index.md` sections, constraints, project list purposes, directory indexes, open conflicts, and incident rules) are emitted in full without character truncation, and user prompt texts are never stored in local hook state. Decision bodies under `decisions/` are never auto-injected; agents pull them on demand via the CLI.
+The hook is strictly read-only on bundle files and never blocks commands or file edits. It loads only configured/explicit bundles (never auto-discovering unregistered `.labmemo/` directories in the working tree) and labels unverified rules and incidents with `[unverified]` / `(unverified)`. Sections are ordered **`open conflicts → constraints → directory memory index → overview`**. Outputs of **10,000 characters or fewer** are emitted in full without truncation; only when output **exceeds 10,000 characters**, the hook trims whole lines down to **8,000 characters or fewer** (avoiding client-side hard caps such as Claude Code's 10,000-character spill) while keeping conflicts, constraints, and memory indexes first and appending a one-line `labmemo status` hint. User prompt texts are never stored in local hook state, and decision bodies under `decisions/` stay pull-only via the CLI.
 
 | Trigger | Condition | Surfaced context | Deduplication and notes |
 | --- | --- | --- | --- |
-| Session start (`SessionStart`: `startup`, `clear`, `resume`) | At least one bundle is configured | Inside a project: hand-written prose sections of `projects/<name>/index.md` (excluding `## Contents`), open conflicts, project `rules/*.md` merged with shared `rules/*.md`, and directory memory index (decision topic counts, rejected count, project note titles, incident count). Outside a project (e.g., parent directory): open conflicts (bundle-wide and target projects), shared constraints, target project list (names, aliases, and one-sentence purposes for all personal projects plus locally bound shared-bundle projects), and shared notes/bookshelf topic index | Emitted in full without character truncation; resets per-session shown state. Unverified rule files are labeled `[unverified]` |
-| After context compaction (`SessionStart`: `compact`, or `CHECKPOINT` in Antigravity `transcriptPath`) | First turn after compaction | Full active project context (or, from a parent directory, shared context plus all projects surfaced earlier in the session) | Restored in full without character truncation; resets per-session incident deduplication |
-| First mention of another project (`UserPromptSubmit`, or `PreInvocation` in Antigravity) | User prompt mentions a target project's name or alias not yet surfaced in the current session (excluding fenced code blocks, inline code with spaces/paths/flags, URLs, file paths, and `labmemo <subcommand>` calls; in shared bundles, only locally bound projects match) | Full hand-written `index.md` sections, open-conflict notice (if any), project constraints, and directory memory index for every newly mentioned project | Emitted in full once per project per session (restored after compaction; `0` chars otherwise) |
+| Session start (`SessionStart`: `startup`, `clear`, `resume`) | At least one bundle is configured | Inside a project: open conflicts, project `rules/*.md` merged with shared `rules/*.md`, directory memory index (decision topic counts, rejected count, project note titles, incident count), and hand-written prose sections of `projects/<name>/index.md` (excluding `## Contents`). Outside a project (e.g., parent directory): open conflicts (bundle-wide and target projects), shared constraints, shared notes/bookshelf topic index, and target project list (names, aliases, and one-sentence purposes for all personal projects plus locally bound shared-bundle projects) | Full output up to 10,000 chars (above 10,000, line-adjusted to <= 8,000 chars preserving conflicts, constraints, and index first); resets per-session shown state. Unverified rule files are labeled `[unverified]` |
+| After context compaction (`SessionStart`: `compact`, or `CHECKPOINT` in Antigravity `transcriptPath`) | First turn after compaction | Active project context (or, from a parent directory, shared context plus all projects surfaced earlier in the session) | Full output up to 10,000 chars (above 10,000, line-adjusted to <= 8,000 chars preserving all constraints and indexes first); resets per-session incident deduplication |
+| First mention of another project (`UserPromptSubmit`, or `PreInvocation` in Antigravity) | User prompt mentions a target project's name or alias not yet surfaced in the current session (excluding fenced code blocks, inline code with spaces/paths/flags, URLs, file paths, and `labmemo <subcommand>` calls; in shared bundles, only locally bound projects match) | Open-conflict notice (if any), project constraints, directory memory index, and hand-written `index.md` sections for every newly mentioned project | Emitted once per project per session (full up to 10,000 chars, <= 8,000 when exceeding 10,000; `0` chars otherwise) |
 | Before file edits (`PreToolUse`) | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `apply_patch`, `edit_file`, `write_file`, etc.) targets a path matching an incident's `x-labmemo-on` pattern | All matching one-line warnings in full: `[labmemo incident] <filename>: <rule> (<abs_path>)` (`[labmemo incident (unverified)]` when unverified) | Each incident is shown at most once per session (reset on compaction). Paths outside any project match shared incidents only |
 | On tool or command errors (`PostToolUseFailure` in Claude Code, `PostToolUse` in Codex CLI and Antigravity) | A non-zero exit code, error response, or Bash failure output contains an incident's `x-labmemo-error` substring (case-insensitive; from a parent directory, matches incidents in projects already surfaced in the session plus shared incidents) | All matching one-line warnings in full: `[labmemo incident] <rule> (<abs_path>)` (`[labmemo incident (unverified)]` when unverified) | Emitted in full; supported in Claude Code, Codex CLI (`Bash`), and Antigravity |
 
@@ -232,4 +244,4 @@ labmemo check --tidy --apply   # move prior months from log.md to log/YYYY-MM.md
 pip uninstall labmemo          # Markdown bundles remain intact as plain files
 ```
 
-After uninstalling, remove any `labmemo hook ...` entries from your client hook configuration, delete the `SKILL.md` symlink so sessions do not invoke a missing command, and optionally remove local config and hook state directories (`~/.config/labmemo` and `~/.local/state/labmemo`).
+After uninstalling, remove any `labmemo hook ...` entries from your client hook configuration, remove the `<!-- labmemo:start -->` … `<!-- labmemo:end -->` block from `CLAUDE.md` / `AGENTS.md`, delete the installed `SKILL.md` so sessions do not invoke a missing command, and optionally remove local config and hook state directories (`~/.config/labmemo` and `~/.local/state/labmemo`).

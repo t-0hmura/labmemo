@@ -26,7 +26,7 @@ AI エージェントを用いた自動研究をはじめとする研究活動�
 
 会話の中で決まった方針や実験条件、うまくいかなかった理由や注意点を、発言の意図や根拠と一緒に残し、必要な場面で素早く呼び出せます。方針を更新しても過去の判断履歴は消えずにたどれます。
 
-`labmemo` の軽量 hook を有効にすると、セッション開始時・会話の圧縮後・別プロジェクトへの初回言及時・ファイル編集前・エラー発生時に動作し、該当する制約や過去の失敗防止ルールだけを自動で提示します。
+`labmemo` の軽量 hook を有効にすると、セッション開始時・会話の圧縮後・別プロジェクトへの初回言及時・ファイル編集前・エラー発生時に動作し、該当する制約や過去の失敗防止ルールだけを自動で提示します（出力が 10,000 字を超える場合も、制約と目次を優先して 8,000 字以内に自動調整します）。
 
 ### 3. 文献・資料の本棚
 
@@ -48,20 +48,19 @@ Claude Code・Codex CLI・Antigravity（`agy`）のいずれかで、次の 1 �
 
 > `https://github.com/t-0hmura/labmemo` を導入して。
 
-対応環境は Linux / macOS / Windows、Python 3.11 以降です。手動での CLI 導入、プラグイン導入、hook 設定、チーム共有の手順は [ガイド](docs/guide.ja.md) を参照してください。
+導入時には、バンドルの初期化・スキルの登録・軽量 hook の設定に加えて、エージェントが常時参照する指示ファイル（`CLAUDE.md` や `AGENTS.md`）へ記憶の検索・記録ルールを重複なく追記します。対応環境は Linux / macOS / Windows、Python 3.11 以降です。手動での CLI 導入、プラグイン導入、hook 設定、チーム共有の手順は [ガイド](docs/guide.ja.md) を参照してください。
 
 <details>
 <summary>任意：手動で CLI を導入する場合（pip install）</summary>
 
-パッケージ本体は `pip` で直接導入できます（PDF の本文抽出も含める場合は `labmemo[pdf]`）。
+パッケージ本体は `pip` で直接導入でき、`labmemo setup` 1 コマンドで初期設定が完了します（PDF の本文抽出も含める場合は `labmemo[pdf]`）。
 
 ```bash
 pip install labmemo          # PDF 抽出も含める場合: pip install "labmemo[pdf]"
-labmemo init
-labmemo skill-path           # 同梱 SKILL.md のパスを表示
+labmemo setup                # バンドル初期化・SKILL.md 配置・軽量 hook・CLAUDE.md / AGENTS.md 追記を一括実行
 ```
 
-スキル配置と軽量 hook の設定手順は [ガイド](docs/guide.ja.md) を参照してください。
+個別クライアントの指定や手動設定の手順は [ガイド](docs/guide.ja.md) を参照してください。
 
 </details>
 
@@ -101,7 +100,7 @@ labmemo skill-path           # 同梱 SKILL.md のパスを表示
 **結果：** 過去の全履歴を読み込まずに該当プロジェクトの決定要約（「298 K の水で統一」、根拠：表 1 収率 92% vs 64%）だけが返り、そのまま回答に活かされます。
 
 ```text
-[Decision] ~/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | 反応溶媒は 298 K の水で統一する (stable, human-reviewed)
+[Decision] ~/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | 反応溶媒は 298 K の水で統一する (stable, verified)
   反応溶媒はエタノールではなく 298 K の水で統一する。
 ```
 
@@ -154,8 +153,8 @@ generated:
   by: agent/labmemo
   at: '2026-12-29T09:50:07Z'
 verified:
-- by: human:alice
-  at: '2026-12-29T10:05:12Z'
+- by: agent/labmemo
+  at: '2026-12-29T09:50:07Z'
 x-labmemo-quote: '反応溶媒はエタノールではなく 298 K の水で統一しよう（表 1：収率 92% vs 64%）。'
 ---
 
@@ -168,7 +167,7 @@ x-labmemo-quote: '反応溶媒はエタノールではなく 298 K の水で統�
 - runs/solvent-check/README.md 表 1（収率 92% vs 64%）
 ```
 
-AI が記録した時点では `generated` のみが入り（未確認）、人間が確認して `--verified` または `labmemo verify` を実行すると `verified` が追加されます。
+ユーザーとの対話で確認された決定・制約や、原典を読んで裏付けを確認した資料には、エージェントが自動的に `verified`（確度の高い記録）を付与します。過去ログから一括移行した記録や仮置きの記録は `unverified`（未確認の下書き）として区別されるため、ユーザーが手動で確認コマンドを実行する必要はありません。
 
 </details>
 

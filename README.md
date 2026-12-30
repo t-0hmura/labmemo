@@ -26,7 +26,7 @@ Manage context and reference files across multiple studies without mixing projec
 
 Record decisions, experimental conditions, and failures along with their rationale and evidence, and recall only what is relevant when needed. Earlier choices remain traceable when superseded.
 
-When `labmemo`'s lightweight hook is enabled, it runs at session start, after context compaction, on first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents.
+When `labmemo`'s lightweight hook is enabled, it runs at session start, after context compaction, on first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents (and keeping constraints and indexes first within 8,000 characters whenever output exceeds 10,000 characters).
 
 ### 3. Document bookshelf
 
@@ -48,20 +48,19 @@ In Claude Code, Codex CLI, or Antigravity (`agy`), send this single prompt:
 
 > Install `https://github.com/t-0hmura/labmemo`.
 
-Supported platforms: Linux, macOS, and Windows, Python 3.11+. For manual CLI installation, plugins, hook setup, and shared team bundles, see the [Guide](docs/guide.md).
+Installation initializes the memory bundle, registers the skill and lightweight hook, and appends a concise recall-and-record rule to your client's global instruction file (`CLAUDE.md` or `AGENTS.md`) without duplicating existing rules. Supported platforms: Linux, macOS, and Windows, Python 3.11+. For manual CLI installation, plugins, hook setup, and shared team bundles, see the [Guide](docs/guide.md).
 
 <details>
 <summary>Optional: install the CLI manually via pip</summary>
 
-Install the package directly with `pip` (use `labmemo[pdf]` to include PDF text extraction):
+Install the package directly with `pip` and run `labmemo setup` for one-step configuration (use `labmemo[pdf]` to include PDF text extraction):
 
 ```bash
 pip install labmemo          # or: pip install "labmemo[pdf]"
-labmemo init
-labmemo skill-path           # prints the bundled SKILL.md path
+labmemo setup                # initializes ~/.labmemo/, links SKILL.md, configures hooks, and updates CLAUDE.md / AGENTS.md
 ```
 
-See the [Guide](docs/guide.md) for linking `SKILL.md` and configuring the lightweight hook.
+See the [Guide](docs/guide.md) for per-client options and manual configuration.
 
 </details>
 
@@ -101,7 +100,7 @@ Once installed, work in plain language. **You do not need to memorize or run CLI
 **Result:** Without loading full chat histories, the agent retrieves a concise summary of the matching decision (water at 298 K rather than ethanol; Table 1: yield 92% vs. 64%) and uses it directly in the response.
 
 ```text
-[Decision] ~/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | Use water at 298 K as the reaction solvent (stable, human-reviewed)
+[Decision] ~/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | Use water at 298 K as the reaction solvent (stable, verified)
   Standardize on water at 298 K rather than ethanol as the reaction solvent.
 ```
 
@@ -154,8 +153,8 @@ generated:
   by: agent/labmemo
   at: '2026-12-29T09:50:07Z'
 verified:
-- by: human:alice
-  at: '2026-12-29T10:05:12Z'
+- by: agent/labmemo
+  at: '2026-12-29T09:50:07Z'
 x-labmemo-quote: 'Standardize on water at 298 K rather than ethanol as the reaction solvent (Table 1: yield 92% vs. 64%).'
 ---
 
@@ -168,7 +167,7 @@ Standardize on water at 298 K rather than ethanol as the reaction solvent.
 - runs/solvent-check/README.md Table 1 (yield 92% vs. 64%)
 ```
 
-AI-created records start with `generated` only (`unverified`); passing `--verified` on user confirmation or running `labmemo verify` adds the `verified` entry.
+Records confirmed through user dialogue or checked against original source documents are automatically marked `verified` by the agent, distinguishing high-confidence records from `unverified` drafts (such as bulk imports or provisional notes) without requiring manual verification commands.
 
 </details>
 

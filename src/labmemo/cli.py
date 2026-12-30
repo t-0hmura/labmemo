@@ -58,6 +58,7 @@ from .okf import (
     write_concept,
 )
 from .shelf import add_shelf_item
+from .setup import run_setup
 
 CLI_DESCRIPTION = (
     "Lets the AI agents of a research team record and recall a shared memory of "
@@ -176,6 +177,33 @@ def _cmd_skill_path(args: argparse.Namespace) -> int:
     if skill_path is None:
         raise ConfigError("Bundled SKILL.md was not found in this installation")
     return _emit({"skill_path": str(skill_path)}, args.json, [str(skill_path)])
+
+
+def _cmd_setup(args: argparse.Namespace) -> int:
+    skill_path = _locate_skill_file()
+    rep = run_setup(
+        skill_src=skill_path,
+        clients=list(args.client or []),
+        bundle_dir=args.dir or "",
+        language=args.language or "",
+        home=args.home or "",
+        hook_command=args.hook_command or "",
+        no_init=bool(args.no_init),
+        no_skill=bool(args.no_skill),
+        no_hook=bool(args.no_hook),
+        no_prompt=bool(args.no_prompt),
+        copy_skill=bool(args.copy_skill),
+        dry_run=bool(args.dry_run),
+    )
+    prefix = "[dry-run] " if rep["dry_run"] else ""
+    lines = [f"{prefix}Bundle: {rep['bundle']['path']} ({rep['bundle']['status']})"]
+    for cname, crep in rep["clients"].items():
+        lines.append(
+            f"{prefix}[{cname}] skill={crep['skill']['status']} ({crep['skill']['path']}) | "
+            f"hooks={crep['hooks']['status']} ({crep['hooks']['path']}) | "
+            f"prompt={crep['prompt']['status']} ({crep['prompt']['path']})"
+        )
+    return _emit(rep, args.json, lines)
 
 
 def _cmd_project(args: argparse.Namespace) -> int:
@@ -437,8 +465,8 @@ def _cmd_record(args: argparse.Namespace) -> int:
         if args.supersedes:
             old_path = resolve_target_concept(bundle.path, args.supersedes, project=proj)
             old_uid = f"{bundle.name}:{old_path.resolve().relative_to(bundle.path.resolve()).as_posix()[:-3]}"
-        verified_by = cfg.user if args.verified else ""
         actor = f"human:{cfg.user}" if args.by == "user" else "agent/labmemo"
+        verified_by = actor if args.verified else ""
         eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
         body = format_decision_body(
             args.decision, evidence=args.evidence or "", depends=depends, quote=quote, language=eff_lang
@@ -494,7 +522,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             tags=list(dict.fromkeys(["rejected", *(args.tags or [])])),
             quote=quote,
             reopen_when=args.reopen_when or "",
-            verified_by=cfg.user if args.verified else "",
+            verified_by="agent/labmemo" if args.verified else "",
             language=eff_lang,
         )
         return _emit({"path": str(out)}, args.json, [f"Recorded rejection: {out}"])
@@ -510,7 +538,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             label=args.label or "",
             quote=args.quote or "",
             topic=args.topic or "core",
-            verified_by=cfg.user if args.verified else "",
+            verified_by="agent/labmemo" if args.verified else "",
             language=cfg.language,
         )
         return _emit({"path": str(out)}, args.json, [f"Recorded constraint in: {out}"])
@@ -618,6 +646,15 @@ def _cmd_record(args: argparse.Namespace) -> int:
     raise ConfigError(f"Unknown record command: {rc}")
 
 
+def _resolve_verified_actor(raw_by: str, cfg_user: str) -> str:
+    clean = (raw_by or "").strip()
+    if not clean or clean == "agent":
+        return "agent/labmemo"
+    if clean == "user":
+        return f"human:{cfg_user}"
+    return clean
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     here = os.getcwd()
     cfg = load_config(cwd=here)
@@ -625,8 +662,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         cfg, args.ref, bundle_opt=args.bundle or "", project_opt=args.project or "", cwd=here
     )
     _ensure_write_allowed(bundle)
-    out = verify_concept(bundle.path, clean_ref, args.by or cfg.user, project=proj)
-    return _emit({"path": str(out), "verified_by": args.by or cfg.user}, args.json, [f"Verified: {out}"])
+    v_by = _resolve_verified_actor(args.by, cfg.user)
+    out = verify_concept(bundle.path, clean_ref, v_by, project=proj)
+    return _emit({"path": str(out), "verified_by": v_by}, args.json, [f"Verified: {out}"])
 
 
 def _cmd_map(args: argparse.Namespace) -> int:
@@ -829,7 +867,7 @@ def _cmd_shelf(args: argparse.Namespace) -> int:
             caveats=args.caveats or "",
             citations=args.citations or "",
             external_only=bool(args.external_only),
-            verified_by=cfg.user if args.verified else "",
+            verified_by="agent/labmemo" if args.verified else "",
             language=cfg.language,
         )
         lines = [f"Added bookshelf item: {res['concept_path']} (verified={res['verified']}, extracted={res['extracted_chars']} chars)"]
@@ -860,8 +898,9 @@ def _cmd_shelf(args: argparse.Namespace) -> int:
             raise ConfigError(
                 f"Not a bookshelf record: {target} (use `labmemo verify` for non-bookshelf concepts)"
             )
-        out = verify_concept(bundle.path, str(target), args.by or cfg.user)
-        return _emit({"path": str(out), "verified_by": args.by or cfg.user}, args.json, [f"Verified: {out}"])
+        v_by = _resolve_verified_actor(args.by, cfg.user)
+        out = verify_concept(bundle.path, str(target), v_by)
+        return _emit({"path": str(out), "verified_by": v_by}, args.json, [f"Verified: {out}"])
 
     raise ConfigError(f"Unknown shelf command: {sc}")
 
@@ -1029,10 +1068,33 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(
         dest="cmd",
         required=True,
-        metavar="{init,skill-path,project,bundle,record,verify,map,status,search,show,for-path,shelf,check,hook}",
+        metavar="{setup,init,skill-path,project,bundle,record,verify,map,status,search,show,for-path,shelf,check,hook}",
     )
 
-    # 1. init / project / bundle
+    # 1. setup / init / project / bundle
+    p_set = sub.add_parser(
+        "setup",
+        help="Configure bundle, SKILL.md, lightweight hooks, and CLAUDE.md/AGENTS.md instructions in one step",
+    )
+    p_set.add_argument(
+        "--client",
+        action="append",
+        default=[],
+        help="Target client(s): claude, codex, agy, or all (default: auto-detect installed clients, or all)",
+    )
+    p_set.add_argument("--dir", default="", help="Target bundle directory (default: ~/.labmemo/)")
+    p_set.add_argument("--language", choices=["en", "ja"], default="", help="Bundle and prompt block language")
+    p_set.add_argument("--home", default="", help="Override user home directory for client config locations")
+    p_set.add_argument("--hook-command", default="", help="Override labmemo executable used in hook entries")
+    p_set.add_argument("--no-init", action="store_true", help="Skip bundle initialization")
+    p_set.add_argument("--no-skill", action="store_true", help="Skip SKILL.md installation")
+    p_set.add_argument("--no-hook", action="store_true", help="Skip client hook configuration")
+    p_set.add_argument("--no-prompt", action="store_true", help="Skip CLAUDE.md / AGENTS.md rule block insertion")
+    p_set.add_argument("--copy-skill", action="store_true", help="Copy SKILL.md instead of creating a symlink")
+    p_set.add_argument("--dry-run", action="store_true", help="Preview actions without writing files")
+    p_set.add_argument("--json", action="store_true")
+    p_set.set_defaults(func=_cmd_setup)
+
     p_init = sub.add_parser("init", help="Initialize an OKF v0.3 memory bundle (default ~/.labmemo/)")
     p_init.add_argument("dir", nargs="?", default="", help="Target bundle directory (default: ~/.labmemo/)")
     p_init.add_argument("--name", default="", help="Bundle alias in config")
@@ -1197,7 +1259,7 @@ def build_parser() -> argparse.ArgumentParser:
     rret.add_argument("--json", action="store_true")
     rret.set_defaults(func=_cmd_record)
 
-    pv = sub.add_parser("verify", help="Mark any concept human-reviewed (sets verified.by / verified.at)")
+    pv = sub.add_parser("verify", help="Mark any concept verified (confirmed via user dialogue or source check)")
     pv.add_argument("ref")
     pv.add_argument("--by", default="")
     pv.add_argument("--project", "-p", default="")

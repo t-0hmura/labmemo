@@ -121,7 +121,7 @@ class TestIndexAndShelf(IsolatedTestCase):
         with MemoIndex(cfg) as idx:
             idx.sync()
             doc = idx.get_concept(r_pptx["concept_path"])
-            self.assertEqual(doc["trust_tier"], "human-reviewed")
+            self.assertEqual(doc["trust_tier"], "verified")
 
     def test_broken_premise_detection_and_path_rules(self) -> None:
         root = init_bundle(Path(self.base) / "mem")

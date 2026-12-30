@@ -1,4 +1,4 @@
-"""Minimal read-only hook (never blocks, no shell parsing, O(1) index reads, untruncated bundle records)."""
+"""Minimal read-only hook (never blocks, no shell parsing, O(1) index reads, 10,000 -> 8,000 char overflow buffer)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,13 @@ from .config import (
     release_flock,
 )
 from .index import MemoIndex
-from .okf import extract_project_one_liner, frontmatter_trust_tier, split_frontmatter
+from .okf import (
+    OVERFLOW_TARGET_CHARS,
+    OVERFLOW_TRIGGER_CHARS,
+    extract_project_one_liner,
+    frontmatter_trust_tier,
+    split_frontmatter,
+)
 from .text import short_hash, split_lines
 
 _PATH_KEYS = ("file_path", "path", "target_file", "TargetFile", "Path", "FilePath", "notebook_path", "AbsolutePath")
@@ -458,30 +464,36 @@ def _build_shared_memory_index(cfg: LabmemoConfig) -> list[str]:
     return out_s if len(out_s) > 1 else []
 
 
-def _build_project_context(
+def _build_project_parts(
     cfg: LabmemoConfig,
     bundle: BundleConfig,
     project: str,
     *,
     include_shared_rules: bool = True,
-) -> str:
+) -> tuple[list[str], list[str], bool]:
+    """Build (priority_lines, overview_lines, index_oversized) for one project.
+
+    Priority order ensures safety constraints, open conflicts, and the memory index
+    precede hand-written overview prose and survive any >10,000-char overflow adjustment.
+    """
     pdir = bundle.path / "projects" / project
     pidx = pdir / "index.md"
     if not pdir.is_dir() or not is_safe_bundle_path(pdir, bundle.path):
-        return ""
+        return [], [], False
 
-    lines = [f"[labmemo] project: {project} ({pidx})"]
+    index_oversized = False
+    if pidx.is_file() and is_safe_bundle_path(pidx, bundle.path):
+        with contextlib.suppress(OSError):
+            raw_idx = pidx.read_text(encoding="utf-8", errors="replace")
+            index_oversized = _measure_chars(raw_idx) > OVERFLOW_TRIGGER_CHARS
 
-    overview = _parse_project_overview(pidx, bundle.path)
-    if overview:
-        lines.append("## overview")
-        lines.extend(overview)
+    pri: list[str] = [f"[labmemo] project: {project} ({pidx})"]
 
     open_conflicts = _collect_open_conflicts_from_index(pdir / "conflicts" / "index.md", bundle.path)
     if open_conflicts:
-        lines.append("## open conflicts (agree with teammate before merging)")
+        pri.append("## open conflicts (agree with teammate before merging)")
         for lbl, cpath in open_conflicts:
-            lines.append(f"- {lbl} ({cpath})")
+            pri.append(f"- {lbl} ({cpath})")
 
     bullets: list[str] = []
     p_rules_dir = pdir / "rules"
@@ -499,14 +511,152 @@ def _build_project_context(
                 seen_bullets.add(bl)
                 bullets.append(bl)
     if bullets:
-        lines.append("## constraints")
-        lines.extend(bullets)
+        pri.append("## constraints")
+        pri.extend(bullets)
 
     mem_idx = _build_project_memory_index(pdir, bundle.path)
     if mem_idx:
-        lines.append(mem_idx)
+        pri.append(mem_idx)
 
-    return "\n".join(lines)
+    overview = _parse_project_overview(pidx, bundle.path)
+    low = ["## overview", *overview] if overview else []
+    return pri, low, index_oversized
+
+
+def _build_project_context(
+    cfg: LabmemoConfig,
+    bundle: BundleConfig,
+    project: str,
+    *,
+    include_shared_rules: bool = True,
+) -> str:
+    pri, low, _ = _build_project_parts(cfg, bundle, project, include_shared_rules=include_shared_rules)
+    if not pri and not low:
+        return ""
+    return "\n".join([*pri, *low])
+
+
+def _measure_chars(text: str) -> int:
+    if not text:
+        return 0
+    return max(len(text), len(text.encode("utf-16-le")) // 2)
+
+
+def _lines_cost(lines: list[str]) -> int:
+    if not lines:
+        return 0
+    return sum(_measure_chars(ln) for ln in lines) + (len(lines) - 1)
+
+
+def _take_whole_lines(lines: list[str], budget: int) -> list[str]:
+    if budget <= 0 or not lines:
+        return []
+    kept: list[str] = []
+    used = 0
+    in_fence = False
+    for ln in lines:
+        add_cost = _measure_chars(ln) + (1 if kept else 0)
+        toggles = ln.strip().startswith("```")
+        next_in_fence = (not in_fence) if toggles else in_fence
+        close_reserve = 4 if next_in_fence else 0
+        if used + add_cost + close_reserve > budget:
+            break
+        kept.append(ln)
+        used += add_cost
+        in_fence = next_in_fence
+    if in_fence:
+        kept.append("```")
+    while kept and kept[-1].lstrip().startswith("#") and not in_fence:
+        kept.pop()
+    return kept
+
+
+def _fit_hook_blocks(
+    blocks: list[tuple[list[str], list[str], str, bool]],
+    *,
+    trigger: int = OVERFLOW_TRIGGER_CHARS,
+    target: int = OVERFLOW_TARGET_CHARS,
+) -> str:
+    """Emit blocks untouched when <= trigger (10,000 chars); otherwise trim whole lines to <= target (8,000 chars)."""
+    clean_blocks = [(pri, low, pname, ov) for pri, low, pname, ov in blocks if pri or low]
+    if not clean_blocks:
+        return ""
+    full_text = "\n".join(ln for pri, low, _, _ in clean_blocks for ln in (*pri, *low))
+    if _measure_chars(full_text) <= trigger:
+        return full_text
+
+    pnames = [p for _, _, p, _ in clean_blocks if p]
+    oversized_p = [p for _, _, p, ov in clean_blocks if p and ov]
+    status_cmd = f"labmemo status {pnames[0]}" if len(pnames) == 1 else "labmemo status <project>"
+    if oversized_p:
+        p_tag = ", ".join(oversized_p[:3])
+        notice = (
+            f"[labmemo note] Hook output exceeded {trigger:,} chars and was adjusted to <= {target:,} chars; "
+            f"run `{status_cmd}` for full overview and compact `index.md` ({p_tag}) to <= {target:,} chars "
+            "by moving completed items to `log.md`."
+        )
+    else:
+        notice = (
+            f"[labmemo note] Hook output exceeded {trigger:,} chars and was adjusted to <= {target:,} chars; "
+            f"run `{status_cmd}` for full project context."
+        )
+
+    avail = max(0, target - _measure_chars(notice) - 1)
+    all_pri = [ln for pri, _, _, _ in clean_blocks for ln in pri]
+    pri_cost = _lines_cost(all_pri)
+    if pri_cost > avail:
+        kept_pri = _take_whole_lines(all_pri, avail)
+        return "\n".join([*kept_pri, notice]) if kept_pri else notice
+
+    rem = avail - pri_cost
+    kept_low_by_idx: dict[int, list[str]] = {}
+    pending = [i for i, (_, low, _, _) in enumerate(clean_blocks) if low]
+    costs = {i: _lines_cost(clean_blocks[i][1]) + (1 if clean_blocks[i][0] else 0) for i in pending}
+
+    while pending and rem > 0:
+        share = rem // len(pending)
+        fit_now = [i for i in pending if costs[i] <= share]
+        if not fit_now:
+            break
+        for i in fit_now:
+            kept_low_by_idx[i] = list(clean_blocks[i][1])
+            rem -= costs[i]
+            pending.remove(i)
+
+    for idx_pos, i in enumerate(pending):
+        left = len(pending) - idx_pos
+        share = rem // left if left > 0 else 0
+        sep = 1 if clean_blocks[i][0] else 0
+        sub = _take_whole_lines(clean_blocks[i][1], share - sep)
+        if sub:
+            kept_low_by_idx[i] = sub
+            rem -= _lines_cost(sub) + sep
+
+    out_lines: list[str] = []
+    for i, (pri, _, _, _) in enumerate(clean_blocks):
+        out_lines.extend(pri)
+        if i in kept_low_by_idx:
+            out_lines.extend(kept_low_by_idx[i])
+    out_lines.append(notice)
+    return "\n".join(out_lines)
+
+
+def _fit_plain_hook_text(
+    text: str,
+    *,
+    trigger: int = OVERFLOW_TRIGGER_CHARS,
+    target: int = OVERFLOW_TARGET_CHARS,
+    hint: str = "labmemo status",
+) -> str:
+    if not text or _measure_chars(text) <= trigger:
+        return text
+    notice = (
+        f"[labmemo note] Hook output exceeded {trigger:,} chars and was adjusted to <= {target:,} chars; "
+        f"run `{hint}` for remaining details."
+    )
+    avail = max(0, target - _measure_chars(notice) - 1)
+    kept = _take_whole_lines(split_lines(text), avail)
+    return "\n".join([*kept, notice]) if kept else notice
 
 
 def _is_personal_bundle(
@@ -586,10 +736,10 @@ def _list_all_projects(
     return sorted(found.values(), key=lambda x: (x[1].lower(), x[0].name.lower()))
 
 
-def _build_shared_start_context(cfg: LabmemoConfig) -> str:
-    """Shared context emitted when starting in a parent/non-project directory."""
+def _build_shared_start_parts(cfg: LabmemoConfig) -> tuple[list[str], list[str]]:
+    """Shared (priority_lines, project_list_lines) emitted when starting in a parent/non-project directory."""
     if not cfg.bundles:
-        return ""
+        return [], []
     primary = cfg.bundles[0]
     root_idx = primary.path / "index.md"
     shared_rules = _collect_shared_rules(cfg)
@@ -607,19 +757,21 @@ def _build_shared_start_context(cfg: LabmemoConfig) -> str:
         for lbl, cpath in _collect_open_conflicts_from_index(b_cfg.path / "projects" / pname / "conflicts" / "index.md", b_cfg.path):
             open_conflicts.append((pname, lbl, cpath))
     if not shared_rules and not projects and not shared_idx and not open_conflicts:
-        return ""
+        return [], []
 
-    lines = [f"[labmemo] shared bundle ({root_idx})"]
+    pri = [f"[labmemo] shared bundle ({root_idx})"]
     if open_conflicts:
-        lines.append("## open conflicts (needs user agreement)")
+        pri.append("## open conflicts (needs user agreement)")
         for scope, lbl, cpath in open_conflicts:
-            lines.append(f"- [{scope}] {lbl} ({cpath})")
+            pri.append(f"- [{scope}] {lbl} ({cpath})")
     if shared_rules:
-        lines.append("## shared constraints")
-        lines.extend(shared_rules)
+        pri.append("## shared constraints")
+        pri.extend(shared_rules)
+    pri.extend(shared_idx)
 
+    low: list[str] = []
     if projects:
-        lines.append("## projects (mention by name or run `labmemo status <name>`)")
+        low.append("## projects (mention by name or run `labmemo status <name>`)")
         name_counts: dict[str, int] = {}
         for _, pname, _, _ in projects:
             name_counts[pname.lower()] = name_counts.get(pname.lower(), 0) + 1
@@ -627,10 +779,15 @@ def _build_shared_start_context(cfg: LabmemoConfig) -> str:
             disp_name = f"{b_cfg.name}/{pname}" if name_counts.get(pname.lower(), 0) > 1 else pname
             alias_s = f" ({', '.join(aliases)})" if aliases else ""
             entry = f"- {disp_name}{alias_s}" + (f": {one}" if one else "")
-            lines.append(entry)
+            low.append(entry)
+    return pri, low
 
-    lines.extend(shared_idx)
-    return "\n".join(lines)
+
+def _build_shared_start_context(cfg: LabmemoConfig) -> str:
+    pri, low = _build_shared_start_parts(cfg)
+    if not pri and not low:
+        return ""
+    return _fit_hook_blocks([(pri, low, "", False)])
 
 
 def _strip_non_mention_spans(text: str) -> str:
@@ -695,8 +852,9 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     base = ""
     used_project = False
     if bundle is not None and project:
-        base = _build_project_context(cfg, bundle, project, include_shared_rules=True)
-        if base:
+        pri, low, idx_ov = _build_project_parts(cfg, bundle, project, include_shared_rules=True)
+        if pri or low:
+            base = _fit_hook_blocks([(pri, low, project, idx_ov)])
             used_project = True
 
             def _mark_proj(st: dict[str, Any]) -> None:
@@ -707,9 +865,11 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
 
     if not used_project:
         prev_state = _load_session_state(cfg.state_dir, sid)
-        restored_blocks: list[str] = []
+        blocks: list[tuple[list[str], list[str], str, bool]] = []
         restored_names: list[str] = []
-        shared_blk = _build_shared_start_context(cfg)
+        sh_pri, sh_low = _build_shared_start_parts(cfg)
+        if sh_pri or sh_low:
+            blocks.append((sh_pri, sh_low, "", False))
         if source == "compact" and prev_state["shown_projects"]:
             for entry in prev_state["shown_projects"]:
                 bname, pname = _parse_project_key(entry)
@@ -717,12 +877,11 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
                     continue
                 with contextlib.suppress(ConfigError):
                     b_p, resolved_p = cfg.resolve_project(f"{bname}/{pname}")
-                    blk = _build_project_context(cfg, b_p, resolved_p, include_shared_rules=False)
-                    if blk:
-                        restored_blocks.append(blk)
+                    p_pri, p_low, p_ov = _build_project_parts(cfg, b_p, resolved_p, include_shared_rules=False)
+                    if p_pri or p_low:
+                        blocks.append((p_pri, p_low, resolved_p, p_ov))
                         restored_names.append(_project_key(b_p.name, resolved_p))
-        parts = [p for p in [shared_blk, *restored_blocks] if p]
-        base = "\n".join(parts)
+        base = _fit_hook_blocks(blocks)
         if not base:
             return ""
 
@@ -758,18 +917,18 @@ def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     if not unshown:
         return ""
 
-    blocks: list[str] = []
+    blocks: list[tuple[list[str], list[str], str, bool]] = []
     newly_shown: list[str] = []
     for b_cfg, pname in unshown:
-        blk = _build_project_context(cfg, b_cfg, pname, include_shared_rules=False)
-        if blk:
-            blocks.append(blk)
+        p_pri, p_low, p_ov = _build_project_parts(cfg, b_cfg, pname, include_shared_rules=False)
+        if p_pri or p_low:
+            blocks.append((p_pri, p_low, pname, p_ov))
             newly_shown.append(_project_key(b_cfg.name, pname))
     if not blocks:
         return ""
 
     _update_session_state(cfg.state_dir, sid, lambda s: s["shown_projects"].extend(newly_shown))
-    return "\n".join(blocks)
+    return _fit_hook_blocks(blocks)
 
 
 def _extract_patch_paths(text: str) -> list[str]:
@@ -869,7 +1028,7 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     if not lines:
         return ""
     _update_session_state(cfg.state_dir, sid, lambda s: s["shown_incidents"].extend(newly_shown))
-    return "\n".join(lines)
+    return _fit_plain_hook_text("\n".join(lines), hint="labmemo for-path <file>")
 
 
 def _extract_error_text(payload: dict[str, Any]) -> str:
@@ -972,15 +1131,16 @@ def build_posttool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
                 seen_uids.add(uid)
                 tag = "[labmemo incident (unverified)]" if hit.get("trust_tier") == "unverified" else "[labmemo incident]"
                 lines.append(f"{tag} {hit['rule']} ({hit['abs_path']})")
-    return "\n".join(lines) if lines else ""
+    return _fit_plain_hook_text("\n".join(lines), hint="labmemo for-path <file>") if lines else ""
 
 
 def _agy_inject(texts: list[str]) -> str:
     clean = [x for x in texts if x]
     if not clean:
         return ""
+    combined = _fit_plain_hook_text("\n\n".join(clean), hint="labmemo status")
     return json.dumps(
-        {"injectSteps": [{"systemMessage": {"systemMessage": "\n\n".join(clean)}}]},
+        {"injectSteps": [{"systemMessage": {"systemMessage": combined}}]},
         ensure_ascii=False,
     )
 

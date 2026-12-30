@@ -6,7 +6,7 @@
 
 最短の導入方法は、Claude Code・Codex CLI・Antigravity（`agy`）から GitHub URL を指定してエージェントにセットアップを依頼することです。
 
-> `https://github.com/t-0hmura/labmemo` を `docs/guide.ja.md` に沿って導入して。このクライアント向けに `SKILL.md` の配置と軽量 hook（第 5 節）を設定し、`~/.labmemo/` を初期化して、現在のプロジェクトを登録して。
+> `https://github.com/t-0hmura/labmemo` を `docs/guide.ja.md` に沿って導入して。`labmemo setup` で `~/.labmemo/` の初期化、`SKILL.md` の配置、軽量 hook の設定、およびグローバル指示ファイル（`CLAUDE.md` / `AGENTS.md`）へのルール追記を実行し、現在のプロジェクトを登録して。
 
 すでに進めている研究テーマの過去資料（変更履歴・コメント付きの DOCX・PPTX や論文・議事録）と、Claude・Codex・Gemini のセッションログも同時に並列移行する場合は、次の指示を使います。
 
@@ -18,7 +18,7 @@
 
 ```bash
 pip install "labmemo[pdf]"
-labmemo init --language ja
+labmemo setup --language ja
 labmemo project add catalyst-study --dir ~/work/catalyst-study --purpose "触媒反応の速度解析"
 labmemo record rule catalyst-study "分光測定の生 CSV ファイルは上書きせず、加工結果は derived/ に保存する" --label "生データ保護" --verified
 labmemo record decide catalyst-study \
@@ -32,9 +32,21 @@ labmemo check
 
 既定では `~/.labmemo/` にバンドルを作成します。環境変数 `LABMEMO_HOME` または `labmemo init DIR` で任意のフォルダや Git リポジトリを指定できます。`labmemo record decide` の発言原文は `--quote` または第 3 位置引数のいずれでも渡せます。日本語など非 ASCII のタイトルを記録するときは、短い英字 `--slug` を指定するとファイル名が整理しやすくなります（`decide`・`reject`・`incident`・`note`・`conflict`・`shelf add` 共通）。
 
-### エージェントへのスキル登録
+### スキル登録とグローバル指示ファイル（`CLAUDE.md` / `AGENTS.md`）の設定
 
-`pip install` で同梱される `SKILL.md` のパスは `labmemo skill-path` で取得できます。利用するエージェントのスキルフォルダへリンクを貼るか、リポジトリ同梱の `.claude-plugin/`・`.codex-plugin/` をプラグインとして導入します。
+`labmemo setup` を実行すると、検出されたクライアント（Claude Code・Codex CLI・Antigravity。`--client claude|codex|agy|all` で明示指定も可能）に対して次の 4 点を一括かつ冪等（再実行しても重複しない形）で設定します。
+
+1. 既定バンドル `~/.labmemo/` の初期化と `~/.config/labmemo/config.json` への登録（`--no-init` で省略可）
+2. 同梱 `SKILL.md` の各スキルフォルダへのリンク配置（Windows 等でシンボリックリンク権限が無い環境や `--copy-skill` 指定時は自動コピー）
+3. クライアント設定ファイル（`~/.claude/settings.json`・`~/.codex/hooks.json`・`~/.gemini/config/hooks.json`）に、既存の設定を保持したまま軽量 hook を追記
+4. クライアントが毎セッション参照するグローバル指示ファイル（`~/.claude/CLAUDE.md`・`~/.codex/AGENTS.md`・`~/.gemini/config/AGENTS.md`）への `<!-- labmemo:start -->` … `<!-- labmemo:end -->` 区切り付き想起・記録ルールの追記（すでに `labmemo` の指示がある場合や `@` 参照先にある場合は重複追記しません）
+
+```bash
+labmemo setup --language ja              # 導入済みクライアントを自動検出して一括設定
+labmemo setup --client claude --dry-run  # 変更内容の事前確認のみ
+```
+
+手動でスキルだけをリンクする場合、`pip install` で同梱される `SKILL.md` のパスは `labmemo skill-path` で取得できます（リポジトリ同梱の `.claude-plugin/`・`.codex-plugin/` をプラグインとして導入することも可能です）。
 
 ```bash
 # Claude Code（Linux / macOS）
@@ -47,11 +59,11 @@ mkdir -p ~/.agents/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.agents/sk
 mkdir -p ~/.gemini/config/skills/labmemo && ln -sf "$(labmemo skill-path)" ~/.gemini/config/skills/labmemo/SKILL.md
 ```
 
-Windows（PowerShell）では、対応フォルダへ `SKILL.md` をコピーして配置します（例：`New-Item -ItemType Directory -Force "$HOME\.claude\skills\labmemo"; Copy-Item (labmemo skill-path) "$HOME\.claude\skills\labmemo\SKILL.md"`。Codex CLI は `.agents\skills\labmemo`、Antigravity は `.gemini\config\skills\labmemo`）。
+Windows（PowerShell）で手動配置する場合は、`labmemo setup` を使うか対応フォルダへ `SKILL.md` をコピーします（例：`New-Item -ItemType Directory -Force "$HOME\.claude\skills\labmemo"; Copy-Item (labmemo skill-path) "$HOME\.claude\skills\labmemo\SKILL.md"`。Codex CLI は `.agents\skills\labmemo`、Antigravity は `.gemini\config\skills\labmemo`）。
 
 リポジトリ同梱の POSIX 向けプラグイン起動スクリプト（`bin/labmemo`）を使う場合、`PATH` 上の `python3`・`python3.11`〜`python3.15` のいずれも 3.11 以上かつ `PyYAML` 導入済みでないときは、環境変数 `LABMEMO_PYTHON` に実行環境を指定します。Windows では `pip install "labmemo[pdf]"` で導入し、`labmemo` コマンドを直接呼び出します。
 
-スキルを登録したら、続けて [第 5 節（最小限の hook 設定）](#5-最小限の-hook-設定) に従い、利用クライアントへ `labmemo` の軽量 hook を設定します（Claude Code・Codex プラグイン導入時は同梱の hook が自動で有効になります）。
+手動でスキルだけを配置した場合は、続けて `CLAUDE.md` / `AGENTS.md` に「方針・条件の選択前や過去の決定・文献の確認前に `labmemo` スキルで検索し、対話で決まった方針や制約はその場で `labmemo record` する」旨を 1〜2 行追記し、[第 5 節（最小限の hook 設定）](#5-最小限の-hook-設定) に従って軽量 hook を設定します（`labmemo setup` を使った場合はどちらも自動で設定済みです）。
 
 ## 2. チーム共有とアクセス範囲
 
@@ -134,8 +146,8 @@ OKF v0.3 では決定・失敗記録・ノート・本棚要約が 1 件 1 フ�
 
 - `decisions/` は Pull 専用：決定本文は hook で自動注入されないため、迷ったら `decisions/` に記録します。複数案からの選択・手法やパラメータの固定・ユーザーの方針指定は必ず記録し、既存決定を置き換えるときは消さずに `--supersedes` で `status: deprecated`＋`superseded_by` を付けます（依存する有効レコードがある場合は自動で警告します）。1 話題が 20 件を超えたらサブフォルダへ分割します（`labmemo check` が通知します）。
 - `log.md` も全文検索対象：その場限りの実行指示（「実行して」など）や軽微な操作ミスは `log.md` の 1 行（`labmemo record log`、または `* **Kind**: ...` 形式）に留めます。`labmemo search` は `log.md` も含めて横断検索するため情報が消えません。
-- `projects/<name>/index.md` の編集規則：「目的と結論」「現在の状態」「残課題」「正本・関連リンク」は最新の内容へ直接書き換えます。`## 目次`（または `## Contents`）の節だけは `record`・`check --reindex` 時に自動更新されます（他の `##` 節は保持されます）。
-- 未確認と人間確認済みの区別：OKF の `generated` と `verified` により、AI の下書きや原本未読の本棚項目は `unverified` として区別されます。記録コマンド（`decide`・`reject`・`rule`・`shelf add`）は既定で未確認（`record decide` は `--by agent`）として書き込み、人間が確認したときに `--verified` を付けるか、後から `labmemo verify <ref>`（本棚は `labmemo shelf verify <ref>`）で確定します。
+- `projects/<name>/index.md` の編集規則と 2,000 字バッファ：「目的と結論」「現在の状態」「残課題」「正本・関連リンク」は最新の内容へ直接書き換えます。`## 目次`（または `## Contents`）の節だけは `record`・`check --reindex` 時に自動更新されます（他の `##` 節は保持されます）。毎ターン細かく削る手間を避けるため 10,000 字まではそのまま追記・更新でき、**10,000 字を超えた時点で完了済みの詳細を `log.md` へ移して 8,000 字以内に整理**します（`labmemo check` と超過時の hook 通知が案内します）。
+- `verified`（確度の高い記録）と `unverified`（未確認の下書き）の自動判定：ユーザーが自分で `labmemo verify` を実行する必要はありません。**ユーザーとの対話の中で確認された決定・却下・制約** や、**原典ファイル（論文 PDF 等）を実際に読んで裏付けを確認した本棚資料** には、エージェントが裏側で `--verified`（または `shelf verify`）により `verified` を付与します。一方、過去ログ等から一括移行（`migrate`）した記録、原本未読のまま登録した資料、ユーザー不在時にエージェントが仮置きした記録は既定の `unverified` で保存され、検索結果や hook の `[unverified]` 表示で区別されます。
 
 ## 4. 本棚の使い方
 
@@ -154,17 +166,17 @@ labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 
 ## 5. 最小限の hook 設定
 
-標準導入では、セッション開始・圧縮・別プロジェクト言及・ファイル編集前・ツール失敗時に制約や失敗防止ルールを自動提示するため、利用クライアントへ以下の軽量 hook を設定します（hook を設定せず CLI だけで運用することも可能です）。venv や conda 環境へ導入していて通常シェルの `PATH` に `labmemo` が無い場合は、`"command"` 内の `labmemo` を `which labmemo`（Windows は `where.exe labmemo`）が出力する絶対パスに置き換えてください。
+標準導入では、セッション開始・圧縮・別プロジェクト言及・ファイル編集前・ツール失敗時に制約や失敗防止ルールを自動提示するため、利用クライアントへ以下の軽量 hook を設定します（`labmemo setup` を実行した場合は自動で設定済みです。hook を使わず CLI だけで運用することも可能です）。venv や conda 環境へ導入していて通常シェルの `PATH` に `labmemo` が無い場合は、`"command"` 内の `labmemo` を `which labmemo`（Windows は `where.exe labmemo`）が出力する絶対パスに置き換えてください。
 
 ### 作動条件
 
-hook はバンドル内のファイルを変更せず、コマンドや編集を拒否（ブロック）もしません。登録済みまたは明示指定されたバンドルだけを読み込み、未登録の作業ツリー内 `.labmemo/` は自動読み込みしません。バンドル内の記録（`index.md` の手書き節・制約・プロジェクト一覧の 1 文説明・フォルダ目次・未解決衝突・失敗防止ルール）は文字数制限や途中省略なしで全文出力し、ユーザーの発言本文はローカル状態に保存しません。`decisions/` の本文は自動注入せず、必要なときにエージェントが CLI で引き出します。未確認（`unverified`）の制約・失敗防止ルールは `[unverified]` / `(unverified)` を付けて確認済みと区別します。
+hook はバンドル内のファイルを変更せず、コマンドや編集を拒否（ブロック）もしません。登録済みまたは明示指定されたバンドルだけを読み込み、未登録の作業ツリー内 `.labmemo/` は自動読み込みしません。出力順は **「未解決衝突 → 制約 → フォルダ目次 → 概要（`index.md` 手書き節）」** とし、**合計 10,000 字以下の場合は文字数制限や省略なしで全文出力**します。合計が **10,000 字を超えた場合のみ**、未解決衝突・制約・フォルダ目次を優先して保持し、出力全体を行単位で **8,000 字以内** に調整して（Claude Code の 10,000 字ハードリミットによる先頭 2 KB 切断などを回避）、末尾に `labmemo status <project>`（および `index.md` が 10,000 字超の場合は 8,000 字以内への整理）を案内する 1 行を添えます。ユーザーの発言本文はローカル状態に保存しません。`decisions/` の本文は自動注入せず、必要なときにエージェントが CLI で引き出します。未確認（`unverified`）の制約・失敗防止ルールは `[unverified]` / `(unverified)` を付けて `verified` と区別します。
 
 | 契機 | 作動条件 | 自動提示される内容 | 抑止・備考 |
 | --- | --- | --- | --- |
-| セッション開始（`SessionStart`: `startup` / `clear` / `resume`） | バンドルが 1 件以上登録されているとき | 作業ディレクトリがプロジェクト内なら `projects/<名>/index.md` の手書き節（自動管理の `## 目次` 節を除く）・未解決衝突・固有 `rules/*.md` と共通 `rules/*.md` の両方・フォルダ目次（トピック別の決定件数・却下件数・ノート題名・失敗記録件数）。プロジェクト外（親ディレクトリ等）なら共通分と対象プロジェクト分の未解決衝突・共通制約・対象プロジェクト一覧（個人バンドル全件＋共有バンドルのうちローカル `config.json` に紐づけた担当分の名前・別名・1 文説明）・共有ノートの目次と本棚のトピック別目次 | 文字数切り詰めなしで全文出力。セッション内の既出状態を初期化。未確認の制約ファイルには `[unverified]` を付与 |
-| 会話の圧縮後（`SessionStart`: `compact`、Antigravity は `CHECKPOINT` 検出時） | コンテキスト圧縮後の初回再開時 | プロジェクト内では対象プロジェクトの全文脈、親ディレクトリ起動時は共有文脈＋現セッションで提示済みの全プロジェクト文脈を全文復元 | 文字数切り詰めなしで全文復元。失敗防止ルールの既出状態をリセット |
-| 別プロジェクトへの初回言及（`UserPromptSubmit`、Antigravity は `PreInvocation`） | ユーザー入力に、現セッションで未提示の対象プロジェクト名または別名（`aliases`）が含まれるとき（コードブロック、空白・パス・フラグを含むインラインコード、URL、ファイルパス、`labmemo <サブコマンド>` 呼び出しは照合から除外。共有バンドルはローカル `config.json` に紐づけた担当プロジェクトのみ照合） | 言及されたすべての新規プロジェクトについて、`index.md` 手書き節・未解決衝突通知（ある場合）・固有制約・フォルダ目次を全文出力 | 1 プロジェクトにつき 1 セッション 1 回全文出力（圧縮後は再復元、非該当ターンは `0` 字） |
+| セッション開始（`SessionStart`: `startup` / `clear` / `resume`） | バンドルが 1 件以上登録されているとき | 作業ディレクトリがプロジェクト内なら未解決衝突・固有 `rules/*.md` と共通 `rules/*.md` の両方・フォルダ目次（トピック別の決定件数・却下件数・ノート題名・失敗記録件数）・`projects/<名>/index.md` の手書き節（自動管理の `## 目次` 節を除く）。プロジェクト外（親ディレクトリ等）なら共通分と対象プロジェクト分の未解決衝突・共通制約・共有ノートと本棚のトピック別目次・対象プロジェクト一覧（個人バンドル全件＋共有バンドルのうちローカル `config.json` に紐づけた担当分の名前・別名・1 文説明） | 10,000 字以下は全文出力（超過時のみ衝突・制約・目次を優先して行単位で 8,000 字以内に調整）。既出状態を初期化。未確認の制約には `[unverified]` を付与 |
+| 会話の圧縮後（`SessionStart`: `compact`、Antigravity は `CHECKPOINT` 検出時） | コンテキスト圧縮後の初回再開時 | プロジェクト内では対象プロジェクトの文脈、親ディレクトリ起動時は共有文脈＋現セッションで提示済みの全プロジェクト文脈を復元 | 10,000 字以下は全文復元（超過時のみ全プロジェクトの制約・目次を優先して 8,000 字以内に調整）。失敗防止ルールの既出状態をリセット |
+| 別プロジェクトへの初回言及（`UserPromptSubmit`、Antigravity は `PreInvocation`） | ユーザー入力に、現セッションで未提示の対象プロジェクト名または別名（`aliases`）が含まれるとき（コードブロック、空白・パス・フラグを含むインラインコード、URL、ファイルパス、`labmemo <サブコマンド>` 呼び出しは照合から除外。共有バンドルはローカル `config.json` に紐づけた担当プロジェクトのみ照合） | 言及されたすべての新規プロジェクトについて、未解決衝突通知（ある場合）・固有制約・フォルダ目次・`index.md` 手書き節を出力 | 1 プロジェクトにつき 1 セッション 1 回出力（10,000 字以下は全文、超過時は 8,000 字以内に調整。非該当ターンは `0` 字） |
 | ファイル編集前（`PreToolUse`） | 編集系ツール（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`apply_patch`/`edit_file`/`write_file` 等）の対象パスが、失敗記録の `x-labmemo-on` パターンに一致するとき | 一致するすべての `[labmemo incident] <ファイル名>: <防止ルール> (<絶対パス>)` を全文出力（未確認は `[labmemo incident (unverified)]`） | 同一の失敗記録は 1 セッションにつき 1 回限り（圧縮でリセット）。プロジェクト外のパスは共有失敗記録のみ照合 |
 | ツール・コマンド失敗時（Claude Code は `PostToolUseFailure`、Codex CLI・Antigravity は `PostToolUse`） | 非 0 終了時の出力、エラー応答、または `Bash` 失敗出力が失敗記録の `x-labmemo-error` 文字列を含むとき（大文字小文字は区別しない。親ディレクトリ起動時は現セッションで提示済みのプロジェクトの失敗記録と共有失敗記録を照合） | 一致するすべての `[labmemo incident] <防止ルール> (<絶対パス>)` を全文出力（未確認は `[labmemo incident (unverified)]`） | 全文出力。Claude Code・Codex CLI（`Bash`）・Antigravity で動作 |
 
@@ -233,4 +245,4 @@ labmemo check --tidy --apply   # 実際に log/YYYY-MM.md へ移動
 pip uninstall labmemo          # Markdown バンドルはプレーンファイルのまま残ります
 ```
 
-アンインストール後は、クライアントの hook 設定から `labmemo hook ...` の行を外し、作成した `SKILL.md` のシンボリックリンクを削除してください。ローカル設定・hook 状態も不要であれば `~/.config/labmemo` と `~/.local/state/labmemo` を削除します。
+アンインストール後は、クライアントの hook 設定から `labmemo hook ...` の行と `CLAUDE.md` / `AGENTS.md` の `<!-- labmemo:start -->` … `<!-- labmemo:end -->` ブロックを外し、配置した `SKILL.md` を削除してください。ローカル設定・hook 状態も不要であれば `~/.config/labmemo` と `~/.local/state/labmemo` を削除します。

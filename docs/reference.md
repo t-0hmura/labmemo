@@ -7,6 +7,8 @@ English | [日本語](reference.ja.md)
 All commands except `hook` support `--json` for machine-readable output.
 
 ### Setup and structure
+- `labmemo setup [--client claude|codex|agy|all]... [--dir DIR] [--language en|ja] [--home DIR] [--hook-command CMD] [--no-init] [--no-skill] [--no-hook] [--no-prompt] [--copy-skill] [--dry-run]`
+  Configure the bundle (default `~/.labmemo/`), link or copy `SKILL.md`, merge lightweight hook settings, and append an idempotent `<!-- labmemo:start -->` … `<!-- labmemo:end -->` instruction block to client global system-prompt files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/config/AGENTS.md`). Auto-detects installed clients when `--client` is omitted (or configures all three if none are detected).
 - `labmemo init [DIR] [--name NAME] [--title TITLE] [--description DESC] [--language en|ja] [--no-register]`
   Initialize an OKF v0.3 bundle (default `~/.labmemo/`), including `.gitignore` and `.gitattributes`. Pass `--no-register` to skip adding it to `~/.config/labmemo/config.json` (useful before mounting via `bundle add`).
 - `labmemo skill-path`
@@ -22,7 +24,7 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 
 ### Record
 - `labmemo record decide <project> <decision> [quote] [--quote QUOTE] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--by agent|user] [--verified]`
-  Write `decisions/<topic>/<slug>.md` (defaults to `--by agent`, `unverified` unless `--verified` is passed), normalize `--depends` to bundle-root paths, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records. The user quote can be passed either positionally or via `--quote`.
+  Write `decisions/<topic>/<slug>.md` (defaults to `--by agent` and `unverified`; pass `--verified` when confirmed in user dialogue), normalize `--depends` to bundle-root paths, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records. The user quote can be passed either positionally or via `--quote`.
 - `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--slug SLUG] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   Write `decisions/rejected/<slug>.md`.
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
@@ -40,7 +42,7 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   Mark a concept `status: deprecated` with `x-labmemo-retracted-reason` without deleting it.
 - `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
-  Append a human-review entry (`{by: human:<user>, at: ...}`) to the concept's `verified` list.
+  Append a verification entry (default `by: agent/labmemo`, `human:<configured user>` for `--by user`, or `human:<NAME>` for `--by NAME`) to mark a record `verified` after confirmation in user dialogue or against original source documents.
 
 ### Recall (pull-first)
 - `labmemo map` — overview of configured bundles, projects, record counts (including open conflicts when present), and directory bindings.
@@ -53,10 +55,10 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 - `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--verified] [--bundle B]`
   Create `bookshelf/<topic>/<slug>.md` and, when text is extracted from `.pptx`, `.docx`, `.xlsx`, `.html`, `.htm`, `.md`, `.txt`, or `.pdf` (requires `pypdf`), save extracted text to `bookshelf/<topic>/<slug>/pages.txt`. The source file is copied into the bundle unless `--external-only` is set, which stores its absolute `file://` URI instead. Default `--type` is `paper`; built-in types are `paper`, `thesis`, `slides`, `poster`, `document`, `form`, plus any lowercase slug up to 32 characters.
 - `labmemo shelf search <query> [--topic TOPIC] [--type T]... [--bundle B] [--limit N]` — search bookshelf summaries and page-numbered extracted text.
-- `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — append human `verified` metadata to a bookshelf record after reading the original document.
+- `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — append `verified` metadata (default `by: agent/labmemo`) to a bookshelf record after checking the original document.
 
 ### Check and hook
-- `labmemo check [--bundle B] [--project P] [--quiet-warnings] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — validate OKF v0.3 rules, root `okf_version`, relative links and `sources`, deprecated premises, and `decisions/` folder sizes (> 20), and refresh the local SQLite cache. Exits 1 only on errors, not on warnings, deprecated premises, or open conflicts. `--project` (`-p`) limits validation, `--reindex`, `--tidy`, and broken-premise checks to a single project; `--quiet-warnings` (`-q`) suppresses individual `WARN:` lines while keeping summary counts. `--reindex` regenerates directory `index.md` listings and counts (on writable bundles) and rebuilds the SQLite cache from scratch (incremental when combined with `--project`). `--tidy` previews monthly archiving of prior months in `log.md` to `log/YYYY-MM.md` (`--apply` performs the move).
+- `labmemo check [--bundle B] [--project P] [--quiet-warnings] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — validate OKF v0.3 rules, root `okf_version`, relative links and `sources`, deprecated premises, `decisions/` folder sizes (> 20), and `projects/<name>/index.md` size (warning when > 10,000 chars to compact to <= 8,000 chars), and refresh the local SQLite cache. Exits 1 only on errors, not on warnings, deprecated premises, or open conflicts. `--project` (`-p`) limits validation, `--reindex`, `--tidy`, and broken-premise checks to a single project; `--quiet-warnings` (`-q`) suppresses individual `WARN:` lines while keeping summary counts. `--reindex` regenerates directory `index.md` listings and counts (on writable bundles) and rebuilds the SQLite cache from scratch (incremental when combined with `--project`). `--tidy` previews monthly archiving of prior months in `log.md` to `log/YYYY-MM.md` (`--apply` performs the move).
 - `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude|codex|agy] [--cwd DIR]` — run the minimal hook (never modifies bundle files; exits 0 on valid events and 1 on unknown events or invalid flags so clients never interpret it as a block).
 
 ## 2. OKF v0.3 schema and `x-labmemo-*` extensions
@@ -76,16 +78,16 @@ Labmemo extension keys (6 optional keys, plus `x-labmemo-retracted-reason` added
 
 ## 3. Minimal hook behavior and stdin JSON
 
-Hooks load only configured or explicit bundles (`config.json`, `LABMEMO_HOME`/`LABMEMO_BUNDLE`, or default `~/.labmemo/`) and never auto-discover unregistered `.labmemo/` directories in the working tree. Unverified rules and incidents are labeled with `[unverified]` / `(unverified)`. In shared bundles, automatic project listing and prompt-mention matching cover only projects bound in local `config.json` (plus all projects in the personal bundle). All surfaced bundle records are emitted in full without character truncation, and user prompt texts are never stored in local hook state.
+Hooks load only configured or explicit bundles (`config.json`, `LABMEMO_HOME`/`LABMEMO_BUNDLE`, or default `~/.labmemo/`) and never auto-discover unregistered `.labmemo/` directories in the working tree. Unverified rules and incidents are labeled with `[unverified]` / `(unverified)`. In shared bundles, automatic project listing and prompt-mention matching cover only projects bound in local `config.json` (plus all projects in the personal bundle). The hook orders sections as `open conflicts → constraints → directory memory index → overview`, emitting combined output in full up to 10,000 characters and adjusting whole lines to <= 8,000 characters (keeping conflicts, constraints, and indexes first, with a one-line `labmemo status` hint) only when exceeding 10,000 characters. User prompt texts are never stored in local hook state.
 
 | Event | Context text emitted | Deduplication and limits |
 |---|---|---|
-| `start` (`startup` / `resume` / `clear`, inside project) | Hand-written sections of `projects/<name>/index.md` (excluding `## Contents` / `## 目次`), open conflicts (if any), project `rules/*.md` + shared `rules/*.md`, and directory memory index read from generated `index.md` files (all active decision topics, rejected count, project note titles, incident count) | Full output (no char cap); resets session shown state |
-| `start` (`startup` / `resume` / `clear`, parent/other dir) | Open conflicts (bundle-wide and target projects) + shared `rules/*.md` + target project list (names, aliases, and full one-sentence purposes) + shared notes and bookshelf topic index | Full output (no char cap); resets session shown state |
-| `start` (`compact`) | Full active project context (or shared context + all projects surfaced earlier in the session from a parent dir) | Full output (no char cap); resets session incident deduplication |
-| `prompt` | Normally `0` chars. Emits full project context once per project per session on first mention of a target project's name or alias (excluding fenced code, inline code with spaces/paths/flags, URLs, file paths, and `labmemo <subcommand>` calls) | `0` chars normally; full output once per project per session |
-| `pretool` | All matching incident rules for edited `file_path` / `path` / `apply_patch` targets (no shell parsing, never blocks) | Full output; each incident emitted at most once per session (reset on compaction) |
-| `posttool` | All matching incident rules on tool error output (Claude Code `PostToolUseFailure`, Codex CLI `PostToolUse` on `Bash`, and Antigravity `PostToolUse`) | Full output; deduplicated per call |
+| `start` (`startup` / `resume` / `clear`, inside project) | Open conflicts (if any), project `rules/*.md` + shared `rules/*.md`, directory memory index read from generated `index.md` files (all active decision topics, rejected count, project note titles, incident count), and hand-written sections of `projects/<name>/index.md` (excluding `## Contents` / `## 目次`) | Full output <= 10,000 chars (> 10,000 adjusted to <= 8,000 chars); resets session shown state |
+| `start` (`startup` / `resume` / `clear`, parent/other dir) | Open conflicts (bundle-wide and target projects) + shared `rules/*.md` + shared notes and bookshelf topic index + target project list (names, aliases, and one-sentence purposes) | Full output <= 10,000 chars (> 10,000 adjusted to <= 8,000 chars); resets session shown state |
+| `start` (`compact`) | Active project context (or shared context + all projects surfaced earlier in the session from a parent dir) | Full output <= 10,000 chars (> 10,000 adjusted to <= 8,000 chars preserving all constraints and indexes first); resets session incident deduplication |
+| `prompt` | Normally `0` chars. Emits project context once per project per session on first mention of a target project's name or alias (excluding fenced code, inline code with spaces/paths/flags, URLs, file paths, and `labmemo <subcommand>` calls) | `0` chars normally; full output <= 10,000 chars (> 10,000 adjusted to <= 8,000 chars) once per project per session |
+| `pretool` | All matching incident rules for edited `file_path` / `path` / `apply_patch` targets (no shell parsing, never blocks) | Full output <= 10,000 chars (> 10,000 adjusted to <= 8,000 chars); each incident emitted at most once per session (reset on compaction) |
+| `posttool` | All matching incident rules on tool error output (Claude Code `PostToolUseFailure`, Codex CLI `PostToolUse` on `Bash`, and Antigravity `PostToolUse`) | Full output <= 10,000 chars (> 10,000 adjusted to <= 8,000 chars); deduplicated per call |
 
 Hook stdin JSON fields and client output formats:
 - `claude` and `codex` dispatch by `hook_event_name` or `event` (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUseFailure` for Claude, and `PostToolUse` for Codex) and output `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` JSON matching the incoming event name.
@@ -105,7 +107,7 @@ Config file: `~/.config/labmemo/config.json` (JSON keys: `language`, `user`, `bu
 | `LABMEMO_CONFIG` | Override config JSON path (default: `$XDG_CONFIG_HOME/labmemo/config.json` or `~/.config/labmemo/config.json`) |
 | `LABMEMO_CACHE_DIR` | Override disposable local SQLite cache directory (default: `<tmp>/labmemo-okf-<uid>`) |
 | `LABMEMO_STATE_DIR` | Override local hook session-deduplication state directory (default: `$XDG_STATE_HOME/labmemo` or `~/.local/state/labmemo`) |
-| `LABMEMO_USER` | Override actor name used in `verified: human:<user>` (takes precedence over `config.json`) |
+| `LABMEMO_USER` | Override user name used for `--by user` (`human:<user>`) and migration attribution (takes precedence over `config.json`) |
 | `LABMEMO_PYTHON` | Override Python 3.11+ interpreter path used by the plugin launcher `bin/labmemo` |
 | `LABMEMO_LOCK_TIMEOUT` | Seconds to wait when acquiring a bundle write lock (default: `30`) |
 | `LABMEMO_LOCK_STALE_SECONDS` | Age in seconds after which a foreign-host lock directory is treated as stale and reclaimed (default: `300`) |

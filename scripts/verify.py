@@ -232,7 +232,7 @@ def verify_dist(dist_dir: str, tag: str | None) -> int:
             if out != f"labmemo {ver}":
                 print(f"ERROR: {kind} installed version {out!r} != 'labmemo {ver}'", file=sys.stderr)
                 return 1
-            subprocess.run([cli, "init"], env=env, check=True, capture_output=True)
+            subprocess.run([cli, "setup", "--client", "all"], env=env, check=True, capture_output=True)
             subprocess.run([cli, "project", "add", "smoke", "--dir", work], env=env, check=True, capture_output=True)
             subprocess.run([cli, "check"], env=env, check=True, capture_output=True)
             skill_out = subprocess.run([cli, "skill-path"], env=env, check=True, capture_output=True, text=True).stdout.strip()
