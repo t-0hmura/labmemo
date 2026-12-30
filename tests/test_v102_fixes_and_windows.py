@@ -317,7 +317,7 @@ class TestV102FixesAndWindows(IsolatedTestCase):
 
     def test_05_broken_pipe_exits_quietly_with_zero(self) -> None:
         self.assertEqual(_run_cli("init", "--language", "en")[0], 0)
-        with mock.patch("builtins.print", side_effect=BrokenPipeError):
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch("builtins.print", side_effect=BrokenPipeError):
             rc = cli_main(["map"])
             self.assertEqual(rc, 0)
             rc_fast = _fast_main(["map"])
@@ -530,6 +530,32 @@ class TestV102FixesAndWindows(IsolatedTestCase):
             else:
                 cdir = default_cache_dir()
                 self.assertIn("labmemo-okf-alice_win", str(cdir))
+
+    def test_10_discover_bundle_stops_at_home_and_respects_labmemo_home(self) -> None:
+        # 1. With ~/.labmemo present and no config.json yet, running inside ~/work/study
+        # must load ~/.labmemo as 'personal' (not auto-discovered under the directory name 'home').
+        home_bundle = init_bundle(Path(self.home) / ".labmemo", language="en")
+        study_dir = Path(self.home) / "work" / "study"
+        study_dir.mkdir(parents=True)
+        cfg_default = load_config(cwd=study_dir)
+        self.assertEqual(len(cfg_default.bundles), 1)
+        self.assertEqual(cfg_default.bundles[0].name, "personal")
+        self.assertEqual(cfg_default.bundles[0].path, home_bundle.resolve())
+
+        # 2. When LABMEMO_HOME points elsewhere (with no config.json), cwd inside ~/work/study
+        # must NOT auto-discover ~/.labmemo ahead of or alongside LABMEMO_HOME.
+        override_bundle = init_bundle(Path(self.base) / "override_bundle", language="en")
+        with mock.patch.dict(os.environ, {"LABMEMO_HOME": str(override_bundle)}, clear=False):
+            cfg_override = load_config(cwd=study_dir)
+            self.assertEqual([b.path for b in cfg_override.bundles], [override_bundle.resolve()])
+
+        # 3. A genuine project-local ~/work/study/.labmemo IS still discovered below $HOME.
+        local_dot = init_bundle(study_dir / ".labmemo", language="en")
+        sub_dir = study_dir / "src"
+        sub_dir.mkdir()
+        cfg_local = load_config(cwd=sub_dir)
+        self.assertEqual(cfg_local.bundles[0].path, local_dot.resolve())
+        self.assertEqual(cfg_local.bundles[0].name, "study")
 
 
 if __name__ == "__main__":

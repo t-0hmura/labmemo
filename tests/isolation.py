@@ -45,6 +45,9 @@ class IsolatedTestCase(unittest.TestCase):
         self.base = tmp.name
         self.home = os.path.join(self.base, "home")
         os.makedirs(self.home, mode=0o700)
+        old_cwd = os.getcwd()
+        os.chdir(self.base)
+        self.addCleanup(os.chdir, old_cwd)
         for patcher in (
             mock.patch.dict(os.environ, private_env(self.home), clear=True),
             mock.patch("labmemo.okf.utc_today", return_value=TODAY),

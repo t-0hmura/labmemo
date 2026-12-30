@@ -26,11 +26,13 @@ def _is_valid_fast_hook(rest: list[str]) -> bool:
 
 
 def _silence_broken_pipe() -> None:
+    if sys.stdout is not sys.__stdout__:
+        return
     try:
         devnull = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull, sys.stdout.fileno())
         os.close(devnull)
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        sys.stdout.flush()
     except Exception:
         pass
 

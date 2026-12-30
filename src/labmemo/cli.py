@@ -1328,13 +1328,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return int(args.func(args))
     except BrokenPipeError:
-        try:
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, sys.stdout.fileno())
-            os.close(devnull)
-            sys.stdout = open(os.devnull, "w", encoding="utf-8")
-        except Exception:
-            pass
+        if sys.stdout is sys.__stdout__:
+            try:
+                devnull = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(devnull, sys.stdout.fileno())
+                os.close(devnull)
+                sys.stdout.flush()
+            except Exception:
+                pass
         return 0
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)

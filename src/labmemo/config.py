@@ -220,11 +220,40 @@ def is_okf_bundle(directory: Path) -> bool:
     return (head.startswith("---\n") or head.startswith("---\r\n")) and "okf_version" in head
 
 
+def _user_home_dirs() -> set[Path]:
+    homes: set[Path] = set()
+    try:
+        homes.add(Path.home().resolve())
+    except OSError:
+        pass
+    if hasattr(os, "getuid"):
+        try:
+            import pwd
+
+            pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+            if pw_dir:
+                homes.add(Path(pw_dir).resolve())
+        except Exception:
+            pass
+    elif os.name == "nt":
+        hd = os.environ.get("HOMEDRIVE", "").strip()
+        hp = os.environ.get("HOMEPATH", "").strip()
+        if hd and hp:
+            try:
+                homes.add(Path(hd + hp).resolve())
+            except OSError:
+                pass
+    return homes
+
+
 def discover_bundle(start: Path) -> BundleConfig | None:
     cur = start.resolve()
+    homes = _user_home_dirs()
     for cand in (cur, *cur.parents):
         if is_okf_bundle(cand):
             return BundleConfig(name=cand.name.lstrip(".") or "bundle", path=cand.resolve())
+        if cand in homes:
+            break
         dot = cand / ".labmemo"
         if is_okf_bundle(dot):
             return BundleConfig(name=cand.name or "bundle", path=dot.resolve())
