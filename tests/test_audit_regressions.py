@@ -254,15 +254,19 @@ class TestAuditRegressions(IsolatedTestCase):
         self.assertEqual(handle_hook("pretool", {"cwd": str(wb), "tool_input": {"file_path": str(wb / "r.py")}}), "")
         self.assertIn("Check r.py", handle_hook("pretool", {"cwd": str(wa), "tool_input": {"file_path": str(wa / "scripts" / "r.py")}}))
 
-        # Minor 1: prompts without session_id are isolated per cwd
-        handle_hook("prompt", {"cwd": str(wa), "prompt": "PROMPT_FROM_PROJ_A"})
-        handle_hook("prompt", {"cwd": str(wb), "prompt": "PROMPT_FROM_PROJ_B"})
-        out_a = handle_hook("start", {"source": "compact", "cwd": str(wa)})
-        out_b = handle_hook("start", {"source": "compact", "cwd": str(wb)})
-        self.assertIn("PROMPT_FROM_PROJ_A", out_a)
-        self.assertNotIn("PROMPT_FROM_PROJ_B", out_a)
-        self.assertIn("PROMPT_FROM_PROJ_B", out_b)
-        self.assertNotIn("PROMPT_FROM_PROJ_A", out_b)
+        # Minor 1: session state without session_id is isolated per cwd hash
+        ws_a = Path(self.base) / "ws_a"
+        ws_b = Path(self.base) / "ws_b"
+        ws_a.mkdir()
+        ws_b.mkdir()
+        self.assertIn("project: proj-a", handle_hook("prompt", {"cwd": str(ws_a), "prompt": "Inspect proj-a"}))
+        self.assertIn("project: proj-b", handle_hook("prompt", {"cwd": str(ws_b), "prompt": "Inspect proj-b"}))
+        out_a = handle_hook("start", {"source": "compact", "cwd": str(ws_a)})
+        out_b = handle_hook("start", {"source": "compact", "cwd": str(ws_b)})
+        self.assertIn("[labmemo] project: proj-a", out_a)
+        self.assertNotIn("[labmemo] project: proj-b", out_a)
+        self.assertIn("[labmemo] project: proj-b", out_b)
+        self.assertNotIn("[labmemo] project: proj-a", out_b)
 
         # M9: invalid hook event exits non-zero (via __main__ and bin/labmemo)
         repo_root = Path(__file__).resolve().parents[1]

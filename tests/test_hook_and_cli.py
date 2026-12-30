@@ -8,7 +8,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from labmemo.cli import main
-from labmemo.hook import MAX_COMPACT_PROMPTS_CHARS, handle_hook
+from labmemo.config import load_config
+from labmemo.hook import handle_hook
 from tests.isolation import IsolatedTestCase
 
 
@@ -53,17 +54,17 @@ class TestHookAndCli(IsolatedTestCase):
         self.assertNotIn("QM/MM 静電埋め込み", out_start)
         self.assertNotIn("user prompts before compaction", out_start)
 
-        # 2. prompt hook when project already shown: stdout MUST be empty (0 chars), secret redacted in state log
+        # 2. prompt hook when project already shown: stdout MUST be empty (0 chars) and NO turns/ prompt log is stored
         out_p1 = handle_hook("prompt", {"session_id": "s1", "cwd": str(work_dir), "prompt": "catalyst-study の静電埋め込みの勾配を確認して"})
         out_p2 = handle_hook("prompt", {"session_id": "s1", "cwd": str(work_dir), "prompt": "key sk-ant-1234567890abcdefghijklmno を使わない"})
         self.assertEqual(out_p1, "")
         self.assertEqual(out_p2, "")
+        self.assertFalse((load_config(cwd=str(work_dir)).state_dir / "turns").exists())
 
-        # 3. start hook (compact): overview + constraints + index + user prompt verbatim (redacted)
+        # 3. start hook (compact): overview + constraints + index in full, without duplicate prompt replay
         out_compact = handle_hook("start", {"source": "compact", "session_id": "s1", "cwd": str(work_dir)})
         self.assertIn("UMA-S-1.2", out_compact)
-        self.assertIn("静電埋め込みの勾配を確認して", out_compact)
-        self.assertIn("[REDACTED]", out_compact)
+        self.assertNotIn("user prompts before compaction", out_compact)
         self.assertNotIn("sk-ant-", out_compact)
 
         # Claude JSON wrapper format
@@ -166,29 +167,35 @@ class TestHookAndCli(IsolatedTestCase):
         pre2 = handle_hook("pretool", {"session_id": "parent-s1", "cwd": str(parent), "tool_input": {"file_path": str(parent / "proj01" / "system.yaml")}})
         self.assertEqual(pre2, "")
 
-        # Compaction from parent cwd restores previously surfaced proj01 + verbatim prompts
+        # Compaction from parent cwd restores previously surfaced proj01 without duplicate prompt replay
         compact_out = handle_hook("start", {"source": "compact", "session_id": "parent-s1", "cwd": str(parent)})
         self.assertIn("[labmemo] project: proj01", compact_out)
         self.assertIn("MLIP は fp32 で固定する", compact_out)
-        self.assertIn("CatStudy の初期経路を決めたい", compact_out)
+        self.assertNotIn("user prompts before compaction", compact_out)
 
-    def test_full_bundle_records_emitted_without_truncation_while_prompt_log_stays_bounded(self) -> None:
+    def test_full_bundle_records_emitted_without_truncation_and_legacy_turns_cleaned(self) -> None:
         work_dir = Path(self.base) / "work" / "bigrules"
         work_dir.mkdir(parents=True)
         _run_cli("init")
         _run_cli("project", "add", "bigrules", "--dir", str(work_dir))
         for i in range(25):
             _run_cli("record", "rule", "bigrules", f"Invariant rule number {i} with full detail preserved end-to-end " + ("x" * 60))
+        cfg = load_config(cwd=str(work_dir))
+        legacy_turns = cfg.state_dir / "turns"
+        legacy_turns.mkdir(parents=True, exist_ok=True)
+        (legacy_turns / "big.jsonl").write_text('{"ts":"12/30 10:00","prompt":"old prompt"}\n', encoding="utf-8")
+        (legacy_turns / "big.lock").write_text("", encoding="utf-8")
         for i in range(20):
             handle_hook("prompt", {"session_id": "big", "cwd": str(work_dir), "prompt": f"User prompt #{i}: " + ("word " * 80)})
         s_out = handle_hook("start", {"source": "startup", "session_id": "big", "cwd": str(work_dir)})
+        self.assertFalse(legacy_turns.exists())
         c_out = handle_hook("start", {"source": "compact", "session_id": "big", "cwd": str(work_dir)})
         for i in range(25):
             self.assertIn(f"Invariant rule number {i} with full detail preserved end-to-end " + ("x" * 60), s_out)
             self.assertIn(f"Invariant rule number {i} with full detail preserved end-to-end " + ("x" * 60), c_out)
         self.assertNotIn("more (run `labmemo status bigrules`)", s_out)
-        prompt_sec = c_out.split("## user prompts before compaction\n", 1)[1]
-        self.assertLessEqual(len(prompt_sec), MAX_COMPACT_PROMPTS_CHARS + 32)
+        self.assertNotIn("user prompts before compaction", c_out)
+        self.assertFalse(legacy_turns.exists())
         # Empty project (no decisions/notes/incidents and only placeholder index.md) omits overview and memory index cleanly
         self.assertNotIn("## overview", s_out)
         self.assertNotIn("## memory index", s_out)

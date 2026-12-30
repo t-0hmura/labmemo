@@ -389,7 +389,7 @@ class TestV032AuditFixes(IsolatedTestCase):
         )
         self.assertIn("Use derived/ output", json.loads(inv_after)["injectSteps"][0]["systemMessage"]["systemMessage"])
 
-        # 4. CHECKPOINT in transcript triggers compact restoration with previous prompt
+        # 4. CHECKPOINT in transcript triggers compact restoration of surfaced project without duplicate prompt replay
         with open(tx, "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"type": "CHECKPOINT", "step_index": 2, "created_at": "t2"}) + "\n")
         cmp_out = handle_hook(
@@ -404,8 +404,8 @@ class TestV032AuditFixes(IsolatedTestCase):
             },
         )
         cmp_msg = json.loads(cmp_out)["injectSteps"][0]["systemMessage"]["systemMessage"]
-        self.assertIn("user prompts before compaction", cmp_msg)
-        self.assertIn("Check catalyst reaction kinetics", cmp_msg)
+        self.assertIn("[labmemo] project: catalyst", cmp_msg)
+        self.assertNotIn("user prompts before compaction", cmp_msg)
 
     def test_08_09_compaction_budget_22_projects_boundaries_and_pretool_scoping(self) -> None:
         self.assertEqual(_cli("init")[0], 0)
@@ -439,11 +439,12 @@ class TestV032AuditFixes(IsolatedTestCase):
         out_b2 = handle_hook("prompt", {"cwd": str(parent), "session_id": "sb2", "prompt": "Check p2r-mlmm."})
         self.assertIn("project: p2r-mlmm (", out_b2)
 
-        # Compaction preserves latest prompt and resets un-restored projects
-        handle_hook("prompt", {"cwd": str(d1), "session_id": "scmp", "prompt": "Also check p2r-mlmm-docs"})
-        handle_hook("prompt", {"cwd": str(d1), "session_id": "scmp", "prompt": "FINAL_CRITICAL_INSTRUCTION_XYZ"})
+        # Compaction inside project dir restores active project without prompt replay and resets un-restored projects
+        self.assertIn("project: p2r-mlmm-docs", handle_hook("prompt", {"cwd": str(d1), "session_id": "scmp", "prompt": "Also check p2r-mlmm-docs"}))
+        self.assertEqual(handle_hook("prompt", {"cwd": str(d1), "session_id": "scmp", "prompt": "Check p2r-mlmm-docs again"}), "")
         cmp = handle_hook("start", {"source": "compact", "cwd": str(d1), "session_id": "scmp"})
-        self.assertIn("FINAL_CRITICAL_INSTRUCTION_XYZ", cmp)
+        self.assertIn("[labmemo] project: p2r-mlmm (", cmp)
+        self.assertNotIn("user prompts before compaction", cmp)
         # Re-mentioning p2r-mlmm-docs after project-dir compaction resurfaces it
         resurf = handle_hook("prompt", {"cwd": str(d1), "session_id": "scmp", "prompt": "Back to p2r-mlmm-docs"})
         self.assertIn("project: p2r-mlmm-docs", resurf)

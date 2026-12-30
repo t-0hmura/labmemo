@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import contextlib
-import datetime as dt
 import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -26,12 +26,7 @@ from .config import (
 )
 from .index import MemoIndex
 from .okf import extract_project_one_liner, frontmatter_trust_tier, split_frontmatter
-from .text import SECRET_PATTERNS, short_hash, split_lines
-
-MAX_COMPACT_PROMPTS_CHARS = 900
-MAX_COMPACT_SINGLE_PROMPT_CHARS = 220
-MAX_STORED_TURNS = 40
-MAX_TURN_CHARS = 500
+from .text import short_hash, split_lines
 
 _PATH_KEYS = ("file_path", "path", "target_file", "TargetFile", "Path", "FilePath", "notebook_path", "AbsolutePath")
 _EDIT_TOOLS = frozenset(
@@ -105,13 +100,6 @@ _ASCII_WORD_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _AGY_REREAD = 256 << 10
 
 
-def _redact_secrets(text: str) -> str:
-    out = text
-    for _, pat in SECRET_PATTERNS:
-        out = pat.sub("[REDACTED]", out)
-    return out
-
-
 def _strip_html_comments(text: str) -> str:
     return _HTML_COMMENT_RE.sub("", text).strip()
 
@@ -121,9 +109,16 @@ def _safe_session_id(raw: str) -> str:
     return (clean or "default")[:80]
 
 
-def _turn_file(state_dir: Path, session_id: str) -> Path:
-    tdir = ensure_private_dir(state_dir / "turns")
-    return tdir / f"{_safe_session_id(session_id)}.jsonl"
+def _cleanup_legacy_turns(state_dir: Path) -> None:
+    """Remove obsolete turns/ prompt logs left by <= v1.0.1 without traversing symlinks."""
+    tdir = state_dir / "turns"
+    try:
+        if tdir.is_symlink():
+            tdir.unlink()
+        elif tdir.is_dir():
+            shutil.rmtree(tdir, ignore_errors=True)
+    except OSError:
+        pass
 
 
 def _session_file(state_dir: Path, session_id: str) -> Path:
@@ -206,69 +201,6 @@ def _update_session_state(state_dir: Path, session_id: str, mutator: Callable[[d
             return st
         finally:
             release_flock(lfh.fileno())
-
-
-def _record_prompt(state_dir: Path, session_id: str, prompt_text: str) -> None:
-    stripped = _strip_system_notifications(prompt_text)
-    if not stripped:
-        return
-    redacted = _redact_secrets(stripped)
-    clean = re.sub(r"\s+", " ", redacted).strip()
-    if not clean:
-        return
-    if len(clean) > MAX_TURN_CHARS:
-        clean = clean[: MAX_TURN_CHARS - 1].rstrip() + "…"
-    tf = _turn_file(state_dir, session_id)
-    now = dt.datetime.now().astimezone().strftime("%m/%d %H:%M")
-    rec = json.dumps({"ts": now, "prompt": clean}, ensure_ascii=False)
-    lock_p = tf.with_suffix(".lock")
-    with open(lock_p, "a+b") as lfh:
-        if not acquire_flock(lfh.fileno(), timeout=2.0):
-            return
-        try:
-            lines: list[str] = []
-            if tf.is_file():
-                with contextlib.suppress(OSError):
-                    lines = [ln for ln in tf.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
-            lines.append(rec)
-            lines = lines[-MAX_STORED_TURNS:]
-            atomic_write(tf, "\n".join(lines) + "\n", private=True)
-        finally:
-            release_flock(lfh.fileno())
-
-
-def _read_recent_prompts(state_dir: Path, session_id: str, budget: int = MAX_COMPACT_PROMPTS_CHARS) -> str:
-    tf = _turn_file(state_dir, session_id)
-    if not tf.is_file():
-        return ""
-    entries: list[str] = []
-    with contextlib.suppress(OSError):
-        for ln in tf.read_text(encoding="utf-8", errors="replace").splitlines():
-            if not ln.strip():
-                continue
-            with contextlib.suppress(json.JSONDecodeError):
-                obj = json.loads(ln)
-                p = _strip_system_notifications(str(obj.get("prompt") or ""))
-                ts = str(obj.get("ts") or "").strip()
-                if p:
-                    if len(p) > MAX_COMPACT_SINGLE_PROMPT_CHARS:
-                        p = p[: MAX_COMPACT_SINGLE_PROMPT_CHARS - 1].rstrip() + "…"
-                    entries.append(f"[{ts}] {p}" if ts else p)
-    if not entries:
-        return ""
-    chosen: list[str] = []
-    used = 0
-    for line in reversed(entries):
-        cost = len(line) + 1
-        if chosen and used + cost > budget:
-            break
-        if not chosen and len(line) > budget:
-            chosen.append(line[: budget - 1].rstrip() + "…")
-            break
-        chosen.append(line)
-        used += cost
-    chosen.reverse()
-    return "\n".join(chosen)
 
 
 def _collect_rule_bullets(path: Path, bundle_root: Path | None = None) -> list[str]:
@@ -749,16 +681,11 @@ def _match_mentioned_projects(cfg: LabmemoConfig, prompt_text: str) -> list[tupl
 def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     here = str(payload.get("cwd") or cwd or os.getcwd())
     cfg = load_config(cwd=here, discover_cwd=False)
+    _cleanup_legacy_turns(cfg.state_dir)
     if not cfg.bundles:
         return ""
     sid = _session_key(payload, here)
     source = str(payload.get("source") or payload.get("reason") or "").strip().lower()
-
-    prompt_block = ""
-    if source == "compact":
-        prompts = _read_recent_prompts(cfg.state_dir, sid, MAX_COMPACT_PROMPTS_CHARS)
-        if prompts:
-            prompt_block = f"\n## user prompts before compaction\n{prompts}"
 
     bundle: BundleConfig | None = None
     project = ""
@@ -796,7 +723,7 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
                         restored_names.append(_project_key(b_p.name, resolved_p))
         parts = [p for p in [shared_blk, *restored_blocks] if p]
         base = "\n".join(parts)
-        if not base and not prompt_block:
+        if not base:
             return ""
 
         def _mark_shared(st: dict[str, Any]) -> None:
@@ -805,27 +732,25 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
 
         _update_session_state(cfg.state_dir, sid, _mark_shared)
 
-    if source == "compact" and prompt_block:
-        return f"{base}{prompt_block}" if base else prompt_block.lstrip("\n")
     return base
 
 
 def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
-    """Record prompt silently; emit project context ONLY on first mention of an unshown project name/alias."""
+    """Emit project context ONLY on first mention of an unshown project name/alias."""
     here = str(payload.get("cwd") or cwd or os.getcwd())
     cfg = load_config(cwd=here, discover_cwd=False)
     raw_prompt = str(
         payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or payload.get("lastUserInput") or ""
     )
     prompt_text = _strip_system_notifications(raw_prompt)
-    sid = _session_key(payload, here)
-    _record_prompt(cfg.state_dir, sid, prompt_text)
     if not prompt_text or not cfg.bundles:
         return ""
 
     matched = _match_mentioned_projects(cfg, prompt_text)
     if not matched:
         return ""
+
+    sid = _session_key(payload, here)
 
     st = _load_session_state(cfg.state_dir, sid)
     shown_keys = {item.strip().lower() for item in st["shown_projects"] if isinstance(item, str) and "/" in item}

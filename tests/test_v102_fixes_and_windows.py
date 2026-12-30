@@ -25,8 +25,6 @@ from labmemo.config import (
     release_flock,
 )
 from labmemo.hook import (
-    MAX_COMPACT_PROMPTS_CHARS,
-    MAX_COMPACT_SINGLE_PROMPT_CHARS,
     _parse_project_overview,
     handle_hook,
 )
@@ -388,7 +386,7 @@ class TestV102FixesAndWindows(IsolatedTestCase):
         self.assertEqual(len(payload["bundles"][0]["validation"]["warnings"]), 1)
         self.assertEqual(payload["broken_premises"], [])
 
-    def test_07_compaction_caps_prompt_log_while_restoring_all_surfaced_projects_in_full(self) -> None:
+    def test_07_compaction_restores_all_surfaced_projects_in_full_without_prompt_log(self) -> None:
         parent = Path(self.base) / "multi_ws"
         parent.mkdir()
         self.assertEqual(_run_cli("init", "--language", "en")[0], 0)
@@ -405,20 +403,13 @@ class TestV102FixesAndWindows(IsolatedTestCase):
             hit = handle_hook("prompt", {"cwd": str(parent), "session_id": sid, "prompt": long_prompt})
             self.assertIn(f"project: {pname}", hit)
 
+        self.assertFalse((load_config(cwd=str(parent)).state_dir / "turns").exists())
         out = handle_hook("start", {"cwd": str(parent), "session_id": sid, "source": "compact"})
-        # All 4 surfaced projects restored in full on compaction from parent dir
+        # All 4 surfaced projects restored in full on compaction from parent dir without prompt replay
         for pname in proj_names:
             self.assertIn(f"project: {pname}", out)
             self.assertIn(f"Invariant rule for {pname}", out)
-        # Prompt section stays within MAX_COMPACT_PROMPTS_CHARS and caps each prompt line
-        self.assertIn("## user prompts before compaction", out)
-        prompt_sec = out.split("## user prompts before compaction\n", 1)[1]
-        self.assertLessEqual(len(prompt_sec), MAX_COMPACT_PROMPTS_CHARS + 32)
-        prompt_lines = [ln for ln in prompt_sec.splitlines() if ln.strip()]
-        self.assertGreaterEqual(len(prompt_lines), 3)
-        for ln in prompt_lines:
-            # Timestamp prefix "[MM/DD HH:MM] " is <= 15 chars
-            self.assertLessEqual(len(ln), MAX_COMPACT_SINGLE_PROMPT_CHARS + 20)
+        self.assertNotIn("user prompts before compaction", out)
 
     def test_08_exact_doi_search_prioritizes_doi_edge_without_fts_noise(self) -> None:
         self.assertEqual(_run_cli("init", "--language", "en")[0], 0)
@@ -587,13 +578,13 @@ class TestV102FixesAndWindows(IsolatedTestCase):
             handle_hook("prompt", {"cwd": str(parent), "session_id": sid, "prompt": f"Inspect {pname} details. " + ("word " * 50)})
 
         out = handle_hook("start", {"cwd": str(parent), "session_id": sid, "source": "compact"})
-        bundle_part = out.split("## user prompts before compaction\n", 1)[0]
+        self.assertNotIn("user prompts before compaction", out)
         for pname in ("alpha_study", "beta_study", "gamma_study"):
             for r_i in range(6):
-                self.assertIn(f"Constraint {r_i} for {pname}: keep raw inputs immutable and checked", bundle_part)
+                self.assertIn(f"Constraint {r_i} for {pname}: keep raw inputs immutable and checked", out)
             for t_i in range(5):
-                self.assertIn(f"topic-name-{t_i}(1)", bundle_part)
-        for ln in bundle_part.splitlines():
+                self.assertIn(f"topic-name-{t_i}(1)", out)
+        for ln in out.splitlines():
             self.assertFalse(ln.endswith("…"), f"Bundle record line was truncated: {ln!r}")
             self.assertEqual(ln.count("`") % 2, 0, f"Unclosed backtick in hook line: {ln!r}")
 

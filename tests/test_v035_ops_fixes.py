@@ -19,7 +19,7 @@ from unittest import mock
 from labmemo import config as cfg_mod
 from labmemo import okf as okf_mod
 from labmemo.config import ConfigError, load_config, locked_bundle
-from labmemo.hook import _read_recent_prompts, _record_prompt, _turn_file, build_prompt_context
+from labmemo.hook import build_prompt_context, build_start_context
 from labmemo.okf import (
     append_log,
     append_rule,
@@ -192,7 +192,7 @@ class TestOperationalReliabilityFixes(IsolatedTestCase):
         cfg = load_config(cwd=str(self.base))
         sid = "sess-notif-test"
 
-        # 1. Pure <task-notification> mentioning project name must neither record nor trigger mention hook
+        # 1. Pure <task-notification> mentioning project name must NOT trigger mention hook or create turns/
         notif = (
             "<task-notification>\n"
             "<task-id>b123</task-id>\n"
@@ -202,24 +202,32 @@ class TestOperationalReliabilityFixes(IsolatedTestCase):
         )
         out = build_prompt_context({"session_id": sid, "cwd": str(self.base), "prompt": notif}, cwd=str(self.base))
         self.assertEqual(out, "")
-        self.assertEqual(_read_recent_prompts(cfg.state_dir, sid), "")
+        self.assertFalse((cfg.state_dir / "turns").exists())
 
-        # 2. Mixed notification + real user text keeps only the user text
+        # 2. Mixed notification + real user text still matches project mention without writing turns/
         mixed = f"{notif}\nPlease check alpha results now."
         out2 = build_prompt_context({"session_id": sid, "cwd": str(self.base), "prompt": mixed}, cwd=str(self.base))
         self.assertIn("[labmemo] project: alpha", out2)
-        recent = _read_recent_prompts(cfg.state_dir, sid)
-        self.assertIn("Please check alpha results now.", recent)
-        self.assertNotIn("task-notification", recent)
+        self.assertFalse((cfg.state_dir / "turns").exists())
 
-        # 3. Pre-existing legacy turns file containing <task-notification> is also filtered on read
-        tf = _turn_file(cfg.state_dir, sid)
-        with tf.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"ts": "12/29 03:00", "prompt": "<task-notification>stale xml</task-notification>"}) + "\n")
-            fh.write(json.dumps({"ts": "12/29 03:01", "prompt": "Keep this real user instruction"}) + "\n")
-        recent2 = _read_recent_prompts(cfg.state_dir, sid)
-        self.assertNotIn("stale xml", recent2)
-        self.assertIn("Keep this real user instruction", recent2)
+        # 3. Pre-existing legacy turns/ directory (or symlink) is cleaned on start without traversing symlinks
+        legacy_dir = cfg.state_dir / "turns"
+        legacy_dir.mkdir(parents=True, exist_ok=True)
+        (legacy_dir / f"{sid}.jsonl").write_text('{"ts":"12/29 03:00","prompt":"legacy"}\n', encoding="utf-8")
+        build_start_context({"session_id": sid, "cwd": str(self.base), "source": "startup"}, cwd=str(self.base))
+        self.assertFalse(legacy_dir.exists())
+
+        outside_dir = Path(self.base) / "keep_outside"
+        outside_dir.mkdir()
+        keep_file = outside_dir / "precious.txt"
+        keep_file.write_text("do not delete\n", encoding="utf-8")
+        try:
+            os.symlink(outside_dir, legacy_dir)
+        except OSError:
+            return
+        build_start_context({"session_id": sid, "cwd": str(self.base), "source": "startup"}, cwd=str(self.base))
+        self.assertFalse(legacy_dir.is_symlink())
+        self.assertTrue(keep_file.is_file())
 
 
 class TestLocalTodayFunction(unittest.TestCase):

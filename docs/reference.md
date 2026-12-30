@@ -76,21 +76,21 @@ Labmemo extension keys (6 optional keys, plus `x-labmemo-retracted-reason` added
 
 ## 3. Minimal hook behavior and stdin JSON
 
-Hooks load only configured or explicit bundles (`config.json`, `LABMEMO_HOME`/`LABMEMO_BUNDLE`, or default `~/.labmemo/`) and never auto-discover unregistered `.labmemo/` directories in the working tree. Unverified rules and incidents are labeled with `[unverified]` / `(unverified)`. In shared bundles, automatic project listing and prompt-mention matching cover only projects bound in local `config.json` (plus all projects in the personal bundle). Bundle records are emitted in full without character truncation; only saved pre-compaction user prompts are length-capped.
+Hooks load only configured or explicit bundles (`config.json`, `LABMEMO_HOME`/`LABMEMO_BUNDLE`, or default `~/.labmemo/`) and never auto-discover unregistered `.labmemo/` directories in the working tree. Unverified rules and incidents are labeled with `[unverified]` / `(unverified)`. In shared bundles, automatic project listing and prompt-mention matching cover only projects bound in local `config.json` (plus all projects in the personal bundle). All surfaced bundle records are emitted in full without character truncation, and user prompt texts are never stored in local hook state.
 
 | Event | Context text emitted | Deduplication and limits |
 |---|---|---|
 | `start` (`startup` / `resume` / `clear`, inside project) | Hand-written sections of `projects/<name>/index.md` (excluding `## Contents` / `## 目次`), open conflicts (if any), project `rules/*.md` + shared `rules/*.md`, and directory memory index read from generated `index.md` files (all active decision topics, rejected count, project note titles, incident count) | Full output (no char cap); resets session shown state |
 | `start` (`startup` / `resume` / `clear`, parent/other dir) | Open conflicts (bundle-wide and target projects) + shared `rules/*.md` + target project list (names, aliases, and full one-sentence purposes) + shared notes and bookshelf topic index | Full output (no char cap); resets session shown state |
-| `start` (`compact`) | Full active project context (or shared context + all projects surfaced earlier in the session from a parent dir) + recent redacted pre-compaction user prompts from local state | Bundle records in full; pre-compaction prompts capped at `900` chars total (`220` chars per prompt) |
-| `prompt` | Normally `0` chars (silently logs prompts with 7 standard secret patterns redacted to local `0600` state dir; each stored prompt is capped at `500` chars, keeping the latest `40` turns). Emits full project context once per project per session on first mention of a target project's name or alias (excluding fenced code, inline code with spaces/paths/flags, URLs, file paths, and `labmemo <subcommand>` calls) | `0` chars normally; full output once per project per session |
+| `start` (`compact`) | Full active project context (or shared context + all projects surfaced earlier in the session from a parent dir) | Full output (no char cap); resets session incident deduplication |
+| `prompt` | Normally `0` chars. Emits full project context once per project per session on first mention of a target project's name or alias (excluding fenced code, inline code with spaces/paths/flags, URLs, file paths, and `labmemo <subcommand>` calls) | `0` chars normally; full output once per project per session |
 | `pretool` | All matching incident rules for edited `file_path` / `path` / `apply_patch` targets (no shell parsing, never blocks) | Full output; each incident emitted at most once per session (reset on compaction) |
 | `posttool` | All matching incident rules on tool error output (Claude Code `PostToolUseFailure`, Codex CLI `PostToolUse` on `Bash`, and Antigravity `PostToolUse`) | Full output; deduplicated per call |
 
 Hook stdin JSON fields and client output formats:
 - `claude` and `codex` dispatch by `hook_event_name` or `event` (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUseFailure` for Claude, and `PostToolUse` for Codex) and output `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` JSON matching the incoming event name.
 - `agy` reads camelCase Antigravity payloads (`hookEventName`: `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`; `conversationId`, `rootConversationId`, `cwd`, `transcriptPath`, `lastUserInput`, `invocationNum`, `toolCall: {name, args}`, `result`), queues `PreToolUse` / `PostToolUse` warnings for the next `PreInvocation`, detects `CHECKPOINT` compaction in `transcriptPath`, suppresses `SessionStart` and prompt-mention/compaction injection in subagents (`conversationId != rootConversationId`) while still delivering that subagent's queued `PreToolUse` / `PostToolUse` warnings, and emits `{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` JSON.
-- `start`: `cwd`, `source` or `reason` (`compact` restores saved prompts), `session_id` (falls back to a hash of `cwd`).
+- `start`: `cwd`, `source` or `reason` (`compact` restores all projects surfaced earlier in the session), `session_id` (falls back to a hash of `cwd`).
 - `prompt`: `cwd`, `session_id`, and `prompt` (or `user_prompt` / `message` / `lastUserInput`).
 - `pretool`: `cwd`, `tool_name` (non-edit tools are ignored when specified), `tool_input.{file_path|path|target_file|TargetFile|Path|FilePath|notebook_path|AbsolutePath}`, or `apply_patch` file headers (`*** Update File:` / `*** Add File:` / `*** Delete File:` / `*** Move to:`).
 - `posttool`: `cwd` and `error` / `stderr` / `tool_response` (string or `{exit_code,is_error,error,stderr,output,stdout}`; also `result`).
@@ -104,7 +104,7 @@ Config file: `~/.config/labmemo/config.json` (JSON keys: `language`, `user`, `bu
 | `LABMEMO_HOME` / `LABMEMO_BUNDLE` | Override default `~/.labmemo/` bundle path |
 | `LABMEMO_CONFIG` | Override config JSON path (default: `$XDG_CONFIG_HOME/labmemo/config.json` or `~/.config/labmemo/config.json`) |
 | `LABMEMO_CACHE_DIR` | Override disposable local SQLite cache directory (default: `<tmp>/labmemo-okf-<uid>`) |
-| `LABMEMO_STATE_DIR` | Override local hook prompt-history state directory (default: `$XDG_STATE_HOME/labmemo` or `~/.local/state/labmemo`) |
+| `LABMEMO_STATE_DIR` | Override local hook session-deduplication state directory (default: `$XDG_STATE_HOME/labmemo` or `~/.local/state/labmemo`) |
 | `LABMEMO_USER` | Override actor name used in `verified: human:<user>` (takes precedence over `config.json`) |
 | `LABMEMO_PYTHON` | Override Python 3.11+ interpreter path used by the plugin launcher `bin/labmemo` |
 | `LABMEMO_LOCK_TIMEOUT` | Seconds to wait when acquiring a bundle write lock (default: `30`) |
