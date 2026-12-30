@@ -288,6 +288,30 @@ class TestV103SetupAndBuffer(IsolatedTestCase):
         self.assertIn("(stable, verified)", out_q)
         self.assertNotIn("human-reviewed", out_q)
 
+    def test_05_windows_transient_mkdir_permission_error_retries_same_lock_without_split_brain(self) -> None:
+        from labmemo.config import default_cache_dir, locked_bundle
+
+        self.assertEqual(_run_cli("init", "--language", "en")[0], 0)
+        broot = default_bundle_dir()
+        target_lock = broot / ".labmemo.lock.d"
+        real_mkdir = os.mkdir
+        calls = {"lock": 0}
+
+        def flaky_ntfs_mkdir(path, *args, **kwargs):
+            if Path(path) == target_lock:
+                calls["lock"] += 1
+                if calls["lock"] <= 2:
+                    raise PermissionError(13, "Access is denied (simulated NTFS delete-pending)", str(path))
+            return real_mkdir(path, *args, **kwargs)
+
+        with mock.patch("labmemo.config.os.mkdir", side_effect=flaky_ntfs_mkdir):
+            with locked_bundle(broot, timeout=2.0):
+                self.assertTrue(target_lock.is_dir())
+                fallback_locks = list(default_cache_dir().glob("bundle-lock-*.lock.d"))
+                self.assertEqual(fallback_locks, [])
+        self.assertGreaterEqual(calls["lock"], 3)
+        self.assertFalse(target_lock.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

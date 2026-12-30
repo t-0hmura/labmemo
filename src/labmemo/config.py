@@ -726,13 +726,32 @@ def _release_lock_dir(lock_dir: Path, token: str) -> None:
         return
     with contextlib.suppress(OSError):
         (lock_dir / "owner.json").unlink()
+    for attempt in range(4):
+        try:
+            lock_dir.rmdir()
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if attempt < 3:
+                time.sleep(0.005 * (attempt + 1))
+    owner_after = _read_lock_owner(lock_dir)
+    if owner_after is None or owner_after.get("token") == token:
+        _reap_lock_dir(lock_dir)
+
+
+def _parent_allows_mkdir(parent_dir: Path) -> bool:
+    """Distinguish an unwritable parent directory from transient Windows delete-pending contention on lock_dir."""
+    probe = parent_dir / f".lock-probe-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     try:
-        lock_dir.rmdir()
+        os.mkdir(probe)
+    except PermissionError:
+        return False
     except OSError:
-        # Remove only if we still own the directory (or it has no foreign owner).
-        owner_after = _read_lock_owner(lock_dir)
-        if owner_after is None or owner_after.get("token") == token:
-            _reap_lock_dir(lock_dir)
+        return True
+    with contextlib.suppress(OSError):
+        os.rmdir(probe)
+    return True
 
 
 @contextlib.contextmanager
@@ -775,21 +794,26 @@ def _locked_dir(
     while True:
         try:
             os.mkdir(lock_dir)
-            if os.name != "nt":
-                with contextlib.suppress(OSError):
-                    os.chmod(lock_dir, 0o700 if private_dir else _default_dir_mode())
-            _write_lock_owner(
-                lock_dir,
-                {"host": my_host, "pid": os.getpid(), "token": token, "acquired_at": time.time()},
-            )
-            break
         except PermissionError:
-            if used_fallback:
-                raise
-            used_fallback = True
-            fallback_dir = ensure_private_dir(default_cache_dir())
-            digest = hashlib.sha256(str(lock_key).encode("utf-8")).hexdigest()[:12]
-            lock_dir = fallback_dir / f"{fallback_prefix}-{digest}.lock.d"
+            if not _parent_allows_mkdir(lock_dir.parent):
+                if used_fallback:
+                    raise
+                used_fallback = True
+                fallback_dir = ensure_private_dir(default_cache_dir())
+                digest = hashlib.sha256(str(lock_key).encode("utf-8")).hexdigest()[:12]
+                lock_dir = fallback_dir / f"{fallback_prefix}-{digest}.lock.d"
+                continue
+            stale, holder_desc, snap = _is_stale_lock_dir(lock_dir, my_host=my_host, stale_seconds=eff_stale)
+            if stale and _reap_lock_dir(lock_dir, snap, my_host=my_host, stale_seconds=eff_stale):
+                continue
+            last_holder = f"transient lock contention ({holder_desc})"
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ConfigError(
+                    f"Timed out after {eff_timeout:.1f}s waiting for lock {lock_dir} ({last_holder})"
+                )
+            time.sleep(min(delay, remaining) * (0.8 + 0.4 * random.random()))
+            delay = min(delay * 1.5, 0.2)
             continue
         except FileExistsError:
             stale, last_holder, snap = _is_stale_lock_dir(lock_dir, my_host=my_host, stale_seconds=eff_stale)
@@ -802,6 +826,23 @@ def _locked_dir(
                 )
             time.sleep(min(delay, remaining) * (0.8 + 0.4 * random.random()))
             delay = min(delay * 1.5, 0.2)
+            continue
+
+        try:
+            if os.name != "nt":
+                with contextlib.suppress(OSError):
+                    os.chmod(lock_dir, 0o700 if private_dir else _default_dir_mode())
+            _write_lock_owner(
+                lock_dir,
+                {"host": my_host, "pid": os.getpid(), "token": token, "acquired_at": time.time()},
+            )
+            break
+        except Exception:
+            with contextlib.suppress(OSError):
+                (lock_dir / "owner.json").unlink()
+            with contextlib.suppress(OSError):
+                lock_dir.rmdir()
+            raise
 
     held[lock_key] = 1
     try:
