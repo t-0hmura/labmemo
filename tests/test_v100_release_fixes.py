@@ -492,7 +492,7 @@ class TestV100ReleaseFixes(IsolatedTestCase):
         codex_hooks = json.loads((repo_root / "hooks" / "codex.json").read_text(encoding="utf-8"))
         self.assertIn("PostToolUse", codex_hooks["hooks"])
         self.assertEqual(codex_hooks["hooks"]["PostToolUse"][0]["matcher"], "Bash")
-        self.assertEqual(codex_hooks["hooks"]["PostToolUse"][0]["hooks"][0]["additionalContextLimit"], 400)
+        self.assertEqual(codex_hooks["hooks"]["PostToolUse"][0]["hooks"][0]["additionalContextLimit"], 0)
         cx_post = handle_hook(
             "codex",
             {

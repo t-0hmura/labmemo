@@ -74,7 +74,7 @@ labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
 labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 ```
 
-`labmemo init` creates Git-friendly `.gitignore` and `.gitattributes` files and respects your environment `umask` on shared files. Local working-directory paths stay in each member's `~/.config/labmemo/config.json` and are never written into shared `index.md` files. After merging multiple pull requests, run `labmemo check --reindex` to refresh directory indexes, counts, and the local SQLite cache.
+`labmemo init` creates Git-friendly `.gitignore` and `.gitattributes` files and respects your environment `umask` on shared files. Local working-directory paths stay in each member's `~/.config/labmemo/config.json` and are never written into shared `index.md` files. In shared bundles, hooks auto-surface only projects bound in your local `config.json` (alongside all projects in your personal bundle), keeping teammates' other projects pull-only via `labmemo map`, `labmemo search`, and `labmemo status`. After merging multiple pull requests, run `labmemo check --reindex` to refresh directory indexes, counts, and the local SQLite cache.
 
 ### Browsing and managing records (Obsidian and similar apps)
 
@@ -157,17 +157,17 @@ Standard setup enables `labmemo`'s lightweight hook below so constraints and pas
 
 ### Trigger conditions
 
-The hook is strictly read-only on bundle files and never blocks commands or file edits. It loads only configured/explicit bundles (never auto-discovering unregistered `.labmemo/` directories in the working tree) and labels unverified rules and incidents with `[unverified]` / `(unverified)`. Decision bodies under `decisions/` are never auto-injected; agents pull them on demand via the CLI.
+The hook is strictly read-only on bundle files and never blocks commands or file edits. It loads only configured/explicit bundles (never auto-discovering unregistered `.labmemo/` directories in the working tree) and labels unverified rules and incidents with `[unverified]` / `(unverified)`. Bundle records (hand-written `index.md` sections, constraints, project list purposes, directory indexes, open conflicts, and incident rules) are emitted in full without character truncation; only saved pre-compaction user prompts are length-capped against large pastes. Decision bodies under `decisions/` are never auto-injected; agents pull them on demand via the CLI.
 
-| Trigger | Condition | Surfaced context | Deduplication, limits, and notes |
+| Trigger | Condition | Surfaced context | Deduplication and notes |
 | --- | --- | --- | --- |
-| Session start (`SessionStart`: `startup`, `clear`, `resume`) | At least one bundle is configured | Inside a project: project overview, constraints, memory index, and shared constraints. Outside a project (e.g., parent directory): shared constraints, project list, and shared index. Lists open conflicts: the project's own inside a project (up to three); all, including bundle-wide ones, outside (up to four) | Up to 2,200 chars inside a project or 2,500 chars outside; resets per-session shown state. Unverified rule files are labeled `[unverified]` |
-| After context compaction (`SessionStart`: `compact`, or `CHECKPOINT` in Antigravity `transcriptPath`) | First turn after compaction | Same overview, constraints, and index (when started from a parent directory, also restores up to the last three surfaced projects), plus recent user prompts saved in local state (7 standard secret patterns redacted to `[REDACTED]`; system notifications stripped) | Up to 4,000 chars total (up to 900 chars for recent prompts, 220 chars per prompt); constraints are capped at ~1,000 chars, so run `labmemo status <project>` or `labmemo show rules/core.md` for full lists. Prompts stay in local `0600` state files; arbitrary passwords or personal names outside the 7 secret patterns are not redacted |
-| First mention of another project (`UserPromptSubmit`, or `PreInvocation` in Antigravity) | User prompt mentions a project name or alias not yet surfaced in the current session | Overview, constraints, index, and open-conflict notice for each newly mentioned project (up to two per turn) | Up to 2,200 chars; emitted once per project per session (restored after compaction) |
-| Before file edits (`PreToolUse`) | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `apply_patch`, `edit_file`, `write_file`, etc.) targets a path matching an incident's `x-labmemo-on` pattern | Up to three one-line warnings: `[labmemo incident] <filename>: <rule> (<abs_path>)` (`[labmemo incident (unverified)]` when unverified) | Up to 500 chars; each incident is shown at most once per session (reset on compaction). Paths outside any project match shared incidents only |
-| On tool or command errors (`PostToolUseFailure` in Claude Code, `PostToolUse` in Codex CLI and Antigravity) | A non-zero exit code, error response, or Bash failure output contains an incident's `x-labmemo-error` substring (case-insensitive; from a parent directory, matches incidents in projects already surfaced in the session plus shared incidents) | Up to two one-line warnings: `[labmemo incident] <rule> (<abs_path>)` (`[labmemo incident (unverified)]` when unverified) | Up to 400 chars; supported in Claude Code, Codex CLI (`Bash`), and Antigravity |
+| Session start (`SessionStart`: `startup`, `clear`, `resume`) | At least one bundle is configured | Inside a project: hand-written prose sections of `projects/<name>/index.md` (excluding `## Contents`), open conflicts, project `rules/*.md` merged with shared `rules/*.md`, and directory memory index (decision topic counts, rejected count, project note titles, incident count). Outside a project (e.g., parent directory): open conflicts (bundle-wide and target projects), shared constraints, target project list (names, aliases, and one-sentence purposes for all personal projects plus locally bound shared-bundle projects), and shared notes/bookshelf topic index | Emitted in full without character truncation; resets per-session shown state. Unverified rule files are labeled `[unverified]` |
+| After context compaction (`SessionStart`: `compact`, or `CHECKPOINT` in Antigravity `transcriptPath`) | First turn after compaction | Full active project context (or, from a parent directory, shared context plus all projects surfaced earlier in the session), followed by recent pre-compaction user prompts saved in local state (7 standard secret patterns redacted to `[REDACTED]`; system notifications stripped) | Bundle records are restored in full; recent user prompts are capped at 900 chars total (220 chars per prompt). Prompts stay in local `0600` state files; arbitrary passwords or personal names outside the 7 secret patterns are not redacted |
+| First mention of another project (`UserPromptSubmit`, or `PreInvocation` in Antigravity) | User prompt mentions a target project's name or alias not yet surfaced in the current session (excluding fenced code blocks, inline code with spaces/paths/flags, URLs, file paths, and `labmemo <subcommand>` calls; in shared bundles, only locally bound projects match) | Full hand-written `index.md` sections, open-conflict notice (if any), project constraints, and directory memory index for every newly mentioned project | Emitted in full once per project per session (restored after compaction; `0` chars otherwise) |
+| Before file edits (`PreToolUse`) | An edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `apply_patch`, `edit_file`, `write_file`, etc.) targets a path matching an incident's `x-labmemo-on` pattern | All matching one-line warnings in full: `[labmemo incident] <filename>: <rule> (<abs_path>)` (`[labmemo incident (unverified)]` when unverified) | Each incident is shown at most once per session (reset on compaction). Paths outside any project match shared incidents only |
+| On tool or command errors (`PostToolUseFailure` in Claude Code, `PostToolUse` in Codex CLI and Antigravity) | A non-zero exit code, error response, or Bash failure output contains an incident's `x-labmemo-error` substring (case-insensitive; from a parent directory, matches incidents in projects already surfaced in the session plus shared incidents) | All matching one-line warnings in full: `[labmemo incident] <rule> (<abs_path>)` (`[labmemo incident (unverified)]` when unverified) | Emitted in full; supported in Claude Code, Codex CLI (`Bash`), and Antigravity |
 
-In Antigravity (`agy`), `PreToolUse` and `PostToolUse` warnings are queued and delivered together on the next `PreInvocation`.
+In Antigravity (`agy`), `PreToolUse` and `PostToolUse` warnings are queued and delivered together on the next `PreInvocation`. In subagent conversations (`conversationId != rootConversationId`), `SessionStart` and prompt-mention injection are suppressed while queued `PreToolUse` and `PostToolUse` incident warnings still deliver to that subagent.
 
 ### Claude Code (`~/.claude/settings.json`)
 
@@ -186,15 +186,15 @@ When installed via the Claude Code plugin, the bundled `hooks/hooks.json` is loa
 
 ### Codex CLI (`~/.codex/hooks.json`)
 
-When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`. For standalone setup in `~/.codex/hooks.json`, call `labmemo hook codex` directly across the four supported events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, and `PostToolUse` for `Bash`):
+When installed via `.codex-plugin/`, Codex loads the bundled `hooks/codex.json`. For standalone setup in `~/.codex/hooks.json`, call `labmemo hook codex` across the four supported events (`"additionalContextLimit": 0` disables Codex's default 2,500-token output spilling so full bundle records pass through):
 
 ```json
 {
   "hooks": {
-    "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 4000 }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 2200 }] }],
-    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 500 }] }],
-    "PostToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 400 }] }]
+    "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 0 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 0 }] }],
+    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 0 }] }],
+    "PostToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 0 }] }]
   }
 }
 ```
@@ -214,7 +214,7 @@ Register `labmemo hook agy` for `SessionStart`, `PreInvocation`, `PreToolUse`, a
 }
 ```
 
-See the [Reference](reference.md) for the stdin JSON fields and character caps.
+See the [Reference](reference.md) for the stdin JSON fields and prompt-history limits.
 
 ## 6. Periodic consistency audits
 

@@ -1,4 +1,4 @@
-"""Minimal read-only hook (never blocks, no shell parsing, O(1) index reads, strict char budgets)."""
+"""Minimal read-only hook (never blocks, no shell parsing, O(1) index reads, untruncated bundle records)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from .config import (
     LabmemoConfig,
     acquire_flock,
     atomic_write,
+    default_bundle_dir,
     ensure_private_dir,
     is_safe_bundle_path,
     load_config,
@@ -27,17 +28,8 @@ from .index import MemoIndex
 from .okf import extract_project_one_liner, frontmatter_trust_tier, split_frontmatter
 from .text import SECRET_PATTERNS, short_hash, split_lines
 
-MAX_START_RULES_CHARS = 1000
-MAX_START_OVERVIEW_CHARS = 700
-MAX_START_INDEX_CHARS = 650
-MAX_START_PROJECT_CHARS = 2200
-MAX_START_SHARED_CHARS = 2500
-MAX_PROMPT_PROJECT_CHARS = 2200
 MAX_COMPACT_PROMPTS_CHARS = 900
 MAX_COMPACT_SINGLE_PROMPT_CHARS = 220
-MAX_COMPACT_TOTAL_CHARS = 4000
-MAX_PRETOOL_CHARS = 500
-MAX_POSTTOOL_CHARS = 400
 MAX_STORED_TURNS = 40
 MAX_TURN_CHARS = 500
 
@@ -74,9 +66,21 @@ _SHELL_OK_RE = re.compile(
     r"(?:^|\n)\s*(?:Command exited with code 0|Exit code:\s*0|exit status 0|Command running in background)\b",
     re.I,
 )
-_BULLET_PREFIX_RE = re.compile(r"^\s*[-*]\s+")
-_MD_LINK_URL_RE = re.compile(r"\[([^\]]+)\]\((?:https?|file)://[^)\s]+\)")
-_BARE_URL_RE = re.compile(r"(https?://[^/\s]+)(/[^\s)\]>\"']{20,})")
+_TOC_HEADING_RE = re.compile(r"^##\s+(?:目次|Contents)$", re.I)
+_OVERVIEW_PLACEHOLDERS = frozenset(
+    {
+        "目的を 2〜4 文で記載する。",
+        "Describe the goal and current conclusion in 2-4 sentences.",
+        "（移行元 AGENTS.md から抽出）",
+        "(Extracted from legacy AGENTS.md)",
+        "- 初期登録済み。",
+        "- Initialized.",
+        "- 移行済み。",
+        "- Migrated.",
+        "- なし",
+        "- None",
+    }
+)
 _FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 _LABMEMO_CLI_RE = re.compile(
@@ -196,8 +200,8 @@ def _update_session_state(state_dir: Path, session_id: str, mutator: Callable[[d
         try:
             st = _load_session_state(state_dir, session_id)
             mutator(st)
-            st["shown_projects"] = list(dict.fromkeys(st.get("shown_projects", [])))[-20:]
-            st["shown_incidents"] = list(dict.fromkeys(st.get("shown_incidents", [])))[-100:]
+            st["shown_projects"] = list(dict.fromkeys(st.get("shown_projects", [])))[-200:]
+            st["shown_incidents"] = list(dict.fromkeys(st.get("shown_incidents", [])))[-500:]
             atomic_write(sf, json.dumps(st, ensure_ascii=False) + "\n", private=True)
             return st
         finally:
@@ -326,12 +330,6 @@ def _collect_shared_rules(cfg: LabmemoConfig, primary: BundleConfig | None = Non
     return bullets
 
 
-def _trim(text: str, limit: int) -> str:
-    if len(text) <= limit:
-        return text
-    return text[: max(0, limit - 1)].rstrip() + "…"
-
-
 def _parse_okf_index(idx_path: Path, bundle_root: Path | None = None) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
     """O(1) single-file parser for an OKF subdirectory index.md.
 
@@ -376,9 +374,9 @@ def _extract_count(extra: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def _parse_project_overview(pidx: Path, budget: int = MAX_START_OVERVIEW_CHARS, bundle_root: Path | None = None) -> list[str]:
-    """O(1) summary of projects/<name>/index.md (Purpose, Current State, Open Work)."""
-    if not pidx.is_file() or budget < 80:
+def _parse_project_overview(pidx: Path, bundle_root: Path | None = None) -> list[str]:
+    """O(1) read of hand-written prose sections in projects/<name>/index.md (excludes auto-managed TOC)."""
+    if not pidx.is_file():
         return []
     if bundle_root is not None and not is_safe_bundle_path(pidx, bundle_root):
         return []
@@ -388,56 +386,52 @@ def _parse_project_overview(pidx: Path, budget: int = MAX_START_OVERVIEW_CHARS, 
         return []
     _, body, _ = split_frontmatter(text)
     body = _HTML_COMMENT_RE.sub("", body)
-    sections: dict[str, list[str]] = {"purpose": [], "state": [], "open": []}
-    cur = ""
+
+    sections: list[tuple[str | None, list[str]]] = []
+    cur_heading: str | None = None
+    cur_lines: list[str] = []
+    saw_h1 = False
+    in_fence = False
     for raw in split_lines(body):
-        s = raw.strip()
-        if s.startswith("## "):
-            h = s[3:].strip().lower()
-            if any(k in h for k in ("目的", "purpose", "goal")):
-                cur = "purpose"
-            elif any(k in h for k in ("現在の状態", "現状", "current state", "status")):
-                cur = "state"
-            elif any(k in h for k in ("残課題", "今後の作業", "open work", "next")):
-                cur = "open"
-            else:
-                cur = ""
+        r = raw.rstrip()
+        s = r.strip()
+        if s.startswith("```"):
+            in_fence = not in_fence
+            cur_lines.append(r)
             continue
-        if not cur or not s or s.startswith("#"):
+        if in_fence:
+            cur_lines.append(r)
             continue
-        if s.startswith(("出典：", "出典:", "Sources:", "目的を 2〜4 文", "Describe the goal", "（移行元", "(Extracted from")):
+        if not s:
             continue
-        if s in ("- なし", "- None", "- 初期登録済み。", "- Initialized.", "- 移行済み。", "- Migrated."):
+        if cur_heading is None and not cur_lines and not saw_h1 and s.startswith("# ") and not s.startswith("## "):
+            saw_h1 = True
             continue
-        sections[cur].append(s)
+        if s.startswith("## ") and not s.startswith("### "):
+            sections.append((cur_heading, cur_lines))
+            cur_heading = s
+            cur_lines = []
+            continue
+        if s in _OVERVIEW_PLACEHOLDERS:
+            continue
+        cur_lines.append(r)
+    sections.append((cur_heading, cur_lines))
 
-    def _clean_item(raw_item: str) -> str:
-        s_item = _BULLET_PREFIX_RE.sub("", raw_item).strip()
-        s_item = _MD_LINK_URL_RE.sub(r"\1", s_item)
-        s_item = _BARE_URL_RE.sub(r"\1/…", s_item)
-        return s_item
-
-    per_field = max(80, min(240, budget // 3))
-    lines: list[str] = []
-    if sections["purpose"]:
-        p_text = " ".join(_clean_item(x) for x in sections["purpose"][:2])
-        lines.append(f"- purpose: {_trim(p_text, per_field)}")
-    if sections["state"]:
-        st_items = [_clean_item(x) for x in sections["state"][:2]]
-        lines.append(f"- state: {_trim(' / '.join(st_items), per_field)}")
-    if sections["open"]:
-        op_items = [_clean_item(x) for x in sections["open"][:3]]
-        lines.append(f"- open: {_trim(' / '.join(op_items), per_field)}")
-    if not lines:
-        return []
-    return _trim("\n".join(lines), budget).splitlines()
+    out: list[str] = []
+    for heading, content in sections:
+        if heading is not None and _TOC_HEADING_RE.match(heading):
+            continue
+        if not any(not ln.lstrip().startswith("#") for ln in content):
+            continue
+        if heading is not None:
+            out.append(heading)
+        out.extend(content)
+    return out
 
 
-def _build_project_memory_index(pdir: Path, budget: int = MAX_START_INDEX_CHARS, bundle_root: Path | None = None) -> str:
-    """O(1) Level-1 memory index built strictly from pre-generated index.md files (zero rglob, line-safe budget)."""
+def _build_project_memory_index(pdir: Path, bundle_root: Path | None = None) -> str:
+    """O(1) Level-1 memory index built strictly from pre-generated index.md files (zero rglob, untruncated)."""
     hdr = "## memory index (pull via `labmemo search` / `show`)"
-    if budget <= len(hdr) + 18:
-        return ""
 
     d_subdirs, d_direct = _parse_okf_index(pdir / "decisions" / "index.md", bundle_root)
     dec_topics: list[tuple[str, int]] = []
@@ -453,76 +447,28 @@ def _build_project_memory_index(pdir: Path, budget: int = MAX_START_INDEX_CHARS,
     dec_topics.sort(key=lambda kv: (-kv[1], kv[0]))
 
     n_subdirs, n_items = _parse_okf_index(pdir / "notes" / "index.md", bundle_root)
-    note_labels = [lbl for lbl, _, _ in n_items[:5]] + [
+    note_labels = [lbl for lbl, _, _ in n_items] + [
         f"{lbl}({_extract_count(extra)})" for lbl, _, extra in n_subdirs if _extract_count(extra) > 0
-    ][:3]
-    note_total = len(n_items) + sum(_extract_count(extra) for _, _, extra in n_subdirs)
+    ]
 
     i_subdirs, i_items = _parse_okf_index(pdir / "incidents" / "index.md", bundle_root)
     inc_cnt = len(i_items) + sum(_extract_count(extra) for _, _, extra in i_subdirs)
 
     _, c_items = _parse_okf_index(pdir / "conflicts" / "index.md", bundle_root)
 
-    # Assemble complete lines only (never chop CLI hints or backticks mid-line)
     out: list[str] = [hdr]
-    used = len(hdr)
-
-    def _try_add(candidates: list[str], reserve: int = 0) -> bool:
-        nonlocal used
-        for cand in candidates:
-            if cand and used + 1 + len(cand) + reserve <= budget:
-                out.append(cand)
-                used += 1 + len(cand)
-                return True
-        return False
-
     if c_items:
-        _try_add(
-            [
-                f"- open conflicts ({len(c_items)}): resolve with teammate via `labmemo status` / `show`",
-                f"- open conflicts ({len(c_items)}): see `labmemo status`",
-            ]
-        )
-
+        out.append(f"- open conflicts ({len(c_items)}): resolve with teammate via `labmemo status` / `show`")
     if dec_topics:
         total_dec = sum(cnt for _, cnt in dec_topics)
-        dec_cands: list[str] = []
-        for top_k in (6, 3, 2, 1):
-            shown = [f"{lbl}({cnt})" for lbl, cnt in dec_topics[:top_k]]
-            if len(dec_topics) > top_k:
-                shown.append(f"+{len(dec_topics) - top_k}")
-            dec_cands.append(f"- decisions ({total_dec}): " + " / ".join(shown))
-        dec_cands.append(f"- decisions ({total_dec}): pull via `labmemo search`")
-        tail_reserve = (48 if rej_count else 0) + (22 if inc_cnt else 0)
-        if not _try_add(dec_cands, reserve=min(tail_reserve, max(0, (budget - used) // 2))):
-            _try_add(dec_cands)
-
+        shown = [f"{lbl}({cnt})" for lbl, cnt in dec_topics]
+        out.append(f"- decisions ({total_dec}): " + " / ".join(shown))
     if rej_count:
-        _try_add(
-            [
-                f'- rejected ({rej_count}): pull via `labmemo search "<query>" --type rejected`',
-                f"- rejected ({rej_count}): `labmemo search --type rejected`",
-                f"- rejected ({rej_count})",
-            ]
-        )
-
+        out.append(f'- rejected ({rej_count}): pull via `labmemo search "<query>" --type rejected`')
     if note_labels:
-        _try_add(
-            [
-                "- notes: " + " / ".join(note_labels),
-                "- notes: " + " / ".join(note_labels[:3]) + (f" / +{len(note_labels) - 3}" if len(note_labels) > 3 else ""),
-                f"- notes ({note_total})",
-            ]
-        )
-
+        out.append("- notes: " + " / ".join(note_labels))
     if inc_cnt:
-        _try_add(
-            [
-                f"- incidents ({inc_cnt}): prevention rules surface automatically on edit/error",
-                f"- incidents ({inc_cnt})",
-            ]
-        )
-
+        out.append(f"- incidents ({inc_cnt}): prevention rules surface automatically on edit/error")
     return "\n".join(out) if len(out) > 1 else ""
 
 
@@ -539,8 +485,8 @@ def _collect_open_conflicts_from_index(idx_path: Path, bundle_root: Path) -> lis
     return out
 
 
-def _build_shared_memory_index(cfg: LabmemoConfig, budget: int = 550) -> list[str]:
-    """O(1) shared notes & bookshelf index across bundles (reads only top-level index.md files)."""
+def _build_shared_memory_index(cfg: LabmemoConfig) -> list[str]:
+    """O(1) shared notes & bookshelf index across bundles (reads only top-level index.md files, untruncated)."""
     note_labels: list[str] = []
     shelf_topics: list[tuple[str, int]] = []
     seen_roots: set[Path] = set()
@@ -566,33 +512,17 @@ def _build_shared_memory_index(cfg: LabmemoConfig, budget: int = 550) -> list[st
         if s_items:
             shelf_topics.append(("general", len(s_items)))
 
-    hdr_s = "## shared memory index (pull via `labmemo search`)"
     if not note_labels and not shelf_topics:
         return []
-    out_s: list[str] = [hdr_s]
-    used_s = len(hdr_s)
+    out_s: list[str] = ["## shared memory index (pull via `labmemo search`)"]
     if note_labels:
-        for k_n in (8, 4, 2):
-            shown_n = note_labels[:k_n] + ([f"+{len(note_labels) - k_n}"] if len(note_labels) > k_n else [])
-            cand_n = "- notes: " + " / ".join(shown_n)
-            if used_s + 1 + len(cand_n) <= budget:
-                out_s.append(cand_n)
-                used_s += 1 + len(cand_n)
-                break
+        out_s.append("- notes: " + " / ".join(note_labels))
     if shelf_topics:
         merged: dict[str, int] = {}
         for lbl, cnt in shelf_topics:
             merged[lbl] = merged.get(lbl, 0) + cnt
         ordered = sorted(merged.items(), key=lambda kv: (-kv[1], kv[0]))
-        for k_s in (8, 4, 2):
-            shown_s = [f"{lbl}({cnt})" for lbl, cnt in ordered[:k_s]]
-            if len(ordered) > k_s:
-                shown_s.append(f"+{len(ordered) - k_s}")
-            cand_s = "- bookshelf: " + " / ".join(shown_s)
-            if used_s + 1 + len(cand_s) <= budget:
-                out_s.append(cand_s)
-                used_s += 1 + len(cand_s)
-                break
+        out_s.append("- bookshelf: " + " / ".join(f"{lbl}({cnt})" for lbl, cnt in ordered))
     return out_s if len(out_s) > 1 else []
 
 
@@ -602,40 +532,24 @@ def _build_project_context(
     project: str,
     *,
     include_shared_rules: bool = True,
-    budget: int = MAX_START_PROJECT_CHARS,
 ) -> str:
     pdir = bundle.path / "projects" / project
     pidx = pdir / "index.md"
     if not pdir.is_dir() or not is_safe_bundle_path(pdir, bundle.path):
         return ""
 
-    header = f"[labmemo] project: {project} ({pidx})"
-    lines = [header]
+    lines = [f"[labmemo] project: {project} ({pidx})"]
 
-    # Allocate sub-budgets proportionally so memory index & overflow footer never get chopped mid-line
-    avail = max(240, budget - len(header) - 48)
-    idx_budget = min(MAX_START_INDEX_CHARS, max(120, int(avail * 0.28)))
-    mem_idx = _build_project_memory_index(pdir, idx_budget, bundle.path)
-    idx_cost = (len(mem_idx) + 1) if mem_idx else 0
-
-    ov_budget = min(MAX_START_OVERVIEW_CHARS, max(100, int((avail - idx_cost) * 0.38)))
-    overview = _parse_project_overview(pidx, ov_budget, bundle.path)
-    ov_cost = 0
+    overview = _parse_project_overview(pidx, bundle.path)
     if overview:
         lines.append("## overview")
         lines.extend(overview)
-        ov_cost = len("## overview\n") + sum(len(x) + 1 for x in overview)
 
     open_conflicts = _collect_open_conflicts_from_index(pdir / "conflicts" / "index.md", bundle.path)
-    conf_cost = 0
     if open_conflicts:
-        conf_lines = ["## open conflicts (agree with teammate before merging)"]
-        for lbl, cpath in open_conflicts[:3]:
-            conf_lines.append(f"- {_trim(lbl, 70)} ({cpath})")
-        if len(open_conflicts) > 3:
-            conf_lines.append(f"… +{len(open_conflicts) - 3} more (`labmemo status {project}`)")
-        lines.extend(conf_lines)
-        conf_cost = sum(len(x) + 1 for x in conf_lines)
+        lines.append("## open conflicts (agree with teammate before merging)")
+        for lbl, cpath in open_conflicts:
+            lines.append(f"- {lbl} ({cpath})")
 
     bullets: list[str] = []
     p_rules_dir = pdir / "rules"
@@ -652,53 +566,60 @@ def _build_project_context(
             if bl not in seen_bullets:
                 seen_bullets.add(bl)
                 bullets.append(bl)
+    if bullets:
+        lines.append("## constraints")
+        lines.extend(bullets)
 
-    cur_len = len("\n".join(lines))
-    rem_for_rules = budget - cur_len - idx_cost
-    rules_hdr = "## constraints"
-    rules_cap = min(MAX_START_RULES_CHARS, rem_for_rules) - (len(rules_hdr) + 2)
-    if bullets and rules_cap >= 36:
-        footer_reserve = len(f"… {len(bullets)} more (run `labmemo status {project}`)") + 1
-        chosen_r: list[str] = []
-        used_r = 0
-        omitted = 0
-        total_b = len(bullets)
-        for idx_b, b in enumerate(bullets):
-            need_footer = (omitted > 0) or (idx_b < total_b - 1)
-            reserve = footer_reserve if need_footer else 0
-            if used_r + len(b) + 1 + reserve <= rules_cap:
-                chosen_r.append(b)
-                used_r += len(b) + 1
-            else:
-                omitted += 1
-        rule_block: list[str] = list(chosen_r)
-        if omitted:
-            footer = f"… {omitted} more (run `labmemo status {project}`)"
-            if used_r + len(footer) <= rules_cap:
-                rule_block.append(footer)
-        if rule_block:
-            lines.append(rules_hdr)
-            lines.extend(rule_block)
-
+    mem_idx = _build_project_memory_index(pdir, bundle.path)
     if mem_idx:
         lines.append(mem_idx)
 
-    return _trim("\n".join(lines), budget)
+    return "\n".join(lines)
+
+
+def _is_personal_bundle(
+    cfg: LabmemoConfig,
+    b_cfg: BundleConfig,
+    def_dir: Path,
+    bound_by_bundle: dict[str, set[str]],
+) -> bool:
+    """Return True when all projects in b_cfg belong to the user (personal bundle).
+
+    Additional/shared bundles auto-surface only projects bound in the user's local config.json,
+    keeping other teammates' projects pull-only via `labmemo search`, `map`, and `status`.
+    """
+    if b_cfg.readonly:
+        return False
+    if b_cfg.path == def_dir or b_cfg.name.lower() == "personal":
+        return True
+    if len(cfg.bundles) == 1 and not bound_by_bundle.get(b_cfg.name.lower()):
+        return True
+    return False
 
 
 def _list_all_projects(
     cfg: LabmemoConfig, *, include_summaries: bool = True
 ) -> list[tuple[BundleConfig, str, tuple[str, ...], str]]:
-    """Collect all registered/discovered projects with bundle-scoped aliases and optional 1-line summaries."""
-    aliases_by_key: dict[tuple[str, str], tuple[str, ...]] = {
-        (p.bundle.lower(), p.name.lower()): p.aliases for p in cfg.projects
-    }
+    """Collect hook-target projects (all personal projects + locally bound shared-bundle projects)."""
+    def_dir = default_bundle_dir()
+    bound_by_bundle: dict[str, set[str]] = {}
+    aliases_by_key: dict[tuple[str, str], tuple[str, ...]] = {}
+    for p in cfg.projects:
+        b_low = p.bundle.lower()
+        p_low = p.name.lower()
+        bound_by_bundle.setdefault(b_low, set()).add(p_low)
+        aliases_by_key[(b_low, p_low)] = p.aliases
+
     found: dict[tuple[Path, str], tuple[BundleConfig, str, tuple[str, ...], str]] = {}
     seen_roots: set[Path] = set()
     for b_cfg in cfg.bundles:
         if b_cfg.path in seen_roots or not b_cfg.path.is_dir():
             continue
         seen_roots.add(b_cfg.path)
+        personal_b = _is_personal_bundle(cfg, b_cfg, def_dir, bound_by_bundle)
+        allowed_names = None if personal_b else bound_by_bundle.get(b_cfg.name.lower(), set())
+        if allowed_names is not None and not allowed_names:
+            continue
         summaries: dict[str, str] = {}
         if include_summaries:
             root_idx = b_cfg.path / "index.md"
@@ -716,26 +637,32 @@ def _list_all_projects(
             for d in sorted(p_root.iterdir()):
                 if not d.is_dir() or d.name.startswith(".") or d.is_symlink():
                     continue
+                if allowed_names is not None and d.name.lower() not in allowed_names:
+                    continue
                 key = (b_cfg.path, d.name.lower())
                 if key in found:
                     continue
                 one = ""
                 if include_summaries:
-                    one = summaries.get(d.name.lower()) or extract_project_one_liner(d / "index.md", max_chars=90)
+                    cached_one = summaries.get(d.name.lower(), "")
+                    if cached_one and not cached_one.endswith("…"):
+                        one = cached_one
+                    else:
+                        one = extract_project_one_liner(d / "index.md")
                 aliases = aliases_by_key.get((b_cfg.name.lower(), d.name.lower()), ())
                 found[key] = (b_cfg, d.name, aliases, one)
     return sorted(found.values(), key=lambda x: (x[1].lower(), x[0].name.lower()))
 
 
-def _build_shared_start_context(cfg: LabmemoConfig, budget: int = MAX_START_SHARED_CHARS) -> str:
-    """Shared context emitted when starting in a parent/non-project directory (lists all projects dynamically)."""
+def _build_shared_start_context(cfg: LabmemoConfig) -> str:
+    """Shared context emitted when starting in a parent/non-project directory."""
     if not cfg.bundles:
         return ""
     primary = cfg.bundles[0]
     root_idx = primary.path / "index.md"
     shared_rules = _collect_shared_rules(cfg)
     projects = _list_all_projects(cfg, include_summaries=True)
-    shared_idx = _build_shared_memory_index(cfg, budget=min(500, max(160, budget // 4)))
+    shared_idx = _build_shared_memory_index(cfg)
     open_conflicts: list[tuple[str, str, str]] = []
     seen_cf_roots: set[Path] = set()
     for b_cfg in cfg.bundles:
@@ -753,57 +680,25 @@ def _build_shared_start_context(cfg: LabmemoConfig, budget: int = MAX_START_SHAR
     lines = [f"[labmemo] shared bundle ({root_idx})"]
     if open_conflicts:
         lines.append("## open conflicts (needs user agreement)")
-        for scope, lbl, cpath in open_conflicts[:4]:
-            lines.append(f"- [{scope}] {_trim(lbl, 60)} ({cpath})")
-        if len(open_conflicts) > 4:
-            lines.append(f"… +{len(open_conflicts) - 4} more (`labmemo check`)")
+        for scope, lbl, cpath in open_conflicts:
+            lines.append(f"- [{scope}] {lbl} ({cpath})")
     if shared_rules:
         lines.append("## shared constraints")
-        rule_cap = min(650, max(160, budget // 3))
-        used_r = 0
-        omitted = 0
-        for b in shared_rules:
-            if used_r + len(b) + 1 > rule_cap:
-                omitted += 1
-                continue
-            lines.append(b)
-            used_r += len(b) + 1
-        if omitted:
-            lines.append(f"… {omitted} more (run `labmemo show rules/core.md` or `labmemo search --type rule \"\"`)")
+        lines.extend(shared_rules)
 
     if projects:
         lines.append("## projects (mention by name or run `labmemo status <name>`)")
-        proj_budget = max(300, budget - sum(len(x) + 1 for x in lines) - sum(len(x) + 1 for x in shared_idx) - 48)
-        # Dynamically compress one-line summaries so all project names fit before falling back to truncation
-        chosen_entries: list[str] = []
-        omitted_p = 0
-        for one_max in (90, 52, 28, 0):
-            cand: list[str] = []
-            total = 0
-            for _, pname, aliases, one in projects:
-                alias_s = f" ({', '.join(aliases[:4])})" if aliases else ""
-                short_one = _trim(one, one_max) if (one and one_max > 0) else ""
-                entry = f"- {pname}{alias_s}" + (f": {short_one}" if short_one else "")
-                cand.append(entry)
-                total += len(entry) + 1
-            if total <= proj_budget:
-                chosen_entries = cand
-                omitted_p = 0
-                break
-            if one_max == 0:
-                used_p = 0
-                for entry in cand:
-                    if used_p + len(entry) + 1 > proj_budget - 32:
-                        omitted_p += 1
-                        continue
-                    chosen_entries.append(entry)
-                    used_p += len(entry) + 1
-        lines.extend(chosen_entries)
-        if omitted_p:
-            lines.append(f"… +{omitted_p} more (`labmemo map`)")
+        name_counts: dict[str, int] = {}
+        for _, pname, _, _ in projects:
+            name_counts[pname.lower()] = name_counts.get(pname.lower(), 0) + 1
+        for b_cfg, pname, aliases, one in projects:
+            disp_name = f"{b_cfg.name}/{pname}" if name_counts.get(pname.lower(), 0) > 1 else pname
+            alias_s = f" ({', '.join(aliases)})" if aliases else ""
+            entry = f"- {disp_name}{alias_s}" + (f": {one}" if one else "")
+            lines.append(entry)
 
     lines.extend(shared_idx)
-    return _trim("\n".join(lines), budget)
+    return "\n".join(lines)
 
 
 def _strip_non_mention_spans(text: str) -> str:
@@ -873,12 +768,7 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     base = ""
     used_project = False
     if bundle is not None and project:
-        proj_budget = (
-            max(800, MAX_COMPACT_TOTAL_CHARS - len(prompt_block))
-            if source == "compact"
-            else MAX_START_PROJECT_CHARS
-        )
-        base = _build_project_context(cfg, bundle, project, include_shared_rules=True, budget=proj_budget)
+        base = _build_project_context(cfg, bundle, project, include_shared_rules=True)
         if base:
             used_project = True
 
@@ -892,33 +782,20 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
         prev_state = _load_session_state(cfg.state_dir, sid)
         restored_blocks: list[str] = []
         restored_names: list[str] = []
-        total_base_budget = (
-            max(900, MAX_COMPACT_TOTAL_CHARS - len(prompt_block))
-            if source == "compact"
-            else MAX_START_SHARED_CHARS
-        )
+        shared_blk = _build_shared_start_context(cfg)
         if source == "compact" and prev_state["shown_projects"]:
-            targets = prev_state["shown_projects"][-3:]
-            shared_cap = min(850, max(450, total_base_budget // 4))
-            shared_blk = _build_shared_start_context(cfg, budget=shared_cap)
-            rem_for_projs = max(360, total_base_budget - (len(shared_blk) + 1 if shared_blk else 0))
-            per_proj = max(320, (rem_for_projs - len(targets)) // max(1, len(targets)))
-            for entry in targets:
+            for entry in prev_state["shown_projects"]:
                 bname, pname = _parse_project_key(entry)
                 if not bname or not pname:
                     continue
                 with contextlib.suppress(ConfigError):
                     b_p, resolved_p = cfg.resolve_project(f"{bname}/{pname}")
-                    blk = _build_project_context(cfg, b_p, resolved_p, include_shared_rules=False, budget=per_proj)
+                    blk = _build_project_context(cfg, b_p, resolved_p, include_shared_rules=False)
                     if blk:
                         restored_blocks.append(blk)
                         restored_names.append(_project_key(b_p.name, resolved_p))
-            if not restored_blocks:
-                shared_blk = _build_shared_start_context(cfg, budget=total_base_budget)
-        else:
-            shared_blk = _build_shared_start_context(cfg, budget=total_base_budget)
         parts = [p for p in [shared_blk, *restored_blocks] if p]
-        base = _trim("\n".join(parts), total_base_budget)
+        base = "\n".join(parts)
         if not base and not prompt_block:
             return ""
 
@@ -928,11 +805,9 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
 
         _update_session_state(cfg.state_dir, sid, _mark_shared)
 
-    if source == "compact":
-        if prompt_block:
-            return f"{base}{prompt_block}" if base else prompt_block.lstrip("\n")
-        return _trim(base, MAX_COMPACT_TOTAL_CHARS)
-    return _trim(base, MAX_START_PROJECT_CHARS if used_project else MAX_START_SHARED_CHARS)
+    if source == "compact" and prompt_block:
+        return f"{base}{prompt_block}" if base else prompt_block.lstrip("\n")
+    return base
 
 
 def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
@@ -960,10 +835,8 @@ def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
 
     blocks: list[str] = []
     newly_shown: list[str] = []
-    chosen = unshown[:2]
-    per_budget = MAX_PROMPT_PROJECT_CHARS if len(chosen) == 1 else (MAX_PROMPT_PROJECT_CHARS - 8) // 2
-    for b_cfg, pname in chosen:
-        blk = _build_project_context(cfg, b_cfg, pname, include_shared_rules=False, budget=per_budget)
+    for b_cfg, pname in unshown:
+        blk = _build_project_context(cfg, b_cfg, pname, include_shared_rules=False)
         if blk:
             blocks.append(blk)
             newly_shown.append(_project_key(b_cfg.name, pname))
@@ -971,7 +844,7 @@ def build_prompt_context(payload: dict[str, Any], *, cwd: str = "") -> str:
         return ""
 
     _update_session_state(cfg.state_dir, sid, lambda s: s["shown_projects"].extend(newly_shown))
-    return _trim("\n".join(blocks), MAX_PROMPT_PROJECT_CHARS)
+    return "\n".join(blocks)
 
 
 def _extract_patch_paths(text: str) -> list[str]:
@@ -1043,7 +916,6 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
     lines: list[str] = []
     newly_shown: list[str] = []
     seen = set(already_shown)
-    used_chars = 0
     with MemoIndex(cfg) as idx:
         idx.sync_incidents(projects=target_projects)
         for target, resolved_t, target_bundle, target_project in resolved_targets:
@@ -1066,20 +938,9 @@ def build_pretool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
                     continue
                 tag = "[labmemo incident (unverified)]" if hit.get("trust_tier") == "unverified" else "[labmemo incident]"
                 line = f"{tag} {Path(target).name}: {hit['rule']} ({hit['abs_path']})"
-                cost = len(line) + (1 if lines else 0)
-                if lines and used_chars + cost > MAX_PRETOOL_CHARS:
-                    continue
-                if not lines and len(line) > MAX_PRETOOL_CHARS:
-                    line = _trim(line, MAX_PRETOOL_CHARS)
-                    cost = len(line)
                 seen.add(uid)
                 newly_shown.append(uid)
                 lines.append(line)
-                used_chars += cost
-                if len(lines) >= 3:
-                    break
-            if len(lines) >= 3:
-                break
     if not lines:
         return ""
     _update_session_state(cfg.state_dir, sid, lambda s: s["shown_incidents"].extend(newly_shown))
@@ -1178,15 +1039,15 @@ def build_posttool_context(payload: dict[str, Any], *, cwd: str = "") -> str:
                     seen_uids.add(uid)
                     tag = "[labmemo incident (unverified)]" if hit.get("trust_tier") == "unverified" else "[labmemo incident]"
                     lines.append(f"{tag} {hit['rule']} ({hit['abs_path']})")
-                    if len(lines) >= 2:
-                        break
-                if len(lines) >= 2:
-                    break
         else:
-            for hit in idx.rules_for_path("", project="", error_text=err_text, shared_only=True)[:2]:
+            for hit in idx.rules_for_path("", project="", error_text=err_text, shared_only=True):
+                uid = hit["concept_uid"]
+                if uid in seen_uids:
+                    continue
+                seen_uids.add(uid)
                 tag = "[labmemo incident (unverified)]" if hit.get("trust_tier") == "unverified" else "[labmemo incident]"
                 lines.append(f"{tag} {hit['rule']} ({hit['abs_path']})")
-    return _trim("\n".join(lines), MAX_POSTTOOL_CHARS) if lines else ""
+    return "\n".join(lines) if lines else ""
 
 
 def _agy_inject(texts: list[str]) -> str:

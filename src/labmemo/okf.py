@@ -1222,7 +1222,7 @@ def _write_if_changed(path: Path, text: str) -> bool:
     return True
 
 
-def extract_project_one_liner(pidx: Path, max_chars: int = 100) -> str:
+def extract_project_one_liner(pidx: Path, max_chars: int | None = None) -> str:
     """Extract a concise one-line purpose from projects/<name>/index.md (O(1) single-file read)."""
     if not pidx.is_file():
         return ""
@@ -1257,7 +1257,9 @@ def extract_project_one_liner(pidx: Path, max_chars: int = 100) -> str:
                 end_pos = i + 1
                 break
         first_sent = s[:end_pos].strip() or s
-        return first_sent if len(first_sent) <= max_chars else first_sent[: max_chars - 1].rstrip() + "…"
+        if max_chars is not None and max_chars > 0 and len(first_sent) > max_chars:
+            return first_sent[: max_chars - 1].rstrip() + "…"
+        return first_sent
     return ""
 
 

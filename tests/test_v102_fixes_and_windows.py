@@ -27,7 +27,6 @@ from labmemo.config import (
 from labmemo.hook import (
     MAX_COMPACT_PROMPTS_CHARS,
     MAX_COMPACT_SINGLE_PROMPT_CHARS,
-    MAX_COMPACT_TOTAL_CHARS,
     _parse_project_overview,
     handle_hook,
 )
@@ -303,17 +302,17 @@ class TestV102FixesAndWindows(IsolatedTestCase):
             "* **Next step**: Inspect https://example.org/runs/20261230/long_artifact_identifier_string/output.html carefully.\n",
             encoding="utf-8",
         )
-        one = extract_project_one_liner(pidx, max_chars=120)
-        self.assertTrue(one.startswith("**Primary goal**"), one)
+        one = extract_project_one_liner(pidx)
+        self.assertEqual(one, "**Primary goal**: Measure catalyst turnover cleanly.")
 
-        ov = "\n".join(_parse_project_overview(pidx, budget=600, bundle_root=broot))
-        self.assertIn("**Primary goal**:", ov)
-        self.assertIn("**Stage 2 ready**:", ov)
-        self.assertIn("**Next step**:", ov)
-        # Markdown link shortened to label, long bare URL shortened to host/…
-        self.assertIn("Report", ov)
-        self.assertNotIn("/very/long/path/", ov)
-        self.assertIn("https://example.org/…", ov)
+        ov = "\n".join(_parse_project_overview(pidx, bundle_root=broot))
+        self.assertIn("## Purpose and Conclusion", ov)
+        self.assertIn("**Primary goal**: Measure catalyst turnover cleanly.", ov)
+        self.assertIn("## Current State", ov)
+        self.assertIn("[Report](https://example.org/very/long/path/to/report/details/page.html)", ov)
+        self.assertIn("## Open Work", ov)
+        self.assertIn("https://example.org/runs/20261230/long_artifact_identifier_string/output.html", ov)
+        self.assertNotIn("## Contents", ov)
 
     def test_05_broken_pipe_exits_quietly_with_zero(self) -> None:
         self.assertEqual(_run_cli("init", "--language", "en")[0], 0)
@@ -389,27 +388,28 @@ class TestV102FixesAndWindows(IsolatedTestCase):
         self.assertEqual(len(payload["bundles"][0]["validation"]["warnings"]), 1)
         self.assertEqual(payload["broken_premises"], [])
 
-    def test_07_compaction_budget_caps_single_prompt_and_restores_up_to_three_projects(self) -> None:
+    def test_07_compaction_caps_prompt_log_while_restoring_all_surfaced_projects_in_full(self) -> None:
         parent = Path(self.base) / "multi_ws"
         parent.mkdir()
         self.assertEqual(_run_cli("init", "--language", "en")[0], 0)
-        for pname in ("proj_one", "proj_two", "proj_three"):
+        proj_names = ("proj_one", "proj_two", "proj_three", "proj_four")
+        for pname in proj_names:
             self.assertEqual(_run_cli("project", "add", pname, "--purpose", f"Purpose for {pname}")[0], 0)
             self.assertEqual(_run_cli("record", "rule", pname, f"Invariant rule for {pname}", "--verified")[0], 0)
 
-        sid = "cmp-3"
+        sid = "cmp-4"
         handle_hook("start", {"cwd": str(parent), "session_id": sid, "source": "startup"})
-        # Mention all 3 projects across turns, with long prompt text
-        for i, pname in enumerate(("proj_one", "proj_two", "proj_three")):
+        # Mention all 4 projects in a single turn or across turns, with long prompt text
+        for i, pname in enumerate(proj_names):
             long_prompt = f"Work on {pname} now. " + ("detail_token_" + str(i) + " ") * 40
-            handle_hook("prompt", {"cwd": str(parent), "session_id": sid, "prompt": long_prompt})
+            hit = handle_hook("prompt", {"cwd": str(parent), "session_id": sid, "prompt": long_prompt})
+            self.assertIn(f"project: {pname}", hit)
 
         out = handle_hook("start", {"cwd": str(parent), "session_id": sid, "source": "compact"})
-        self.assertLessEqual(len(out), MAX_COMPACT_TOTAL_CHARS)
-        # All 3 projects restored on compaction from parent dir
-        self.assertIn("project: proj_one", out)
-        self.assertIn("project: proj_two", out)
-        self.assertIn("project: proj_three", out)
+        # All 4 surfaced projects restored in full on compaction from parent dir
+        for pname in proj_names:
+            self.assertIn(f"project: {pname}", out)
+            self.assertIn(f"Invariant rule for {pname}", out)
         # Prompt section stays within MAX_COMPACT_PROMPTS_CHARS and caps each prompt line
         self.assertIn("## user prompts before compaction", out)
         prompt_sec = out.split("## user prompts before compaction\n", 1)[1]
@@ -587,11 +587,212 @@ class TestV102FixesAndWindows(IsolatedTestCase):
             handle_hook("prompt", {"cwd": str(parent), "session_id": sid, "prompt": f"Inspect {pname} details. " + ("word " * 50)})
 
         out = handle_hook("start", {"cwd": str(parent), "session_id": sid, "source": "compact"})
-        self.assertLessEqual(len(out), MAX_COMPACT_TOTAL_CHARS)
-        for ln in out.split("## user prompts before compaction\n", 1)[0].splitlines():
-            if ln.startswith(("- decisions ", "- rejected ", "- notes", "- incidents ", "… ")):
-                self.assertFalse(ln.endswith("…"), f"Guidance/index line was chopped mid-line: {ln!r}")
-                self.assertEqual(ln.count("`") % 2, 0, f"Unclosed backtick in hook line: {ln!r}")
+        bundle_part = out.split("## user prompts before compaction\n", 1)[0]
+        for pname in ("alpha_study", "beta_study", "gamma_study"):
+            for r_i in range(6):
+                self.assertIn(f"Constraint {r_i} for {pname}: keep raw inputs immutable and checked", bundle_part)
+            for t_i in range(5):
+                self.assertIn(f"topic-name-{t_i}(1)", bundle_part)
+        for ln in bundle_part.splitlines():
+            self.assertFalse(ln.endswith("…"), f"Bundle record line was truncated: {ln!r}")
+            self.assertEqual(ln.count("`") % 2, 0, f"Unclosed backtick in hook line: {ln!r}")
+
+    def test_12_hook_untruncated_bundle_records_and_shared_bundle_assigned_scoping(self) -> None:
+        parent = Path(self.base) / "team_workspace"
+        my_team_dir = parent / "assigned_study"
+        my_pers_dir = parent / "personal_study"
+        for d in (parent, my_team_dir, my_pers_dir):
+            d.mkdir(parents=True, exist_ok=True)
+
+        # 1. Personal bundle with a bound project + a directly created personal project (no config.json binding)
+        self.assertEqual(_run_cli("init", "--language", "en")[0], 0)
+        pers_root = default_bundle_dir()
+        long_pers_purpose = (
+            "Develop a cross-project reaction free-energy workflow with umbrella sampling and committor checks across 18 enzyme systems."
+        )
+        self.assertEqual(
+            _run_cli("project", "add", "personal_study", "--dir", str(my_pers_dir), "--purpose", long_pers_purpose)[0],
+            0,
+        )
+        init_project(pers_root, "personal_obs", purpose="Obsidian-created personal project.", language="en")
+
+        # Write rich multi-section hand-written index.md, 8 decision topics, 6 notes, 5 incidents, 5 open conflicts
+        pidx = pers_root / "projects" / "personal_study" / "index.md"
+        pidx.write_text(
+            "# personal_study\n\n"
+            f"## Purpose and Conclusion\n\n- {long_pers_purpose}\n\n"
+            "## Current State\n\n"
+            + "".join(f"- Stage {i} verified with full metrics and https://example.org/long/path/stage-{i}/report.html\n" for i in range(1, 6))
+            + "\n## Open Work\n\n### Priority Queue\n\n"
+            + "".join(f"- Open task {i}: complete validation batch {i}\n" for i in range(1, 6))
+            + "\n```bash\n# shell comment inside code fence must stay intact\npython run.py --stage all\n```\n"
+            + "\n## Sources and Links\n\n- Primary repo: `/work/personal_study/repo`\n\n"
+            "## Contents\n\n* [Constraints](rules/constraints.md) - 0 items\n",
+            encoding="utf-8",
+        )
+        for i in range(8):
+            write_concept(
+                pers_root,
+                concept_type="Decision",
+                title=f"Dec {i}",
+                body="Decision body",
+                project="personal_study",
+                topic=f"dec-topic-{i:02d}",
+                slug=f"dec-{i}",
+            )
+        for i in range(6):
+            write_concept(
+                pers_root,
+                concept_type="Note",
+                title=f"Protocol note {i}",
+                body="Note body",
+                project="personal_study",
+                slug=f"pnote-{i}",
+            )
+        for i in range(5):
+            write_concept(
+                pers_root,
+                concept_type="Conflict",
+                title=f"Conflict item {i} with a descriptive seventy-plus-character conflict heading text",
+                body="Conflict body",
+                project="personal_study",
+                status="draft",
+                slug=f"conf-{i}",
+            )
+            write_concept(
+                pers_root,
+                concept_type="Incident",
+                title=f"Incident {i}",
+                body="Incident body",
+                project="personal_study",
+                on_paths=["critical.yaml"],
+                rule=f"Critical prevention rule {i} with full guidance text " + ("R" * 90),
+                error_substr="CRITICAL_SHARED_ERR_TOKEN",
+                verified_by="alice",
+                slug=f"inc-{i}",
+            )
+
+        # Verify project-dir start, pretool (all 5 rules), and posttool (all 5 rules) emit everything untruncated
+        p_start = handle_hook("start", {"cwd": str(my_pers_dir), "session_id": "unlim-p", "source": "startup"})
+        self.assertIn("Stage 5 verified with full metrics and https://example.org/long/path/stage-5/report.html", p_start)
+        self.assertIn("### Priority Queue", p_start)
+        self.assertIn("Open task 5: complete validation batch 5", p_start)
+        self.assertIn("# shell comment inside code fence must stay intact", p_start)
+        self.assertIn("## Sources and Links", p_start)
+        self.assertNotIn("## Contents", p_start)
+        for i in range(8):
+            self.assertIn(f"dec-topic-{i:02d}(1)", p_start)
+        for i in range(6):
+            self.assertIn(f"Protocol note {i}", p_start)
+        for i in range(5):
+            self.assertIn(f"Conflict item {i} with a descriptive seventy-plus-character conflict heading text", p_start)
+
+        pre_all = handle_hook(
+            "pretool",
+            {
+                "cwd": str(my_pers_dir),
+                "session_id": "unlim-p",
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(my_pers_dir / "critical.yaml")},
+            },
+        )
+        post_all = handle_hook(
+            "posttool",
+            {"cwd": str(my_pers_dir), "session_id": "unlim-p", "error": "RuntimeError: CRITICAL_SHARED_ERR_TOKEN"},
+        )
+        for i in range(5):
+            self.assertIn(f"Critical prevention rule {i} with full guidance text " + ("R" * 90), pre_all)
+            self.assertIn(f"Critical prevention rule {i} with full guidance text " + ("R" * 90), post_all)
+
+        # 2. Shared team bundle: bind `assigned_study` locally; leave `teammate_alice` and `teammate_bob` unbound
+        shared_root = init_bundle(Path(self.base) / "chem_lab_shared", title="Chem Lab Shared", language="en")
+        init_project(
+            shared_root,
+            "assigned_study",
+            purpose="Assigned shared catalyst mechanism study with full one-sentence description preserved without ninety-character cutting.",
+            language="en",
+        )
+        init_project(shared_root, "teammate_alice", purpose="Alice's independent project.", language="en")
+        init_project(shared_root, "teammate_bob", purpose="Bob's independent project.", language="en")
+        append_rule(shared_root, "Lab-wide shared safety constraint", verified_by="alice", language="en")
+        write_concept(
+            shared_root,
+            concept_type="Conflict",
+            title="Alice internal conflict",
+            body="Alice conflict",
+            project="teammate_alice",
+            status="draft",
+            slug="alice-cf",
+        )
+        write_concept(
+            shared_root,
+            concept_type="Conflict",
+            title="Assigned project conflict",
+            body="Assigned conflict",
+            project="assigned_study",
+            status="draft",
+            slug="assigned-cf",
+        )
+
+        self.assertEqual(_run_cli("bundle", "add", str(shared_root), "--name", "chem-lab", "--readonly")[0], 0)
+        self.assertEqual(
+            _run_cli(
+                "project",
+                "add",
+                "assigned_study",
+                "--bundle",
+                "chem-lab",
+                "--dir",
+                str(my_team_dir),
+                "--alias",
+                "AssignedCat",
+            )[0],
+            0,
+        )
+
+        # Parent-dir start MUST list personal_study, personal_obs, and assigned_study (full 1-sentence purpose),
+        # plus shared rules and assigned/personal conflicts, while EXCLUDING teammate_alice and teammate_bob
+        shared_start = handle_hook("start", {"cwd": str(parent), "session_id": "team-s1", "source": "startup"})
+        self.assertIn("Lab-wide shared safety constraint", shared_start)
+        self.assertIn(f"- personal_study: {long_pers_purpose}", shared_start)
+        self.assertIn("- personal_obs: Obsidian-created personal project.", shared_start)
+        self.assertIn(
+            "- assigned_study (AssignedCat): Assigned shared catalyst mechanism study with full one-sentence description preserved without ninety-character cutting.",
+            shared_start,
+        )
+        self.assertIn("[assigned_study] Assigned project conflict", shared_start)
+        self.assertNotIn("teammate_alice", shared_start)
+        self.assertNotIn("teammate_bob", shared_start)
+        self.assertNotIn("Alice internal conflict", shared_start)
+
+        # Mentioning unassigned teammate projects in prompts MUST NOT auto-inject them
+        unassigned_hit = handle_hook(
+            "prompt",
+            {"cwd": str(parent), "session_id": "team-s1", "prompt": "Ask about teammate_alice and teammate_bob results"},
+        )
+        self.assertEqual(unassigned_hit, "")
+
+        # Mentioning 3 target projects in one prompt surfaces ALL 3 in full (no 2-project cap)
+        multi_hit = handle_hook(
+            "prompt",
+            {
+                "cwd": str(parent),
+                "session_id": "team-s1",
+                "prompt": "Compare personal_study, personal_obs, and AssignedCat together",
+            },
+        )
+        self.assertIn("[labmemo] project: personal_study", multi_hit)
+        self.assertIn("[labmemo] project: personal_obs", multi_hit)
+        self.assertIn("[labmemo] project: assigned_study", multi_hit)
+
+        # Pull CLI commands (`map`, `status`, `search`) still access all shared teammates' projects on demand
+        rc_map, out_map, _ = _run_cli("map")
+        self.assertEqual(rc_map, 0)
+        self.assertIn("teammate_alice", out_map)
+        self.assertIn("teammate_bob", out_map)
+        rc_st, out_st, _ = _run_cli("status", "teammate_alice")
+        self.assertEqual(rc_st, 0)
+        self.assertIn("Alice's independent project.", out_st)
 
 
 if __name__ == "__main__":

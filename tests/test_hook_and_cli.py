@@ -8,15 +8,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from labmemo.cli import main
-from labmemo.hook import (
-    MAX_COMPACT_TOTAL_CHARS,
-    MAX_POSTTOOL_CHARS,
-    MAX_PRETOOL_CHARS,
-    MAX_PROMPT_PROJECT_CHARS,
-    MAX_START_PROJECT_CHARS,
-    MAX_START_SHARED_CHARS,
-    handle_hook,
-)
+from labmemo.hook import MAX_COMPACT_PROMPTS_CHARS, handle_hook
 from tests.isolation import IsolatedTestCase
 
 
@@ -60,7 +52,6 @@ class TestHookAndCli(IsolatedTestCase):
         self.assertIn("qmmm(1)", out_start)
         self.assertNotIn("QM/MM 静電埋め込み", out_start)
         self.assertNotIn("user prompts before compaction", out_start)
-        self.assertLessEqual(len(out_start), MAX_START_PROJECT_CHARS)
 
         # 2. prompt hook when project already shown: stdout MUST be empty (0 chars), secret redacted in state log
         out_p1 = handle_hook("prompt", {"session_id": "s1", "cwd": str(work_dir), "prompt": "catalyst-study の静電埋め込みの勾配を確認して"})
@@ -68,13 +59,12 @@ class TestHookAndCli(IsolatedTestCase):
         self.assertEqual(out_p1, "")
         self.assertEqual(out_p2, "")
 
-        # 3. start hook (compact): overview + constraints + index + user prompt verbatim (redacted), <= 4000 chars
+        # 3. start hook (compact): overview + constraints + index + user prompt verbatim (redacted)
         out_compact = handle_hook("start", {"source": "compact", "session_id": "s1", "cwd": str(work_dir)})
         self.assertIn("UMA-S-1.2", out_compact)
         self.assertIn("静電埋め込みの勾配を確認して", out_compact)
         self.assertIn("[REDACTED]", out_compact)
         self.assertNotIn("sk-ant-", out_compact)
-        self.assertLessEqual(len(out_compact), MAX_COMPACT_TOTAL_CHARS)
 
         # Claude JSON wrapper format
         out_claude = handle_hook(
@@ -88,7 +78,6 @@ class TestHookAndCli(IsolatedTestCase):
         # 4. pretool hook: matches file_path only, once per session per incident, NEVER parses Bash command strings
         out_pre_hit = handle_hook("pretool", {"session_id": "s1", "cwd": str(work_dir), "tool_input": {"file_path": str(work_dir / "environment-gpu.yml")}})
         self.assertIn("import torch", out_pre_hit)
-        self.assertLessEqual(len(out_pre_hit), MAX_PRETOOL_CHARS)
         # Second edit in the same session suppresses duplicate warning
         out_pre_dup = handle_hook("pretool", {"session_id": "s1", "cwd": str(work_dir), "tool_input": {"file_path": str(work_dir / "environment-gpu.yml")}})
         self.assertEqual(out_pre_dup, "")
@@ -110,7 +99,6 @@ class TestHookAndCli(IsolatedTestCase):
             {"cwd": str(work_dir), "tool_response": {"exit_code": 1, "stderr": "ImportError: GLIBCXX_3.4.30 not found"}},
         )
         self.assertIn("import torch", out_post_err)
-        self.assertLessEqual(len(out_post_err), MAX_POSTTOOL_CHARS)
 
         # 6. CLI recall commands (map, status, search, show, for-path, check)
         rc, out_map = _run_cli("map")
@@ -157,7 +145,6 @@ class TestHookAndCli(IsolatedTestCase):
         for i in range(1, 19):
             self.assertIn(f"- proj{i:02d}", start_out)
         self.assertNotIn("more (`labmemo map`)", start_out)
-        self.assertLessEqual(len(start_out), MAX_START_SHARED_CHARS)
 
         # Unrelated prompt -> strictly 0 chars
         self.assertEqual(handle_hook("prompt", {"session_id": "parent-s1", "cwd": str(parent), "prompt": "今日の進捗を確認して"}), "")
@@ -169,7 +156,6 @@ class TestHookAndCli(IsolatedTestCase):
         self.assertIn("MLIP は fp32 で固定する", first_hit)
         self.assertIn("sampling(1)", first_hit)
         self.assertNotIn("String method", first_hit)
-        self.assertLessEqual(len(first_hit), MAX_PROMPT_PROJECT_CHARS)
 
         # Second mention of same project in the same session -> strictly 0 chars
         self.assertEqual(handle_hook("prompt", {"session_id": "parent-s1", "cwd": str(parent), "prompt": "proj01 のパラメータも確認して"}), "")
@@ -185,23 +171,26 @@ class TestHookAndCli(IsolatedTestCase):
         self.assertIn("[labmemo] project: proj01", compact_out)
         self.assertIn("MLIP は fp32 で固定する", compact_out)
         self.assertIn("CatStudy の初期経路を決めたい", compact_out)
-        self.assertLessEqual(len(compact_out), MAX_COMPACT_TOTAL_CHARS)
 
-    def test_char_budget_enforcement_on_large_inputs(self) -> None:
+    def test_full_bundle_records_emitted_without_truncation_while_prompt_log_stays_bounded(self) -> None:
         work_dir = Path(self.base) / "work" / "bigrules"
         work_dir.mkdir(parents=True)
         _run_cli("init")
         _run_cli("project", "add", "bigrules", "--dir", str(work_dir))
         for i in range(25):
-            _run_cli("record", "rule", "bigrules", f"Invariant rule number {i} with enough detail to exceed budget quickly " + ("x" * 60))
+            _run_cli("record", "rule", "bigrules", f"Invariant rule number {i} with full detail preserved end-to-end " + ("x" * 60))
         for i in range(20):
             handle_hook("prompt", {"session_id": "big", "cwd": str(work_dir), "prompt": f"User prompt #{i}: " + ("word " * 80)})
         s_out = handle_hook("start", {"source": "startup", "session_id": "big", "cwd": str(work_dir)})
         c_out = handle_hook("start", {"source": "compact", "session_id": "big", "cwd": str(work_dir)})
-        self.assertLessEqual(len(s_out), MAX_START_PROJECT_CHARS)
-        self.assertLessEqual(len(c_out), MAX_COMPACT_TOTAL_CHARS)
-        self.assertIn("more (run `labmemo status bigrules`)", s_out)
-        # Empty project (no decisions/notes/incidents) omits memory index cleanly
+        for i in range(25):
+            self.assertIn(f"Invariant rule number {i} with full detail preserved end-to-end " + ("x" * 60), s_out)
+            self.assertIn(f"Invariant rule number {i} with full detail preserved end-to-end " + ("x" * 60), c_out)
+        self.assertNotIn("more (run `labmemo status bigrules`)", s_out)
+        prompt_sec = c_out.split("## user prompts before compaction\n", 1)[1]
+        self.assertLessEqual(len(prompt_sec), MAX_COMPACT_PROMPTS_CHARS + 32)
+        # Empty project (no decisions/notes/incidents and only placeholder index.md) omits overview and memory index cleanly
+        self.assertNotIn("## overview", s_out)
         self.assertNotIn("## memory index", s_out)
 
     def test_memory_index_excludes_deprecated_and_counts_rejected_separately(self) -> None:
@@ -226,7 +215,6 @@ class TestHookAndCli(IsolatedTestCase):
         self.assertIn("notes: Local protocol", out)
         self.assertNotIn("Eval one", out)
         self.assertNotIn("Eval two", out)
-        self.assertLessEqual(len(out), MAX_START_PROJECT_CHARS)
 
     def test_shared_bundle_conflict_record_hook_and_resolve(self) -> None:
         parent = Path(self.base) / "work"

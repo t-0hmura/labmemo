@@ -74,22 +74,22 @@ labmemo 拡張キー（任意指定 6 種と、`record retract`・`record resolv
 | `x-labmemo-rule` | `Incident` | hook が出力する 1 行の再発防止規則 |
 | `x-labmemo-error` | `Incident` | `posttool` がエラー出力と照合する文字列 |
 
-## 3. 最小限の hook の出力上限と標準入力 JSON
+## 3. 最小限の hook の仕様と標準入力 JSON
 
-hook は登録済み・明示指定のバンドル（`config.json`・`LABMEMO_HOME`/`LABMEMO_BUNDLE`・既定の `~/.labmemo/`）のみを読み込み、未登録の作業ツリー内 `.labmemo/` は自動読み込みしません。未確認の制約・失敗防止ルールには `[unverified]` / `(unverified)` を付与します。
+hook は登録済み・明示指定のバンドル（`config.json`・`LABMEMO_HOME`/`LABMEMO_BUNDLE`・既定の `~/.labmemo/`）のみを読み込み、未登録の作業ツリー内 `.labmemo/` は自動読み込みしません。未確認の制約・失敗防止ルールには `[unverified]` / `(unverified)` を付与します。共有バンドルでは、ローカルの `config.json` に紐づけた担当プロジェクトのみを自動一覧・言及照合の対象とします（個人バンドル内のプロジェクトは全件対象）。バンドル記録は文字数制限なしで全文出力し、圧縮前のユーザー発言控えのみ上限を設けています。
 
-| イベント | 出力するコンテキスト内容 | コンテキスト上限 |
+| イベント | 出力するコンテキスト内容 | 抑止・上限 |
 |---|---|---|
-| `start`（`startup`・`resume`・`clear`・プロジェクト配下） | カレントプロジェクトの概要（`index.md` 要約）・未解決衝突（ある場合）・`rules/constraints.md`＋共通 `rules/*.md`・生成済み `index.md` から読むフォルダ目次（決定トピック見出しと件数・却下件数・ノート題名・失敗記録件数） | `2,200` 字 |
-| `start`（`startup`・`resume`・`clear`・親 dir 等） | 全バンドルの未解決衝突（最大 4 件）＋共通制約＋プロジェクト一覧（名前・別名・1 行目的。上限超過分は `+N more`）＋共通ノートと本棚トピック目次 | `2,500` 字 |
-| `start`（圧縮後 `compact`） | 対象またはセッション内で提示済みのプロジェクト情報（親 dir 起動時は最大 3 件）＋ローカル状態から復元する圧縮前のマスク済みユーザー発言（900 字以内・1 件 220 字まで） | `4,000` 字 |
-| `prompt` | 通常は `0` 字（圧縮後復元用に定型 7 種の秘密情報をマスクした発言を 1 件 500 字・直近 40 件までローカル `0600` 状態へ保存）。未提示のプロジェクト名または別名が発言に出た初回のみ、1 プロジェクトにつき 1 セッション 1 回、概要・未解決衝突（ある場合）・制約・フォルダ目次を出力 | `0` / `2,200` 字 |
-| `pretool` | 編集対象 `file_path` / `path` / `apply_patch` パッチ先パスに一致する再発防止規則を最大 3 件出力（同じ失敗記録の警告は 1 セッション 1 回まで、シェル解析なし・拒否なし） | `500` 字 |
-| `posttool` | ツールエラー出力に一致する再発防止規則を最大 2 件出力（Claude Code の `PostToolUseFailure`、Codex CLI の `Bash` 対象 `PostToolUse`、Antigravity の `PostToolUse`） | `400` 字 |
+| `start`（`startup`・`resume`・`clear`・プロジェクト配下） | `projects/<名>/index.md` の手書き節（`## 目次` / `## Contents` を除く）・未解決衝突（ある場合）・固有 `rules/*.md`＋共通 `rules/*.md`・生成済み `index.md` から読むフォルダ目次（トピック別の有効決定件数・却下件数・ノート題名・失敗記録件数） | 全文出力（文字数上限なし）・既出状態を初期化 |
+| `start`（`startup`・`resume`・`clear`・親 dir 等） | 共通分と対象プロジェクト分の未解決衝突＋共通 `rules/*.md`＋対象プロジェクト一覧（名前・別名・1 文目的の全文）＋共通ノートの目次＋本棚のトピック別目次 | 全文出力（文字数上限なし）・既出状態を初期化 |
+| `start`（圧縮後 `compact`） | 対象プロジェクトの全文脈（親 dir 起動時は共有文脈＋セッション内で提示済みの全プロジェクト文脈）＋ローカル状態から復元する圧縮前のマスク済みユーザー発言 | バンドル記録は全文出力・圧縮前発言控えのみ `900` 字以内（1 件 `220` 字まで） |
+| `prompt` | 通常は `0` 字（圧縮後復元用に定型 7 種の秘密情報をマスクした発言を 1 件 `500` 字・直近 `40` 件までローカル `0600` 状態へ保存）。未提示の対象プロジェクト名または別名が発言に出た初回のみ（コードブロック、空白・パス・フラグを含むインラインコード、URL、ファイルパス、`labmemo <サブコマンド>` 呼び出しは除外）、概要・未解決衝突（ある場合）・固有制約・フォルダ目次を出力 | 通常 `0` 字・初回言及時は 1 プロジェクト 1 セッション 1 回全文出力 |
+| `pretool` | 編集対象 `file_path` / `path` / `apply_patch` パッチ先パスに一致するすべての再発防止規則を出力（シェル解析なし・拒否なし） | 全文出力・同じ失敗記録の警告は 1 セッション 1 回まで（圧縮でリセット） |
+| `posttool` | ツールエラー出力に一致するすべての再発防止規則を出力（Claude Code の `PostToolUseFailure`、Codex CLI の `Bash` 対象 `PostToolUse`、Antigravity の `PostToolUse`） | 全文出力・同一呼び出し内で重複除去 |
 
 `labmemo hook` の標準入力 JSON とクライアント別出力形式：
 - `claude`・`codex` は `hook_event_name` または `event`（`SessionStart`・`UserPromptSubmit`・`PreToolUse`、Claude は `PostToolUseFailure`、Codex は `PostToolUse`）でイベントを振り分け、入力イベント名に合わせた `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` JSON で返します。
-- `agy` は Antigravity の camelCase 入力（`hookEventName`：`SessionStart`・`PreInvocation`・`PreToolUse`・`PostToolUse`、`conversationId`・`rootConversationId`・`cwd`・`transcriptPath`・`lastUserInput`・`invocationNum`・`toolCall: {name, args}`・`result`）を解釈し、`PreToolUse`・`PostToolUse` の警告を次回 `PreInvocation` 用にキュー保存して `transcriptPath` の `CHECKPOINT` から圧縮を検出し、`{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` JSON で返します。
+- `agy` は Antigravity の camelCase 入力（`hookEventName`：`SessionStart`・`PreInvocation`・`PreToolUse`・`PostToolUse`、`conversationId`・`rootConversationId`・`cwd`・`transcriptPath`・`lastUserInput`・`invocationNum`・`toolCall: {name, args}`・`result`）を解釈し、`PreToolUse`・`PostToolUse` の警告を次回 `PreInvocation` 用にキュー保存して `transcriptPath` の `CHECKPOINT` から圧縮を検出し、サブエージェント（`conversationId != rootConversationId`）では開始時・プロジェクト言及時・圧縮時の自動注入を抑止してそのサブエージェント自身の `PreToolUse`・`PostToolUse` 警告のみを配信し、`{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` JSON で返します。
 - `start`：`cwd`、`source` または `reason`（`compact` のとき保存済み発言を復元）、`session_id`（未指定時は `cwd` のハッシュを使用）。
 - `prompt`：`cwd`、`session_id`、`prompt`（または `user_prompt`・`message`・`lastUserInput`）。
 - `pretool`：`cwd`、`tool_name`（明示された非編集ツールは無視）、`tool_input.{file_path|path|target_file|TargetFile|Path|FilePath|notebook_path|AbsolutePath}`、または `apply_patch` のファイル見出し（`*** Update File:`・`*** Add File:`・`*** Delete File:`・`*** Move to:`）。

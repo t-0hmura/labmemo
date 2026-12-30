@@ -74,7 +74,7 @@ labmemo bundle add ~/shared/chem-lab-memory --name chem-lab --readonly
 labmemo project add team-proj --dir ~/work/team-proj --bundle chem-lab
 ```
 
-`labmemo init` は Git 運用向けの `.gitignore` と `.gitattributes` を自動生成し、共有ファイルの権限は環境の `umask` に従います。個人の作業ディレクトリパスは各メンバーの `~/.config/labmemo/config.json` にだけ保存され、共有の `index.md` には書き込まれません。複数の PR をマージした後は `labmemo check --reindex` で各 `index.md` の一覧・件数とローカル SQLite キャッシュを再生成できます。
+`labmemo init` は Git 運用向けの `.gitignore` と `.gitattributes` を自動生成し、共有ファイルの権限は環境の `umask` に従います。個人の作業ディレクトリパスは各メンバーの `~/.config/labmemo/config.json` にだけ保存され、共有の `index.md` には書き込まれません。共有バンドルでは、自分の `config.json` に紐づけた担当プロジェクトのみが hook の自動提示対象となり（個人バンドル内のプロジェクトは全件対象）、他メンバーのプロジェクトは `labmemo map`・`labmemo search`・`labmemo status` から必要なときに参照できます。複数の PR をマージした後は `labmemo check --reindex` で各 `index.md` の一覧・件数とローカル SQLite キャッシュを再生成できます。
 
 ### 人間向けの閲覧・管理 UI（Obsidian など）
 
@@ -158,17 +158,17 @@ labmemo shelf verify bookshelf/path-sampling/best-hummer-2005.md
 
 ### 作動条件
 
-hook はバンドル内のファイルを変更せず、コマンドや編集を拒否（ブロック）もしません。登録済みまたは明示指定されたバンドルだけを読み込み、未登録の作業ツリー内 `.labmemo/` は自動読み込みしません。`decisions/` の本文は自動注入せず、必要なときにエージェントが CLI で引き出します。未確認（`unverified`）の制約・失敗防止ルールは `[unverified]` / `(unverified)` を付けて確認済みと区別します。
+hook はバンドル内のファイルを変更せず、コマンドや編集を拒否（ブロック）もしません。登録済みまたは明示指定されたバンドルだけを読み込み、未登録の作業ツリー内 `.labmemo/` は自動読み込みしません。バンドル内の記録（`index.md` の手書き節・制約・プロジェクト一覧の 1 文説明・フォルダ目次・未解決衝突・失敗防止ルール）は文字数制限や途中省略なしで全文出力し、圧縮前のユーザー発言控えのみ長文貼り付け保護の上限を設けています。`decisions/` の本文は自動注入せず、必要なときにエージェントが CLI で引き出します。未確認（`unverified`）の制約・失敗防止ルールは `[unverified]` / `(unverified)` を付けて確認済みと区別します。
 
-| 契機 | 作動条件 | 自動提示される内容 | 抑止・上限・備考 |
+| 契機 | 作動条件 | 自動提示される内容 | 抑止・備考 |
 | --- | --- | --- | --- |
-| セッション開始（`SessionStart`: `startup` / `clear` / `resume`） | バンドルが 1 件以上登録されているとき | 作業ディレクトリがプロジェクト内ならプロジェクト概要・制約・目次と共通制約、プロジェクト外（親ディレクトリ等）なら共通制約・プロジェクト一覧・共有メモリ目次。未解決衝突は、プロジェクト内ではそのプロジェクト分を最大 3 件、外では共通分を含む全件から最大 4 件表示 | プロジェクト内 最大 2,200 字／プロジェクト外 最大 2,500 字。セッション内の既出状態を初期化。未確認の制約ファイルには `[unverified]` を付与 |
-| 会話の圧縮後（`SessionStart`: `compact`、Antigravity は `CHECKPOINT` 検出時） | コンテキスト圧縮後の初回再開時 | 上記の概要・制約・目次（親ディレクトリ起動時は直近に提示した最大 3 プロジェクトも復元）に加え、ローカル状態へ保存した直近のユーザー発言（定型 7 種の秘密情報パターンを `[REDACTED]` にマスク、システム通知は除外） | 合計 最大 4,000 字（うち直近発言 最大 900 字、1 件あたり最大 220 字）。制約は約 1,000 字で切り詰めるため、全件確認は `labmemo status <project>` または `labmemo show rules/core.md` を使用。発言はローカル端末に権限 `0600` で保存され、定型以外のパスワードや個人名はマスクされない |
-| 別プロジェクトへの初回言及（`UserPromptSubmit`、Antigravity は `PreInvocation`） | ユーザー入力に、現セッションで未提示のプロジェクト名または別名（`aliases`）が含まれるとき | 該当プロジェクトの概要・制約・目次・未解決衝突通知（同ターンで複数一致した場合は最大 2 件） | 最大 2,200 字。同一プロジェクトは同セッション内で再出力しない（圧縮後は再復元） |
-| ファイル編集前（`PreToolUse`） | 編集系ツール（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`apply_patch`/`edit_file`/`write_file` 等）の対象パスが、失敗記録の `x-labmemo-on` パターンに一致するとき | `[labmemo incident] <ファイル名>: <防止ルール> (<絶対パス>)` を最大 3 件（未確認は `[labmemo incident (unverified)]`） | 最大 500 字。同一の失敗記録は 1 セッションにつき 1 回限り（圧縮でリセット）。プロジェクト外のパスは共有失敗記録のみ照合 |
-| ツール・コマンド失敗時（Claude Code は `PostToolUseFailure`、Codex CLI・Antigravity は `PostToolUse`） | 非 0 終了、エラー応答、または `Bash` 失敗出力が失敗記録の `x-labmemo-error` 文字列を含むとき（大文字小文字は区別しない。親ディレクトリ起動時は現セッションで提示済みのプロジェクトと共有失敗記録を照合） | `[labmemo incident] <防止ルール> (<絶対パス>)` を最大 2 件（未確認は `[labmemo incident (unverified)]`） | 最大 400 字。Claude Code・Codex CLI（`Bash`）・Antigravity で動作 |
+| セッション開始（`SessionStart`: `startup` / `clear` / `resume`） | バンドルが 1 件以上登録されているとき | 作業ディレクトリがプロジェクト内なら `projects/<名>/index.md` の手書き節（自動管理の `## 目次` 節を除く）・未解決衝突・固有 `rules/*.md` と共通 `rules/*.md` の両方・フォルダ目次（トピック別の決定件数・却下件数・ノート題名・失敗記録件数）。プロジェクト外（親ディレクトリ等）なら共通分と対象プロジェクト分の未解決衝突・共通制約・対象プロジェクト一覧（個人バンドル全件＋共有バンドルのうちローカル `config.json` に紐づけた担当分の名前・別名・1 文説明）・共有ノートの目次と本棚のトピック別目次 | 文字数切り詰めなしで全文出力。セッション内の既出状態を初期化。未確認の制約ファイルには `[unverified]` を付与 |
+| 会話の圧縮後（`SessionStart`: `compact`、Antigravity は `CHECKPOINT` 検出時） | コンテキスト圧縮後の初回再開時 | プロジェクト内では対象プロジェクトの全文脈、親ディレクトリ起動時は共有文脈＋現セッションで提示済みの全プロジェクト文脈を全文復元し、続けてローカル状態へ保存した直近のユーザー発言（定型 7 種の秘密情報パターンに一致する文字列を `[REDACTED]` にマスク、システム通知は除外）を付与 | バンドル記録は全文復元。圧縮前の直近発言控えのみ合計最大 900 字（1 件最大 220 字）。発言はローカル端末に権限 `0600` で保存され、定型以外のパスワードや個人名はマスクされない |
+| 別プロジェクトへの初回言及（`UserPromptSubmit`、Antigravity は `PreInvocation`） | ユーザー入力に、現セッションで未提示の対象プロジェクト名または別名（`aliases`）が含まれるとき（コードブロック、空白・パス・フラグを含むインラインコード、URL、ファイルパス、`labmemo <サブコマンド>` 呼び出しは照合から除外。共有バンドルはローカル `config.json` に紐づけた担当プロジェクトのみ照合） | 言及されたすべての新規プロジェクトについて、`index.md` 手書き節・未解決衝突通知（ある場合）・固有制約・フォルダ目次を全文出力 | 1 プロジェクトにつき 1 セッション 1 回全文出力（圧縮後は再復元、非該当ターンは `0` 字） |
+| ファイル編集前（`PreToolUse`） | 編集系ツール（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`apply_patch`/`edit_file`/`write_file` 等）の対象パスが、失敗記録の `x-labmemo-on` パターンに一致するとき | 一致するすべての `[labmemo incident] <ファイル名>: <防止ルール> (<絶対パス>)` を全文出力（未確認は `[labmemo incident (unverified)]`） | 同一の失敗記録は 1 セッションにつき 1 回限り（圧縮でリセット）。プロジェクト外のパスは共有失敗記録のみ照合 |
+| ツール・コマンド失敗時（Claude Code は `PostToolUseFailure`、Codex CLI・Antigravity は `PostToolUse`） | 非 0 終了時の出力、エラー応答、または `Bash` 失敗出力が失敗記録の `x-labmemo-error` 文字列を含むとき（大文字小文字は区別しない。親ディレクトリ起動時は現セッションで提示済みのプロジェクトと共有失敗記録を照合） | 一致するすべての `[labmemo incident] <防止ルール> (<絶対パス>)` を全文出力（未確認は `[labmemo incident (unverified)]`） | 全文出力。Claude Code・Codex CLI（`Bash`）・Antigravity で動作 |
 
-Antigravity（`agy`）では `PreToolUse` と `PostToolUse` の警告をキューへ溜め、直後の `PreInvocation` でまとめて配信します。
+Antigravity（`agy`）では `PreToolUse` と `PostToolUse` の警告をキューへ溜め、直後の `PreInvocation` でまとめて配信します。サブエージェント会話（`conversationId != rootConversationId`）では開始時とプロジェクト言及時の自動注入を抑止し、そのサブエージェント自身の `PreToolUse`・`PostToolUse` 失敗防止ルールのみを配信します。
 
 ### Claude Code（`~/.claude/settings.json`）
 
@@ -187,15 +187,15 @@ Claude Code プラグインとして導入した場合は同梱の `hooks/hooks.
 
 ### Codex CLI（`~/.codex/hooks.json`）
 
-`.codex-plugin/` 経由で導入した場合は同梱の `hooks/codex.json` が読み込まれます。`~/.codex/hooks.json` へ直接書く場合は、対応する 4 イベント（`SessionStart`・`UserPromptSubmit`・`PreToolUse`・`Bash` 対象の `PostToolUse`）に `labmemo hook codex` を指定します。
+`.codex-plugin/` 経由で導入した場合は同梱の `hooks/codex.json` が読み込まれます。`~/.codex/hooks.json` へ直接書く場合は、対応する 4 イベントに `labmemo hook codex` を指定します（`"additionalContextLimit": 0` により Codex 既定の 2,500 トークン上限による一時ファイル退避・省略を無効化し、全文を渡します）。
 
 ```json
 {
   "hooks": {
-    "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 4000 }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 2200 }] }],
-    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 500 }] }],
-    "PostToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 400 }] }]
+    "SessionStart": [{ "matcher": "startup|clear|compact|resume", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 0 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 0 }] }],
+    "PreToolUse": [{ "matcher": "apply_patch|edit_file|write_file", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 0 }] }],
+    "PostToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "labmemo hook codex", "additionalContextLimit": 0 }] }]
   }
 }
 ```
@@ -215,7 +215,7 @@ Claude Code プラグインとして導入した場合は同梱の `hooks/hooks.
 }
 ```
 
-受け取る標準入力 JSON の仕様と出力上限は [参照資料](reference.ja.md) を参照してください。
+受け取る標準入力 JSON の仕様と発言控えの上限は [参照資料](reference.ja.md) を参照してください。
 
 ## 6. 定期的な並列矛盾監査
 

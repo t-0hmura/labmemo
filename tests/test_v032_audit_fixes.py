@@ -304,11 +304,12 @@ class TestV032AuditFixes(IsolatedTestCase):
         self.assertEqual(parsed_pre["hookSpecificOutput"]["hookEventName"], "PreToolUse")
         self.assertIn("Never pass --inplace", parsed_pre["hookSpecificOutput"]["additionalContext"])
 
-        # hooks/codex.json uses CLAUDE_PLUGIN_ROOT fallback, no PostToolUseFailure, PreToolUse limit=500
+        # hooks/codex.json uses CLAUDE_PLUGIN_ROOT fallback, no PostToolUseFailure, additionalContextLimit=0 (untruncated)
         codex_json = json.loads((REPO_ROOT / "hooks" / "codex.json").read_text(encoding="utf-8"))
         self.assertNotIn("PostToolUseFailure", codex_json["hooks"])
         self.assertIn("${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT}}", codex_json["hooks"]["SessionStart"][0]["hooks"][0]["command"])
-        self.assertEqual(codex_json["hooks"]["PreToolUse"][0]["hooks"][0]["additionalContextLimit"], 500)
+        for ev_name in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"):
+            self.assertEqual(codex_json["hooks"][ev_name][0]["hooks"][0]["additionalContextLimit"], 0)
 
     def test_07_antigravity_agy_hook_protocol(self) -> None:
         self.assertEqual(_cli("init")[0], 0)
@@ -442,7 +443,6 @@ class TestV032AuditFixes(IsolatedTestCase):
         handle_hook("prompt", {"cwd": str(d1), "session_id": "scmp", "prompt": "Also check p2r-mlmm-docs"})
         handle_hook("prompt", {"cwd": str(d1), "session_id": "scmp", "prompt": "FINAL_CRITICAL_INSTRUCTION_XYZ"})
         cmp = handle_hook("start", {"source": "compact", "cwd": str(d1), "session_id": "scmp"})
-        self.assertLessEqual(len(cmp), 4000)
         self.assertIn("FINAL_CRITICAL_INSTRUCTION_XYZ", cmp)
         # Re-mentioning p2r-mlmm-docs after project-dir compaction resurfaces it
         resurf = handle_hook("prompt", {"cwd": str(d1), "session_id": "scmp", "prompt": "Back to p2r-mlmm-docs"})
