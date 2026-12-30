@@ -434,10 +434,10 @@ def _parse_project_overview(pidx: Path, budget: int = MAX_START_OVERVIEW_CHARS, 
 
 
 def _build_project_memory_index(pdir: Path, budget: int = MAX_START_INDEX_CHARS, bundle_root: Path | None = None) -> str:
-    """O(1) Level-1 memory index built strictly from pre-generated index.md files (zero rglob)."""
-    if budget < 80:
+    """O(1) Level-1 memory index built strictly from pre-generated index.md files (zero rglob, line-safe budget)."""
+    hdr = "## memory index (pull via `labmemo search` / `show`)"
+    if budget <= len(hdr) + 18:
         return ""
-    lines: list[str] = []
 
     d_subdirs, d_direct = _parse_okf_index(pdir / "decisions" / "index.md", bundle_root)
     dec_topics: list[tuple[str, int]] = []
@@ -451,34 +451,79 @@ def _build_project_memory_index(pdir: Path, budget: int = MAX_START_INDEX_CHARS,
     if d_direct:
         dec_topics.append(("general", len(d_direct)))
     dec_topics.sort(key=lambda kv: (-kv[1], kv[0]))
-    if dec_topics:
-        total_dec = sum(cnt for _, cnt in dec_topics)
-        shown = [f"{lbl}({cnt})" for lbl, cnt in dec_topics[:6]]
-        if len(dec_topics) > 6:
-            shown.append(f"+{len(dec_topics) - 6}")
-        lines.append(f"- decisions ({total_dec}): " + " / ".join(shown))
-    if rej_count:
-        lines.append(f'- rejected ({rej_count}): pull via `labmemo search "<query>" --type rejected`')
 
     n_subdirs, n_items = _parse_okf_index(pdir / "notes" / "index.md", bundle_root)
     note_labels = [lbl for lbl, _, _ in n_items[:5]] + [
         f"{lbl}({_extract_count(extra)})" for lbl, _, extra in n_subdirs if _extract_count(extra) > 0
     ][:3]
-    if note_labels:
-        lines.append("- notes: " + " / ".join(note_labels))
+    note_total = len(n_items) + sum(_extract_count(extra) for _, _, extra in n_subdirs)
 
     i_subdirs, i_items = _parse_okf_index(pdir / "incidents" / "index.md", bundle_root)
     inc_cnt = len(i_items) + sum(_extract_count(extra) for _, _, extra in i_subdirs)
-    if inc_cnt:
-        lines.append(f"- incidents ({inc_cnt}): prevention rules surface automatically on edit/error")
 
     _, c_items = _parse_okf_index(pdir / "conflicts" / "index.md", bundle_root)
-    if c_items:
-        lines.append(f"- open conflicts ({len(c_items)}): resolve with teammate via `labmemo status` / `show`")
 
-    if not lines:
-        return ""
-    return _trim("\n".join(["## memory index (pull via `labmemo search` / `show`)", *lines]), budget)
+    # Assemble complete lines only (never chop CLI hints or backticks mid-line)
+    out: list[str] = [hdr]
+    used = len(hdr)
+
+    def _try_add(candidates: list[str], reserve: int = 0) -> bool:
+        nonlocal used
+        for cand in candidates:
+            if cand and used + 1 + len(cand) + reserve <= budget:
+                out.append(cand)
+                used += 1 + len(cand)
+                return True
+        return False
+
+    if c_items:
+        _try_add(
+            [
+                f"- open conflicts ({len(c_items)}): resolve with teammate via `labmemo status` / `show`",
+                f"- open conflicts ({len(c_items)}): see `labmemo status`",
+            ]
+        )
+
+    if dec_topics:
+        total_dec = sum(cnt for _, cnt in dec_topics)
+        dec_cands: list[str] = []
+        for top_k in (6, 3, 2, 1):
+            shown = [f"{lbl}({cnt})" for lbl, cnt in dec_topics[:top_k]]
+            if len(dec_topics) > top_k:
+                shown.append(f"+{len(dec_topics) - top_k}")
+            dec_cands.append(f"- decisions ({total_dec}): " + " / ".join(shown))
+        dec_cands.append(f"- decisions ({total_dec}): pull via `labmemo search`")
+        tail_reserve = (48 if rej_count else 0) + (22 if inc_cnt else 0)
+        if not _try_add(dec_cands, reserve=min(tail_reserve, max(0, (budget - used) // 2))):
+            _try_add(dec_cands)
+
+    if rej_count:
+        _try_add(
+            [
+                f'- rejected ({rej_count}): pull via `labmemo search "<query>" --type rejected`',
+                f"- rejected ({rej_count}): `labmemo search --type rejected`",
+                f"- rejected ({rej_count})",
+            ]
+        )
+
+    if note_labels:
+        _try_add(
+            [
+                "- notes: " + " / ".join(note_labels),
+                "- notes: " + " / ".join(note_labels[:3]) + (f" / +{len(note_labels) - 3}" if len(note_labels) > 3 else ""),
+                f"- notes ({note_total})",
+            ]
+        )
+
+    if inc_cnt:
+        _try_add(
+            [
+                f"- incidents ({inc_cnt}): prevention rules surface automatically on edit/error",
+                f"- incidents ({inc_cnt})",
+            ]
+        )
+
+    return "\n".join(out) if len(out) > 1 else ""
 
 
 def _collect_open_conflicts_from_index(idx_path: Path, bundle_root: Path) -> list[tuple[str, str]]:
@@ -521,24 +566,34 @@ def _build_shared_memory_index(cfg: LabmemoConfig, budget: int = 550) -> list[st
         if s_items:
             shelf_topics.append(("general", len(s_items)))
 
-    lines: list[str] = []
+    hdr_s = "## shared memory index (pull via `labmemo search`)"
+    if not note_labels and not shelf_topics:
+        return []
+    out_s: list[str] = [hdr_s]
+    used_s = len(hdr_s)
     if note_labels:
-        shown_n = note_labels[:8]
-        if len(note_labels) > 8:
-            shown_n.append(f"+{len(note_labels) - 8}")
-        lines.append("- notes: " + " / ".join(shown_n))
+        for k_n in (8, 4, 2):
+            shown_n = note_labels[:k_n] + ([f"+{len(note_labels) - k_n}"] if len(note_labels) > k_n else [])
+            cand_n = "- notes: " + " / ".join(shown_n)
+            if used_s + 1 + len(cand_n) <= budget:
+                out_s.append(cand_n)
+                used_s += 1 + len(cand_n)
+                break
     if shelf_topics:
         merged: dict[str, int] = {}
         for lbl, cnt in shelf_topics:
             merged[lbl] = merged.get(lbl, 0) + cnt
         ordered = sorted(merged.items(), key=lambda kv: (-kv[1], kv[0]))
-        shown_s = [f"{lbl}({cnt})" for lbl, cnt in ordered[:8]]
-        if len(ordered) > 8:
-            shown_s.append(f"+{len(ordered) - 8}")
-        lines.append("- bookshelf: " + " / ".join(shown_s))
-    if not lines:
-        return []
-    return _trim("\n".join(["## shared memory index (pull via `labmemo search`)", *lines]), budget).splitlines()
+        for k_s in (8, 4, 2):
+            shown_s = [f"{lbl}({cnt})" for lbl, cnt in ordered[:k_s]]
+            if len(ordered) > k_s:
+                shown_s.append(f"+{len(ordered) - k_s}")
+            cand_s = "- bookshelf: " + " / ".join(shown_s)
+            if used_s + 1 + len(cand_s) <= budget:
+                out_s.append(cand_s)
+                used_s += 1 + len(cand_s)
+                break
+    return out_s if len(out_s) > 1 else []
 
 
 def _build_project_context(
@@ -598,21 +653,32 @@ def _build_project_context(
                 seen_bullets.add(bl)
                 bullets.append(bl)
 
-    rules_budget = min(MAX_START_RULES_CHARS, max(100, avail - idx_cost - ov_cost - conf_cost - 20))
-    if bullets:
-        lines.append("## constraints")
+    cur_len = len("\n".join(lines))
+    rem_for_rules = budget - cur_len - idx_cost
+    rules_hdr = "## constraints"
+    rules_cap = min(MAX_START_RULES_CHARS, rem_for_rules) - (len(rules_hdr) + 2)
+    if bullets and rules_cap >= 36:
+        footer_reserve = len(f"… {len(bullets)} more (run `labmemo status {project}`)") + 1
+        chosen_r: list[str] = []
         used_r = 0
         omitted = 0
-        footer_reserve = len(f"… 99 more (run `labmemo status {project}`)") + 2
-        cap = max(60, rules_budget - footer_reserve)
-        for b in bullets:
-            if used_r + len(b) + 1 > cap:
+        total_b = len(bullets)
+        for idx_b, b in enumerate(bullets):
+            need_footer = (omitted > 0) or (idx_b < total_b - 1)
+            reserve = footer_reserve if need_footer else 0
+            if used_r + len(b) + 1 + reserve <= rules_cap:
+                chosen_r.append(b)
+                used_r += len(b) + 1
+            else:
                 omitted += 1
-                continue
-            lines.append(b)
-            used_r += len(b) + 1
+        rule_block: list[str] = list(chosen_r)
         if omitted:
-            lines.append(f"… {omitted} more (run `labmemo status {project}`)")
+            footer = f"… {omitted} more (run `labmemo status {project}`)"
+            if used_r + len(footer) <= rules_cap:
+                rule_block.append(footer)
+        if rule_block:
+            lines.append(rules_hdr)
+            lines.extend(rule_block)
 
     if mem_idx:
         lines.append(mem_idx)
@@ -834,7 +900,9 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
         if source == "compact" and prev_state["shown_projects"]:
             targets = prev_state["shown_projects"][-3:]
             shared_cap = min(850, max(450, total_base_budget // 4))
-            per_proj = max(500, (total_base_budget - shared_cap - 16) // max(1, len(targets)))
+            shared_blk = _build_shared_start_context(cfg, budget=shared_cap)
+            rem_for_projs = max(360, total_base_budget - (len(shared_blk) + 1 if shared_blk else 0))
+            per_proj = max(320, (rem_for_projs - len(targets)) // max(1, len(targets)))
             for entry in targets:
                 bname, pname = _parse_project_key(entry)
                 if not bname or not pname:
@@ -845,7 +913,8 @@ def build_start_context(payload: dict[str, Any], *, cwd: str = "") -> str:
                     if blk:
                         restored_blocks.append(blk)
                         restored_names.append(_project_key(b_p.name, resolved_p))
-            shared_blk = _build_shared_start_context(cfg, budget=shared_cap if restored_blocks else total_base_budget)
+            if not restored_blocks:
+                shared_blk = _build_shared_start_context(cfg, budget=total_base_budget)
         else:
             shared_blk = _build_shared_start_context(cfg, budget=total_base_budget)
         parts = [p for p in [shared_blk, *restored_blocks] if p]

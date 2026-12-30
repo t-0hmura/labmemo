@@ -8,7 +8,7 @@
 
 [English](README.md) | 日本語
 
-**`labmemo`**（ラボメモ）は、研究者・研究チームが運用する AI エージェントが、プロジェクトの進行に伴う決定・実行記録・規則・ノウハウ・資料をプロジェクトをまたいで記録・想起するための skill です。
+**`labmemo`**（ラボメモ）は、研究者・研究チームが運用する AI エージェントが、プロジェクトの進行に伴う決定・実行記録・規則・ノウハウ・資料を**プロジェクトをまたいで記録・想起**するための skill です。`labmemo` を使えば、デフォルトのメモリ機能（`MEMORY.md` など）では扱えない質と量の一貫した記憶をエージェントに持たせることができます。
 
 ## 背景と 3 本の柱
 
@@ -49,6 +49,21 @@ Claude Code・Codex CLI・Antigravity（`agy`）のいずれかで、次の 1 �
 > `https://github.com/t-0hmura/labmemo` を導入して。
 
 対応環境は Linux / macOS / Windows、Python 3.11 以降です。手動での CLI 導入、プラグイン導入、hook 設定、チーム共有の手順は [ガイド](docs/guide.ja.md) を参照してください。
+
+<details>
+<summary>任意：手動で CLI を導入する場合（pip install）</summary>
+
+パッケージ本体は `pip` で直接導入できます（PDF の本文抽出も含める場合は `labmemo[pdf]`）。
+
+```bash
+pip install labmemo          # PDF 抽出も含める場合: pip install "labmemo[pdf]"
+labmemo init
+labmemo skill-path           # 同梱 SKILL.md のパスを表示
+```
+
+スキル配置と軽量 hook の設定手順は [ガイド](docs/guide.ja.md) を参照してください。
+
+</details>
 
 <details>
 <summary>任意：すでにある研究室の資料や過去の AI セッションログもまとめて移行する場合</summary>
@@ -104,7 +119,7 @@ Claude Code・Codex CLI・Antigravity（`agy`）のいずれかで、次の 1 �
 
 <img src="docs/figures/overview.ja.svg" alt="左：個人のセッションでClaude Code・Codex・agyがSKILL.mdと任意のhook設定を使う。中央：ローカルSQLite索引（記録・log・本棚pages.txt・参照グラフ）がsearch・showへ1件2行の要約一覧を返し、最小限のhookへ最小限の提示を渡し、record・shelfが書き込む。右：個人バンドル（~/.labmemo/）と任意の共有バンドル（Git・共有dir）のOKF v0.3ファイルが唯一の正本となる。" width="840">
 
-すべての記録と資料の正本は、ローカル（`~/.labmemo/`）やチーム共有（Git / 共有フォルダ）に置かれた OKF v0.3 準拠のプレーン Markdown ファイルです。手元の軽量な SQLite 索引と任意の hook を介して、各 AI エージェントのセッションから必要な情報だけを高速に検索・記録します。
+すべての記録と資料の正本は、ローカル（`~/.labmemo/`）やチーム共有（Git / 共有フォルダ）に置かれた OKF v0.3 準拠のプレーン Markdown ファイルです。手元の軽量な SQLite 索引と任意の hook を介して、各 AI エージェントのセッションから必要な情報だけを高速に検索・記録します。ベクトル DB や RAG のような重い依存を必要とせず、ローカルのキーワード検索だけでシンプルに運用できます。
 
 <details>
 <summary>バンドルのフォルダ構成と決定ファイルの実例</summary>

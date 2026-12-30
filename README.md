@@ -8,7 +8,7 @@
 
 English | [日本語](README.ja.md)
 
-The **`labmemo`** skill lets the **AI agents** of an individual researcher or research team **record and recall** a shared memory of decisions, rules, know-how, and documents **across projects**.
+The **`labmemo`** skill lets the **AI agents** of an individual researcher or research team **record and recall** a shared memory of decisions, rules, know-how, and documents **across projects**. With `labmemo`, agents can maintain consistent memory at a quality and scale that default memory features (such as `MEMORY.md`) cannot handle.
 
 ## Motivation and core components
 
@@ -49,6 +49,21 @@ In Claude Code, Codex CLI, or Antigravity (`agy`), send this single prompt:
 > Install `https://github.com/t-0hmura/labmemo`.
 
 Supported platforms: Linux, macOS, and Windows, Python 3.11+. For manual CLI installation, plugins, hook setup, and shared team bundles, see the [Guide](docs/guide.md).
+
+<details>
+<summary>Optional: install the CLI manually via pip</summary>
+
+Install the package directly with `pip` (use `labmemo[pdf]` to include PDF text extraction):
+
+```bash
+pip install labmemo          # or: pip install "labmemo[pdf]"
+labmemo init
+labmemo skill-path           # prints the bundled SKILL.md path
+```
+
+See the [Guide](docs/guide.md) for linking `SKILL.md` and configuring the lightweight hook.
+
+</details>
 
 <details>
 <summary>Optional: migrate existing lab materials and past AI session logs during installation</summary>
@@ -104,7 +119,7 @@ Once installed, work in plain language. **You do not need to memorize or run CLI
 
 <img src="docs/figures/overview.svg" alt="Left: Personal session running Claude Code, Codex, or agy with SKILL.md and optional hook config. Center: Local SQLite FTS5 index (concepts, logs, bookshelf pages.txt, and reference edges) serving on-demand search/show and one minimal hook, plus record and shelf writers. Right: Personal OKF v0.3 bundle (~/.labmemo/) and optional shared bundles on Git or a shared directory as the sole source of truth." width="840">
 
-Plain Markdown bundles in OKF v0.3 format, stored locally (`~/.labmemo/`) and optionally in a shared Git repository or team folder, serve as the sole source of truth. A lightweight local SQLite index and optional hooks connect those bundles to each AI agent session for fast, targeted recall.
+Plain Markdown bundles in OKF v0.3 format, stored locally (`~/.labmemo/`) and optionally in a shared Git repository or team folder, serve as the sole source of truth. A lightweight local SQLite index and optional hooks connect those bundles to each AI agent session for fast, targeted recall. Using local keyword search without vector databases or RAG avoids heavy dependencies and keeps day-to-day operation simple.
 
 <details>
 <summary>Bundle directory layout and example decision file</summary>

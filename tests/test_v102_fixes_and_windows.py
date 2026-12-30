@@ -557,6 +557,42 @@ class TestV102FixesAndWindows(IsolatedTestCase):
         self.assertEqual(cfg_local.bundles[0].path, local_dot.resolve())
         self.assertEqual(cfg_local.bundles[0].name, "study")
 
+    def test_11_compaction_hook_keeps_guidance_lines_and_backticks_intact(self) -> None:
+        parent = Path(self.base) / "tight_ws"
+        parent.mkdir()
+        self.assertEqual(_run_cli("init", "--language", "en")[0], 0)
+        for pname in ("alpha_study", "beta_study", "gamma_study"):
+            self.assertEqual(
+                _run_cli("project", "add", pname, "--purpose", f"Long purpose description for {pname} " * 5)[0],
+                0,
+            )
+            for r_i in range(6):
+                self.assertEqual(
+                    _run_cli("record", "rule", pname, f"Constraint {r_i} for {pname}: keep raw inputs immutable and checked", "--verified")[0],
+                    0,
+                )
+            for t_i in range(5):
+                self.assertEqual(
+                    _run_cli("record", "decide", pname, f"Decision {t_i}", "--topic", f"topic-name-{t_i}", "--slug", f"d-{t_i}")[0],
+                    0,
+                )
+            self.assertEqual(
+                _run_cli("record", "reject", pname, "Rejected approach", "Too slow", "--slug", "rej-1")[0],
+                0,
+            )
+
+        sid = "tight-cmp"
+        handle_hook("start", {"cwd": str(parent), "session_id": sid, "source": "startup"})
+        for pname in ("alpha_study", "beta_study", "gamma_study"):
+            handle_hook("prompt", {"cwd": str(parent), "session_id": sid, "prompt": f"Inspect {pname} details. " + ("word " * 50)})
+
+        out = handle_hook("start", {"cwd": str(parent), "session_id": sid, "source": "compact"})
+        self.assertLessEqual(len(out), MAX_COMPACT_TOTAL_CHARS)
+        for ln in out.split("## user prompts before compaction\n", 1)[0].splitlines():
+            if ln.startswith(("- decisions ", "- rejected ", "- notes", "- incidents ", "… ")):
+                self.assertFalse(ln.endswith("…"), f"Guidance/index line was chopped mid-line: {ln!r}")
+                self.assertEqual(ln.count("`") % 2, 0, f"Unclosed backtick in hook line: {ln!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
