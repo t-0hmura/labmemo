@@ -28,7 +28,7 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 - `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--slug SLUG] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   Write `decisions/rejected/<slug>.md`.
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
-  Append one invariant constraint bullet to `projects/<project>/rules/constraints.md` (or shared `rules/<topic>.md`). Trust (`verified`) is tracked per file, not per bullet.
+  Append one invariant constraint bullet to `projects/<project>/rules/constraints.md` (or shared `rules/<topic>.md`). Verification state is preserved per bullet (unverified bullets carry `[unverified]` until confirmed; `labmemo verify` marks all bullets in the rule file verified).
 - `labmemo record incident <project|common> <title> <what> [--slug SLUG] [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
   Write `incidents/<slug>.md` for recurring failures, with a prevention rule matched by file path or error text.
 - `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE] [--verified]`
@@ -65,7 +65,7 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 
 Standard OKF v0.3 fields used: `okf_version` (root `index.md` only), `type` (required on record files), `title`, `description`, `resource`, `tags`, `status` (`draft` | `stable` | `deprecated`), `superseded_by`, `stale_after`, `generated`, `verified`, `sources`.
 
-Labmemo extension keys (6 optional keys, plus `x-labmemo-retracted-reason` added automatically by `record retract` and `record resolve`):
+Labmemo extension keys (6 optional keys, plus `x-labmemo-retracted-reason` added automatically by `record retract` / `record resolve` and `x-labmemo-bullet-trust` added automatically on multi-bullet `Rule` files):
 
 | Key | Used on | Purpose |
 |---|---|---|

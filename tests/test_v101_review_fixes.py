@@ -23,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 class TestV101ReviewFixes(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
         self.bundle = self.base / "registered_bundle"
         self.cfg_path = self.base / "config.json"
         self.cache_dir = self.base / "cache"

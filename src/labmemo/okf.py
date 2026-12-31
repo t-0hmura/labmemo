@@ -231,6 +231,46 @@ def compute_is_stale(stale_after: str, now: dt.datetime | None = None) -> bool:
 _BULLET_PREFIX_RE = re.compile(r"^\s*[-*]\s+")
 _URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
 _EXISTING_COUNT_RE = re.compile(r"^\*\s+\[.+?\]\(([^)\s]+)\)\s*-\s*(?:[^\d\n]*?)(\d+)\b")
+BULLET_TRUST_KEY = "x-labmemo-bullet-trust"
+BULLET_TRUST_PER_BULLET = "per-bullet"
+_RULE_LINE_SPLIT_RE = re.compile(r"^(\s*[-*]\s+)(.+)$")
+_UNVERIFIED_PREFIX_RE = re.compile(r"^\[unverified\]\s*", re.IGNORECASE)
+
+
+def is_rule_bullet_line(line: str) -> bool:
+    return bool(_RULE_LINE_SPLIT_RE.match(line)) and line.strip() not in ("-", "*")
+
+
+def is_unverified_bullet_line(line: str) -> bool:
+    m = _RULE_LINE_SPLIT_RE.match(line)
+    return bool(m and _UNVERIFIED_PREFIX_RE.match(m.group(2)))
+
+
+def format_unverified_bullet_line(line: str) -> str:
+    m = _RULE_LINE_SPLIT_RE.match(line)
+    if not m:
+        return line
+    prefix, rest = m.group(1), m.group(2)
+    return line if _UNVERIFIED_PREFIX_RE.match(rest) else f"{prefix}[unverified] {rest}"
+
+
+def strip_unverified_bullet_line(line: str) -> str:
+    m = _RULE_LINE_SPLIT_RE.match(line)
+    if not m:
+        return line
+    prefix, rest = m.group(1), m.group(2)
+    cleaned = _UNVERIFIED_PREFIX_RE.sub("", rest, count=1)
+    return f"{prefix}{cleaned}" if cleaned else line
+
+
+def format_rule_body_for_display(fm: dict[str, Any] | None, body: str) -> str:
+    per_bullet = isinstance(fm, dict) and str(fm.get(BULLET_TRUST_KEY) or "").strip().lower() == BULLET_TRUST_PER_BULLET
+    if not per_bullet and frontmatter_trust_tier(fm) == "unverified":
+        return "\n".join(
+            format_unverified_bullet_line(ln) if is_rule_bullet_line(ln) else ln
+            for ln in split_lines(body)
+        )
+    return body
 
 
 def resolve_okf_path(bundle_root: Path, src_file: Path, target: str) -> tuple[Path | None, str]:
@@ -635,7 +675,7 @@ def append_rule(
     """Append one invariant constraint bullet to rules/constraints.md (or shared rules/<topic>.md)."""
     if project:
         project = validate_project_name(project)
-    clean_text = re.sub(r"\s+", " ", rule_text or "").strip()
+    clean_text = _UNVERIFIED_PREFIX_RE.sub("", re.sub(r"\s+", " ", rule_text or "").strip(), count=1).strip()
     clean_label = re.sub(r"\s+", " ", label or "").strip()
     clean_quote = re.sub(r"\s+", " ", quote or "").strip()
     if not clean_text:
@@ -661,7 +701,8 @@ def append_rule(
     now_iso = utc_now_iso()
     prefix = f"**{clean_label}**：" if (clean_label and is_ja) else (f"**{clean_label}**: " if clean_label else "")
     q_part = f"「{clean_quote}」" if (clean_quote and is_ja) else (f' "{clean_quote}"' if clean_quote else "")
-    bullet = f"- {prefix}{clean_text}（{day}{q_part}）" if is_ja else f"- {prefix}{clean_text} ({day}{q_part})"
+    base_bullet = f"- {prefix}{clean_text}（{day}{q_part}）" if is_ja else f"- {prefix}{clean_text} ({day}{q_part})"
+    bullet = base_bullet if verified_by else format_unverified_bullet_line(base_bullet)
 
     with locked_bundle(bundle_root):
         ensure_safe_bundle_path(target, bundle_root, label="rule")
@@ -693,24 +734,59 @@ def append_rule(
             }
             body = ""
         lines = split_lines(body)
-        added = bullet not in lines
-        if added:
+        was_per_bullet = str(fm.get(BULLET_TRUST_KEY) or "").strip().lower() == BULLET_TRUST_PER_BULLET
+        if prev_exists and (not was_per_bullet) and frontmatter_trust_tier(fm) == "unverified":
+            lines = [format_unverified_bullet_line(ln) if is_rule_bullet_line(ln) else ln for ln in lines]
+        fm[BULLET_TRUST_KEY] = BULLET_TRUST_PER_BULLET
+
+        existing_idx = next(
+            (
+                i
+                for i, ln in enumerate(lines)
+                if is_rule_bullet_line(ln) and strip_unverified_bullet_line(ln).strip() == base_bullet
+            ),
+            None,
+        )
+        upgraded = False
+        if existing_idx is None:
             lines.append(bullet)
-        eff_now_iso = now_iso
-        if added or not prev_exists:
-            verified_times = [
-                vat
-                for ev in _as_verified_list(fm.get("verified"))
-                if (vat := parse_timestamp(ev.get("at"))) is not None
-            ]
-            gen_dt = parse_timestamp(eff_now_iso)
-            if verified_times and gen_dt is not None:
-                max_vat = max(verified_times)
-                if gen_dt <= max_vat:
-                    eff_now_iso = (max_vat + dt.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        fm["generated"] = {"by": actor, "at": eff_now_iso}
+            added = True
+        else:
+            added = False
+            if verified_by and is_unverified_bullet_line(lines[existing_idx]):
+                lines[existing_idx] = base_bullet
+                upgraded = True
+
+        has_unverified_bullets = any(is_unverified_bullet_line(ln) for ln in lines)
+        verified_times = [
+            vat
+            for ev in _as_verified_list(fm.get("verified"))
+            if (vat := parse_timestamp(ev.get("at"))) is not None
+        ]
+        max_vat = max(verified_times) if verified_times else None
+        ver_iso = now_iso
+        ver_dt = parse_timestamp(ver_iso)
+        if max_vat is not None and ver_dt is not None and ver_dt < max_vat:
+            ver_iso = max_vat.strftime("%Y-%m-%dT%H:%M:%SZ")
+            ver_dt = max_vat
         if verified_by:
-            fm["verified"] = _append_verified(fm.get("verified"), verified_by, eff_now_iso)
+            fm["verified"] = _append_verified(fm.get("verified"), verified_by, ver_iso)
+            max_vat = ver_dt if ver_dt is not None else max_vat
+
+        if has_unverified_bullets:
+            gen_iso = ver_iso
+            if max_vat is not None and ver_dt is not None and ver_dt <= max_vat:
+                gen_iso = (max_vat + dt.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            fm["generated"] = {"by": actor, "at": gen_iso}
+        elif (
+            verified_by
+            or added
+            or upgraded
+            or not prev_exists
+            or not isinstance(fm.get("generated"), dict)
+            or not fm["generated"].get("at")
+        ):
+            fm["generated"] = {"by": actor, "at": ver_iso}
         rel = target.relative_to(bundle_root).as_posix()
         log_msg = f"[{clean_label or clean_text[:40]}](/{rel})"
         if sec := detect_secret(log_msg):
@@ -1102,7 +1178,21 @@ def verify_concept(bundle_root: Path, ref: str, verified_by: str, *, project: st
         fm, body, err = split_frontmatter(path.read_text(encoding="utf-8"))
         if err or not fm:
             raise ConfigError(f"Malformed concept {path}: {err}")
-        fm["verified"] = _append_verified(fm.get("verified"), verified_by, utc_now_iso())
+        if str(fm.get("type") or "").strip().lower() == "rule":
+            body_lines = split_lines(body)
+            if any(is_rule_bullet_line(ln) for ln in body_lines) or fm.get(BULLET_TRUST_KEY):
+                body = "\n".join(
+                    strip_unverified_bullet_line(ln) if is_rule_bullet_line(ln) else ln
+                    for ln in body_lines
+                )
+                fm[BULLET_TRUST_KEY] = BULLET_TRUST_PER_BULLET
+        ver_iso = utc_now_iso()
+        gen_raw = fm.get("generated")
+        gen_dt = parse_timestamp(gen_raw.get("at")) if isinstance(gen_raw, dict) else None
+        ver_dt = parse_timestamp(ver_iso)
+        if gen_dt is not None and ver_dt is not None and ver_dt < gen_dt:
+            ver_iso = gen_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        fm["verified"] = _append_verified(fm.get("verified"), verified_by, ver_iso)
         atomic_write(path, dump_frontmatter(fm, body))
     return path
 

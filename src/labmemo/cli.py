@@ -42,6 +42,7 @@ from .okf import (
     format_incident_body,
     format_note_body,
     format_rejected_body,
+    format_rule_body_for_display,
     init_bundle,
     init_project,
     iter_concepts,
@@ -725,8 +726,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
     constraints_body = ""
     if cfile.is_file():
         ensure_safe_bundle_path(cfile, bundle.path, label="constraints")
-        _, raw_cbody, _ = split_frontmatter(cfile.read_text(encoding="utf-8", errors="replace"))
-        constraints_body = raw_cbody.strip()
+        c_fm, raw_cbody, c_err = split_frontmatter(cfile.read_text(encoding="utf-8", errors="replace"))
+        constraints_body = (raw_cbody if c_err else format_rule_body_for_display(c_fm, raw_cbody)).strip()
     log_file = pdir / "log.md"
     if log_file.is_file():
         ensure_safe_bundle_path(log_file, bundle.path, label="project log")

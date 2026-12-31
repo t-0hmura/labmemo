@@ -139,7 +139,8 @@ def check_leaks(errors: list[str]) -> None:
 
 
 def run_isolated_tests_and_bench(errors: list[str]) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as raw_tmp:
+        tmp = os.path.realpath(raw_tmp)
         copy = os.path.join(tmp, "repo")
         home = os.path.join(tmp, "home")
         os.makedirs(home, mode=0o700)
@@ -215,7 +216,8 @@ def verify_dist(dist_dir: str, tag: str | None) -> int:
         if not any(n.endswith("src/labmemo/okf.py") for n in tf.getnames()):
             print("ERROR: sdist missing src/labmemo/okf.py", file=sys.stderr)
             return 1
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as raw_tmp:
+        tmp = os.path.realpath(raw_tmp)
         for kind, artifact in (("wheel", wheels[0]), ("sdist", sdists[0])):
             vdir = os.path.join(tmp, f"venv-{kind}")
             home = os.path.join(tmp, f"home-{kind}")

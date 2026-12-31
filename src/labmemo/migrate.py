@@ -19,12 +19,15 @@ from .config import (
     validate_project_name,
 )
 from .okf import (
+    BULLET_TRUST_KEY,
+    BULLET_TRUST_PER_BULLET,
     MD_LINK_RE,
     RESERVED_STEMS,
     dump_frontmatter,
     format_decision_body,
     format_incident_body,
     format_rejected_body,
+    format_unverified_bullet_line,
     init_bundle,
     init_project,
     regenerate_indexes,
@@ -777,9 +780,10 @@ def migrate_project(
                 ),
                 "status": "stable",
                 "generated": {"by": "agent/labmemo-migrate", "at": now_iso},
+                BULLET_TRUST_KEY: BULLET_TRUST_PER_BULLET,
             }
             c_lines = [
-                f"- {txt} <!-- legacy: {sid} -->" if sid else f"- {txt}"
+                format_unverified_bullet_line(f"- {txt} <!-- legacy: {sid} -->" if sid else f"- {txt}")
                 for sid, txt in agents["constraints"]
             ]
             atomic_write(

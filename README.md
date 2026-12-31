@@ -8,7 +8,7 @@
 
 English | [日本語](README.ja.md)
 
-The **`labmemo`** skill lets the **AI agents** of an individual researcher or research team **record and recall** a shared memory of decisions, rules, know-how, and documents **across projects**. With `labmemo`, agents can maintain consistent memory at a quality and scale that default memory features (such as `MEMORY.md`) cannot handle.
+The **`labmemo`** skill lets the **AI agents** of an individual researcher or research team **record and recall** a shared memory of decisions, rules, know-how, and documents **across projects**. With `labmemo`, agents can maintain consistent memory at a scale that default memory features (such as `MEMORY.md`) cannot handle.
 
 ## Motivation and core components
 

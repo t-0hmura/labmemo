@@ -28,7 +28,7 @@
 - `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--slug SLUG] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   `decisions/rejected/<slug>.md` を作成します。
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
-  `projects/<project>/rules/constraints.md`（共通はルート `rules/<topic>.md`）へ常に守る制約を 1 行追記します。確認状態（`verified`）は行ではなくファイル単位で管理されます。
+  `projects/<project>/rules/constraints.md`（共通はルート `rules/<topic>.md`）へ常に守る制約を 1 行追記します。確認状態は箇条書き（行）単位で保持され、未確認の行のみ `[unverified]` が付きます（`labmemo verify` を実行するとファイル内の全行が確認済みになります）。
 - `labmemo record incident <project|common> <title> <what> [--slug SLUG] [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
   パスやエラー文字列で警告する再発防止規則付きの失敗記録 `incidents/<slug>.md` を作成します。
 - `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE] [--verified]`
@@ -65,7 +65,7 @@
 
 OKF v0.3 標準フィールド：`okf_version`（ルート `index.md` のみ）、`type`（記録ファイル必須）、`title`、`description`、`resource`、`tags`、`status`（`draft` | `stable` | `deprecated`）、`superseded_by`、`stale_after`、`generated`、`verified`、`sources`。
 
-labmemo 拡張キー（任意指定 6 種と、`record retract`・`record resolve` 実行時に自動付与される `x-labmemo-retracted-reason` の 1 種）：
+labmemo 拡張キー（任意指定 6 種と、`record retract`・`record resolve` 実行時に自動付与される `x-labmemo-retracted-reason`、箇条書き `Rule` ファイルに自動付与される `x-labmemo-bullet-trust` の 2 種）：
 
 | キー | 対象 `type` | 用途 |
 |---|---|---|

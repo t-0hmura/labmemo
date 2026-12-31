@@ -42,7 +42,7 @@ class IsolatedTestCase(unittest.TestCase):
         super().setUp()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.base = tmp.name
+        self.base = os.path.realpath(tmp.name)
         self.home = os.path.join(self.base, "home")
         os.makedirs(self.home, mode=0o700)
         old_cwd = os.getcwd()

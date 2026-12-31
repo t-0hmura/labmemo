@@ -29,6 +29,8 @@ from .config import (
 )
 from .index import MemoIndex
 from .okf import (
+    BULLET_TRUST_KEY,
+    BULLET_TRUST_PER_BULLET,
     OVERFLOW_TARGET_CHARS,
     OVERFLOW_TRIGGER_CHARS,
     extract_project_one_liner,
@@ -225,7 +227,9 @@ def _collect_rule_bullets(path: Path, bundle_root: Path | None = None) -> list[s
     fm, body, err = split_frontmatter(text)
     if err or (fm and str(fm.get("status") or "stable").lower() == "deprecated"):
         return []
-    is_unverified = frontmatter_trust_tier(fm) == "unverified"
+    per_bullet = bool(fm and str(fm.get(BULLET_TRUST_KEY) or "").strip().lower() == BULLET_TRUST_PER_BULLET)
+    file_unverified = frontmatter_trust_tier(fm) == "unverified"
+    is_unverified = (not per_bullet) and file_unverified
     clean_body = _HTML_COMMENT_RE.sub("", body)
     bullets: list[str] = []
     for ln in split_lines(clean_body):
@@ -238,7 +242,10 @@ def _collect_rule_bullets(path: Path, bundle_root: Path | None = None) -> list[s
     if not bullets and fm and fm.get("x-labmemo-rule"):
         rule_clean = _strip_html_comments(str(fm["x-labmemo-rule"]).strip())
         if rule_clean:
-            bullets.append(f"- {rule_clean}")
+            if file_unverified and not rule_clean.lower().startswith("[unverified]"):
+                bullets.append(f"- [unverified] {rule_clean}")
+            else:
+                bullets.append(f"- {rule_clean}")
     if is_unverified and bullets:
         tagged: list[str] = []
         for b in bullets:
