@@ -312,6 +312,82 @@ class TestV103SetupAndBuffer(IsolatedTestCase):
         self.assertGreaterEqual(calls["lock"], 3)
         self.assertFalse(target_lock.exists())
 
+    def test_06_hook_error_log_records_sanitized_bounded_diagnostics_and_note_supports_verified_trials(self) -> None:
+        import subprocess
+        import sys
+        from labmemo.config import default_config_path, default_state_dir
+        from labmemo.hook import HOOK_ERROR_LOG_MAX_BYTES, _log_hook_error
+
+        # 1. Corrupted config.json -> hook exits 0 with clean stdout/stderr and logs to <state_dir>/hook-errors.log
+        cfg_p = default_config_path()
+        cfg_p.parent.mkdir(parents=True, exist_ok=True)
+        cfg_p.write_text("{broken json!!!", encoding="utf-8")
+
+        repo_root = Path(__file__).resolve().parents[1]
+        env = dict(os.environ, PYTHONPATH=str(repo_root / "src"))
+        proc = subprocess.run(
+            [sys.executable, "-m", "labmemo", "hook", "start"],
+            input="{}",
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(proc.stderr, "")
+
+        err_log = default_state_dir() / "hook-errors.log"
+        self.assertTrue(err_log.is_file())
+        if os.name != "nt":
+            self.assertEqual(err_log.stat().st_mode & 0o777, 0o600)
+        content = err_log.read_text(encoding="utf-8")
+        self.assertIn("event=start", content)
+        self.assertIn("ConfigError:", content)
+
+        # 2. Secret strings are redacted and size stays <= 64 KiB on whole-line boundaries
+        fake_tok = "sk-" + ("A" * 40)
+        _log_hook_error(RuntimeError(f"leaked token {fake_tok}"), event="prompt", fmt="claude")
+        after_sec = err_log.read_text(encoding="utf-8")
+        self.assertNotIn(fake_tok, after_sec)
+        self.assertIn("[redacted]", after_sec)
+
+        big_chunk = ("2026-12-31T00:00:00Z event=start format=plain pid=1 RuntimeError: " + ("x" * 160) + " [hook.py:1:f]\n") * 400
+        err_log.write_text(big_chunk, encoding="utf-8")
+        _log_hook_error(ValueError("overflow rotation check"), event="pretool", fmt="codex")
+        capped = err_log.read_bytes()
+        self.assertLessEqual(len(capped), HOOK_ERROR_LOG_MAX_BYTES)
+        capped_lines = capped.decode("utf-8").splitlines()
+        self.assertTrue(capped_lines[0].startswith("2026-12-31T"))
+        self.assertIn("ValueError: overflow rotation check", capped_lines[-1])
+
+        # 3. Reset config, initialize project, and record a verified experimental trial summary note
+        cfg_p.unlink()
+        self.assertEqual(_run_cli("init", "--language", "ja")[0], 0)
+        self.assertEqual(_run_cli("project", "add", "cat")[0], 0)
+        rc_n, out_n, err_n = _run_cli(
+            "record",
+            "note",
+            "cat",
+            "溶媒比較試行 01 の結果まとめ",
+            "298 K 水溶媒で収率 92%（エタノールは 64%）",
+            "--topic",
+            "runs",
+            "--slug",
+            "solvent-trial-01",
+            "--details",
+            "生データは runs/20261231_solvent/raw_uv.csv。エタノール条件では 312 nm に副生成物ピークを確認。",
+            "--verified",
+            "--json",
+        )
+        self.assertEqual(rc_n, 0, err_n)
+        note_path = Path(json.loads(out_n)["path"])
+        self.assertIn("projects/cat/notes/runs", note_path.as_posix())
+        n_doc = parse_concept_file("personal", default_bundle_dir(), note_path)
+        self.assertEqual(n_doc.trust_tier, "verified")
+        rc_sq, out_sq, _ = _run_cli("search", "副生成物ピーク", "-p", "cat")
+        self.assertEqual(rc_sq, 0)
+        self.assertIn("(stable, verified)", out_sq)
+
 
 if __name__ == "__main__":
     unittest.main()

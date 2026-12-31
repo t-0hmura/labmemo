@@ -584,6 +584,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             topic=args.topic or "",
             slug=getattr(args, "slug", "") or "",
             tags=list(args.tags or []),
+            verified_by="agent/labmemo" if getattr(args, "verified", False) else "",
             language=eff_lang,
         )
         return _emit({"path": str(out)}, args.json, [f"Recorded note: {out}"])
@@ -1208,7 +1209,10 @@ def build_parser() -> argparse.ArgumentParser:
     ri.add_argument("--json", action="store_true")
     ri.set_defaults(func=_cmd_record)
 
-    rn = sp_rec.add_parser("note", help="Record know-how or a protocol note in notes/")
+    rn = sp_rec.add_parser(
+        "note",
+        help="Record a research plan, experimental trial/analysis summary, protocol, or know-how note in notes/",
+    )
     rn.add_argument("scope", help="Project name or `common`")
     rn.add_argument("title")
     rn.add_argument("summary")
@@ -1217,6 +1221,7 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--topic", default="")
     rn.add_argument("--tags", action="append", default=[])
     rn.add_argument("--bundle", default="")
+    rn.add_argument("--verified", action="store_true")
     rn.add_argument("--json", action="store_true")
     rn.set_defaults(func=_cmd_record)
 

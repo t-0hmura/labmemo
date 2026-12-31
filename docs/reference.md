@@ -31,8 +31,8 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
   Append one invariant constraint bullet to `projects/<project>/rules/constraints.md` (or shared `rules/<topic>.md`). Trust (`verified`) is tracked per file, not per bullet.
 - `labmemo record incident <project|common> <title> <what> [--slug SLUG] [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
   Write `incidents/<slug>.md` for recurring failures, with a prevention rule matched by file path or error text.
-- `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE]`
-  Write cross-project know-how under root `notes/` (or `notes/<topic>/` when `--topic` is set) or project protocol notes under `projects/<project>/notes/`.
+- `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE] [--verified]`
+  For `common`, write cross-project know-how notes under root `notes/` (or `notes/<topic>/` with `--topic`); for a project, write research plans, experimental trial and analysis summaries, and protocol notes under `projects/<project>/notes/` (or `projects/<project>/notes/<topic>/` with `--topic`).
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   Append one newest-first bullet to `log.md`.
 - `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--slug SLUG] [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
@@ -53,13 +53,13 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 
 ### Bookshelf
 - `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--verified] [--bundle B]`
-  Create `bookshelf/<topic>/<slug>.md` and, when text is extracted from `.pptx`, `.docx`, `.xlsx`, `.html`, `.htm`, `.md`, `.txt`, or `.pdf` (requires `pypdf`), save extracted text to `bookshelf/<topic>/<slug>/pages.txt`. The source file is copied into the bundle unless `--external-only` is set, which stores its absolute `file://` URI instead. Default `--type` is `paper`; built-in types are `paper`, `thesis`, `slides`, `poster`, `document`, `form`, plus any lowercase slug up to 32 characters.
+  Create `bookshelf/<topic>/<slug>.md` and, when text is extracted from `.pptx`, `.docx`, `.xlsx`, `.html`, `.htm`, `.md`, `.txt`, or `.pdf` (requires `pypdf`), save extracted text to `bookshelf/<topic>/<slug>/pages.txt` (secret scanning covers metadata and summary fields only so illustrative strings in papers do not trigger false positives). The source file is copied into the bundle unless `--external-only` is set (recommended in shared Git bundles for copyrighted PDFs, confidential files, or large assets), which stores its absolute `file://` URI instead. Default `--type` is `paper`; built-in types are `paper`, `thesis`, `slides`, `poster`, `document`, `form`, plus any lowercase slug up to 32 characters.
 - `labmemo shelf search <query> [--topic TOPIC] [--type T]... [--bundle B] [--limit N]` — search bookshelf summaries and page-numbered extracted text.
 - `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — append `verified` metadata (default `by: agent/labmemo`) to a bookshelf record after checking the original document.
 
 ### Check and hook
 - `labmemo check [--bundle B] [--project P] [--quiet-warnings] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — validate OKF v0.3 rules, root `okf_version`, relative links and `sources`, deprecated premises, `decisions/` folder sizes (> 20), and `projects/<name>/index.md` size (warning when > 10,000 chars to compact to <= 8,000 chars), and refresh the local SQLite cache. Exits 1 only on errors, not on warnings, deprecated premises, or open conflicts. `--project` (`-p`) limits validation, `--reindex`, `--tidy`, and broken-premise checks to a single project; `--quiet-warnings` (`-q`) suppresses individual `WARN:` lines while keeping summary counts. `--reindex` regenerates directory `index.md` listings and counts (on writable bundles) and rebuilds the SQLite cache from scratch (incremental when combined with `--project`). `--tidy` previews monthly archiving of prior months in `log.md` to `log/YYYY-MM.md` (`--apply` performs the move).
-- `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude|codex|agy] [--cwd DIR]` — run the minimal hook (never modifies bundle files; exits 0 on valid events and 1 on unknown events or invalid flags so clients never interpret it as a block).
+- `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude|codex|agy] [--cwd DIR]` — run the minimal hook (never modifies bundle files; valid events exit 0—on unexpected exceptions, emits nothing to stdout/stderr and logs the error to `<state_dir>/hook-errors.log`, capped at 64 KiB—and unknown events or invalid flags exit 1 so clients never interpret them as a block).
 
 ## 2. OKF v0.3 schema and `x-labmemo-*` extensions
 
@@ -106,7 +106,7 @@ Config file: `~/.config/labmemo/config.json` (JSON keys: `language`, `user`, `bu
 | `LABMEMO_HOME` / `LABMEMO_BUNDLE` | Override default `~/.labmemo/` bundle path |
 | `LABMEMO_CONFIG` | Override config JSON path (default: `$XDG_CONFIG_HOME/labmemo/config.json` or `~/.config/labmemo/config.json`) |
 | `LABMEMO_CACHE_DIR` | Override disposable local SQLite cache directory (default: `<tmp>/labmemo-okf-<uid>`) |
-| `LABMEMO_STATE_DIR` | Override local hook session-deduplication state directory (default: `$XDG_STATE_HOME/labmemo` or `~/.local/state/labmemo`) |
+| `LABMEMO_STATE_DIR` | Override local hook session-deduplication state and `hook-errors.log` (64 KiB cap) directory (default: `$XDG_STATE_HOME/labmemo` or `~/.local/state/labmemo`) |
 | `LABMEMO_USER` | Override user name used for `--by user` (`human:<user>`) and migration attribution (takes precedence over `config.json`) |
 | `LABMEMO_PYTHON` | Override Python 3.11+ interpreter path used by the plugin launcher `bin/labmemo` |
 | `LABMEMO_LOCK_TIMEOUT` | Seconds to wait when acquiring a bundle write lock (default: `30`) |

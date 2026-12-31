@@ -31,8 +31,8 @@
   `projects/<project>/rules/constraints.md`（共通はルート `rules/<topic>.md`）へ常に守る制約を 1 行追記します。確認状態（`verified`）は行ではなくファイル単位で管理されます。
 - `labmemo record incident <project|common> <title> <what> [--slug SLUG] [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
   パスやエラー文字列で警告する再発防止規則付きの失敗記録 `incidents/<slug>.md` を作成します。
-- `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE]`
-  横断ノウハウ（ルート `notes/`、`--topic` 指定時は `notes/<topic>/`）またはプロジェクト固有の手順メモ（`projects/<project>/notes/`）を作成します。
+- `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE] [--verified]`
+  `common` 指定時は横断ノウハウのノートをルート `notes/`（`--topic` 指定時は `notes/<topic>/`）に、プロジェクト指定時は研究計画・試行のまとめ・分析結果のまとめ・手順ノートを `projects/<project>/notes/`（`--topic` 指定時は `projects/<project>/notes/<topic>/`）に作成します。
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   `log.md` に最新順で 1 行追記します。
 - `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--slug SLUG] [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
@@ -53,13 +53,13 @@
 
 ### 本棚（Bookshelf）
 - `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--verified] [--bundle B]`
-  `bookshelf/<topic>/<slug>.md` を作成し、`.pptx`・`.docx`・`.xlsx`・`.html`・`.htm`・`.md`・`.txt`・`.pdf`（任意 `pypdf`）から本文を抽出できた場合は `bookshelf/<topic>/<slug>/pages.txt` に保存します。原本は既定でバンドルへコピーします（`--external-only` 指定時はコピーせず絶対パスの `file://` URI を記録）。既定の `--type` は `paper`（標準区分は `paper`・`thesis`・`slides`・`poster`・`document`・`form`、32 文字以内の任意の小文字区分名も利用可能）。
+  `bookshelf/<topic>/<slug>.md` を作成し、`.pptx`・`.docx`・`.xlsx`・`.html`・`.htm`・`.md`・`.txt`・`.pdf`（任意 `pypdf`）から本文を抽出できた場合は `bookshelf/<topic>/<slug>/pages.txt` に保存します（論文中の例示文字列への誤検知を避けるため秘密情報検査はメタデータと要約のみ対象）。原本は既定でバンドルへコピーします（共有 Git バンドルで論文 PDF や機密・大容量資料をコピーしない場合は `--external-only` を指定し、絶対パスの `file://` URI を記録）。既定の `--type` は `paper`（標準区分は `paper`・`thesis`・`slides`・`poster`・`document`・`form`、32 文字以内の任意の小文字区分名も利用可能）。
 - `labmemo shelf search <query> [--topic TOPIC] [--type T]... [--bundle B] [--limit N]` — 本棚の要約とページ番号付き抽出本文を検索。
 - `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — 原本確認後に本棚項目の `verified` リストへ確認記録（既定 `by: agent/labmemo`）を追記。
 
 ### 検査・hook
 - `labmemo check [--bundle B] [--project P] [--quiet-warnings] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — OKF v0.3 準拠・ルート `okf_version`・相対リンクと `sources`・`deprecated` になった前提への依存・20 件超の `decisions/` フォルダ・10,000 字超の `projects/<name>/index.md`（8,000 字以内に整理するよう警告）を検査し、SQLite キャッシュを更新します。終了コード 1 になるのは ERROR があるときのみ（警告・廃止済み前提・未解決衝突のみでは 0）。`--project`（`-p`）で単一プロジェクトのみを検査・`--reindex`・`--tidy` でき、`--quiet-warnings`（`-q`）で個別 `WARN:` 行を抑止して要約件数だけ表示します。`--reindex` 時は書き込み可能バンドルの `index.md` 一覧・件数を再生成したうえで SQLite キャッシュを再構築します。`--tidy` で前月以前の `log.md` を `log/YYYY-MM.md` へ退避します（既定は事前表示、`--apply` で実行）。
-- `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude|codex|agy] [--cwd DIR]` — 最小限の hook を実行します（バンドルは変更せず、有効イベントでは常に終了コード 0、不正なイベントやフラグでは拒否コード 2 を避けて 1 で終了）。
+- `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy> [--format plain|claude|codex|agy] [--cwd DIR]` — 最小限の hook を実行します（バンドルは変更せず、有効イベントでは予期せぬ例外時も標準出力・標準エラー出力を汚さず `<state_dir>/hook-errors.log` に上限 64 KiB で記録して終了コード 0、不正なイベントやフラグでは拒否コード 2 を避けて 1 で終了）。
 
 ## 2. OKF v0.3 スキーマと拡張キー
 
@@ -106,7 +106,7 @@ hook は登録済み・明示指定のバンドル（`config.json`・`LABMEMO_HO
 | `LABMEMO_HOME` / `LABMEMO_BUNDLE` | 既定バンドル `~/.labmemo/` の保存先を変更 |
 | `LABMEMO_CONFIG` | 設定 JSON ファイルのパスを変更（既定：`$XDG_CONFIG_HOME/labmemo/config.json` または `~/.config/labmemo/config.json`） |
 | `LABMEMO_CACHE_DIR` | 使い捨てローカル SQLite キャッシュの保存先を変更（既定：`<tmp>/labmemo-okf-<uid>`） |
-| `LABMEMO_STATE_DIR` | hook のセッション既出管理状態の保存先を変更（既定：`$XDG_STATE_HOME/labmemo` または `~/.local/state/labmemo`） |
+| `LABMEMO_STATE_DIR` | hook のセッション既出管理状態および例外診断ログ（`hook-errors.log`、最大 64 KiB）の保存先を変更（既定：`$XDG_STATE_HOME/labmemo` または `~/.local/state/labmemo`） |
 | `LABMEMO_USER` | `--by user` 指定時（`human:<user>`）や移行記録に使うユーザー名を変更（`config.json` より優先） |
 | `LABMEMO_PYTHON` | プラグイン起動スクリプト `bin/labmemo` が使う Python 3.11+ のパスを指定 |
 | `LABMEMO_LOCK_TIMEOUT` | バンドル書き込みロック取得の最大待機秒数（既定：`30`） |

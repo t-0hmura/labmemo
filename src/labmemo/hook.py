@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
 import re
 import shutil
 import sys
+import traceback
 from pathlib import Path
 from typing import Any, Callable
 
@@ -19,6 +21,7 @@ from .config import (
     acquire_flock,
     atomic_write,
     default_bundle_dir,
+    default_state_dir,
     ensure_private_dir,
     is_safe_bundle_path,
     load_config,
@@ -31,8 +34,9 @@ from .okf import (
     extract_project_one_liner,
     frontmatter_trust_tier,
     split_frontmatter,
+    utc_now_iso,
 )
-from .text import short_hash, split_lines
+from .text import detect_secret, short_hash, split_lines
 
 _PATH_KEYS = ("file_path", "path", "target_file", "TargetFile", "Path", "FilePath", "notebook_path", "AbsolutePath")
 _EDIT_TOOLS = frozenset(
@@ -1335,12 +1339,55 @@ def handle_hook(event: str, payload: dict[str, Any], *, client: str = "plain", c
     return text
 
 
+HOOK_ERROR_LOG_MAX_BYTES = 64 * 1024
+HOOK_ERROR_LOG_KEEP_BYTES = 32 * 1024
+
+
+def _is_broken_pipe(exc: BaseException) -> bool:
+    if isinstance(exc, BrokenPipeError):
+        return True
+    if os.name == "nt" and isinstance(exc, OSError) and exc.errno in (errno.EINVAL, errno.EPIPE):
+        return True
+    return False
+
+
+def _log_hook_error(exc: BaseException, *, event: str = "", fmt: str = "") -> None:
+    """Append a sanitized, size-bounded diagnostic line to <state_dir>/hook-errors.log (never raises)."""
+    with contextlib.suppress(Exception):
+        sdir = ensure_private_dir(default_state_dir())
+        log_path = sdir / "hook-errors.log"
+        lock_path = sdir / ".hook-errors.lock"
+        raw_msg = " ".join(str(exc).split())[:300]
+        if detect_secret(raw_msg):
+            raw_msg = "[redacted]"
+        frames = traceback.extract_tb(exc.__traceback__) if exc.__traceback__ else []
+        where = " -> ".join(f"{Path(fr.filename).name}:{fr.lineno}:{fr.name}" for fr in frames[-4:]) or "?"
+        entry = (
+            f"{utc_now_iso()} event={event or '?'} format={fmt or 'plain'} pid={os.getpid()} "
+            f"{type(exc).__name__}: {raw_msg} [{where}]\n"
+        ).encode("utf-8", errors="replace")
+
+        with open(lock_path, "a+b") as lfh:
+            locked = acquire_flock(lfh.fileno(), timeout=0.5)
+            try:
+                existing = log_path.read_bytes() if log_path.is_file() else b""
+                combined = existing + entry
+                if len(combined) > HOOK_ERROR_LOG_MAX_BYTES:
+                    tail = combined[-HOOK_ERROR_LOG_KEEP_BYTES:]
+                    nl = tail.find(b"\n")
+                    combined = tail[nl + 1 :] if (0 <= nl < len(tail) - 1) else tail
+                atomic_write(log_path, combined.decode("utf-8", errors="replace"), private=True)
+            finally:
+                if locked:
+                    release_flock(lfh.fileno())
+
+
 def fast_hook_main(args: list[str]) -> int:
     """Fast entrypoint for `labmemo hook <start|prompt|pretool|posttool|claude|codex|agy>`."""
+    event = args[0] if args else ""
+    fmt = "plain"
+    cwd = ""
     try:
-        event = args[0] if args else ""
-        fmt = "plain"
-        cwd = ""
         i = 1
         while i < len(args):
             if args[i] == "--format" and i + 1 < len(args):
@@ -1361,6 +1408,7 @@ def fast_hook_main(args: list[str]) -> int:
         out = handle_hook(event, payload, client=fmt, cwd=cwd)
         if out:
             sys.stdout.write(out + "\n")
-    except Exception:
-        pass
+    except Exception as exc:
+        if not _is_broken_pipe(exc):
+            _log_hook_error(exc, event=event, fmt=fmt)
     return 0
