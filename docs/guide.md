@@ -46,7 +46,24 @@ labmemo setup                            # auto-detect installed clients and con
 labmemo setup --client claude --dry-run  # preview changes without writing files
 ```
 
-To link `SKILL.md` manually instead (`labmemo skill-path` prints its installed path, or install `.claude-plugin/` / `.codex-plugin/` directly):
+To install via plugin / Marketplace (`claude plugin`, `codex plugin`, `agy plugin`, `npx skills`, or `gh skill`):
+
+```bash
+# Claude Code plugin (update: claude plugin marketplace update t-0hmura && claude plugin update labmemo@t-0hmura)
+claude plugin marketplace add t-0hmura/labmemo
+claude plugin install labmemo@t-0hmura
+
+# Codex plugin (update: codex plugin marketplace upgrade t-0hmura && codex plugin add labmemo@t-0hmura)
+codex plugin marketplace add t-0hmura/labmemo
+codex plugin add labmemo@t-0hmura
+
+# Antigravity plugin / skills CLI / GitHub CLI
+agy plugin install https://github.com/t-0hmura/labmemo
+npx skills add t-0hmura/labmemo
+gh skill install t-0hmura/labmemo labmemo
+```
+
+To link `SKILL.md` manually instead (`labmemo skill-path` prints its installed path):
 
 ```bash
 # Claude Code (Linux / macOS)
@@ -64,6 +81,19 @@ On Windows (PowerShell), either run `labmemo setup` or copy `SKILL.md` into the 
 When using the POSIX repository plugin launcher (`bin/labmemo`), set `LABMEMO_PYTHON` if none of `python3` or `python3.11`–`python3.15` on `PATH` is Python 3.11+ with `PyYAML` installed. On Windows, install with `pip install "labmemo[pdf]"` and invoke `labmemo` directly.
 
 If you link `SKILL.md` manually rather than running `labmemo setup`, add one or two lines to `CLAUDE.md` / `AGENTS.md` instructing the agent to recall prior decisions and literature via the `labmemo` skill before choosing methods or parameters and to record confirmed choices and constraints in the same turn with `labmemo record`, then configure the lightweight hook in [Section 5 (Minimal hook setup)](#5-minimal-hook-setup).
+
+### Comparison with default memory and full-file instructions
+
+Appending every rule, trial, and rationale directly to `CLAUDE.md` / `AGENTS.md` or a single default memory file (`MEMORY.md`) scales linearly in prompt cost with total history size and remains isolated per repository or client. `labmemo` separates minimal automatic context surfacing (lightweight hooks) from on-demand local SQLite full-text search (pull), keeping active prompt usage bounded as the archive grows.
+
+| Aspect | `CLAUDE.md` / default memory (single-file append) | `labmemo` (OKF Markdown + local SQLite + lightweight hook) |
+| --- | --- | --- |
+| Context loaded at startup / after compaction | Grows linearly with total notes; truncated once client output/line limits are exceeded | Bounded to active conflicts, constraints, directory counts, and overview (auto-adjusted to **<= 8,000 chars** when exceeding 10,000 chars) |
+| Recalling past decisions, rejected options, and incidents | Loaded in full every session or unreachable from other projects | `labmemo search` returns **2-line summaries** from local SQLite FTS5; the agent opens only matching files via `show` |
+| Searching paper PDFs, slides, and past logs | Not indexed; requires locating and reading raw files manually | Full-text search across `bookshelf/` summaries and extracted `pages.txt` with matching page/slide numbers |
+| Cross-project and multi-agent sharing | Fragmented per repository or single agent client | One plain-Markdown OKF bundle shared across Claude Code, Codex CLI, Antigravity, and team Git repositories |
+
+For example, even with 300 project records (~150,000 characters across 10 projects) and 20 indexed paper PDFs (~600,000 characters of extracted text), startup hook injection stays within a few thousand characters (at most 8,000), and each search loads only a few hundred characters of matched summaries plus the specific record opened.
 
 ## 2. Team sharing and access boundaries
 

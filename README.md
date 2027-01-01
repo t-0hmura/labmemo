@@ -65,6 +65,30 @@ See the [Guide](docs/guide.md) for per-client options and manual configuration.
 </details>
 
 <details>
+<summary>Optional: install via plugin / Marketplace</summary>
+
+You can also install `labmemo` as a plugin via the Claude Code or Codex Marketplace, Antigravity, or `npx skills` (run `pip install labmemo` alongside it if `labmemo` is not yet on `PATH`):
+
+```bash
+# Claude Code
+claude plugin marketplace add t-0hmura/labmemo
+claude plugin install labmemo@t-0hmura
+# (or inside Claude Code: /plugin install labmemo --marketplace t-0hmura/labmemo)
+
+# Codex CLI
+codex plugin marketplace add t-0hmura/labmemo
+codex plugin add labmemo@t-0hmura
+
+# Antigravity / skills CLI
+agy plugin install https://github.com/t-0hmura/labmemo
+npx skills add t-0hmura/labmemo
+```
+
+See the [Guide](docs/guide.md) for update commands and manual configuration.
+
+</details>
+
+<details>
 <summary>Optional: migrate existing lab materials and past AI session logs during installation</summary>
 
 To migrate existing materials and past session logs at the same time, send:

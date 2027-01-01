@@ -46,7 +46,24 @@ labmemo setup --language ja              # 導入済みクライアントを自�
 labmemo setup --client claude --dry-run  # 変更内容の事前確認のみ
 ```
 
-手動でスキルだけをリンクする場合、`pip install` で同梱される `SKILL.md` のパスは `labmemo skill-path` で取得できます（リポジトリ同梱の `.claude-plugin/`・`.codex-plugin/` をプラグインとして導入することも可能です）。
+手動でスキルだけをリンクする場合、`pip install` で同梱される `SKILL.md` のパスは `labmemo skill-path` で取得できます。また、Claude Code・Codex CLI・Antigravity のプラグイン / Marketplace や `npx skills`・`gh skill` から導入することも可能です。
+
+```bash
+# Claude Code プラグイン（更新: claude plugin marketplace update t-0hmura && claude plugin update labmemo@t-0hmura）
+claude plugin marketplace add t-0hmura/labmemo
+claude plugin install labmemo@t-0hmura
+
+# Codex プラグイン（更新: codex plugin marketplace upgrade t-0hmura && codex plugin add labmemo@t-0hmura）
+codex plugin marketplace add t-0hmura/labmemo
+codex plugin add labmemo@t-0hmura
+
+# Antigravity プラグイン / skills CLI / GitHub CLI
+agy plugin install https://github.com/t-0hmura/labmemo
+npx skills add t-0hmura/labmemo
+gh skill install t-0hmura/labmemo labmemo
+```
+
+手動でシンボリックリンクを配置する場合は次のとおりです。
 
 ```bash
 # Claude Code（Linux / macOS）
@@ -64,6 +81,19 @@ Windows（PowerShell）で手動配置する場合は、`labmemo setup` を使�
 リポジトリ同梱の POSIX 向けプラグイン起動スクリプト（`bin/labmemo`）を使う場合、`PATH` 上の `python3`・`python3.11`〜`python3.15` のいずれも 3.11 以上かつ `PyYAML` 導入済みでないときは、環境変数 `LABMEMO_PYTHON` に実行環境を指定します。Windows では `pip install "labmemo[pdf]"` で導入し、`labmemo` コマンドを直接呼び出します。
 
 手動でスキルだけを配置した場合は、続けて `CLAUDE.md` / `AGENTS.md` に「方針・条件の選択前や過去の決定・文献の確認前に `labmemo` スキルで検索し、対話で決まった方針や制約はその場で `labmemo record` する」旨を 1〜2 行追記し、[第 5 節（最小限の hook 設定）](#5-最小限の-hook-設定) に従って軽量 hook を設定します（`labmemo setup` を使った場合はどちらも自動で設定済みです）。
+
+### 標準メモリ・指示ファイル全文読み込みとの比較
+
+`CLAUDE.md` / `AGENTS.md` への追記や単一ファイルの標準メモリ（`MEMORY.md` など）は手軽ですが、記録が増えるにつれて毎セッションのコンテキスト消費量が記録総量に比例して増加します。`labmemo` は「常時守るべき制約・目次の最小自動提示（軽量 hook）」と「必要な記録・資料本文だけの SQLite 全文検索（Pull）」を分離することで、蓄積量が増えてもセッションあたりのコンテキスト消費を一定範囲に抑えます。
+
+| 観点 | `CLAUDE.md` / 標準メモリ（単一ファイル追記） | `labmemo`（OKF Markdown ＋ ローカル SQLite ＋ 軽量 hook） |
+| --- | --- | --- |
+| セッション開始・圧縮後の読み込み量 | 記録総量に比例して増大（クライアントの上限を超えると末尾が切り捨てられる） | 現在のプロジェクトの衝突・制約・目次・概要のみ（10,000 字超過時も優先順で **8,000 字以内** に自動調整） |
+| 過去の決定・却下理由・失敗の参照 | 全文を常時入れるか、別プロジェクトからは参照不可 | `labmemo search` でローカル SQLite から **1 件 2 行の要約** だけを取得し、必要なファイルのみ `show` で開く |
+| 論文 PDF・スライド・過去ログの検索 | 非対応（都度ファイルを探して全文読み込みが必要） | `bookshelf/` の要約と抽出本文（`pages.txt`）を同じ SQLite 索引で該当ページ番号つきで全文検索 |
+| 複数プロジェクト・複数エージェント間の共有 | リポジトリやクライアントごとに分散 | 同一の OKF Markdown フォルダを Claude Code・Codex CLI・Antigravity およびチーム Git で横断共用 |
+
+例えば 10 テーマ分の決定・失敗記録（300 件・約 15 万字）と論文 PDF 20 本（抽出本文 約 60 万字）を蓄積した場合でも、セッション開始時に自動注入される文脈は数千字（最大 8,000 字）にとどまり、検索時も該当した数件の要約（数百字）と必要な記録本文だけを読み込む運用になります。
 
 ## 2. チーム共有とアクセス範囲
 

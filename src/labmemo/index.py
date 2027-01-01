@@ -573,7 +573,7 @@ class MemoIndex:
             if not match_expr or len(results) >= limit:
                 return
             csql = (
-                f"SELECT c.*, bm25(concepts_fts, 2.0, 1.0) AS score FROM concepts_fts "
+                f"SELECT c.*, bm25(concepts_fts, 0.0, 2.0, 1.0) AS score FROM concepts_fts "
                 f"JOIN concepts c ON c.uid = concepts_fts.uid WHERE concepts_fts MATCH ? AND {' AND '.join(where)} "
                 f"ORDER BY score ASC LIMIT ?"
             )

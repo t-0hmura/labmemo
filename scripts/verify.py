@@ -77,7 +77,7 @@ def check_versions_and_docs(errors: list[str]) -> str:
     if CLI_DESCRIPTION != expected_plugin_desc:
         errors.append(f"CLI_DESCRIPTION changed unexpectedly: {CLI_DESCRIPTION!r}")
 
-    for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
+    for manifest in ("plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
         data = json.loads(_read(REPO_ROOT, manifest))
         if data.get("version") != ver:
             errors.append(f"{manifest} version {data.get('version')!r} != {ver!r}")
@@ -85,11 +85,17 @@ def check_versions_and_docs(errors: list[str]) -> str:
             errors.append(f"{manifest} description changed unexpectedly: {data.get('description')!r}")
     mp_path = ".claude-plugin/marketplace.json"
     mp_data = json.loads(_read(REPO_ROOT, mp_path))
+    if mp_data.get("name") != "t-0hmura":
+        errors.append(f"{mp_path} name {mp_data.get('name')!r} != 't-0hmura'")
     if mp_data.get("description") != expected_plugin_desc:
         errors.append(f"{mp_path} description changed unexpectedly: {mp_data.get('description')!r}")
     for entry in mp_data.get("plugins") or []:
         if isinstance(entry, dict) and entry.get("description") != expected_plugin_desc:
             errors.append(f"{mp_path} plugin description changed unexpectedly: {entry.get('description')!r}")
+    agents_mp_path = ".agents/plugins/marketplace.json"
+    agents_mp_data = json.loads(_read(REPO_ROOT, agents_mp_path))
+    if agents_mp_data.get("name") != "t-0hmura":
+        errors.append(f"{agents_mp_path} name {agents_mp_data.get('name')!r} != 't-0hmura'")
 
     for rel in ("README.md", "README.ja.md"):
         h1_line = next((ln.strip() for ln in _read(REPO_ROOT, rel).splitlines() if ln.startswith("# ")), "")

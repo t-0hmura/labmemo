@@ -521,6 +521,31 @@ class TestV100ReleaseFixes(IsolatedTestCase):
         plugin_desc = json.loads((repo_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["description"]
         self.assertEqual(CLI_DESCRIPTION, plugin_desc)
 
+        # Title BM25 weight outranks body-only match (UNINDEXED uid column gets weight 0.0)
+        write_concept(
+            bundle_dir,
+            concept_type="Note",
+            project="alpha",
+            title="General setup",
+            description="Routine configuration note",
+            body="Unrelated text with targetkwbm25 once in body.",
+            slug="body-only",
+        )
+        write_concept(
+            bundle_dir,
+            concept_type="Note",
+            project="alpha",
+            title="targetkwbm25 policy",
+            description="Routine configuration note",
+            body="General notes about configuration.",
+            slug="title-hit",
+        )
+        with MemoIndex(load_config()) as idx:
+            idx.sync()
+            hits = idx.search("targetkwbm25", project="alpha", include_logs=False)
+            self.assertGreaterEqual(len(hits), 2)
+            self.assertIn("title-hit", hits[0]["rel_path"])
+
         # C6: migrate_project(..., reindex=False) performs zero implicit index regenerations
         leg_src = Path(self.base) / "leg_noreindex"
         leg_src.mkdir()

@@ -669,6 +669,15 @@ def _is_stale_lock_dir(
         if age >= stale_seconds:
             return True, f"expired owner ({desc})", snap
         return False, desc, snap
+    try:
+        for entry in lock_dir.iterdir():
+            name = entry.name
+            if name.startswith(".owner-") and name.endswith(".tmp"):
+                parts = name[7:-4].split("-", 1)
+                if parts and parts[0].isdigit() and _pid_alive(int(parts[0])) and age < stale_seconds:
+                    return False, f"initializing lock dir pid={parts[0]} age={age:.1f}s", snap
+    except OSError:
+        pass
     if age >= min(5.0, stale_seconds):
         return True, f"incomplete lock dir age={age:.1f}s", snap
     return False, f"initializing lock dir age={age:.1f}s", snap
@@ -828,7 +837,10 @@ def _locked_dir(
             delay = min(delay * 1.5, 0.2)
             continue
 
+        my_ino: int | None = None
         try:
+            with contextlib.suppress(OSError):
+                my_ino = lock_dir.stat().st_ino
             if os.name != "nt":
                 with contextlib.suppress(OSError):
                     os.chmod(lock_dir, 0o700 if private_dir else _default_dir_mode())
@@ -836,12 +848,30 @@ def _locked_dir(
                 lock_dir,
                 {"host": my_host, "pid": os.getpid(), "token": token, "acquired_at": time.time()},
             )
+            cur_owner = _read_lock_owner(lock_dir)
+            if cur_owner is None or cur_owner.get("token") != token:
+                if time.monotonic() < deadline:
+                    time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+                    continue
+                raise ConfigError(f"Lock directory {lock_dir} was replaced during initialization")
             break
+        except FileNotFoundError:
+            if time.monotonic() < deadline:
+                time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+                continue
+            raise ConfigError(f"Timed out after {eff_timeout:.1f}s initializing lock {lock_dir}")
         except Exception:
-            with contextlib.suppress(OSError):
-                (lock_dir / "owner.json").unlink()
-            with contextlib.suppress(OSError):
-                lock_dir.rmdir()
+            try:
+                cur_st = lock_dir.stat()
+                cur_owner = _read_lock_owner(lock_dir)
+                same_dir = my_ino is None or cur_st.st_ino == my_ino
+                if same_dir and (cur_owner is None or cur_owner.get("token") == token):
+                    with contextlib.suppress(OSError):
+                        (lock_dir / "owner.json").unlink()
+                    with contextlib.suppress(OSError):
+                        lock_dir.rmdir()
+            except OSError:
+                pass
             raise
 
     held[lock_key] = 1

@@ -65,6 +65,30 @@ labmemo setup                # バンドル初期化・SKILL.md 配置・軽量 
 </details>
 
 <details>
+<summary>任意：プラグイン / Marketplace から導入する場合</summary>
+
+Claude Code・Codex CLI・Antigravity のプラグイン機能や `npx skills` からも導入できます（CLI 本体を使う場合はあわせて `pip install labmemo` を実行します）。
+
+```bash
+# Claude Code
+claude plugin marketplace add t-0hmura/labmemo
+claude plugin install labmemo@t-0hmura
+# （または Claude Code 内で: /plugin install labmemo --marketplace t-0hmura/labmemo）
+
+# Codex CLI
+codex plugin marketplace add t-0hmura/labmemo
+codex plugin add labmemo@t-0hmura
+
+# Antigravity / skills CLI
+agy plugin install https://github.com/t-0hmura/labmemo
+npx skills add t-0hmura/labmemo
+```
+
+更新コマンドや詳細は [ガイド](docs/guide.ja.md) を参照してください。
+
+</details>
+
+<details>
 <summary>任意：すでにある研究室の資料や過去の AI セッションログもまとめて移行する場合</summary>
 
 導入時に次のように伝えると、既存の資料や過去の会話ログもあわせて取り込めます（元のファイルは変更されません）。
