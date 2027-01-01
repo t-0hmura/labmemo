@@ -42,7 +42,7 @@ from .text import (
     units,
 )
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 _PAGE_MARKER_RE = re.compile(r"(?:\[page (\d+)\]|\[slide (\d+)(?:\s+notes)?\]|=== page (\d+) ===)", re.I)
 
 

@@ -58,7 +58,7 @@ class TestOkfAndConfig(IsolatedTestCase):
         self.assertEqual(text.count("UMA-S-1.2"), 1)
         doc = parse_concept_file("mem", root, cpath)
         self.assertIsNotNone(doc)
-        self.assertEqual(doc.trust_tier, "verified")
+        self.assertEqual(doc.trust_tier, "human-reviewed")
 
     def test_decisions_supersede_retract_and_trust_downgrade(self) -> None:
         root = init_bundle(Path(self.base) / "mem")
@@ -94,7 +94,11 @@ class TestOkfAndConfig(IsolatedTestCase):
         )
         self.assertEqual(
             compute_trust_tier({"by": "agent/labmemo", "at": "2026-12-28T09:00:00Z"}, [{"by": "human:alice", "at": "2026-12-28T09:00:00Z"}]),
-            "verified",
+            "human-reviewed",
+        )
+        self.assertEqual(
+            compute_trust_tier({"by": "agent/labmemo", "at": "2026-12-28T09:00:00Z"}, [{"by": "agent/labmemo", "at": "2026-12-28T09:00:00Z"}]),
+            "ai-confirmed",
         )
 
         # Retract preserves file non-destructively

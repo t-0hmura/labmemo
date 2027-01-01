@@ -466,7 +466,7 @@ class TestV100ReleaseFixes(IsolatedTestCase):
         with mock.patch("labmemo.okf.utc_now_iso", return_value=fixed_ts):
             rpath = append_rule(bundle_dir, "Verified first rule", project="alpha", verified_by="alice")
             doc_v = parse_concept_file("personal", bundle_dir, rpath)
-            self.assertEqual(doc_v.trust_tier, "verified")
+            self.assertEqual(doc_v.trust_tier, "human-reviewed")
             append_rule(bundle_dir, "Unverified second rule same second", project="alpha", verified_by="")
             doc_u = parse_concept_file("personal", bundle_dir, rpath)
             self.assertEqual(doc_u.trust_tier, "unverified")

@@ -24,7 +24,7 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 
 ### Record
 - `labmemo record decide <project> <decision> [quote] [--quote QUOTE] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--by agent|user] [--verified]`
-  Write `decisions/<topic>/<slug>.md` (defaults to `--by agent` and `unverified`; pass `--verified` when confirmed in user dialogue), normalize `--depends` to bundle-root paths, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records. The user quote can be passed either positionally or via `--quote`.
+  Write `decisions/<topic>/<slug>.md` (defaults to `--by agent` and `unverified`; `--verified` records `ai-confirmed`, or `human-reviewed` with `--by user`), normalize `--depends` to bundle-root paths, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records. The user quote can be passed either positionally or via `--quote`.
 - `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--slug SLUG] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   Write `decisions/rejected/<slug>.md`.
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
@@ -42,7 +42,7 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   Mark a concept `status: deprecated` with `x-labmemo-retracted-reason` without deleting it.
 - `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
-  Append a verification entry (default `by: agent/labmemo`, `human:<configured user>` for `--by user`, or `human:<NAME>` for `--by NAME`) to mark a record `verified` after confirmation in user dialogue or against original source documents.
+  Append a verification entry (default `by: agent/labmemo` → `ai-confirmed`; `--by user` or `--by NAME` writes `human:<id>` → `human-reviewed`) after confirmation in user dialogue or against original source documents.
 
 ### Recall (pull-first)
 - `labmemo map` — overview of configured bundles, projects, record counts (including open conflicts when present), and directory bindings.
@@ -55,7 +55,7 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 - `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--verified] [--bundle B]`
   Create `bookshelf/<topic>/<slug>.md` and, when text is extracted from `.pptx`, `.docx`, `.xlsx`, `.html`, `.htm`, `.md`, `.txt`, or `.pdf` (requires `pypdf`), save extracted text to `bookshelf/<topic>/<slug>/pages.txt` (secret scanning covers metadata and summary fields only so illustrative strings in papers do not trigger false positives). The source file is copied into the bundle unless `--external-only` is set (recommended in shared Git bundles for copyrighted PDFs, confidential files, or large assets), which stores its absolute `file://` URI instead. Default `--type` is `paper`; built-in types are `paper`, `thesis`, `slides`, `poster`, `document`, `form`, plus any lowercase slug up to 32 characters.
 - `labmemo shelf search <query> [--topic TOPIC] [--type T]... [--bundle B] [--limit N]` — search bookshelf summaries and page-numbered extracted text.
-- `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — append `verified` metadata (default `by: agent/labmemo`) to a bookshelf record after checking the original document.
+- `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — append `verified` metadata (default `by: agent/labmemo` → `ai-confirmed`) to a bookshelf record after checking the original document.
 
 ### Check and hook
 - `labmemo check [--bundle B] [--project P] [--quiet-warnings] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — validate OKF v0.3 rules, root `okf_version`, relative links and `sources`, deprecated premises, `decisions/` folder sizes (> 20), and `projects/<name>/index.md` size (warning when > 10,000 chars to compact to <= 8,000 chars), and refresh the local SQLite cache. Exits 1 only on errors, not on warnings, deprecated premises, or open conflicts. `--project` (`-p`) limits validation, `--reindex`, `--tidy`, and broken-premise checks to a single project; `--quiet-warnings` (`-q`) suppresses individual `WARN:` lines while keeping summary counts. `--reindex` regenerates directory `index.md` listings and counts (on writable bundles) and rebuilds the SQLite cache from scratch (incremental when combined with `--project`). `--tidy` previews monthly archiving of prior months in `log.md` to `log/YYYY-MM.md` (`--apply` performs the move).

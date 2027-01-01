@@ -1265,7 +1265,7 @@ def build_parser() -> argparse.ArgumentParser:
     rret.add_argument("--json", action="store_true")
     rret.set_defaults(func=_cmd_record)
 
-    pv = sub.add_parser("verify", help="Mark any concept verified (confirmed via user dialogue or source check)")
+    pv = sub.add_parser("verify", help="Append verification metadata (default ai-confirmed; --by user for human-reviewed)")
     pv.add_argument("ref")
     pv.add_argument("--by", default="")
     pv.add_argument("--project", "-p", default="")
@@ -1337,7 +1337,7 @@ def build_parser() -> argparse.ArgumentParser:
     ss.add_argument("--json", action="store_true")
     ss.set_defaults(func=_cmd_shelf)
 
-    sv = sp_sh.add_parser("verify", help="Mark a bookshelf item verified after reading the original")
+    sv = sp_sh.add_parser("verify", help="Append verification metadata to a bookshelf item after reading the original")
     sv.add_argument("ref")
     sv.add_argument("--by", default="")
     sv.add_argument("--bundle", default="")
