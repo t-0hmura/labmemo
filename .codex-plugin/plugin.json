@@ -1,6 +1,6 @@
 {
   "name": "labmemo",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Lets the AI agents of a research team record and recall a shared memory of decisions, rules, know-how and documents across projects.",
   "author": {
     "name": "Takuto Ohmura"

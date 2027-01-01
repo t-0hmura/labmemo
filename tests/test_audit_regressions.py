@@ -175,8 +175,8 @@ class TestAuditRegressions(IsolatedTestCase):
         # Med 1: description defaults to decision body, not title
         self.assertIn("rather than random split", doc1.description)
 
-        # M7: generic labmemo verify promotes concept to verified
-        rc_v, _, _ = _cli("verify", str(d1_path.relative_to(bundle)), "--by", "alice")
+        # M7: generic labmemo verify promotes concept with recorded basis to verified
+        rc_v, _, _ = _cli("verify", str(d1_path.relative_to(bundle)))
         self.assertEqual(rc_v, 0)
         self.assertEqual(parse_concept_file("personal", bundle, d1_path).trust_tier, "verified")
 

@@ -191,7 +191,7 @@ Standardize on water at 298 K rather than ethanol as the reaction solvent.
 - runs/solvent-check/README.md Table 1 (yield 92% vs. 64%)
 ```
 
-Because `labmemo` is a memory store for AI agents, users never need to run `labmemo` CLI commands themselves. Records confirmed by the agent with an explicit basis (such as the user's instruction or answer to an agent question in `--quote`, experimental metrics in `--evidence` or `--details`, or an original source document) are marked `verified` so they can be audited later, whereas bulk imports and provisional drafts stay `unverified`. When research premises later change, records are updated non-destructively via `--supersedes`.
+Because `labmemo` is a memory store for AI agents, users do not run `labmemo` CLI commands or manually review every record or PR as hundreds of entries accumulate across projects. Instead, records confirmed by the agent with an explicit primary-source pointer (`--quote` with user words, `--evidence` or `--details` with metrics and raw output paths, or a source document/DOI) are marked `verified` (as distinct from `unverified` bulk imports or unread drafts) so any session can trace claims back to the original source, while humans step in only on exceptions when `conflicts/` surfaces incompatible team edits or periodic parallel LLM audits flag a contradiction. When research premises later change, records are updated non-destructively via `--supersedes`.
 
 </details>
 

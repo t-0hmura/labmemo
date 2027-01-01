@@ -41,8 +41,8 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
   Mark a conflict record `status: deprecated` with the agreed resolution (and optional `superseded_by`) after merging.
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   Mark a concept `status: deprecated` with `x-labmemo-retracted-reason` without deleting it.
-- `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
-  Append a verification entry (default `by: agent/labmemo`; `--by user` is rejected because `labmemo` records AI verification rather than manual user CLI sign-offs) to mark a record `verified` after confirmation in user dialogue or against primary source documents.
+- `labmemo verify <ref> [--quote QUOTE] [--evidence EVIDENCE] [--project P] [--bundle B]`
+  Append an agent verification entry (`by: agent/labmemo`) to mark an existing record `verified` after confirmation in user dialogue or against primary sources. Requires the record to already contain a recorded basis or to receive `--quote` / `--evidence` (written into the Markdown file when supplied).
 
 ### Recall (pull-first)
 - `labmemo map` — overview of configured bundles, projects, record counts (including open conflicts when present), and directory bindings.
@@ -55,7 +55,7 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 - `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--no-pages] [--verified] [--bundle B]`
   Create `bookshelf/<topic>/<slug>.md` and, unless `--no-pages` is passed, save extracted page-indexed text from `.pptx`, `.docx`, `.xlsx`, `.html`, `.htm`, `.md`, `.txt`, or `.pdf` (requires `pypdf`) to `bookshelf/<topic>/<slug>/pages.txt` (`--verified` requires `file` or `--doi`; secret scanning covers metadata and summary fields only so illustrative strings in papers do not trigger false positives). The source file is copied into the bundle unless `--external-only` is set (use `--external-only --no-pages` in shared Git bundles when copyrighted full text or confidential body text should also be omitted). Default `--type` is `paper`; built-in types are `paper`, `thesis`, `slides`, `poster`, `document`, `form`, plus any lowercase slug up to 32 characters.
 - `labmemo shelf search <query> [--topic TOPIC] [--type T]... [--bundle B] [--limit N]` — search bookshelf summaries and page-numbered extracted text.
-- `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — append `verified` metadata (default `by: agent/labmemo`) to a bookshelf record after checking the original document.
+- `labmemo shelf verify <ref> [--doi DOI] [--bundle B]` — append `verified` metadata (`by: agent/labmemo`) to a bookshelf record after checking the original document (requires a recorded `resource`, `sources`/DOI, extracted `pages.txt`, or `--doi DOI`).
 
 ### Check and hook
 - `labmemo check [--bundle B] [--project P] [--quiet-warnings] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — validate OKF v0.3 rules, root `okf_version`, relative links and `sources`, deprecated premises, `decisions/` folder sizes (> 20), and `projects/<name>/index.md` size (warning when > 10,000 chars to compact to <= 8,000 chars), and refresh the local SQLite cache. Exits 1 only on errors, not on warnings, deprecated premises, or open conflicts. `--project` (`-p`) limits validation, `--reindex`, `--tidy`, and broken-premise checks to a single project; `--quiet-warnings` (`-q`) suppresses individual `WARN:` lines while keeping summary counts. `--reindex` regenerates directory `index.md` listings and counts (on writable bundles) and rebuilds the SQLite cache from scratch (incremental when combined with `--project`). `--tidy` previews monthly archiving of prior months in `log.md` to `log/YYYY-MM.md` (`--apply` performs the move).
@@ -105,7 +105,7 @@ Config file: `~/.config/labmemo/config.json` (JSON keys: `language`, `user`, `bu
 |---|---|
 | `LABMEMO_HOME` / `LABMEMO_BUNDLE` | Override default `~/.labmemo/` bundle path |
 | `LABMEMO_CONFIG` | Override config JSON path (default: `$XDG_CONFIG_HOME/labmemo/config.json` or `~/.config/labmemo/config.json`) |
-| `LABMEMO_CACHE_DIR` | Override disposable local SQLite cache directory (default: `<tmp>/labmemo-okf-<uid>`) |
+| `LABMEMO_CACHE_DIR` | Override disposable local SQLite cache directory (default: `<tmp>/labmemo-okf-<uid>`, verified user-owned `0700` without symlinks) |
 | `LABMEMO_STATE_DIR` | Override local hook session-deduplication state and `hook-errors.log` (64 KiB cap) directory (default: `$XDG_STATE_HOME/labmemo` or `~/.local/state/labmemo`) |
 | `LABMEMO_USER` | Override user name in `config.json` and migration attribution (takes precedence over `config.json`) |
 | `LABMEMO_PYTHON` | Override Python 3.11+ interpreter path used by the plugin launcher `bin/labmemo` |

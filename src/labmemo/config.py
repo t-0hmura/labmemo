@@ -439,11 +439,34 @@ def save_config(cfg: LabmemoConfig) -> Path:
 
 
 def ensure_private_dir(path: Path) -> Path:
-    path.mkdir(parents=True, exist_ok=True)
+    raw = Path(os.path.abspath(os.fspath(path)))
+    if raw.is_symlink():
+        raise ConfigError(f"Refusing symlinked private directory: {raw}")
+    if not raw.exists():
+        raw.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        st = os.lstat(raw)
+    except OSError as exc:
+        raise ConfigError(f"Cannot stat private directory {raw}: {exc}") from exc
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise ConfigError(f"Private directory path is not a regular directory: {raw}")
     if os.name != "nt":
-        with contextlib.suppress(OSError):
-            os.chmod(path, 0o700)
-    return path
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            raise ConfigError(
+                f"Private directory {raw} is owned by uid {st.st_uid}, expected {os.getuid()}; "
+                "set LABMEMO_CACHE_DIR or LABMEMO_STATE_DIR to a user-owned path."
+            )
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            try:
+                os.chmod(raw, 0o700)
+                st_after = os.lstat(raw)
+            except OSError as exc:
+                raise ConfigError(f"Failed to enforce 0700 permissions on private directory {raw}: {exc}") from exc
+            if stat.S_ISLNK(st_after.st_mode) or (stat.S_IMODE(st_after.st_mode) & 0o077):
+                raise ConfigError(
+                    f"Private directory {raw} remained group/world-accessible ({oct(stat.S_IMODE(st_after.st_mode))})"
+                )
+    return raw
 
 
 def _default_file_mode() -> int:

@@ -664,18 +664,6 @@ def _cmd_record(args: argparse.Namespace) -> int:
     raise ConfigError(f"Unknown record command: {rc}")
 
 
-def _resolve_verified_actor(raw_by: str, cfg_user: str) -> str:
-    del cfg_user
-    clean = (raw_by or "").strip()
-    if not clean or clean == "agent":
-        return "agent/labmemo"
-    if clean == "user":
-        raise ConfigError(
-            "Human CLI verification (`--by user`) is not used; `labmemo` records AI verification (`agent/labmemo`) with explicit basis."
-        )
-    return clean
-
-
 def _cmd_verify(args: argparse.Namespace) -> int:
     here = os.getcwd()
     cfg = load_config(cwd=here)
@@ -683,8 +671,15 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         cfg, args.ref, bundle_opt=args.bundle or "", project_opt=args.project or "", cwd=here
     )
     _ensure_write_allowed(bundle)
-    v_by = _resolve_verified_actor(args.by, cfg.user)
-    out = verify_concept(bundle.path, clean_ref, v_by, project=proj)
+    v_by = "agent/labmemo"
+    out = verify_concept(
+        bundle.path,
+        clean_ref,
+        v_by,
+        project=proj,
+        quote=getattr(args, "quote", "") or "",
+        evidence=getattr(args, "evidence", "") or "",
+    )
     return _emit({"path": str(out), "verified_by": v_by}, args.json, [f"Verified: {out}"])
 
 
@@ -924,8 +919,8 @@ def _cmd_shelf(args: argparse.Namespace) -> int:
             raise ConfigError(
                 f"Not a bookshelf record: {target} (use `labmemo verify` for non-bookshelf concepts)"
             )
-        v_by = _resolve_verified_actor(args.by, cfg.user)
-        out = verify_concept(bundle.path, str(target), v_by)
+        v_by = "agent/labmemo"
+        out = verify_concept(bundle.path, str(target), v_by, doi=getattr(args, "doi", "") or "")
         return _emit({"path": str(out), "verified_by": v_by}, args.json, [f"Verified: {out}"])
 
     raise ConfigError(f"Unknown shelf command: {sc}")
@@ -1320,12 +1315,16 @@ def build_parser() -> argparse.ArgumentParser:
     rret.add_argument("--json", action="store_true")
     rret.set_defaults(func=_cmd_record)
 
-    pv = sub.add_parser("verify", help="Mark a concept verified by the agent after checking user dialogue or primary sources")
+    pv = sub.add_parser(
+        "verify",
+        help="Mark an existing concept verified by the agent (requires an existing or supplied --quote / --evidence basis)",
+    )
     pv.add_argument("ref")
+    pv.add_argument("--quote", default="", help="Exact user instruction or answer to record as verification basis")
     pv.add_argument(
-        "--by",
+        "--evidence",
         default="",
-        help="Verifier agent identifier (default: agent/labmemo; --by user is rejected because users do not run manual CLI sign-offs)",
+        help="Primary-source basis (measurements, raw output/log path, or paper/DOI) to record when verifying",
     )
     pv.add_argument("--project", "-p", default="")
     pv.add_argument("--bundle", "-b", default="")
@@ -1417,9 +1416,12 @@ def build_parser() -> argparse.ArgumentParser:
     ss.add_argument("--json", action="store_true")
     ss.set_defaults(func=_cmd_shelf)
 
-    sv = sp_sh.add_parser("verify", help="Mark a bookshelf item verified after reading the original document")
+    sv = sp_sh.add_parser(
+        "verify",
+        help="Mark a bookshelf item verified after reading the original document (requires recorded source/pages or --doi)",
+    )
     sv.add_argument("ref")
-    sv.add_argument("--by", default="")
+    sv.add_argument("--doi", default="", help="DOI to attach as source when verifying a metadata-only bookshelf item")
     sv.add_argument("--bundle", default="")
     sv.add_argument("--json", action="store_true")
     sv.set_defaults(func=_cmd_shelf)

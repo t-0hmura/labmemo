@@ -181,7 +181,7 @@ class TestV104RuleTrustAndCi(IsolatedTestCase):
         # Add two more unverified rules and verify the whole file via verify_concept (even under frozen timestamp)
         append_rule(bundle, "Draft constraint A", project="beta", verified_by="", language="en")
         append_rule(bundle, "Draft constraint B", project="beta", verified_by="", language="en")
-        verify_concept(bundle, str(cpath), verified_by="alice")
+        verify_concept(bundle, str(cpath), verified_by="agent/labmemo", quote="Confirmed constraints A and B")
         doc4 = parse_concept_file("up", bundle, cpath)
         self.assertEqual(doc4.trust_tier, "verified")
         hook_out = handle_hook("start", {"source": "startup", "cwd": str(work_p), "session_id": "up-1"})

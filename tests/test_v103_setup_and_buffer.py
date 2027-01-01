@@ -277,10 +277,9 @@ class TestV103SetupAndBuffer(IsolatedTestCase):
         self.assertEqual(s_doc.trust_tier, "verified")
         self.assertEqual(s_doc.verified[0]["by"], "agent/labmemo")
 
-        # `--by user` impersonation is rejected on CLI
-        rc_uv, _, err_uv = _run_cli("verify", str(s_path), "--by", "user")
+        # `--by` actor override is rejected on CLI
+        rc_uv, _, _ = _run_cli("verify", str(s_path), "--by", "user")
         self.assertNotEqual(rc_uv, 0)
-        self.assertIn("--by user", err_uv)
 
         # Search output displays `(stable, verified)`
         rc_q, out_q, _ = _run_cli("search", "water 298 K")

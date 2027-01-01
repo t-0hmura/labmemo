@@ -41,8 +41,8 @@
   合意とマージ後に衝突記録を `status: deprecated`（任意で `superseded_by` 付き）へ更新します。
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   ファイルを消さずに `status: deprecated` と撤回理由（`x-labmemo-retracted-reason`）を付与します。
-- `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
-  対話または一次資料で確認された概念ファイルの `verified` リストへ確認エントリ（既定 `by: agent/labmemo`。人間による手動 CLI 署名は使わないため `--by user` は拒否）を追記し、`trust_tier` を `verified` に更新します。
+- `labmemo verify <ref> [--quote QUOTE] [--evidence EVIDENCE] [--project P] [--bundle B]`
+  対話または一次資料で確認された概念ファイルの `verified` リストへ確認エントリ（`by: agent/labmemo`）を追記し、`trust_tier` を `verified` に更新します（ファイル内に既存の根拠・引用があるか、`--quote` / `--evidence` で根拠を追記することが必須）。
 
 ### 想起（Recall・Pull 主体）
 - `labmemo map` — 登録バンドル・プロジェクト・件数（未解決衝突がある場合はその件数も）・作業ディレクトリ対応を一覧表示。
@@ -55,7 +55,7 @@
 - `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--no-pages] [--verified] [--bundle B]`
   `bookshelf/<topic>/<slug>.md` を作成し、`.pptx`・`.docx`・`.xlsx`・`.html`・`.htm`・`.md`・`.txt`・`.pdf`（任意 `pypdf`）から本文を抽出できた場合は `bookshelf/<topic>/<slug>/pages.txt` に保存してページ単位で全文索引化します（`--no-pages` 指定時は `pages.txt` を保存せず要約とメタデータのみ記録。`--verified` 指定時は `file` または `--doi` が必須。論文中の例示文字列への誤検知を避けるため秘密情報検査はメタデータと要約のみ対象）。原本は既定でバンドルへコピーします（共有 Git バンドルで論文 PDF や機密・大容量資料をコピーしない場合は `--external-only`、抽出本文も共有 Git に入れない場合は `--external-only --no-pages` を指定）。既定の `--type` は `paper`（標準区分は `paper`・`thesis`・`slides`・`poster`・`document`・`form`、32 文字以内の任意の小文字区分名も利用可能）。
 - `labmemo shelf search <query> [--topic TOPIC] [--type T]... [--bundle B] [--limit N]` — 本棚の要約とページ番号付き抽出本文を検索。
-- `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — 原本確認後に本棚項目の `verified` リストへ確認記録（既定 `by: agent/labmemo`）を追記。
+- `labmemo shelf verify <ref> [--doi DOI] [--bundle B]` — 原本確認後に本棚項目の `verified` リストへ確認記録（`by: agent/labmemo`）を追記（`resource`・`sources`/DOI・`pages.txt` のいずれかが記録済みであるか、`--doi DOI` の指定が必須）。
 
 ### 検査・hook
 - `labmemo check [--bundle B] [--project P] [--quiet-warnings] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — OKF v0.3 準拠・ルート `okf_version`・相対リンクと `sources`・`deprecated` になった前提への依存・20 件超の `decisions/` フォルダ・10,000 字超の `projects/<name>/index.md`（8,000 字以内に整理するよう警告）を検査し、SQLite キャッシュを更新します。終了コード 1 になるのは ERROR があるときのみ（警告・廃止済み前提・未解決衝突のみでは 0）。`--project`（`-p`）で単一プロジェクトのみを検査・`--reindex`・`--tidy` でき、`--quiet-warnings`（`-q`）で個別 `WARN:` 行を抑止して要約件数だけ表示します。`--reindex` 時は書き込み可能バンドルの `index.md` 一覧・件数を再生成したうえで SQLite キャッシュを再構築します。`--tidy` で前月以前の `log.md` を `log/YYYY-MM.md` へ退避します（既定は事前表示、`--apply` で実行）。
@@ -105,7 +105,7 @@ hook は登録済み・明示指定のバンドル（`config.json`・`LABMEMO_HO
 |---|---|
 | `LABMEMO_HOME` / `LABMEMO_BUNDLE` | 既定バンドル `~/.labmemo/` の保存先を変更 |
 | `LABMEMO_CONFIG` | 設定 JSON ファイルのパスを変更（既定：`$XDG_CONFIG_HOME/labmemo/config.json` または `~/.config/labmemo/config.json`） |
-| `LABMEMO_CACHE_DIR` | 使い捨てローカル SQLite キャッシュの保存先を変更（既定：`<tmp>/labmemo-okf-<uid>`） |
+| `LABMEMO_CACHE_DIR` | 使い捨てローカル SQLite キャッシュの保存先を変更（既定：`<tmp>/labmemo-okf-<uid>`、非 symlink・実行ユーザー所有・権限 `0700` を検証） |
 | `LABMEMO_STATE_DIR` | hook のセッション既出管理状態および例外診断ログ（`hook-errors.log`、最大 64 KiB）の保存先を変更（既定：`$XDG_STATE_HOME/labmemo` または `~/.local/state/labmemo`） |
 | `LABMEMO_USER` | `config.json` のユーザー名および移行（`migrate`）記録の名義を変更（`config.json` より優先） |
 | `LABMEMO_PYTHON` | プラグイン起動スクリプト `bin/labmemo` が使う Python 3.11+ のパスを指定 |

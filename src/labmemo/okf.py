@@ -188,7 +188,8 @@ def _as_verified_list(val: Any) -> list[dict[str, str]]:
 
 
 def _append_verified(existing: Any, verified_by: str, at_iso: str) -> list[dict[str, str]]:
-    v_actor = verified_by if ":" in verified_by or "/" in verified_by else f"human:{verified_by}"
+    clean = (verified_by or "").strip() or "agent/labmemo"
+    v_actor = clean if (":" in clean or "/" in clean) else f"agent/{clean}"
     entries = _as_verified_list(existing)
     entries.append({"by": v_actor, "at": at_iso})
     return entries
@@ -1172,13 +1173,163 @@ def write_concept(
     return out_path
 
 
-def verify_concept(bundle_root: Path, ref: str, verified_by: str, *, project: str = "") -> Path:
+_HEADING_RE = re.compile(r"^#{1,2}\s+(.+?)\s*$")
+_INLINE_QUOTE_RE = re.compile(r'(?:"[^"\n]+"|「[^」\n]+」)')
+_DEPENDS_BULLET_RE = re.compile(r"^[-*]\s*(?:Depends on|前提)\s*:", re.IGNORECASE)
+
+
+def _markdown_sections(body: str) -> dict[str, list[str]]:
+    sections: dict[str, list[str]] = {}
+    cur = ""
+    for ln in split_lines(body):
+        if m := _HEADING_RE.match(ln.strip()):
+            cur = m.group(1).strip().lower()
+            sections.setdefault(cur, [])
+        elif cur and ln.strip():
+            sections[cur].append(ln.strip())
+    return sections
+
+
+def _ensure_concept_has_basis(bundle_root: Path, path: Path, fm: dict[str, Any], body: str) -> None:
+    rel_posix = _rel_to_bundle(path, bundle_root).as_posix()
+    has_sources = isinstance(fm.get("sources"), list) and any(
+        isinstance(s, dict) and str(s.get("resource") or "").strip() for s in fm["sources"]
+    )
+    has_resource = bool(str(fm.get("resource") or "").strip())
+    has_fm_quote = bool(str(fm.get("x-labmemo-quote") or "").strip())
+
+    if rel_posix.startswith("bookshelf/"):
+        has_pages = (path.parent / path.stem / "pages.txt").is_file()
+        if not (has_resource or has_sources or has_pages):
+            raise ConfigError(
+                "Bookshelf verification requires a recorded source (`resource`, `sources`/DOI, or extracted `pages.txt`); "
+                "pass `--doi DOI` to `labmemo shelf verify` or re-add with a source file."
+            )
+        return
+
+    ctype = str(fm.get("type") or "").strip().lower()
+    if ctype == "conflict":
+        raise ConfigError("Conflict records cannot be marked verified; close them after agreement with `labmemo record resolve`.")
+
+    sections = _markdown_sections(body)
+    quote_lines = sections.get("user words", []) + sections.get("ユーザーの言葉", [])
+    basis_lines = [
+        ln
+        for ln in (sections.get("basis and premises", []) + sections.get("根拠と前提", []))
+        if not _DEPENDS_BULLET_RE.match(ln)
+    ]
+
+    if ctype == "rule":
+        bullets = [ln for ln in split_lines(body) if is_rule_bullet_line(ln)]
+        all_quoted = bool(bullets) and all(bool(_INLINE_QUOTE_RE.search(ln)) for ln in bullets)
+        if not (has_fm_quote or has_sources or has_resource or all_quoted):
+            raise ConfigError(
+                "Verifying a Rule requires a recorded user quote; pass `--quote \"...\"` to `labmemo verify`."
+            )
+        return
+
+    if ctype == "decision":
+        if not (has_fm_quote or has_sources or has_resource or quote_lines or basis_lines):
+            raise ConfigError(
+                "Verifying a Decision requires an auditable basis; pass `--quote \"...\"` or `--evidence \"...\"` to `labmemo verify`."
+            )
+        return
+
+    if ctype == "note":
+        detail_lines = sections.get("details", []) + sections.get("詳細", [])
+        if not (has_fm_quote or has_sources or has_resource or quote_lines or detail_lines or basis_lines):
+            raise ConfigError(
+                "Verifying a Note requires recorded details or a user quote; pass `--evidence \"...\"` or `--quote \"...\"` to `labmemo verify`."
+            )
+        return
+
+    if ctype == "rejected":
+        reason_lines = sections.get("reason", []) + sections.get("却下理由", [])
+        if not (has_fm_quote or has_sources or has_resource or quote_lines or reason_lines or basis_lines):
+            raise ConfigError(
+                "Verifying a Rejected record requires a recorded reason or basis; pass `--quote \"...\"` or `--evidence \"...\"` to `labmemo verify`."
+            )
+        return
+
+    if ctype == "incident":
+        inc_lines = (
+            sections.get("root cause", [])
+            + sections.get("原因", [])
+            + sections.get("resolution and verification", [])
+            + sections.get("対処と確認手順", [])
+        )
+        has_inc_fields = bool(
+            str(fm.get("x-labmemo-rule") or "").strip()
+            or _as_str_list(fm.get("x-labmemo-on"))
+            or str(fm.get("x-labmemo-error") or "").strip()
+        )
+        if not (has_fm_quote or has_sources or has_resource or has_inc_fields or inc_lines or basis_lines):
+            raise ConfigError(
+                "Verifying an Incident requires recorded prevention/resolution details or `--evidence \"...\"`."
+            )
+        return
+
+
+def verify_concept(
+    bundle_root: Path,
+    ref: str,
+    verified_by: str = "agent/labmemo",
+    *,
+    project: str = "",
+    quote: str = "",
+    evidence: str = "",
+    doi: str = "",
+) -> Path:
+    clean_quote = re.sub(r"\s+", " ", quote or "").strip()
+    clean_evidence = (evidence or "").strip()
+    clean_doi = (doi or "").strip().removeprefix("https://doi.org/").removeprefix("http://doi.org/")
+    for val in (clean_quote, clean_evidence, clean_doi):
+        if sec := detect_secret(val):
+            raise ConfigError(f"Refused to store potential secret ({sec})")
+
     with locked_bundle(bundle_root):
         path = resolve_target_concept(bundle_root, ref, project=project)
         fm, body, err = split_frontmatter(path.read_text(encoding="utf-8"))
         if err or not fm:
             raise ConfigError(f"Malformed concept {path}: {err}")
-        if str(fm.get("type") or "").strip().lower() == "rule":
+        ctype = str(fm.get("type") or "").strip().lower()
+        is_ja = detect_bundle_language(bundle_root).startswith("ja")
+
+        if clean_doi:
+            doi_url = f"https://doi.org/{clean_doi}"
+            if not str(fm.get("resource") or "").strip():
+                fm["resource"] = doi_url
+            srcs = list(fm.get("sources")) if isinstance(fm.get("sources"), list) else []
+            if not any(isinstance(s, dict) and s.get("resource") == doi_url for s in srcs):
+                srcs.append({"id": "doi", "resource": doi_url, "title": f"DOI {clean_doi}"})
+            fm["sources"] = srcs
+
+        if clean_quote:
+            fm["x-labmemo-quote"] = clean_quote
+            if ctype in ("decision", "rejected", "note"):
+                sections = _markdown_sections(body)
+                if not (sections.get("user words") or sections.get("ユーザーの言葉")):
+                    q_head = "ユーザーの言葉" if is_ja else "User Words"
+                    body = f"{body.rstrip()}\n\n# {q_head}\n\n> {clean_quote}"
+
+        if clean_evidence and ctype != "rule":
+            sections = _markdown_sections(body)
+            if ctype == "note":
+                if not (sections.get("details") or sections.get("詳細")):
+                    d_head = "詳細" if is_ja else "Details"
+                    body = f"{body.rstrip()}\n\n# {d_head}\n\n{clean_evidence}"
+                else:
+                    body = f"{body.rstrip()}\n- {clean_evidence}"
+            else:
+                if not (sections.get("basis and premises") or sections.get("根拠と前提")):
+                    b_head = "根拠と前提" if is_ja else "Basis and Premises"
+                    body = f"{body.rstrip()}\n\n# {b_head}\n\n- {clean_evidence}"
+                else:
+                    body = f"{body.rstrip()}\n- {clean_evidence}"
+
+        _ensure_concept_has_basis(bundle_root, path, fm, body)
+
+        if ctype == "rule":
             body_lines = split_lines(body)
             if any(is_rule_bullet_line(ln) for ln in body_lines) or fm.get(BULLET_TRUST_KEY):
                 body = "\n".join(

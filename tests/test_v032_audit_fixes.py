@@ -127,15 +127,15 @@ class TestV032AuditFixes(IsolatedTestCase):
         self.assertEqual(rc_idx, 2)
         self.assertTrue((broot / "index.md").read_text(encoding="utf-8").startswith("---"))
 
-        # verify accepts absolute filesystem path and <bundle>:<id>
-        rc_v1, _, _ = _cli("verify", str(p1), "--by", "alice")
+        # verify accepts absolute filesystem path and <bundle>:<id> once basis is provided
+        rc_v1, _, _ = _cli("verify", str(p1), "--quote", "Confirmed Alpha")
         self.assertEqual(rc_v1, 0)
         uid = f"personal:{p1.relative_to(broot).as_posix()[:-3]}"
-        rc_v2, _, _ = _cli("verify", uid, "--by", "bob")
+        rc_v2, _, _ = _cli("verify", uid)
         self.assertEqual(rc_v2, 0)
         doc = parse_concept_file("personal", broot, p1)
         assert doc is not None
-        self.assertEqual([v["by"] for v in doc.verified], ["human:alice", "human:bob"])
+        self.assertEqual([v["by"] for v in doc.verified], ["agent/labmemo", "agent/labmemo"])
 
         # shelf verify rejects non-bookshelf concepts
         rc_sv, _, err_sv = _cli("shelf", "verify", str(p1))

@@ -116,8 +116,8 @@ class TestV101ReviewFixes(unittest.TestCase):
         self.assertIn("- Shared verified rule", start_unver)
         self.assertNotIn("[unverified] Shared verified rule", start_unver)
 
-        # 2. Once verified, the label disappears
-        verify_concept(self.bundle, str(rpath), verified_by="alice")
+        # 2. Once verified with user quote basis, the label disappears
+        verify_concept(self.bundle, str(rpath), verified_by="agent/labmemo", quote="Confirmed constraint")
         start_ver = handle_hook("start", {"source": "startup", "cwd": str(proj_dir), "session_id": "v2"})
         self.assertIn("- Draft project constraint", start_ver)
         self.assertNotIn("[unverified] Draft project constraint", start_ver)

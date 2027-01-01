@@ -134,6 +134,7 @@ def _cleanup_legacy_turns(state_dir: Path) -> None:
 
 
 def _session_file(state_dir: Path, session_id: str) -> Path:
+    ensure_private_dir(state_dir)
     sdir = ensure_private_dir(state_dir / "sessions")
     return sdir / f"{_safe_session_id(session_id)}.json"
 
