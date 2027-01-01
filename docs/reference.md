@@ -24,7 +24,7 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 
 ### Record
 - `labmemo record decide <project> <decision> [quote] [--quote QUOTE] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--verified]`
-  Write `decisions/<topic>/<slug>.md` (defaults to `unverified`; `--verified` requires `--quote` or `--evidence` and marks `verified`), normalize `--depends` to bundle-root paths, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records. The user quote can be passed either positionally or via `--quote`.
+  Write `decisions/<topic>/<slug>.md` (defaults to `unverified`; `--verified` requires `--quote` or `--evidence` and marks `verified`, preferring primary sources over earlier decisions when available), normalize `--depends` to bundle-root paths, append to `log.md`, update `index.md`, deprecate `--supersedes` non-destructively, and list dependent active records. The user quote can be passed either positionally or via `--quote`.
 - `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--slug SLUG] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   Write `decisions/rejected/<slug>.md`.
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
@@ -42,12 +42,12 @@ When two bundles contain a project of the same name, disambiguate with `--bundle
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   Mark a concept `status: deprecated` with `x-labmemo-retracted-reason` without deleting it.
 - `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
-  Append a verification entry (default `by: agent/labmemo`) to mark a record `verified` after confirmation in user dialogue or against original source documents.
+  Append a verification entry (default `by: agent/labmemo`; `--by user` is rejected because `labmemo` records AI verification rather than manual user CLI sign-offs) to mark a record `verified` after confirmation in user dialogue or against primary source documents.
 
 ### Recall (pull-first)
 - `labmemo map` — overview of configured bundles, projects, record counts (including open conflicts when present), and directory bindings.
 - `labmemo status [project]` — show `projects/<name>/index.md`, open conflicts (when present), `rules/constraints.md` body, and the 5 most recent `log.md` entries.
-- `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — cross-bundle SQLite FTS5 search over records (`--type`: `Decision`, `Rejected`, `Rule`, `Incident`, `Note`, `Conflict`, or bookshelf types), bookshelf `pages.txt`, and `log.md`; prints two-line summaries per hit (use `show` for the full record). Queries containing a DOI return exact `doi` edge matches first (exact DOI-only queries omit FTS5 tokenization noise). `--project` excludes bundle-wide records and bookshelf pages; `--type` excludes `log.md`.
+- `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — local lexical SQLite FTS5 search (word + CJK character-bigram tokenization with term-frequency BM25 ranking; expand synonyms or bilingual terms in `<query>` when needed) over records (`--type`: `Decision`, `Rejected`, `Rule`, `Incident`, `Note`, `Conflict`, or bookshelf types), page-indexed bookshelf `pages.txt` (`#pN`), and `log.md`; prints two-line summaries per hit (use `show` for the full record). Queries containing a DOI return exact `doi` edge matches first (exact DOI-only queries omit FTS5 tokenization noise). `--project` excludes bundle-wide records and bookshelf pages; `--type` excludes `log.md`.
 - `labmemo show <ref>` — display full record, trust tier, outgoing references, and incoming dependents; also accepts `<path>:<line>` returned by log search hits.
 - `labmemo for-path <path> [--error TEXT] [--project P] [--bundle B]` — list active incident prevention rules matching a path or error substring.
 
@@ -107,7 +107,7 @@ Config file: `~/.config/labmemo/config.json` (JSON keys: `language`, `user`, `bu
 | `LABMEMO_CONFIG` | Override config JSON path (default: `$XDG_CONFIG_HOME/labmemo/config.json` or `~/.config/labmemo/config.json`) |
 | `LABMEMO_CACHE_DIR` | Override disposable local SQLite cache directory (default: `<tmp>/labmemo-okf-<uid>`) |
 | `LABMEMO_STATE_DIR` | Override local hook session-deduplication state and `hook-errors.log` (64 KiB cap) directory (default: `$XDG_STATE_HOME/labmemo` or `~/.local/state/labmemo`) |
-| `LABMEMO_USER` | Override user name used for `--by user` (`human:<user>`) and migration attribution (takes precedence over `config.json`) |
+| `LABMEMO_USER` | Override user name in `config.json` and migration attribution (takes precedence over `config.json`) |
 | `LABMEMO_PYTHON` | Override Python 3.11+ interpreter path used by the plugin launcher `bin/labmemo` |
 | `LABMEMO_LOCK_TIMEOUT` | Seconds to wait when acquiring a bundle write lock (default: `30`) |
 | `LABMEMO_LOCK_STALE_SECONDS` | Age in seconds after which a foreign-host lock directory is treated as stale and reclaimed (default: `300`) |

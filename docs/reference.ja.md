@@ -24,7 +24,7 @@
 
 ### 記録（Record）
 - `labmemo record decide <project> <decision> [quote] [--quote QUOTE] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--verified]`
-  `decisions/<topic>/<slug>.md` を作成し（既定は `unverified`、`--verified` 指定時は発言・回答引用 `--quote` または根拠 `--evidence` が必須で `verified`）、`--depends` をバンドルルートパスへ正規化し、`log.md` と `index.md` を更新します。ユーザー発言の原文は位置引数または `--quote` のいずれでも指定できます。`--supersedes` 指定時は旧ファイルを `status: deprecated`＋`superseded_by` へ非破壊更新し、その決定を前提とする有効な記録を警告します。
+  `decisions/<topic>/<slug>.md` を作成し（既定は `unverified`、`--verified` 指定時は発言・回答引用 `--quote` または根拠 `--evidence` が必須で `verified`。根拠は過去の決定の引用も可だが可能な限り一次資料を優先）、`--depends` をバンドルルートパスへ正規化し、`log.md` と `index.md` を更新します。ユーザー発言の原文は位置引数または `--quote` のいずれでも指定できます。`--supersedes` 指定時は旧ファイルを `status: deprecated`＋`superseded_by` へ非破壊更新し、その決定を前提とする有効な記録を警告します。
 - `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--slug SLUG] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   `decisions/rejected/<slug>.md` を作成します。
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
@@ -42,12 +42,12 @@
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   ファイルを消さずに `status: deprecated` と撤回理由（`x-labmemo-retracted-reason`）を付与します。
 - `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
-  対話または原典で確認された概念ファイルの `verified` リストへ確認エントリ（既定 `by: agent/labmemo`）を追記し、`trust_tier` を `verified` に更新します。
+  対話または一次資料で確認された概念ファイルの `verified` リストへ確認エントリ（既定 `by: agent/labmemo`。人間による手動 CLI 署名は使わないため `--by user` は拒否）を追記し、`trust_tier` を `verified` に更新します。
 
 ### 想起（Recall・Pull 主体）
 - `labmemo map` — 登録バンドル・プロジェクト・件数（未解決衝突がある場合はその件数も）・作業ディレクトリ対応を一覧表示。
 - `labmemo status [project]` — `projects/<name>/index.md`・未解決衝突（ある場合）・`rules/constraints.md` 本文・直近 `log.md` 5 件を表示。
-- `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — 全バンドルの記録（`--type`：`Decision`・`Rejected`・`Rule`・`Incident`・`Note`・`Conflict`・本棚区分）・本棚 `pages.txt`・`log.md` を SQLite FTS5 で横断検索し、1 件 2 行の要約で表示（全文は `show`）。DOI を含む検索では `doi` エッジの完全一致を最優先します（DOI 単体クエリで完全一致があれば FTS5 の分割ノイズを除外）。`--project` 指定時は共通の記録と本棚本文を、`--type` 指定時は `log.md` を対象から外します。
+- `labmemo search <query> [--project P] [--bundle B] [--type T]... [--include-deprecated] [--no-logs] [--limit N]` — 全バンドルの記録（`--type`：`Decision`・`Rejected`・`Rule`・`Incident`・`Note`・`Conflict`・本棚区分）・ページ単位索引の本棚 `pages.txt`（`#pN`）・`log.md` をローカル語彙索引（SQLite FTS5：英単語＋日本語 2 文字分割、単語出現頻度 TF を反映した BM25 順位。日英や同義語はクエリに並記して検索）で横断検索し、1 件 2 行の要約で表示（全文は `show`）。DOI を含む検索では `doi` エッジの完全一致を最優先します（DOI 単体クエリで完全一致があれば FTS5 の分割ノイズを除外）。`--project` 指定時は共通の記録と本棚本文を、`--type` 指定時は `log.md` を対象から外します。
 - `labmemo show <ref>` — 全文・信頼状態・参照先・被参照を表示。`log.md` 検索結果の `<path>:<line>` 指定にも対応。
 - `labmemo for-path <path> [--error TEXT] [--project P] [--bundle B]` — 指定パスまたはエラー文字列に一致する有効な再発防止規則を表示。
 
@@ -107,7 +107,7 @@ hook は登録済み・明示指定のバンドル（`config.json`・`LABMEMO_HO
 | `LABMEMO_CONFIG` | 設定 JSON ファイルのパスを変更（既定：`$XDG_CONFIG_HOME/labmemo/config.json` または `~/.config/labmemo/config.json`） |
 | `LABMEMO_CACHE_DIR` | 使い捨てローカル SQLite キャッシュの保存先を変更（既定：`<tmp>/labmemo-okf-<uid>`） |
 | `LABMEMO_STATE_DIR` | hook のセッション既出管理状態および例外診断ログ（`hook-errors.log`、最大 64 KiB）の保存先を変更（既定：`$XDG_STATE_HOME/labmemo` または `~/.local/state/labmemo`） |
-| `LABMEMO_USER` | `--by user` 指定時（`human:<user>`）や移行記録に使うユーザー名を変更（`config.json` より優先） |
+| `LABMEMO_USER` | `config.json` のユーザー名および移行（`migrate`）記録の名義を変更（`config.json` より優先） |
 | `LABMEMO_PYTHON` | プラグイン起動スクリプト `bin/labmemo` が使う Python 3.11+ のパスを指定 |
 | `LABMEMO_LOCK_TIMEOUT` | バンドル書き込みロック取得の最大待機秒数（既定：`30`） |
 | `LABMEMO_LOCK_STALE_SECONDS` | 別ホスト所有の古いロックディレクトリを自動回収するまでの経過秒数（既定：`300`） |

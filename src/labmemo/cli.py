@@ -1089,7 +1089,18 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="labmemo", description=CLI_DESCRIPTION)
+    p = argparse.ArgumentParser(
+        prog="labmemo",
+        description=CLI_DESCRIPTION,
+        epilog=(
+            "Design notes: Plain OKF v0.3 Markdown is the sole source of truth and SQLite FTS5 is a "
+            "disposable local lexical cache (no external DB or network calls). Because labmemo is "
+            "operated by AI agents rather than manual user CLI sign-offs, --verified marks "
+            "agent-confirmed records backed by an explicit auditable basis (--quote, --evidence, "
+            "--details, or source file/--doi; prefer primary sources) as distinct from unverified "
+            "bulk imports or provisional drafts."
+        ),
+    )
     p.add_argument("--version", action="version", version=f"labmemo {__version__}")
     sub = p.add_subparsers(
         dest="cmd",
@@ -1177,19 +1188,27 @@ def build_parser() -> argparse.ArgumentParser:
     rd = sp_rec.add_parser("decide", help="Record a decision in decisions/<topic>/<slug>.md")
     rd.add_argument("project")
     rd.add_argument("decision")
-    rd.add_argument("quote", nargs="?", default="", help="Exact user words")
-    rd.add_argument("--quote", dest="quote_opt", default="", help="Exact user words (alternative to positional quote)")
+    rd.add_argument("quote", nargs="?", default="", help="Exact user instruction or answer (satisfies --verified)")
+    rd.add_argument("--quote", dest="quote_opt", default="", help="Exact user instruction or answer (alternative to positional quote; satisfies --verified)")
     rd.add_argument("--topic", default="general")
     rd.add_argument("--title", default="")
     rd.add_argument("--slug", default="", help="ASCII filename slug (recommended for non-ASCII titles)")
     rd.add_argument("--description", default="")
     rd.add_argument("--depends", action="append", default=[])
-    rd.add_argument("--evidence", default="")
+    rd.add_argument(
+        "--evidence",
+        default="",
+        help="Auditable basis such as measurements, paper/DOI, raw output path, or prior decision (prefer primary sources; satisfies --verified)",
+    )
     rd.add_argument("--reopen-when", default="")
     rd.add_argument("--supersedes", default="")
     rd.add_argument("--tags", action="append", default=[])
     rd.add_argument("--bundle", default="")
-    rd.add_argument("--verified", action="store_true")
+    rd.add_argument(
+        "--verified",
+        action="store_true",
+        help="Mark agent-confirmed with auditable basis (requires --quote or --evidence; AI-agent memory state, not manual human CLI sign-off)",
+    )
     rd.add_argument("--json", action="store_true")
     rd.set_defaults(func=_cmd_record)
 
@@ -1203,7 +1222,7 @@ def build_parser() -> argparse.ArgumentParser:
     rrj.add_argument("--reopen-when", default="")
     rrj.add_argument("--tags", action="append", default=[])
     rrj.add_argument("--bundle", default="")
-    rrj.add_argument("--verified", action="store_true")
+    rrj.add_argument("--verified", action="store_true", help="Mark agent-confirmed rejection (reason is recorded in the file)")
     rrj.add_argument("--json", action="store_true")
     rrj.set_defaults(func=_cmd_record)
 
@@ -1211,10 +1230,14 @@ def build_parser() -> argparse.ArgumentParser:
     rru.add_argument("scope", help="Project name or `common`")
     rru.add_argument("text")
     rru.add_argument("--label", default="")
-    rru.add_argument("--quote", default="")
+    rru.add_argument("--quote", default="", help="Exact user words stating the constraint (required for --verified)")
     rru.add_argument("--topic", default="core", help="Filename stem for shared rules/")
     rru.add_argument("--bundle", default="")
-    rru.add_argument("--verified", action="store_true")
+    rru.add_argument(
+        "--verified",
+        action="store_true",
+        help="Mark this constraint bullet verified (requires --quote; verification state is tracked per bullet)",
+    )
     rru.add_argument("--json", action="store_true")
     rru.set_defaults(func=_cmd_record)
 
@@ -1241,12 +1264,20 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("title")
     rn.add_argument("summary")
     rn.add_argument("--slug", default="", help="ASCII filename slug (recommended for non-ASCII titles)")
-    rn.add_argument("--details", default="")
-    rn.add_argument("--quote", default="", help="User instruction or question answer")
+    rn.add_argument(
+        "--details",
+        default="",
+        help="Conditions, metrics, findings, and raw output paths (prefer primary sources; satisfies --verified)",
+    )
+    rn.add_argument("--quote", default="", help="User instruction or question answer (satisfies --verified)")
     rn.add_argument("--topic", default="")
     rn.add_argument("--tags", action="append", default=[])
     rn.add_argument("--bundle", default="")
-    rn.add_argument("--verified", action="store_true")
+    rn.add_argument(
+        "--verified",
+        action="store_true",
+        help="Mark agent-confirmed note with auditable basis (requires --details or --quote)",
+    )
     rn.add_argument("--json", action="store_true")
     rn.set_defaults(func=_cmd_record)
 
@@ -1289,9 +1320,13 @@ def build_parser() -> argparse.ArgumentParser:
     rret.add_argument("--json", action="store_true")
     rret.set_defaults(func=_cmd_record)
 
-    pv = sub.add_parser("verify", help="Mark a concept verified by the agent after checking user dialogue or original sources")
+    pv = sub.add_parser("verify", help="Mark a concept verified by the agent after checking user dialogue or primary sources")
     pv.add_argument("ref")
-    pv.add_argument("--by", default="")
+    pv.add_argument(
+        "--by",
+        default="",
+        help="Verifier agent identifier (default: agent/labmemo; --by user is rejected because users do not run manual CLI sign-offs)",
+    )
     pv.add_argument("--project", "-p", default="")
     pv.add_argument("--bundle", "-b", default="")
     pv.add_argument("--json", action="store_true")
@@ -1307,7 +1342,15 @@ def build_parser() -> argparse.ArgumentParser:
     pst.add_argument("--json", action="store_true")
     pst.set_defaults(func=_cmd_status)
 
-    ps = sub.add_parser("search", help="Full-text search across bundles, bookshelf pages, and logs")
+    ps = sub.add_parser(
+        "search",
+        help="Local SQLite FTS5 lexical search (words + CJK bigrams, TF-weighted BM25, exact IDs/DOIs) across bundles, bookshelf pages, and logs",
+        epilog=(
+            "Design note: Search is intentionally local lexical FTS5 rather than an external vector DB, "
+            "preserving offline zero-API operation and exact scientific identifiers/DOIs while the calling "
+            "LLM agent expands synonyms or bilingual terms in queries when needed."
+        ),
+    )
     ps.add_argument("query")
     ps.add_argument("--project", "-p", default="")
     ps.add_argument("--bundle", "-b", default="")
@@ -1346,13 +1389,21 @@ def build_parser() -> argparse.ArgumentParser:
     sa.add_argument("--citations", default="")
     sa.add_argument("--slug", default="")
     sa.add_argument("--tags", action="append", default=[])
-    sa.add_argument("--external-only", action="store_true")
+    sa.add_argument(
+        "--external-only",
+        action="store_true",
+        help="Do not copy the binary source file into the bundle; keep summary, file:// link, and extracted pages.txt (unless --no-pages is also set)",
+    )
     sa.add_argument(
         "--no-pages",
         action="store_true",
-        help="Do not save extracted pages.txt in the bundle (keep summary and metadata only)",
+        help="Do not save extracted pages.txt in the bundle (use in shared Git repos when copyrighted full text or confidential body text should not be committed)",
     )
-    sa.add_argument("--verified", action="store_true")
+    sa.add_argument(
+        "--verified",
+        action="store_true",
+        help="Mark agent-confirmed after reading the source document (requires file or --doi)",
+    )
     sa.add_argument("--bundle", default="")
     sa.add_argument("--json", action="store_true")
     sa.set_defaults(func=_cmd_shelf)
