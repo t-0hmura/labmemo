@@ -238,7 +238,7 @@ class TestV103SetupAndBuffer(IsolatedTestCase):
         self.assertEqual(_run_cli("project", "add", "cat")[0], 0)
         broot = default_bundle_dir()
 
-        # Agent recording a user-dialogue-confirmed decision with --verified records agent/labmemo + trust_tier == "ai-confirmed"
+        # Agent recording a user-dialogue-confirmed decision with --quote + --verified records agent/labmemo + trust_tier == "verified"
         rc, out_d, _ = _run_cli(
             "record",
             "decide",
@@ -254,16 +254,16 @@ class TestV103SetupAndBuffer(IsolatedTestCase):
         self.assertEqual(rc, 0)
         d_path = Path(json.loads(out_d)["path"])
         doc = parse_concept_file("personal", broot, d_path)
-        self.assertEqual(doc.trust_tier, "ai-confirmed")
+        self.assertEqual(doc.trust_tier, "verified")
         self.assertEqual(doc.verified[0]["by"], "agent/labmemo")
 
-        # Explicit human:<user> records evaluate to trust_tier == "human-reviewed"
+        # Legacy or external OKF human:<user> records also evaluate to trust_tier == "verified"
         self.assertEqual(
             compute_trust_tier({"by": "agent/labmemo", "at": "2026-12-28T09:00:00Z"}, [{"by": "human:alice", "at": "2026-12-28T09:00:00Z"}]),
-            "human-reviewed",
+            "verified",
         )
 
-        # Bookshelf source verification by agent sets trust_tier == "ai-confirmed"
+        # Bookshelf source verification by agent sets trust_tier == "verified"
         paper_md = Path(self.base) / "sample_paper.md"
         paper_md.write_text("# Sample Paper\nActivation barrier is 14.2 kcal/mol.\n", encoding="utf-8")
         rc_s, out_s, _ = _run_cli("shelf", "add", str(paper_md), "--topic", "kinetics", "--title", "Sample Paper", "--json")
@@ -274,24 +274,19 @@ class TestV103SetupAndBuffer(IsolatedTestCase):
         rc_sv, _, _ = _run_cli("shelf", "verify", str(s_path))
         self.assertEqual(rc_sv, 0)
         s_doc = parse_concept_file("personal", broot, s_path)
-        self.assertEqual(s_doc.trust_tier, "ai-confirmed")
+        self.assertEqual(s_doc.trust_tier, "verified")
         self.assertEqual(s_doc.verified[0]["by"], "agent/labmemo")
 
-        rc_uv, _, _ = _run_cli("verify", str(s_path), "--by", "user")
-        self.assertEqual(rc_uv, 0)
-        s_doc2 = parse_concept_file("personal", broot, s_path)
-        self.assertTrue(any(ev["by"].startswith("human:") and ev["by"] != "human:user" for ev in s_doc2.verified))
-        self.assertEqual(s_doc2.trust_tier, "human-reviewed")
+        # `--by user` impersonation is rejected on CLI
+        rc_uv, _, err_uv = _run_cli("verify", str(s_path), "--by", "user")
+        self.assertNotEqual(rc_uv, 0)
+        self.assertIn("--by user", err_uv)
 
-        # Search output distinguishes `(stable, ai-confirmed)` from `(stable, human-reviewed)`
+        # Search output displays `(stable, verified)`
         rc_q, out_q, _ = _run_cli("search", "water 298 K")
         self.assertEqual(rc_q, 0)
-        self.assertIn("(stable, ai-confirmed)", out_q)
+        self.assertIn("(stable, verified)", out_q)
         self.assertNotIn("human-reviewed", out_q)
-
-        rc_qs, out_qs, _ = _run_cli("shelf", "search", "Activation barrier")
-        self.assertEqual(rc_qs, 0)
-        self.assertIn("(stable, human-reviewed)", out_qs)
 
     def test_05_windows_transient_mkdir_permission_error_retries_same_lock_without_split_brain(self) -> None:
         from labmemo.config import default_cache_dir, locked_bundle
@@ -388,10 +383,10 @@ class TestV103SetupAndBuffer(IsolatedTestCase):
         note_path = Path(json.loads(out_n)["path"])
         self.assertIn("projects/cat/notes/runs", note_path.as_posix())
         n_doc = parse_concept_file("personal", default_bundle_dir(), note_path)
-        self.assertEqual(n_doc.trust_tier, "ai-confirmed")
+        self.assertEqual(n_doc.trust_tier, "verified")
         rc_sq, out_sq, _ = _run_cli("search", "副生成物ピーク", "-p", "cat")
         self.assertEqual(rc_sq, 0)
-        self.assertIn("(stable, ai-confirmed)", out_sq)
+        self.assertIn("(stable, verified)", out_sq)
 
 
 if __name__ == "__main__":

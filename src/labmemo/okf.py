@@ -201,11 +201,7 @@ def compute_trust_tier(generated: dict[str, str], verified: list[dict[str, str]]
         for ev in verified
         if (vat := parse_timestamp(ev.get("at"))) is not None and (gen_at is None or vat >= gen_at)
     ]
-    if not current:
-        return "unverified"
-    if any(str(ev.get("by") or "").strip().startswith("human:") for ev in current):
-        return "human-reviewed"
-    return "ai-confirmed"
+    return "verified" if current else "unverified"
 
 
 def frontmatter_trust_tier(fm: dict[str, Any] | None) -> str:

@@ -164,7 +164,7 @@ class TestV104RuleTrustAndCi(IsolatedTestCase):
         append_rule(bundle, "Keep raw NMR FIDs immutable", project="beta", verified_by="", language="en")
         doc1 = parse_concept_file("up", bundle, cpath)
         self.assertIsNotNone(doc1)
-        self.assertEqual(doc1.trust_tier, "human-reviewed")
+        self.assertEqual(doc1.trust_tier, "verified")
 
         # Add an unverified draft rule, then confirm that same rule via --verified duplicate call
         append_rule(bundle, "Store processed spectra in derived/", project="beta", verified_by="", language="en")
@@ -172,7 +172,7 @@ class TestV104RuleTrustAndCi(IsolatedTestCase):
         self.assertEqual(doc2.trust_tier, "unverified")
         append_rule(bundle, "Store processed spectra in derived/", project="beta", verified_by="alice", language="en")
         doc3 = parse_concept_file("up", bundle, cpath)
-        self.assertEqual(doc3.trust_tier, "human-reviewed")
+        self.assertEqual(doc3.trust_tier, "verified")
         fm3, body3, _ = split_frontmatter(cpath.read_text(encoding="utf-8"))
         self.assertEqual(fm3.get(BULLET_TRUST_KEY), BULLET_TRUST_PER_BULLET)
         self.assertNotIn("[unverified]", body3)
@@ -183,7 +183,7 @@ class TestV104RuleTrustAndCi(IsolatedTestCase):
         append_rule(bundle, "Draft constraint B", project="beta", verified_by="", language="en")
         verify_concept(bundle, str(cpath), verified_by="alice")
         doc4 = parse_concept_file("up", bundle, cpath)
-        self.assertEqual(doc4.trust_tier, "human-reviewed")
+        self.assertEqual(doc4.trust_tier, "verified")
         hook_out = handle_hook("start", {"source": "startup", "cwd": str(work_p), "session_id": "up-1"})
         self.assertNotIn("[unverified]", hook_out)
         self.assertIn("- Draft constraint A (2026-12-28)", hook_out)

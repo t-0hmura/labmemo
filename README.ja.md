@@ -124,7 +124,7 @@ npx skills add t-0hmura/labmemo
 **結果：** 過去の全履歴を読み込まずに該当プロジェクトの決定要約（「298 K の水で統一」、根拠：表 1 収率 92% vs 64%）だけが返り、そのまま回答に活かされます。
 
 ```text
-[Decision] ~/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | 反応溶媒は 298 K の水で統一する (stable, ai-confirmed)
+[Decision] ~/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | 反応溶媒は 298 K の水で統一する (stable, verified)
   反応溶媒はエタノールではなく 298 K の水で統一する。
 ```
 
@@ -191,7 +191,7 @@ x-labmemo-quote: '反応溶媒はエタノールではなく 298 K の水で統�
 - runs/solvent-check/README.md 表 1（収率 92% vs 64%）
 ```
 
-記録の信頼度は `ai-confirmed`（対話や原典照合に基づきエージェントが確認した高確度な記録）、`human-reviewed`（`human:<id>` による人間の直接確認）、`unverified`（過去ログからの一括移行や仮置きの下書き）の 3 段階で区別されます。普段の運用でユーザーが手動で確認コマンドを実行する必要はなく、研究の進行で前提が覆った場合は `--supersedes` で履歴を残して更新します。
+`labmemo` の記憶は AI エージェント向けの記憶基盤であり、人間が CLI コマンドを実行する必要はありません。対話での指示・質問への回答（`--quote`）や実験数値・原典資料（`--evidence` / `--details`）の根拠とともにエージェントが確認した記録は `verified`、過去ログからの一括移行や仮置きの記録は `unverified` として区別され、記録された根拠から後から検証できます。研究の進行で前提が覆った場合は `--supersedes` で履歴を残して更新します。
 
 </details>
 

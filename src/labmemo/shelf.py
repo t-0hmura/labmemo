@@ -322,6 +322,7 @@ def add_shelf_item(
     caveats: str = "",
     citations: str = "",
     external_only: bool = False,
+    no_pages: bool = False,
     verified_by: str = "",
     actor: str = "agent/labmemo",
     language: str = "en",
@@ -343,7 +344,7 @@ def add_shelf_item(
     base_slug = slugify(slug or item_title, fallback=stype.lower(), max_len=48)
     topic_slug = shelf_topic_slug(topic)
     warnings: list[str] = []
-    extracted_text = extract_document_text(src_file, warnings) if src_file else ""
+    extracted_text = "" if no_pages else (extract_document_text(src_file, warnings) if src_file else "")
     eff_lang = detect_bundle_language(bundle_root, fallback=language)
 
     sources: list[dict[str, Any]] = []

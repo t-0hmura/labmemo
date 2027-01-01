@@ -459,6 +459,10 @@ def _cmd_record(args: argparse.Namespace) -> int:
         if pos_quote and opt_quote and pos_quote != opt_quote:
             raise ConfigError("Specify quote either positionally or via --quote, not both.")
         quote = opt_quote or pos_quote
+        if args.verified and not (quote.strip() or (args.evidence or "").strip()):
+            raise ConfigError(
+                "`record decide --verified` requires --quote (user instruction or question answer) or --evidence so the basis can be verified later."
+            )
         title = args.title or args.decision.split("\n", 1)[0][:60]
         description = args.description or _default_description(args.decision)
         depends = normalize_depends(bundle.path, list(args.depends or []), project=proj)
@@ -466,7 +470,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
         if args.supersedes:
             old_path = resolve_target_concept(bundle.path, args.supersedes, project=proj)
             old_uid = f"{bundle.name}:{old_path.resolve().relative_to(bundle.path.resolve()).as_posix()[:-3]}"
-        actor = f"human:{cfg.user}" if args.by == "user" else "agent/labmemo"
+        actor = "agent/labmemo"
         verified_by = actor if args.verified else ""
         eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
         body = format_decision_body(
@@ -507,6 +511,8 @@ def _cmd_record(args: argparse.Namespace) -> int:
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
         quote = args.quote or ""
+        if not (args.reason or "").strip():
+            raise ConfigError("Rejection reason must not be empty.")
         title = args.title or args.proposal[:60]
         eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
         body = format_rejected_body(
@@ -532,6 +538,10 @@ def _cmd_record(args: argparse.Namespace) -> int:
         bundle, proj = _resolve_scope(cfg, args.scope, args.bundle, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
+        if args.verified and not (args.quote or "").strip():
+            raise ConfigError(
+                "`record rule --verified` requires --quote (user instruction or question answer) so the basis can be verified later."
+            )
         out = append_rule(
             bundle.path,
             args.text,
@@ -573,6 +583,11 @@ def _cmd_record(args: argparse.Namespace) -> int:
         bundle, proj = _resolve_scope(cfg, args.scope, args.bundle, cwd=here)
         _ensure_write_allowed(bundle)
         _ensure_project_exists(bundle, proj)
+        note_quote = getattr(args, "quote", "") or ""
+        if getattr(args, "verified", False) and not ((args.details or "").strip() or note_quote.strip()):
+            raise ConfigError(
+                "`record note --verified` requires --details (basis, measurements, or output paths) or --quote so the basis can be verified later."
+            )
         eff_lang = detect_bundle_language(bundle.path, fallback=cfg.language)
         body = format_note_body(args.summary, args.details or "", language=eff_lang)
         out = write_concept(
@@ -585,6 +600,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             topic=args.topic or "",
             slug=getattr(args, "slug", "") or "",
             tags=list(args.tags or []),
+            quote=note_quote,
             verified_by="agent/labmemo" if getattr(args, "verified", False) else "",
             language=eff_lang,
         )
@@ -649,11 +665,14 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
 
 def _resolve_verified_actor(raw_by: str, cfg_user: str) -> str:
+    del cfg_user
     clean = (raw_by or "").strip()
     if not clean or clean == "agent":
         return "agent/labmemo"
     if clean == "user":
-        return f"human:{cfg_user}"
+        raise ConfigError(
+            "Human CLI verification (`--by user`) is not used; `labmemo` records AI verification (`agent/labmemo`) with explicit basis."
+        )
     return clean
 
 
@@ -853,6 +872,10 @@ def _cmd_shelf(args: argparse.Namespace) -> int:
     if sc == "add":
         bundle = cfg.resolve_bundle(args.bundle, cwd=here)
         _ensure_write_allowed(bundle)
+        if args.verified and not (args.file or (args.doi or "").strip()):
+            raise ConfigError(
+                "`shelf add --verified` requires a source file path or --doi so the basis can be verified later."
+            )
         if not (bundle.path / "index.md").is_file():
             init_bundle(bundle.path, language=cfg.language)
         res = add_shelf_item(
@@ -869,6 +892,7 @@ def _cmd_shelf(args: argparse.Namespace) -> int:
             caveats=args.caveats or "",
             citations=args.citations or "",
             external_only=bool(args.external_only),
+            no_pages=bool(getattr(args, "no_pages", False)),
             verified_by="agent/labmemo" if args.verified else "",
             language=cfg.language,
         )
@@ -1165,7 +1189,6 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--supersedes", default="")
     rd.add_argument("--tags", action="append", default=[])
     rd.add_argument("--bundle", default="")
-    rd.add_argument("--by", choices=["agent", "user"], default="agent")
     rd.add_argument("--verified", action="store_true")
     rd.add_argument("--json", action="store_true")
     rd.set_defaults(func=_cmd_record)
@@ -1219,6 +1242,7 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("summary")
     rn.add_argument("--slug", default="", help="ASCII filename slug (recommended for non-ASCII titles)")
     rn.add_argument("--details", default="")
+    rn.add_argument("--quote", default="", help="User instruction or question answer")
     rn.add_argument("--topic", default="")
     rn.add_argument("--tags", action="append", default=[])
     rn.add_argument("--bundle", default="")
@@ -1265,7 +1289,7 @@ def build_parser() -> argparse.ArgumentParser:
     rret.add_argument("--json", action="store_true")
     rret.set_defaults(func=_cmd_record)
 
-    pv = sub.add_parser("verify", help="Append verification metadata (default ai-confirmed; --by user for human-reviewed)")
+    pv = sub.add_parser("verify", help="Mark a concept verified by the agent after checking user dialogue or original sources")
     pv.add_argument("ref")
     pv.add_argument("--by", default="")
     pv.add_argument("--project", "-p", default="")
@@ -1323,6 +1347,11 @@ def build_parser() -> argparse.ArgumentParser:
     sa.add_argument("--slug", default="")
     sa.add_argument("--tags", action="append", default=[])
     sa.add_argument("--external-only", action="store_true")
+    sa.add_argument(
+        "--no-pages",
+        action="store_true",
+        help="Do not save extracted pages.txt in the bundle (keep summary and metadata only)",
+    )
     sa.add_argument("--verified", action="store_true")
     sa.add_argument("--bundle", default="")
     sa.add_argument("--json", action="store_true")
@@ -1337,7 +1366,7 @@ def build_parser() -> argparse.ArgumentParser:
     ss.add_argument("--json", action="store_true")
     ss.set_defaults(func=_cmd_shelf)
 
-    sv = sp_sh.add_parser("verify", help="Append verification metadata to a bookshelf item after reading the original")
+    sv = sp_sh.add_parser("verify", help="Mark a bookshelf item verified after reading the original document")
     sv.add_argument("ref")
     sv.add_argument("--by", default="")
     sv.add_argument("--bundle", default="")

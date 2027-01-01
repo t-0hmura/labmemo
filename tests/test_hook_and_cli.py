@@ -29,7 +29,7 @@ class TestHookAndCli(IsolatedTestCase):
         self.assertEqual(rc, 0)
         rc, _ = _run_cli("project", "add", "catalyst-study", "--dir", str(work_dir), "--purpose", "Reaction FES MD")
         self.assertEqual(rc, 0)
-        rc, _ = _run_cli("record", "rule", "catalyst-study", "MLIP は UMA-S-1.2・fp32 で実行する", "--label", "MLIP 精度", "--verified")
+        rc, _ = _run_cli("record", "rule", "catalyst-study", "MLIP は UMA-S-1.2・fp32 で実行する", "--label", "MLIP 精度", "--quote", "UMA-S-1.2 の fp32 に固定", "--verified")
         self.assertEqual(rc, 0)
         rc, _ = _run_cli(
             "record", "incident", "catalyst-study", "CUDA 衝突", "pip CUDA と衝突",

@@ -393,7 +393,10 @@ class TestV102FixesAndWindows(IsolatedTestCase):
         proj_names = ("proj_one", "proj_two", "proj_three", "proj_four")
         for pname in proj_names:
             self.assertEqual(_run_cli("project", "add", pname, "--purpose", f"Purpose for {pname}")[0], 0)
-            self.assertEqual(_run_cli("record", "rule", pname, f"Invariant rule for {pname}", "--verified")[0], 0)
+            self.assertEqual(
+                _run_cli("record", "rule", pname, f"Invariant rule for {pname}", "--quote", f"Always enforce for {pname}", "--verified")[0],
+                0,
+            )
 
         sid = "cmp-4"
         handle_hook("start", {"cwd": str(parent), "session_id": sid, "source": "startup"})
@@ -559,7 +562,15 @@ class TestV102FixesAndWindows(IsolatedTestCase):
             )
             for r_i in range(6):
                 self.assertEqual(
-                    _run_cli("record", "rule", pname, f"Constraint {r_i} for {pname}: keep raw inputs immutable and checked", "--verified")[0],
+                    _run_cli(
+                        "record",
+                        "rule",
+                        pname,
+                        f"Constraint {r_i} for {pname}: keep raw inputs immutable and checked",
+                        "--quote",
+                        f"Keep raw inputs immutable ({r_i})",
+                        "--verified",
+                    )[0],
                     0,
                 )
             for t_i in range(5):

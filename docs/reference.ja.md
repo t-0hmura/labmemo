@@ -23,16 +23,16 @@
 複数バンドルに同名プロジェクトがある場合は、`--bundle BUNDLE`（プロジェクト名に `/` を使えない `project add` では必須）または `<bundle>/<project>`（`status` 等。例：`chem-lab/catalyst-study`）で指定します。`--bundle` を省略した `common`・`shelf add`・`verify` は、作業ディレクトリのバンドル、なければ既定バンドルを対象にします。`<ref>` は絶対パス・バンドル相対パス・一意なファイル名（拡張子なし）を受け付けます（`<bundle>:<id>` は `show` と `verify` のみ対応）。
 
 ### 記録（Record）
-- `labmemo record decide <project> <decision> [quote] [--quote QUOTE] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--by agent|user] [--verified]`
-  `decisions/<topic>/<slug>.md` を作成し（既定は `--by agent`・`unverified`、対話で確認済みの記録に `--verified` を付けると `ai-confirmed`、`--by user --verified` は `human-reviewed`）、`--depends` をバンドルルートパスへ正規化し、`log.md` と `index.md` を更新します。ユーザー発言の原文は位置引数または `--quote` のいずれでも指定できます。`--supersedes` 指定時は旧ファイルを `status: deprecated`＋`superseded_by` へ非破壊更新し、その決定を前提とする有効な記録を警告します。
+- `labmemo record decide <project> <decision> [quote] [--quote QUOTE] [--topic TOPIC] [--title TITLE] [--slug SLUG] [--description DESC] [--depends REF]... [--evidence TEXT] [--reopen-when TEXT] [--supersedes REF] [--tags TAG]... [--bundle BUNDLE] [--verified]`
+  `decisions/<topic>/<slug>.md` を作成し（既定は `unverified`、`--verified` 指定時は発言・回答引用 `--quote` または根拠 `--evidence` が必須で `verified`）、`--depends` をバンドルルートパスへ正規化し、`log.md` と `index.md` を更新します。ユーザー発言の原文は位置引数または `--quote` のいずれでも指定できます。`--supersedes` 指定時は旧ファイルを `status: deprecated`＋`superseded_by` へ非破壊更新し、その決定を前提とする有効な記録を警告します。
 - `labmemo record reject <project> <proposal> <reason> [--title TITLE] [--slug SLUG] [--quote QUOTE] [--reopen-when TEXT] [--tags TAG]... [--bundle BUNDLE] [--verified]`
   `decisions/rejected/<slug>.md` を作成します。
 - `labmemo record rule <project|common> <text> [--label LABEL] [--quote QUOTE] [--topic TOPIC] [--bundle BUNDLE] [--verified]`
-  `projects/<project>/rules/constraints.md`（共通はルート `rules/<topic>.md`）へ常に守る制約を 1 行追記します。確認状態は箇条書き（行）単位で保持され、未確認の行のみ `[unverified]` が付きます（`labmemo verify` を実行するとファイル内の全行が確認済みになります）。
+  `projects/<project>/rules/constraints.md`（共通はルート `rules/<topic>.md`）へ常に守る制約を 1 行追記します（`--verified` 指定時は `--quote` 必須）。確認状態は箇条書き（行）単位で保持され、未確認の行のみ `[unverified]` が付きます（`labmemo verify` を実行するとファイル内の全行が確認済みになります）。
 - `labmemo record incident <project|common> <title> <what> [--slug SLUG] [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
   パスやエラー文字列で警告する再発防止規則付きの失敗記録 `incidents/<slug>.md` を作成します。
-- `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE] [--verified]`
-  `common` 指定時は横断ノウハウのノートをルート `notes/`（`--topic` 指定時は `notes/<topic>/`）に、プロジェクト指定時は研究計画・試行のまとめ・分析結果のまとめ・手順ノートを `projects/<project>/notes/`（`--topic` 指定時は `projects/<project>/notes/<topic>/`）に作成します。
+- `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--quote QUOTE] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE] [--verified]`
+  `common` 指定時は横断ノウハウのノートをルート `notes/`（`--topic` 指定時は `notes/<topic>/`）に、プロジェクト指定時は研究計画・試行のまとめ・分析結果のまとめ・手順ノートを `projects/<project>/notes/`（`--topic` 指定時は `projects/<project>/notes/<topic>/`）に作成します（`--verified` 指定時は `--details` または `--quote` 必須）。
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   `log.md` に最新順で 1 行追記します。
 - `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--slug SLUG] [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
@@ -42,7 +42,7 @@
 - `labmemo record retract <project|common> <ref> <reason> [--bundle BUNDLE]`
   ファイルを消さずに `status: deprecated` と撤回理由（`x-labmemo-retracted-reason`）を付与します。
 - `labmemo verify <ref> [--by NAME] [--project P] [--bundle B]`
-  対話または原典で確認された概念ファイルの `verified` リストへ確認エントリ（既定 `by: agent/labmemo` → `ai-confirmed`、`--by user` 指定時は設定済みの `human:<user>`・`--by NAME` 指定時は `human:<NAME>` → `human-reviewed`）を追記します。
+  対話または原典で確認された概念ファイルの `verified` リストへ確認エントリ（既定 `by: agent/labmemo`）を追記し、`trust_tier` を `verified` に更新します。
 
 ### 想起（Recall・Pull 主体）
 - `labmemo map` — 登録バンドル・プロジェクト・件数（未解決衝突がある場合はその件数も）・作業ディレクトリ対応を一覧表示。
@@ -52,10 +52,10 @@
 - `labmemo for-path <path> [--error TEXT] [--project P] [--bundle B]` — 指定パスまたはエラー文字列に一致する有効な再発防止規則を表示。
 
 ### 本棚（Bookshelf）
-- `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--verified] [--bundle B]`
-  `bookshelf/<topic>/<slug>.md` を作成し、`.pptx`・`.docx`・`.xlsx`・`.html`・`.htm`・`.md`・`.txt`・`.pdf`（任意 `pypdf`）から本文を抽出できた場合は `bookshelf/<topic>/<slug>/pages.txt` に保存します（論文中の例示文字列への誤検知を避けるため秘密情報検査はメタデータと要約のみ対象）。原本は既定でバンドルへコピーします（共有 Git バンドルで論文 PDF や機密・大容量資料をコピーしない場合は `--external-only` を指定し、絶対パスの `file://` URI を記録）。既定の `--type` は `paper`（標準区分は `paper`・`thesis`・`slides`・`poster`・`document`・`form`、32 文字以内の任意の小文字区分名も利用可能）。
+- `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--no-pages] [--verified] [--bundle B]`
+  `bookshelf/<topic>/<slug>.md` を作成し、`.pptx`・`.docx`・`.xlsx`・`.html`・`.htm`・`.md`・`.txt`・`.pdf`（任意 `pypdf`）から本文を抽出できた場合は `bookshelf/<topic>/<slug>/pages.txt` に保存してページ単位で全文索引化します（`--no-pages` 指定時は `pages.txt` を保存せず要約とメタデータのみ記録。`--verified` 指定時は `file` または `--doi` が必須。論文中の例示文字列への誤検知を避けるため秘密情報検査はメタデータと要約のみ対象）。原本は既定でバンドルへコピーします（共有 Git バンドルで論文 PDF や機密・大容量資料をコピーしない場合は `--external-only`、抽出本文も共有 Git に入れない場合は `--external-only --no-pages` を指定）。既定の `--type` は `paper`（標準区分は `paper`・`thesis`・`slides`・`poster`・`document`・`form`、32 文字以内の任意の小文字区分名も利用可能）。
 - `labmemo shelf search <query> [--topic TOPIC] [--type T]... [--bundle B] [--limit N]` — 本棚の要約とページ番号付き抽出本文を検索。
-- `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — 原本確認後に本棚項目の `verified` リストへ確認記録（既定 `by: agent/labmemo` → `ai-confirmed`）を追記。
+- `labmemo shelf verify <ref> [--by NAME] [--bundle B]` — 原本確認後に本棚項目の `verified` リストへ確認記録（既定 `by: agent/labmemo`）を追記。
 
 ### 検査・hook
 - `labmemo check [--bundle B] [--project P] [--quiet-warnings] [--reindex] [--tidy [--apply]] [--max-topic-files N]` — OKF v0.3 準拠・ルート `okf_version`・相対リンクと `sources`・`deprecated` になった前提への依存・20 件超の `decisions/` フォルダ・10,000 字超の `projects/<name>/index.md`（8,000 字以内に整理するよう警告）を検査し、SQLite キャッシュを更新します。終了コード 1 になるのは ERROR があるときのみ（警告・廃止済み前提・未解決衝突のみでは 0）。`--project`（`-p`）で単一プロジェクトのみを検査・`--reindex`・`--tidy` でき、`--quiet-warnings`（`-q`）で個別 `WARN:` 行を抑止して要約件数だけ表示します。`--reindex` 時は書き込み可能バンドルの `index.md` 一覧・件数を再生成したうえで SQLite キャッシュを再構築します。`--tidy` で前月以前の `log.md` を `log/YYYY-MM.md` へ退避します（既定は事前表示、`--apply` で実行）。

@@ -42,8 +42,28 @@ from .text import (
     units,
 )
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 _PAGE_MARKER_RE = re.compile(r"(?:\[page (\d+)\]|\[slide (\d+)(?:\s+notes)?\]|=== page (\d+) ===)", re.I)
+
+
+def _split_asset_pages(content: str) -> list[tuple[int, str]]:
+    """Split extracted pages.txt into (page_no, text) chunks when page/slide markers exist."""
+    if not content:
+        return []
+    matches = list(_PAGE_MARKER_RE.finditer(content))
+    if not matches:
+        return []
+    by_page: dict[int, list[str]] = {}
+    prefix = content[: matches[0].start()].strip()
+    for idx, m in enumerate(matches):
+        pno = int(m.group(1) or m.group(2) or m.group(3))
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(content)
+        chunk = content[m.start() : end].strip()
+        if idx == 0 and prefix:
+            chunk = f"{prefix}\n{chunk}"
+        if chunk:
+            by_page.setdefault(pno, []).append(chunk)
+    return [(pno, "\n".join(parts)) for pno, parts in by_page.items()]
 
 
 def _find_page_at(content: str, query: str) -> int | None:
@@ -87,7 +107,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS concepts_fts USING fts5(
 );
 CREATE TABLE IF NOT EXISTS assets (
     uid TEXT PRIMARY KEY, bundle TEXT NOT NULL, concept_uid TEXT NOT NULL, rel_path TEXT NOT NULL,
-    abs_path TEXT NOT NULL, content TEXT NOT NULL, mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL
+    abs_path TEXT NOT NULL, page_no INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL, mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(uid UNINDEXED, tokens, tokenize='unicode61');
 CREATE TABLE IF NOT EXISTS log_entries (
@@ -103,6 +123,7 @@ CREATE TABLE IF NOT EXISTS path_rules (
     pattern TEXT NOT NULL, rule TEXT NOT NULL, error_substr TEXT NOT NULL, title TEXT NOT NULL, abs_path TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_concepts_proj ON concepts(bundle, project, type, status);
+CREATE INDEX IF NOT EXISTS idx_assets_file ON assets(bundle, rel_path);
 CREATE INDEX IF NOT EXISTS idx_logs_file ON log_entries(bundle, rel_path);
 CREATE INDEX IF NOT EXISTS idx_path_rules_uid ON path_rules(concept_uid);
 """
@@ -350,11 +371,12 @@ class MemoIndex:
                 self.conn.execute("DELETE FROM edges WHERE src_uid=?", (uid,))
                 self.conn.execute("DELETE FROM path_rules WHERE concept_uid=?", (uid,))
         else:
-            uid = f"{bname}:asset:{rel}"
-            row = self.conn.execute("SELECT rowid FROM assets WHERE uid=?", (uid,)).fetchone()
-            if row is not None:
-                self.conn.execute("DELETE FROM assets_fts WHERE rowid=?", (row[0],))
-                self.conn.execute("DELETE FROM assets WHERE rowid=?", (row[0],))
+            asset_rids = self.conn.execute(
+                "SELECT rowid FROM assets WHERE bundle=? AND rel_path=?", (bname, rel)
+            ).fetchall()
+            if asset_rids:
+                self.conn.executemany("DELETE FROM assets_fts WHERE rowid=?", [(r[0],) for r in asset_rids])
+                self.conn.execute("DELETE FROM assets WHERE bundle=? AND rel_path=?", (bname, rel))
         self.conn.execute("DELETE FROM files WHERE bundle=? AND rel_path=?", (bname, rel))
 
     def _upsert_log(
@@ -454,14 +476,25 @@ class MemoIndex:
             if parent_concept.is_file()
             else f"{bundle.name}:{path.parent.relative_to(bundle.path).as_posix()}"
         )
-        cur = self.conn.execute(
-            "INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)",
-            (uid, bundle.name, concept_uid, rel, str(path), content, mtime_ns, size),
-        )
-        self.conn.execute(
-            "INSERT INTO assets_fts(rowid, uid, tokens) VALUES(?,?,?)",
-            (cur.lastrowid, uid, fts_tokens(content)),
-        )
+        pages = _split_asset_pages(content)
+        rows_to_insert: list[tuple[str, int, str]] = []
+        if len(pages) > 1:
+            for pno, ptxt in pages:
+                rows_to_insert.append((f"{uid}#p{pno}", pno, ptxt))
+            rows_to_insert.append((uid, 0, content))
+        elif len(pages) == 1:
+            rows_to_insert.append((uid, pages[0][0], content))
+        else:
+            rows_to_insert.append((uid, 0, content))
+        for row_uid, pno, rcontent in rows_to_insert:
+            cur = self.conn.execute(
+                "INSERT INTO assets VALUES(?,?,?,?,?,?,?,?,?)",
+                (row_uid, bundle.name, concept_uid, rel, str(path), pno, rcontent, mtime_ns, size),
+            )
+            self.conn.execute(
+                "INSERT INTO assets_fts(rowid, uid, tokens) VALUES(?,?,?)",
+                (cur.lastrowid, row_uid, fts_tokens(rcontent)),
+            )
 
     def _normalize_ref(self, bundle: BundleConfig, src_file: Path, raw: str) -> str:
         s = raw.strip()
@@ -611,14 +644,18 @@ class MemoIndex:
                     ap.extend(low)
                 asql = (
                     f"SELECT a.*, c.title AS c_title, c.type AS c_type, c.abs_path AS c_abs, "
-                    f"c.status AS c_status, c.trust_tier AS c_trust, bm25(assets_fts) AS score "
+                    f"c.status AS c_status, c.trust_tier AS c_trust, bm25(assets_fts, 0.0, 1.0) AS score "
                     f"FROM assets_fts JOIN assets a ON a.uid = assets_fts.uid "
                     f"LEFT JOIN concepts c ON c.uid = a.concept_uid WHERE assets_fts MATCH ? AND {' AND '.join(aw)} "
-                    f"ORDER BY score ASC LIMIT ?"
+                    f"ORDER BY score ASC, CASE WHEN a.page_no > 0 THEN 0 ELSE 1 END ASC LIMIT ?"
                 )
-                for ar in self.conn.execute(asql, [*ap, limit]).fetchall():
+                for ar in self.conn.execute(asql, [*ap, limit * 4]).fetchall():
                     cuid = ar["concept_uid"]
-                    page = _find_page_at(ar["content"], query)
+                    page = (
+                        int(ar["page_no"])
+                        if ar["page_no"] and int(ar["page_no"]) > 0
+                        else _find_page_at(ar["content"], query)
+                    )
                     snip = snippet(ar["content"], query)
                     if cuid in by_uid:
                         if page and not by_uid[cuid].get("page"):
@@ -649,7 +686,7 @@ class MemoIndex:
                     lw.append("l.project = ?")
                     lp.append(project)
                 lsql = (
-                    f"SELECT l.*, bm25(log_entries_fts) AS score FROM log_entries_fts "
+                    f"SELECT l.*, bm25(log_entries_fts, 0.0, 1.0) AS score FROM log_entries_fts "
                     f"JOIN log_entries l ON l.uid = log_entries_fts.uid WHERE log_entries_fts MATCH ? AND {' AND '.join(lw)} "
                     f"ORDER BY score ASC, l.date_str DESC LIMIT ?"
                 )

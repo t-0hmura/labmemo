@@ -115,7 +115,7 @@ def shelf_topic_slug(topic: str) -> str:
     return "/".join(segs[:3]) if segs else "general"
 
 
-def units(text: str, *, include_unigrams: bool = True) -> list[str]:
+def units(text: str, *, include_unigrams: bool = True, deduplicate: bool = True) -> list[str]:
     norm = fold_accents(normalize(text))
     if not norm:
         return []
@@ -156,11 +156,11 @@ def units(text: str, *, include_unigrams: bool = True) -> list[str]:
         run = m.group(0)
         for i in range(len(run) - 1):
             out.append(run[i : i + 2])
-    return list(dict.fromkeys(out))
+    return list(dict.fromkeys(out)) if deduplicate else out
 
 
 def fts_tokens(text: str) -> str:
-    return " ".join(units(text, include_unigrams=True))
+    return " ".join(units(text, include_unigrams=True, deduplicate=False))
 
 
 def fts_query(query: str, *, require_all: bool = False) -> str:

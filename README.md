@@ -124,7 +124,7 @@ Once installed, work in plain language. **You do not need to memorize or run CLI
 **Result:** Without loading full chat histories, the agent retrieves a concise summary of the matching decision (water at 298 K rather than ethanol; Table 1: yield 92% vs. 64%) and uses it directly in the response.
 
 ```text
-[Decision] ~/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | Use water at 298 K as the reaction solvent (stable, ai-confirmed)
+[Decision] ~/.labmemo/projects/catalyst-study/decisions/conditions/water-298k.md | Use water at 298 K as the reaction solvent (stable, verified)
   Standardize on water at 298 K rather than ethanol as the reaction solvent.
 ```
 
@@ -191,7 +191,7 @@ Standardize on water at 298 K rather than ethanol as the reaction solvent.
 - runs/solvent-check/README.md Table 1 (yield 92% vs. 64%)
 ```
 
-Records display one of three advisory trust tiers (`ai-confirmed` for high-confidence records confirmed by the agent in user dialogue or against original source documents, `human-reviewed` when directly confirmed under `human:<id>`, or `unverified` for bulk imports and provisional drafts) without requiring manual verification commands. When research premises later change, records are updated non-destructively via `--supersedes`.
+Because `labmemo` is a memory store for AI agents, users never need to run `labmemo` CLI commands themselves. Records confirmed by the agent with an explicit basis (such as the user's instruction or answer to an agent question in `--quote`, experimental metrics in `--evidence` or `--details`, or an original source document) are marked `verified` so they can be audited later, whereas bulk imports and provisional drafts stay `unverified`. When research premises later change, records are updated non-destructively via `--supersedes`.
 
 </details>
 
