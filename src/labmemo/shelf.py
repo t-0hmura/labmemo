@@ -20,7 +20,7 @@ NO_PYPDF = "no text extracted, `pypdf` is not installed"
 
 
 def normalize_shelf_type(raw: str) -> str:
-    cleaned = re.sub(r"[\s/]+", "-", (raw or "paper").strip().lower()).strip("-")
+    cleaned = re.sub(r"[\s/]+", "-", (raw or "document").strip().lower()).strip("-")
     if not cleaned or not CUSTOM_SHELF_RE.match(cleaned):
         raise ConfigError(f"Invalid bookshelf type {raw!r}: use lowercase letters, digits, '-' or '_'")
     return cleaned.capitalize() if cleaned in SHELF_TYPES else cleaned
@@ -313,7 +313,7 @@ def add_shelf_item(
     topic: str,
     title: str = "",
     summary: str = "",
-    shelf_type: str = "paper",
+    shelf_type: str = "document",
     file_path: str | Path | None = None,
     doi: str = "",
     slug: str = "",

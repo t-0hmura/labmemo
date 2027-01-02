@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "labmemo"
 version = "1.0.7"
-description = "Shared memory for AI agents across research projects"
+description = "Shared cross-project memory for AI agents across research, development, business, administrative, and operational workflows"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

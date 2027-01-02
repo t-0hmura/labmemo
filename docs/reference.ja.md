@@ -32,7 +32,7 @@
 - `labmemo record incident <project|common> <title> <what> [--slug SLUG] [--cause TEXT] [--resolution TEXT] [--on PATTERN]... [--rule TEXT] [--error SUBSTR] [--tags TAG]... [--bundle BUNDLE]`
   パスやエラー文字列で警告する再発防止規則付きの失敗記録 `incidents/<slug>.md` を作成します。
 - `labmemo record note <project|common> <title> <summary> [--slug SLUG] [--details TEXT] [--quote QUOTE] [--topic TOPIC] [--tags TAG]... [--bundle BUNDLE] [--verified]`
-  `common` 指定時は横断ノウハウのノートをルート `notes/`（`--topic` 指定時は `notes/<topic>/`）に、プロジェクト指定時は研究計画・試行のまとめ・分析結果のまとめ・手順ノートを `projects/<project>/notes/`（`--topic` 指定時は `projects/<project>/notes/<topic>/`）に作成します（`--verified` 指定時は `--details` または `--quote` 必須）。
+  `common` 指定時は横断ノウハウのノートをルート `notes/`（`--topic` 指定時は `notes/<topic>/`）に、プロジェクト指定時は計画・手順・作業や試行のまとめ・分析結果のまとめを `projects/<project>/notes/`（`--topic` 指定時は `projects/<project>/notes/<topic>/`）に作成します（`--verified` 指定時は `--details` または `--quote` 必須）。
 - `labmemo record log <project|common> <kind> <summary> [--date YYYY-MM-DD] [--bundle BUNDLE]`
   `log.md` に最新順で 1 行追記します。
 - `labmemo record conflict <project|common> <title> <summary> --ours TEXT --theirs TEXT [--slug SLUG] [--target PATH] [--tags TAG]... [--bundle BUNDLE]`
@@ -53,7 +53,7 @@
 
 ### 本棚（Bookshelf）
 - `labmemo shelf add [file] [--doi DOI] --topic TOPIC [--type TYPE] [--title TITLE] [--summary TEXT] [--relevance TEXT] [--caveats TEXT] [--citations TEXT] [--slug SLUG] [--tags TAG]... [--external-only] [--no-pages] [--verified] [--bundle B]`
-  `bookshelf/<topic>/<slug>.md` を作成し、`.pptx`・`.docx`・`.xlsx`・`.html`・`.htm`・`.md`・`.txt`・`.pdf`（任意 `pypdf`）から本文を抽出できた場合は `bookshelf/<topic>/<slug>/pages.txt` に保存してページ単位で全文索引化します（`--no-pages` 指定時は `pages.txt` を保存せず要約とメタデータのみ記録。`--verified` 指定時は `file` または `--doi` が必須。論文中の例示文字列への誤検知を避けるため秘密情報検査はメタデータと要約のみ対象）。原本は既定でバンドルへコピーします（共有 Git バンドルで論文 PDF や機密・大容量資料をコピーしない場合は `--external-only`、抽出本文も共有 Git に入れない場合は `--external-only --no-pages` を指定）。既定の `--type` は `paper`（標準区分は `paper`・`thesis`・`slides`・`poster`・`document`・`form`、32 文字以内の任意の小文字区分名も利用可能）。
+  `bookshelf/<topic>/<slug>.md` を作成し、`.pptx`・`.docx`・`.xlsx`・`.html`・`.htm`・`.md`・`.txt`・`.pdf`（任意 `pypdf`）から本文を抽出できた場合は `bookshelf/<topic>/<slug>/pages.txt` に保存してページ単位で全文索引化します（`--no-pages` 指定時は `pages.txt` を保存せず要約とメタデータのみ記録。`--verified` 指定時は `file` または `--doi` が必須。論文中の例示文字列への誤検知を避けるため秘密情報検査はメタデータと要約のみ対象）。原本は既定でバンドルへコピーします（共有 Git バンドルで論文 PDF や機密・大容量資料をコピーしない場合は `--external-only`、抽出本文も共有 Git に入れない場合は `--external-only --no-pages` を指定）。既定の `--type` は `document`（標準区分は `document`・`form`・`slides`・`paper`・`thesis`・`poster`、32 文字以内の任意の小文字区分名も利用可能）。
 - `labmemo shelf search <query> [--topic TOPIC] [--type T]... [--bundle B] [--limit N]` — 本棚の要約とページ番号付き抽出本文を検索。
 - `labmemo shelf verify <ref> [--doi DOI] [--bundle B]` — 原本確認後に本棚項目の `verified` リストへ確認記録（`by: agent/labmemo`）を追記（`resource`・`sources`/DOI・`pages.txt` のいずれかが記録済みであるか、`--doi DOI` の指定が必須）。
 

@@ -665,7 +665,7 @@ class MemoIndex:
                         break
                     item = {
                         "uid": cuid, "bundle": ar["bundle"], "project": "",
-                        "rel_path": ar["rel_path"], "type": ar["c_type"] or "Paper",
+                        "rel_path": ar["rel_path"], "type": ar["c_type"] or "Document",
                         "title": ar["c_title"] or Path(ar["rel_path"]).parent.name,
                         "description": "", "abs_path": ar["c_abs"] or ar["abs_path"],
                         "asset_path": ar["abs_path"], "status": ar["c_status"] or "stable",

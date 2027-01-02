@@ -62,15 +62,15 @@ def check_versions_and_docs(errors: list[str]) -> str:
     pyproj = tomllib.loads(_read(REPO_ROOT, "pyproject.toml"))
     ver = pyproj["project"]["version"]
     desc = pyproj["project"]["description"]
-    if desc != "Shared memory for AI agents across research projects":
+    if desc != "Shared cross-project memory for AI agents across research, development, business, administrative, and operational workflows":
         errors.append(f"pyproject.toml description changed unexpectedly: {desc!r}")
 
     import labmemo
     from labmemo.cli import CLI_DESCRIPTION
 
     expected_plugin_desc = (
-        "Lets the AI agents of a research team record and recall a shared memory of "
-        "decisions, rules, know-how and documents across projects."
+        "Lets the AI agents of an individual or team record and recall a shared memory of "
+        "decisions, rules, know-how, and documents across research, development, business, administrative, and operational projects."
     )
     if labmemo.__version__ != ver:
         errors.append(f"__version__ ({labmemo.__version__}) != pyproject.toml ({ver})")

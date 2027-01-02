@@ -62,8 +62,8 @@ from .shelf import add_shelf_item
 from .setup import run_setup
 
 CLI_DESCRIPTION = (
-    "Lets the AI agents of a research team record and recall a shared memory of "
-    "decisions, rules, know-how and documents across projects."
+    "Lets the AI agents of an individual or team record and recall a shared memory of "
+    "decisions, rules, know-how, and documents across research, development, business, administrative, and operational projects."
 )
 _LINE_REF_RE = re.compile(r"^(.+):(\d+)$")
 
@@ -1193,7 +1193,7 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument(
         "--evidence",
         default="",
-        help="Auditable basis such as measurements, paper/DOI, raw output path, or prior decision (prefer primary sources; satisfies --verified)",
+        help="Auditable basis such as measurements, document/paper/DOI, raw output path, or prior decision (prefer primary sources; satisfies --verified)",
     )
     rd.add_argument("--reopen-when", default="")
     rd.add_argument("--supersedes", default="")
@@ -1253,7 +1253,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     rn = sp_rec.add_parser(
         "note",
-        help="Record a research plan, experimental trial/analysis summary, protocol, or know-how note in notes/",
+        help="Record a plan, procedure, work/trial/analysis summary, or know-how note in notes/",
     )
     rn.add_argument("scope", help="Project name or `common`")
     rn.add_argument("title")
@@ -1278,7 +1278,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     rl = sp_rec.add_parser("log", help="Append a one-line entry to log.md")
     rl.add_argument("scope", help="Project name or `common`")
-    rl.add_argument("kind", help="Entry kind (Done, Decision, Release, Experiment, Incident, Note)")
+    rl.add_argument("kind", help="Entry kind (Done, Decision, Release, Run, Experiment, Incident, Note)")
     rl.add_argument("summary")
     rl.add_argument("--date", default=None)
     rl.add_argument("--bundle", default="")
@@ -1324,7 +1324,7 @@ def build_parser() -> argparse.ArgumentParser:
     pv.add_argument(
         "--evidence",
         default="",
-        help="Primary-source basis (measurements, raw output/log path, or paper/DOI) to record when verifying",
+        help="Primary-source basis (measurements, raw output/log path, or document/paper/DOI) to record when verifying",
     )
     pv.add_argument("--project", "-p", default="")
     pv.add_argument("--bundle", "-b", default="")
@@ -1346,7 +1346,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Local SQLite FTS5 lexical search (words + CJK bigrams, TF-weighted BM25, exact IDs/DOIs) across bundles, bookshelf pages, and logs",
         epilog=(
             "Design note: Search is intentionally local lexical FTS5 rather than an external vector DB, "
-            "preserving offline zero-API operation and exact scientific identifiers/DOIs while the calling "
+            "preserving offline zero-API operation and exact identifiers/codes/DOIs while the calling "
             "LLM agent expands synonyms or bilingual terms in queries when needed."
         ),
     )
@@ -1376,11 +1376,15 @@ def build_parser() -> argparse.ArgumentParser:
     # 4. shelf
     p_sh = sub.add_parser("shelf", help="Manage the Markdown bookshelf and extracted document text")
     sp_sh = p_sh.add_subparsers(dest="shelf_cmd", required=True)
-    sa = sp_sh.add_parser("add", help="Add a paper/slides/docx/xlsx/html/pdf/md to bookshelf/")
+    sa = sp_sh.add_parser("add", help="Add a document/form/slides/docx/xlsx/html/pdf/md/paper to bookshelf/ (default --type: document)")
     sa.add_argument("file", nargs="?", default=None)
     sa.add_argument("--doi", default="")
     sa.add_argument("--topic", required=True)
-    sa.add_argument("--type", default="paper")
+    sa.add_argument(
+        "--type",
+        default="document",
+        help="Bookshelf item type (default: document; built-ins: document, form, slides, paper, thesis, poster, or custom lowercase slug)",
+    )
     sa.add_argument("--title", default="")
     sa.add_argument("--summary", default="")
     sa.add_argument("--relevance", default="")

@@ -8,7 +8,7 @@
 
 > `https://github.com/t-0hmura/labmemo` を `docs/guide.ja.md` に沿って導入して。`labmemo setup` で `~/.labmemo/` の初期化、`SKILL.md` の配置、軽量 hook の設定、およびグローバル指示ファイル（`CLAUDE.md` / `AGENTS.md`）へのルール追記を実行し、現在のプロジェクトを登録して。
 
-すでに進めている研究テーマの過去資料（変更履歴・コメント付きの DOCX・PPTX や論文・議事録）と、Claude・Codex・Gemini のセッションログも同時に並列移行する場合は、次の指示を使います。
+すでに進めているプロジェクトの過去資料（マニュアル・帳票・変更履歴やコメント付きの DOCX・PPTX・議事録・論文など）と、Claude・Codex・Gemini のセッションログも同時に並列移行する場合は、次の指示を使います。
 
 > `https://github.com/t-0hmura/labmemo` を使用したエージェントの運用を開始したい。このクライアント向けに `labmemo` を導入したうえで、`<資料フォルダや DOCX・PPTX のパス>` などの資料と、Claude・Codex・Gemini のセッションログを並列に分析して `labmemo` に移行しておいて。
 
@@ -80,7 +80,7 @@ Windows（PowerShell）で手動配置する場合は、`labmemo setup` を使�
 
 リポジトリ同梱の POSIX 向けプラグイン起動スクリプト（`bin/labmemo`）を使う場合、`PATH` 上の `python3`・`python3.11`〜`python3.15` のいずれも 3.11 以上かつ `PyYAML` 導入済みでないときは、環境変数 `LABMEMO_PYTHON` に実行環境を指定します。Windows では `pip install "labmemo[pdf]"` で導入し、`labmemo` コマンドを直接呼び出します。
 
-手動でスキルだけを配置した場合は、続けて `CLAUDE.md` / `AGENTS.md` に「方針・条件の選択前や過去の決定・文献の確認前に `labmemo` スキルで検索し、対話で決まった方針や制約はその場で `labmemo record` する」旨を 1〜2 行追記し、[第 5 節（最小限の hook 設定）](#5-最小限の-hook-設定) に従って軽量 hook を設定します（`labmemo setup` を使った場合はどちらも自動で設定済みです）。
+手動でスキルだけを配置した場合は、続けて `CLAUDE.md` / `AGENTS.md` に「方針・条件の選択前や過去の決定・資料の確認前に `labmemo` スキルで検索し、対話で決まった方針や制約はその場で `labmemo record` する」旨を 1〜2 行追記し、[第 5 節（最小限の hook 設定）](#5-最小限の-hook-設定) に従って軽量 hook を設定します（`labmemo setup` を使った場合はどちらも自動で設定済みです）。
 
 ### 標準メモリ・指示ファイル全文読み込みとの比較
 
@@ -100,11 +100,11 @@ Windows（PowerShell）で手動配置する場合は、`labmemo setup` を使�
 - AI エージェント向け記憶としての `verified` / `unverified` と例外介入型のチーム運用：`labmemo` は AI エージェントが記録・想起する記憶基盤であり、研究進行に伴って数百件の記録が蓄積される現場では、人間が手動でコマンドを打ったり全記録・全 PR を目視確認したりする運用は現実的ではありません。そのため `verified` は人間による全件承認印ではなく、「AI が後から検証可能な根拠（`--quote`・`--evidence`・`--details`・原本ファイルや `--doi`）を添えて記録した状態」を一括移行（`migrate`）や原本未読の仮置き（`unverified`）と区別する状態として設計しています（`record --verified` と `labmemo verify` / `shelf verify` の両方で根拠の存在を強制し、CLI に名義指定 `--by` は設けていません）。根拠には過去の決定を引用しても構いませんが、可能な限り一次資料（ユーザーの発言・回答、論文・DOI、生の計算・実験出力やログ、コード）を優先して残すことで別セッションからも原典へ遡って検証でき、人間はチーム内で相反する方針が出たとき（`conflicts/` の自動通知）や節目の並列 LLM 矛盾監査で矛盾が見つかった例外時のみ判断します。
 - `--external-only` で `pages.txt` を残す既定動作と `--no-pages` の使い分け：`--external-only` は大容量・著作権付きの原本バイナリ（PDF・PPTX など）のコピーを省きつつ、既定では抽出テキスト `pages.txt` をバンドルに残します。これは研究室内などの非公開共有リポジトリで、各メンバーの環境に原本バイナリや PDF 抽出ライブラリが無くても `labmemo check --reindex` だけでページ番号（`#p14`）つきの全文検索を共有できるようにするためです。一方、購読論文の全文や機密資料の本文（論文中の例示文字列への誤検知を避けるため秘密情報検査の対象外）を共有 Git に入れない運用では、`--external-only --no-pages` を指定して 4 節の要約とメタデータのみを保存します。
 - 外部ベクトル DB を使わないローカル語彙検索（SQLite FTS5）：検索には外部 API キーや埋め込みモデルのダウンロードが不要な Python 標準 `sqlite3` の FTS5（英単語＋日本語 2 文字分割、単語出現頻度 TF の保持、本棚 `pages.txt` のページ単位索引）を採用しています。ベクトル検索で曖昧になりやすい変異体名・パラメータ名・コミットハッシュ・DOI などの識別子を正確に一致させつつ、検索を呼び出す主体が LLM エージェントであるため日英や同義語の展開（例：`labmemo search "溶媒 solvent"`）はクエリ側で柔軟に補えます。
-- 分野を問わない試行ノート（`notes/`）と履歴管理つきの決定（`decisions/`）：実験系・計算系・機械学習で項目が異なる試行条件や分析のまとめは柔軟な Markdown の `projects/<name>/notes/`（`--topic runs`、生データは作業フォルダに置いてパスを参照）に記録し、確定した方針は `decisions/`（変更時は `--supersedes` で旧版を `deprecated` 化して既定の検索結果から除外）、不採用案は再検討条件（`--reopen-when`）つきで `decisions/rejected/` に分けることで、単純な `grep` で古い方針と現行方針が混ざる問題を防いでいます。
+- 分野・職種を問わない作業ノート（`notes/`）と履歴管理つきの決定（`decisions/`）：研究・開発・実務・事務・運用で項目が異なる計画・手順・作業や試行のまとめは柔軟な Markdown の `projects/<name>/notes/`（`--topic runs` 等、元ファイルは作業フォルダに置いてパスを参照）に記録し、確定した方針は `decisions/`（変更時は `--supersedes` で旧版を `deprecated` 化して既定の検索結果から除外）、不採用案は再検討条件（`--reopen-when`）つきで `decisions/rejected/` に分けることで、単純な `grep` で古い方針と現行方針が混ざる問題を防いでいます。また、`SKILL.md` と `labmemo setup` の追記ルールは職種中立の表現とし、`shelf add` の既定 `--type` も `document` にしているため、研究以外の実務・事務・運用でもエージェントがユーザーの業務分野に合わせた自然な呼称で動作します。
 
 ## 2. チーム共有とアクセス範囲
 
-研究室や少人数の研究チームでは、共有 Git リポジトリや共有ディレクトリに OKF v0.3 バンドルを置いて共有します。
+研究・開発・実務・事務・運用の少人数チームでは、共有 Git リポジトリや共有ディレクトリに OKF v0.3 バンドルを置いて共有します。
 
 ```bash
 # 管理者：共有 Git リポジトリ内にバンドルを作成してプロジェクトを登録
@@ -176,20 +176,20 @@ OKF v0.3 では決定・失敗記録・ノート・本棚要約が 1 件 1 フ�
         ├── decisions/<topic>/  # 決定（置換済みは deprecated）と却下（rejected/）
         ├── incidents/          # パスまたはエラー一致で 1 行警告する失敗記録
         ├── conflicts/          # プロジェクト内の意味的衝突（発生時のみ作成）
-        └── notes/              # 研究計画・試行のまとめ（条件と結果）・分析結果のまとめ・手順書（--topic で整理可）
+        └── notes/              # 計画・手順書・作業や試行のまとめ・分析結果のまとめ（--topic で整理可）
 ```
 
 ### 記録漏れとコンテキスト汚染の両方を防ぐ運用
 
 - `decisions/` は Pull 専用：決定本文は hook で自動注入されないため、迷ったら `decisions/` に記録します。複数案からの選択・手法やパラメータの固定・ユーザーの方針指定は必ず記録し、既存決定を置き換えるときは消さずに `--supersedes` で `status: deprecated`＋`superseded_by` を付けます（依存する有効レコードがある場合は自動で警告します）。1 話題が 20 件を超えたらサブフォルダへ分割します（`labmemo check` が通知します）。
-- 研究計画・試行内容・分析結果のまとめと生データの役割分担：大容量の生データ・計算出力・スクリプトは各プロジェクトの作業フォルダに保存し、研究計画・試行した条件と結果・分析結果のまとめは `labmemo` に記録して作業フォルダのパスを参照します。全体の計画と現状は `projects/<name>/index.md`、個々の研究計画や試行・分析のまとめ・手順は `projects/<name>/notes/`（`labmemo record note <project> "<題名>" "<要約>" --details "<条件・結果・考察・出力先>" --topic runs` 等）、試行から確定した方針は数値根拠（`--evidence`）を添えて `decisions/`、不採用案は理由と再検討条件（`--reopen-when`）を添えて `decisions/rejected/`、日々の実行控えは `log.md`（`labmemo record log <project> Experiment ...` 等）に残します。
+- 計画・手順・作業や試行結果のまとめと元データの役割分担：大容量の生データ・帳票・計算出力・スクリプトは各プロジェクトの作業フォルダに保存し、計画・手順・実施した条件と結果・分析のまとめは `labmemo` に記録して作業フォルダのパスを参照します。全体の計画と現状は `projects/<name>/index.md`、個々の計画や手順・作業や試行のまとめは `projects/<name>/notes/`（`labmemo record note <project> "<題名>" "<要約>" --details "<条件・結果・考察・出力先>" --topic runs` 等）、確定した方針は根拠（`--evidence`）を添えて `decisions/`、不採用案は理由と再検討条件（`--reopen-when`）を添えて `decisions/rejected/`、日々の実行控えは `log.md`（`labmemo record log <project> Done ...` 等）に残します。
 - `log.md` も全文検索対象：その場限りの実行指示（「実行して」など）や軽微な操作ミスは `log.md` の 1 行（`labmemo record log`、または `* **Kind**: ...` 形式）に留めます。`labmemo search` は `log.md` も含めて横断検索するため情報が消えません。
 - `projects/<name>/index.md` の編集規則と 2,000 字バッファ：「目的と結論」「現在の状態」「残課題」「正本・関連リンク」は最新の内容へ直接書き換えます。`## 目次`（または `## Contents`）の節だけは `record`・`check --reindex` 時に自動更新されます（他の `##` 節は保持されます）。毎ターン細かく削る手間を避けるため 10,000 字まではそのまま追記・更新でき、**10,000 字を超えた時点で完了済みの詳細を `log.md` へ移して 8,000 字以内に整理**します（`labmemo check` と超過時の hook 通知が案内します）。
 - AI エージェント向け記憶としての `verified` / `unverified` と根拠の必須記録：`labmemo` は AI エージェントが共有・想起するための記憶基盤であり、人間が手動でコマンドを実行したり日常の記録を全件目視確認したりする必要はありません。記録の状態は **`verified`**（AI が根拠とともに確認した記録）と **`unverified`**（過去ログからの一括移行、原本未読の登録、ユーザー不在時の仮置きメモ）の 2 段階で、基本は `verified` で運用します。後から検証できるよう、`record --verified` と後から確認済みにする `labmemo verify` / `shelf verify` の両方で根拠の記録（`decide` と `verify` は `--quote` または `--evidence`、`rule` は `--quote`、`note` は `--details` または `--quote`、`shelf add` と `shelf verify` は原本ファイル・`pages.txt` または `--doi`）を必須としています。根拠には過去の決定を引用しても構いませんが、可能な限り一次資料（ユーザーの発言・回答、論文・DOI、生データやログ、コード）を優先し、人間は `conflicts/`（方針衝突）と定期的な並列 LLM 矛盾監査の例外時のみ判断します。前提が覆った場合は `--supersedes`（または `record retract`）で履歴を残して更新します。
 
 ## 4. 本棚の使い方
 
-`labmemo shelf add` は、PDF（`labmemo[pdf]` の `pypdf`）・Office（PPTX・DOCX・XLSX。DOCX は本文テキストのみ抽出し、コメントや変更履歴の削除部分は対象外）・HTML・Markdown から検索用の抽出本文（`pages.txt`）を生成し、各資料を 4 節の要約 Markdown（要約・プロジェクトとの関わり・注意・特筆すべき点・使った数値・記述と出典）にまとめて `bookshelf/<topic>/<slug>.md` と各階層の `index.md` で整理します。
+`labmemo shelf add` は、PDF（`labmemo[pdf]` の `pypdf`）・Office（PPTX・DOCX・XLSX。DOCX は本文テキストのみ抽出し、コメントや変更履歴の削除部分は対象外）・HTML・Markdown から検索用の抽出本文（`pages.txt`）を生成し、各資料を 4 節の要約 Markdown（要約・プロジェクトとの関わり・注意・特筆すべき点・使った数値・記述と出典）にまとめて `bookshelf/<topic>/<slug>.md` と各階層の `index.md` で整理します（既定の `--type` は `document`、学術論文は `--type paper`）。
 
 ```bash
 labmemo shelf add ~/papers/best2005.pdf --topic path-sampling --type paper \

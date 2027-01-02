@@ -8,35 +8,35 @@
 
 English | [日本語](README.ja.md)
 
-The **`labmemo`** skill lets the **AI agents** of an individual researcher or research team **record and recall** a shared memory of decisions, rules, know-how, and documents **across projects**. With `labmemo`, agents can maintain consistent memory at a scale that default memory features (such as `MEMORY.md`) cannot handle.
+The **`labmemo`** skill lets the **AI agents** of an individual or team **record and recall** a shared memory of decisions, rules, know-how, and documents **across projects** in research, development, business work, administrative tasks, and operations. With `labmemo`, agents can maintain consistent memory at a scale that default memory features (such as `MEMORY.md`) cannot handle.
 
 ## Motivation and core components
 
 <img src="docs/figures/motivation.svg" alt="Left: Without labmemo, chats, memory, and documents stay siloed in each project (A, B, C) and are not shared across projects or teams. Center: labmemo. Right: With labmemo, a researcher or team records decisions and documents into a shared Markdown bundle (OKF v0.3) and recalls relevant context on demand, combining cross-project context, record and recall, and a document bookshelf." width="840">
 
-Autonomous and AI-assisted research generates decisions, experimental conditions, failed attempts, and reference documents across sessions. In standard workflows, however, these records remain scattered across chats and separate projects rather than carrying over to later sessions, other studies, or teammates.
+Ongoing work with AI agents across research, development, business work, administration, and operations generates decisions, procedures or experimental conditions, failed attempts, and reference documents across sessions. In standard workflows, however, these records remain scattered across chats and separate projects rather than carrying over to later sessions, other projects, or teammates.
 
 `labmemo` packages this record-and-recall framework into an agent skill backed by plain Markdown bundles (directories) following the [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format) (originally introduced by Google Cloud). Unlike static instruction files such as `CLAUDE.md` that are loaded in full every session, or built-in memories tied to a single tool, `labmemo` lets multiple agents recall only the records they need. Because the records themselves are plain Markdown, no dedicated application is required; users can browse and share them directly with any text editor, Obsidian, or Git.
 
 ### 1. Cross-project context
 
-Manage context and reference files across multiple studies without mixing project-specific details. Shared conventions, know-how, and literature remain reusable across projects, allowing work across multiple studies in a single session without switching directories.
+Manage context and reference files across multiple projects or workflows without mixing project-specific details. Shared conventions, know-how, and documents remain reusable across projects, allowing work across multiple projects in a single session without switching directories.
 
 ### 2. Record and recall
 
-Record decisions, experimental conditions, and failures along with their rationale and evidence, and recall only what is relevant when needed. Earlier choices remain traceable when superseded.
+Record decisions, procedures or experimental conditions, and failures along with their rationale and evidence, and recall only what is relevant when needed. Earlier choices remain traceable when superseded.
 
 When `labmemo`'s lightweight hook is enabled, it runs at session start, after context compaction, on first mention of another project, before file edits, and on tool errors, surfacing only matching constraints and rules from past incidents (and keeping constraints and indexes first within 8,000 characters whenever output exceeds 10,000 characters).
 
 ### 3. Document bookshelf
 
-Organize PDF papers, slides, reports, and working documents alongside project memory, with structured summaries and full-text search. Linking each document to the projects it informs simplifies tracing supporting data, methods, and citations.
+Organize manuals, spreadsheets, forms, reports, slides, and PDF papers alongside project memory, with structured summaries and full-text search. Linking each document to the projects it informs simplifies tracing supporting rules, data, methods, and citations.
 
-## For individuals and research teams
+## For individuals and teams
 
-Start locally on your own machine, or keep a shared bundle in a Git repository or shared folder so every member of a lab or small research team can record and recall shared context and documents from Claude Code, Codex CLI, or Antigravity (`agy`).
+Start locally on your own machine, or keep a shared bundle in a Git repository or shared folder so every member of a research, development, business, administrative, or operations team can record and recall shared context and documents from Claude Code, Codex CLI, or Antigravity (`agy`).
 
-Existing lab materials (papers, meeting notes, slides, and Word or PowerPoint drafts) and past AI session logs can also be migrated into structured OKF records and the bookshelf.
+Existing team materials (manuals, spreadsheets, forms, meeting notes, slides, Word or PowerPoint drafts, and papers) and past AI session logs can also be migrated into structured OKF records and the bookshelf.
 
 See the [Guide](docs/guide.md) for team workflows and setup options.
 
@@ -89,7 +89,7 @@ See the [Guide](docs/guide.md) for update commands and manual configuration.
 </details>
 
 <details>
-<summary>Optional: migrate existing lab materials and past AI session logs during installation</summary>
+<summary>Optional: migrate existing materials and past AI session logs during installation</summary>
 
 To migrate existing materials and past session logs at the same time, send:
 
@@ -128,7 +128,7 @@ Once installed, work in plain language. **You do not need to memorize or run CLI
   Standardize on water at 298 K rather than ethanol as the reaction solvent.
 ```
 
-#### 3. Add a paper to the bookshelf
+#### 3. Add a document or paper to the bookshelf
 
 **Your prompt:**
 
@@ -191,7 +191,7 @@ Standardize on water at 298 K rather than ethanol as the reaction solvent.
 - runs/solvent-check/README.md Table 1 (yield 92% vs. 64%)
 ```
 
-Because `labmemo` is a memory store for AI agents, users do not run `labmemo` CLI commands or manually review every record or PR as hundreds of entries accumulate across projects. Instead, records confirmed by the agent with an explicit primary-source pointer (`--quote` with user words, `--evidence` or `--details` with metrics and raw output paths, or a source document/DOI) are marked `verified` (as distinct from `unverified` bulk imports or unread drafts) so any session can trace claims back to the original source, while humans step in only on exceptions when `conflicts/` surfaces incompatible team edits or periodic parallel LLM audits flag a contradiction. When research premises later change, records are updated non-destructively via `--supersedes`.
+Because `labmemo` is a memory store for AI agents, users do not run `labmemo` CLI commands or manually review every record or PR as hundreds of entries accumulate across projects. Instead, records confirmed by the agent with an explicit primary-source pointer (`--quote` with user words, `--evidence` or `--details` with metrics and raw output paths, or a source document/DOI) are marked `verified` (as distinct from `unverified` bulk imports or unread drafts) so any session can trace claims back to the original source, while humans step in only on exceptions when `conflicts/` surfaces incompatible team edits or periodic parallel LLM audits flag a contradiction. When premises later change, records are updated non-destructively via `--supersedes`.
 
 </details>
 
